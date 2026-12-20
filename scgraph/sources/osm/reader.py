@@ -15,6 +15,9 @@ positions of its nodes. A select function takes the tags of a way. It returns
 the direction of the way: 1 (one way, in the order of its nodes), -1 (one way, against
 that order) or 0 (both ways). It returns None to exclude the way. In place of the
 direction, it may return a pair: the direction and the name of the class of the way.
+The way filters of `scgraph.sources.osm.way_filter.build_way_filter` return a
+`WaySelection` with the access of the way in each direction, which each piece of the
+way keeps.
 
 A pipeline gives its select functions as `{node mode: {kind: select}}`. A node mode is
 the kind of place where a node is, such as `road` or `rail`. The ways of one node mode
@@ -70,13 +73,14 @@ Its tag `restriction` gives its kind. A value that starts with `no_`, such as
 starts with `only_`, such as `only_straight_on`, forbids every other turn from the
 `from` way.
 
-`read_turn_restrictions` reads the turn restrictions of one travel profile. The tag
-`except` of a relation lists the kinds of traffic that may make the turn, with `;`
-between them. A tag such as `restriction:hgv` gives the kind of the relation for one
-kind of traffic. Rule 4 of `scgraph.sources.osm.travel_profiles` gives the kind of a
-relation for a profile.
+`read_turn_restrictions` reads the turn restrictions of the travel profiles of a
+table. The tag `except` of a relation lists the kinds of traffic that may make the
+turn, with `;` between them. A tag such as `restriction:hgv` gives the kind of the
+relation for one kind of traffic. Rule 4 of `scgraph.sources.osm.travel_profiles`
+gives the kind of a relation for a profile. A turn restriction holds the bits of the
+travel profiles that it applies to, as an access: its `closed_access`.
 
-`read_turn_restrictions` reads a relation when all of these are true:
+`read_turn_restrictions` reads a relation for a profile when all of these are true:
 
 1. Its kind for the profile starts with `no_` or `only_`. So a relation that holds
    for some hours only (`restriction:conditional`) is not read.
@@ -86,13 +90,17 @@ relation for a profile.
 3. It has one `from` way, one `to` way, and one `via` node or some `via` ways.
 
 Example: a relation with `restriction=no_left_turn` has the way 10 as `from`, the
-node 3 as `via` and the way 11 as `to`. It is read as
+node 3 as `via` and the way 11 as `to`. With the rows car and foot, it is read as
 `TurnRestriction(is_only=False, from_way_id=10, via_node_id=3, via_way_ids=[],
-to_way_id=11)`.
+to_way_id=11, closed_access=0b01)`: a person on foot does not follow it. A relation
+whose kind starts with `no_` for one profile and with `only_` for another gives two
+turn restrictions.
 
 A turn restriction names its ways by their ids. `list_forbidden_turns` finds the
 edges of these ways in a graph, and gives each turn restriction as forbidden turns. A
-"forbidden turn" is a list of node ids that no route may follow in this order.
+"forbidden turn" is a list of node ids that no route of some travel profiles may
+follow in this order. Each forbidden turn gets the `closed_access` of its turn
+restrictions.
 `scgraph/network_model/turn_restrictions.py` explains what a build does with a forbidden turn.
 
 The graph is a dict of arrays, as `assembly.build_graph_from_pieces` returns
@@ -179,6 +187,7 @@ from scgraph.network_model.node_modes import build_node_mode_table_from_classes
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.sources.osm.travel_profiles import get_turn_restriction_kind
 from scgraph.sources.osm.way_filter import (
+    WaySelection,
     build_way_filter,
     resolve_classes,
     warn_of_closed_classes,
@@ -233,10 +242,11 @@ def _open_source(source, entities):
 
 
 def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
-    """Yield `(node mode, kind, direction, class_name, way)` for each way, once for
-    each node mode that keeps it. In a node mode, a way goes to the first select
-    function that keeps it, in the order of the dict. `class_name` is None when the
-    select function returns a direction alone, and one of `class_names` otherwise.
+    """Yield `(node mode, kind, selection, way)` for each way, once for each node
+    mode that keeps it. In a node mode, a way goes to the first select function that
+    keeps it, in the order of the dict. `selection` is the `WaySelection` that the
+    select function gives, or that its direction or its pair (direction, class)
+    gives. Its class is None or one of `class_names`.
     osmium drops the ways that have none of `tag_keys`, and the ways that `filters`
     refuse, before Python sees them.
     """
@@ -252,24 +262,27 @@ def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
                     selected = select(way.tags)
                     if selected is None:
                         continue
-                    direction, class_name = (
+                    # Only the way filters of scgraph give a `WaySelection`, so the
+                    # function of a caller gives no access
+                    selection = (
                         selected
-                        if isinstance(selected, tuple)
-                        else (selected, None)
+                        if isinstance(selected, WaySelection)
+                        else (
+                            WaySelection(*selected)
+                            if type(selected) is tuple and len(selected) == 2
+                            else WaySelection(selected)
+                        )
                     )
                     if (
-                        type(direction) is not int
-                        or not -1 <= direction <= 1
-                        or (
-                            class_name is not None
-                            and class_name not in class_names
-                        )
+                        type(selection.direction) is not int
+                        or not -1 <= selection.direction <= 1
+                        or selection.class_name not in (None, *class_names)
                     ):
                         raise ValueError(
                             f"select returned {selected!r}: 1, -1, 0, a pair "
                             "(direction, name of a class of the read) or None"
                         )
-                    yield mode, kind, direction, class_name, way
+                    yield mode, kind, selection, way
                     break
 
 
@@ -295,9 +308,7 @@ def locate_ways(
 ) -> tuple[
     dict[str, SortedIds],
     Iterator[
-        tuple[
-            str, str, int, str | None, list[tuple[int, list[float]]], int, bool
-        ]
+        tuple[str, str, WaySelection, list[tuple[int, list[float]]], int, bool]
     ],
 ]:
     """Locate the ways of `source` that the select functions keep.
@@ -333,10 +344,11 @@ def locate_ways(
         `(junctions, polylines)`. `junctions[mode]` holds the OSM ids of the nodes
         where kept ways of the node mode `mode` meet, or where one of them crosses
         itself. `id in junctions[mode]` tests one id. `polylines` is a generator of
-        `(node mode, kind, direction, class_name, vertices, way_id, flag)`.
-        `class_name` is the class that the select function gave to the way, or None.
-        `vertices` is a list of `(id, [latitude, longitude])`. The pair `(direction,
-        vertices)` is a polyline, in the form that `cut_polylines` takes. `way_id` is
+        `(node mode, kind, selection, vertices, way_id, flag)`. `selection` is the
+        `WaySelection` of the way: its direction, its class or None, and its access
+        or None. `vertices` is a list of `(id, [latitude, longitude])`. The pair
+        `(selection.direction, vertices)` is a polyline, in the form that
+        `cut_polylines` takes. `way_id` is
         the id of the way in the file. `flag` is true for a way on a bridge or in a
         tunnel. A way is split where one of its nodes is missing from the file.
 
@@ -384,7 +396,7 @@ def locate_ways(
         # one node mode, a node met a second time is a junction of that node mode.
         refs = {mode: array("q") for mode in selects}
         kept_way_ids = array("q")
-        for mode, _, _, _, way in _select_ways(
+        for mode, *_, way in _select_ways(
             osmium, source, selects, tag_keys, class_names=class_names
         ):
             kept_way_ids.append(way.id)
@@ -437,7 +449,7 @@ def locate_ways(
         for ways, id_filter in read_with_id_filter(
             osmium, source, osmium.osm.WAY, kept_ways
         ):
-            for mode, kind, direction, class_name, way in _select_ways(
+            for mode, kind, selection, way in _select_ways(
                 osmium,
                 ways,
                 selects,
@@ -448,7 +460,7 @@ def locate_ways(
             ):
                 flag = _is_bridge_or_tunnel(way.tags)
                 for piece in _split_at_unlocated_nodes(way.nodes):
-                    yield mode, kind, direction, class_name, piece, way.id, flag
+                    yield mode, kind, selection, piece, way.id, flag
 
     return junctions, polylines(osmium.NodeLocationsForWays(store))
 
@@ -478,8 +490,10 @@ def build_way_pieces(
     pieces of that node mode. A piece has the class that the select function gave to
     its way, if it gave one. `class_ids` gives the id of each class that a select
     function may give, as `{name: id}`. None takes the ids of
-    `scgraph.pipelines.CLASS_TABLE`. The shape of a piece is simplified to within
-    `shape_tolerance_meters`, and None keeps every shape point. With `work_dir`, the
+    `scgraph.pipelines.CLASS_TABLE`. A piece keeps the access of its way forward
+    and backward, if the select function gave it. The shape of a piece is
+    simplified to within `shape_tolerance_meters`, and None keeps every shape
+    point. With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
     later call reuses them. A folder serves one set of arguments: the caller empties it
     before a call with other arguments. Each step logs its counts at DEBUG.
@@ -525,13 +539,13 @@ def build_way_pieces(
             for mode in kinds
         }
         # The ferries of each node mode, as (class id, flag of a bridge or a
-        # tunnel, direction, vertices)
+        # tunnel, selection, vertices)
         ferries = {mode: [] for mode in kinds}
-        for mode, kind, direction, class_name, vertices, way_id, flag in ways:
+        for mode, kind, selection, vertices, way_id, flag in ways:
             # A way without a class has no row
-            class_id = class_ids.get(class_name)
+            class_id = class_ids.get(selection.class_name)
             if kind == "ferries":
-                ferries[mode].append((class_id, flag, direction, vertices))
+                ferries[mode].append((class_id, flag, selection, vertices))
                 continue
             vertex_points = dict(vertices)
             # A bridge or a tunnel is cut only where it meets another way. A node
@@ -539,19 +553,20 @@ def build_way_pieces(
             # of a bridge or a tunnel comes from its two ends.
             cut_km = math.inf if flag else max_km_between_nodes
             for origin_id, destination_id, km, _, shape in cut_polylines(
-                (direction, vertices), junctions[mode], cut_km
+                (selection.direction, vertices), junctions[mode], cut_km
             ):
                 ends = vertex_points[origin_id], vertex_points[destination_id]
                 pieces[mode].append(
                     origin_id,
                     destination_id,
                     km,
-                    direction,
+                    selection.direction,
                     ends,
                     shape,
                     class_id,
                     way_id,
                     flag,
+                    travel_profile_access=selection.travel_profile_access,
                 )
         for mode_pieces in pieces.values():
             mode_pieces.flush()
@@ -578,23 +593,24 @@ def build_way_pieces(
             closest = partial(near.find_closest, km=FERRY_END_KM)
             # A ferry is cut at its junctions only. Each piece gives edges of its class.
             edges = []
-            for class_id, flag, direction, vertices in ferries[mode]:
+            for class_id, flag, selection, vertices in ferries[mode]:
                 vertex_points = dict(vertices)
                 for origin_id, destination_id, km, _, shape in cut_polylines(
-                    (direction, vertices), junctions[mode], math.inf
+                    (selection.direction, vertices), junctions[mode], math.inf
                 ):
                     edges += (
-                        (*edge, class_id, flag)
+                        (*edge, class_id, flag, selection.travel_profile_access)
                         for edge in build_ferry_edges(
                             vertex_points[origin_id],
                             vertex_points[destination_id],
                             km,
-                            direction,
+                            selection.direction,
                             shape,
                             closest,
                         )
                     )
-            for u, v, km, shape, class_id, flag in edges:
+            # A ferry has one access in both directions, so each of its edges takes it
+            for u, v, km, shape, class_id, flag, access in edges:
                 road = [
                     [
                         decode_coordinate(latitudes[w]),
@@ -605,7 +621,15 @@ def build_way_pieces(
                 end_ids = ids[u % 2][u // 2], ids[v % 2][v // 2]
                 # A ferry edge joins two road nodes: it is the piece of no way
                 mode_pieces.append(
-                    *end_ids, km, 1, road, shape, class_id, 0, flag
+                    *end_ids,
+                    km,
+                    1,
+                    road,
+                    shape,
+                    class_id,
+                    0,
+                    flag,
+                    travel_profile_access=access,
                 )
             mode_pieces.flush()
             counts["edges"] = len(edges)
@@ -678,18 +702,22 @@ class TurnRestriction(NamedTuple):
     # The ways between the `from` way and the `to` way, in the order of the relation
     via_way_ids: list[int]
     to_way_id: int
+    # Bit i is set when the restriction applies to the travel profile of row i
+    closed_access: int
 
 
 def read_turn_restrictions(
-    source: "str | os.PathLike | object", travel_profile: dict
+    source: "str | os.PathLike | object", travel_profile_table: Sequence[dict]
 ) -> list[TurnRestriction]:
-    """Read the turn restrictions of an OpenStreetMap file for a travel profile.
+    """Read the turn restrictions of an OpenStreetMap file for the travel profiles
+    of a table.
 
     Args:
         source: The path of an OSM file, or a source object, as `locate_ways`
             takes. The function calls `source.stream(osmium.osm.RELATION)` once.
-        travel_profile: A row, as
-            `scgraph.sources.osm.travel_profiles.read_travel_profile` returns it.
+        travel_profile_table: The rows of the travel profiles, as
+            `scgraph.sources.osm.travel_profiles.read_travel_profile_table`
+            returns them.
 
     Returns:
         The turn restrictions that the rules of the module docstring keep.
@@ -700,10 +728,22 @@ def read_turn_restrictions(
         for relation in osmium.FileProcessor(
             file, osmium.osm.RELATION
         ).with_filter(osmium.filter.TagFilter(("type", "restriction"))):
-            kind = (
-                get_turn_restriction_kind(relation.tags, travel_profile) or ""
-            )
-            if not kind.startswith(("no_", "only_")):
+            # The travel profiles of each kind, "no_" or "only_", as an access
+            closed_access_of_kind = {}
+            for travel_profile_id, travel_profile in enumerate(
+                travel_profile_table
+            ):
+                kind = (
+                    get_turn_restriction_kind(relation.tags, travel_profile)
+                    or ""
+                )
+                if kind.startswith(("no_", "only_")):
+                    kind = kind[: kind.index("_") + 1]
+                    closed_access_of_kind[kind] = (
+                        closed_access_of_kind.get(kind, 0)
+                        | 1 << travel_profile_id
+                    )
+            if not closed_access_of_kind:
                 continue
             # The ids of the members of each role, by the type of the member:
             # "n" for a node, "w" for a way
@@ -723,21 +763,23 @@ def read_turn_restrictions(
                 and len(members["via"]) == 1
                 and (len(via_node_ids) == 1 or via_way_ids)
             ):
-                restrictions.append(
+                restrictions.extend(
                     TurnRestriction(
-                        kind.startswith("only_"),
+                        kind == "only_",
                         from_way_ids[0],
                         via_node_ids[0] if via_node_ids else None,
                         via_way_ids,
                         to_way_ids[0],
+                        closed_access,
                     )
+                    for kind, closed_access in closed_access_of_kind.items()
                 )
     return restrictions
 
 
 def list_forbidden_turns(
     graph: dict, restrictions: Sequence[TurnRestriction]
-) -> list[list[int]]:
+) -> dict[tuple[int, ...], int]:
     """Give turn restrictions as the forbidden turns of a graph (the docstring of
     this module, *How a turn restriction is read*).
 
@@ -750,11 +792,13 @@ def list_forbidden_turns(
             them.
 
     Returns:
-        The forbidden turns, each as a list of node ids of the graph.
+        The forbidden turns, each as a tuple of node ids of the graph, with the
+        `closed_access` of its turn restrictions: the bits of their travel
+        profiles together.
     """
     edge_way_ids = graph.pop("edge_way_ids", None)
     if edge_way_ids is None or not restrictions:
-        return []
+        return {}
     node_first_edge_ids = graph["node_first_edge_ids"]
     edge_destination_node_ids = graph["edge_destination_node_ids"]
     named_way_ids, via_node_ids = set(), set()
@@ -783,7 +827,12 @@ def list_forbidden_turns(
         if external_id in via_node_ids
     }
 
-    forbidden_turns = []
+    forbidden_turns = {}
+
+    def forbid(turns, closed_access):
+        for turn in map(tuple, turns):
+            forbidden_turns[turn] = forbidden_turns.get(turn, 0) | closed_access
+
     for restriction in restrictions:
         from_edges = edges_of_way[restriction.from_way_id]
         if (
@@ -795,10 +844,13 @@ def list_forbidden_turns(
             # way as the node after the turn, and forbid to go straight on.
             via_id = node_id_of_via.get(restriction.via_node_id)
             if not restriction.is_only:
-                forbidden_turns.extend(
-                    [before_id, via_id, before_id]
-                    for before_id, destination_id in from_edges
-                    if destination_id == via_id
+                forbid(
+                    (
+                        [before_id, via_id, before_id]
+                        for before_id, destination_id in from_edges
+                        if destination_id == via_id
+                    ),
+                    restriction.closed_access,
                 )
             continue
         # 1. The turn nodes
@@ -831,15 +883,18 @@ def list_forbidden_turns(
         # 4. The forbidden turn, or one for each other edge of the last turn node
         first_node_ids = before_node_ids + turn_node_ids
         if not restriction.is_only:
-            forbidden_turns.append(first_node_ids + after_node_ids)
+            forbid([first_node_ids + after_node_ids], restriction.closed_access)
             continue
         last = turn_node_ids[-1]
-        forbidden_turns.extend(
-            first_node_ids + [destination_id]
-            for destination_id in edge_destination_node_ids[
-                node_first_edge_ids[last] : node_first_edge_ids[last + 1]
-            ]
-            if destination_id != after_node_ids[0]
+        forbid(
+            (
+                first_node_ids + [destination_id]
+                for destination_id in edge_destination_node_ids[
+                    node_first_edge_ids[last] : node_first_edge_ids[last + 1]
+                ]
+                if destination_id != after_node_ids[0]
+            ),
+            restriction.closed_access,
         )
     return forbidden_turns
 
@@ -881,14 +936,14 @@ def _follow_via_ways(from_edges, edges_of_via_ways):
 
 def read_network_arrays(
     filename: str | os.PathLike,
-    travel_profile: dict,
+    travel_profile_table: Sequence[dict],
     *,
     classes: Iterable[str] | None,
     way_filter_fn: Callable | None = None,
     way_filter_tag_keys: tuple[str, ...] | None = None,
     max_km_between_nodes: float,
     min_node_count_of_component: int | None,
-) -> tuple[dict, list[dict], list[dict] | None]:
+) -> tuple[dict, list[dict], list[dict] | None, list[dict] | None]:
     """Read the ways of an OpenStreetMap file into the arrays of a network with one
     node mode.
 
@@ -901,27 +956,33 @@ def read_network_arrays(
     simplifies the shapes.
 
     The function warns when every class of road in `classes` is closed by default
-    to the travel profile (`warn_of_closed_classes`). It logs at INFO each name of
+    to every travel profile (`warn_of_closed_classes`). It logs at INFO each name of
     `classes` that no edge of the network has.
 
-    Example: `read_network_arrays("monaco.osm.pbf", read_travel_profile("car"),
-    classes=["trunk", "primary"], max_km_between_nodes=2,
-    min_node_count_of_component=None)` gives the primary roads and the trunk roads
-    that a car may take, and the class table of `primary` and `trunk`.
+    Example: `read_network_arrays("monaco.osm.pbf",
+    read_travel_profile_table(["car"]), classes=["trunk", "primary"],
+    max_km_between_nodes=2, min_node_count_of_component=None)` gives the primary
+    roads and the trunk roads that a car may take, and the class table of
+    `primary` and `trunk`.
 
     Args:
         filename: The path of the OpenStreetMap file.
-        travel_profile: A row, as `read_travel_profile` returns it.
+        travel_profile_table: The rows of the travel profiles, as
+            `read_travel_profile_table` returns them. With `way_filter_fn`, the
+            table has one row, which chooses the turn restrictions only.
         classes, way_filter_fn, way_filter_tag_keys, max_km_between_nodes,
             min_node_count_of_component: The arguments of `GeoGraph.load_from_osm`,
             which checks them first.
 
     Returns:
-        `(arrays, node_mode_table, class_table)`. `arrays` are the arrays of a
-        network file, with `edge_is_bridge_or_tunnel`. The node mode table has one
-        row, with `has_turn_restrictions` when the read added nodes for a forbidden
-        turn. The class table lists the classes in alphabetical order
-        (`build_class_table`). It is None when the way filter gives no class.
+        `(arrays, node_mode_table, class_table, travel_profile_table)`. `arrays`
+        are the arrays of a network file, with `edge_is_bridge_or_tunnel`. The node
+        mode table has one row, with `has_turn_restrictions` when the read added
+        nodes for a forbidden turn. The class table lists the classes in
+        alphabetical order (`build_class_table`). It is None when the way filter
+        gives no class. The travel profile table holds the `name` of each travel
+        profile, for `edge_travel_profile_access` of a read of roads. It is None
+        for a read of railway lines, or with `way_filter_fn`.
 
     Raises:
         TypeError, ValueError: `resolve_classes` refuses `classes`.
@@ -931,9 +992,9 @@ def read_network_arrays(
     if way_filter_fn is None:
         class_names, edge_mode = resolve_classes(classes)
         if classes is not None and edge_mode == "road":
-            warn_of_closed_classes(class_names, travel_profile)
+            warn_of_closed_classes(class_names, travel_profile_table)
         select, select_ferries, tag_keys = build_way_filter(
-            class_names, travel_profile
+            class_names, travel_profile_table
         )
         class_ids = {
             name: class_id for class_id, name in enumerate(class_names)
@@ -965,11 +1026,20 @@ def read_network_arrays(
             )
         )
     arrays = assembly.build_graph_from_pieces(pieces)
+    network_travel_profile_table = None
+    if "edge_travel_profile_access" in arrays:
+        network_travel_profile_table = [
+            {"name": row["name"]} for row in travel_profile_table
+        ]
     forbidden_turns = list_forbidden_turns(
-        arrays, read_turn_restrictions(filename, travel_profile)
+        arrays, read_turn_restrictions(filename, travel_profile_table)
     )
     arrays = assembly.forbid_turns(arrays, forbidden_turns)
-    arrays = assembly.keep_components(arrays, min_node_count_of_component)
+    arrays = assembly.keep_components(
+        arrays,
+        min_node_count_of_component,
+        travel_profile_count=len(network_travel_profile_table or ()),
+    )
     class_table = None
     if "edge_class_ids" in arrays:
         class_table = build_class_table(class_ids)
@@ -1000,7 +1070,7 @@ def read_network_arrays(
     # turn
     if forbidden_turns:
         node_mode_table[0]["has_turn_restrictions"] = True
-    return arrays, node_mode_table, class_table
+    return arrays, node_mode_table, class_table, network_travel_profile_table
 
 
 def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:

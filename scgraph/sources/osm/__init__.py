@@ -8,7 +8,7 @@ of a key and a value.
 
 The package exports the named lists of classes, for the argument `classes` of
 `GeoGraph.load_from_osm`. It also exports `TRAVEL_PROFILE_TABLE`, the table of the
-travel profiles of `travel_profiles`, which the arguments `travel_profile` and
+travel profiles of `travel_profiles`, which the arguments `travel_profiles` and
 `travel_profile_rules` of `GeoGraph.load_from_osm` use. Example:
 `from scgraph.sources.osm import MAIN_ROADS, FERRIES`.
 """

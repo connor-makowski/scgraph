@@ -163,12 +163,12 @@ def build_main_roads(files, *, work_dir=None):
     from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
     from scgraph.sources.osm import FERRIES, MAIN_ROADS
     from scgraph.sources.osm import reader as osm
-    from scgraph.sources.osm.travel_profiles import read_travel_profile
+    from scgraph.sources.osm.travel_profiles import read_travel_profile_table
     from scgraph.sources.osm.way_filter import build_way_filter
     from scgraph.pipelines.steps import step1_osm_sources
 
     select_roads, select_ferries, tag_keys = build_way_filter(
-        MAIN_ROADS + FERRIES, read_travel_profile("car")
+        MAIN_ROADS + FERRIES, read_travel_profile_table(["car"])
     )
     pieces = osm.build_way_pieces(
         step1_osm_sources.get_source(files["roads"]),

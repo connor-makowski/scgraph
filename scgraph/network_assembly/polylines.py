@@ -118,7 +118,10 @@ class PieceArrays:
     - `metric_weights` (float64): the weight of the piece in each metric of `metrics`,
       the names of the metrics other than `length`. The weight of piece `i` in metric
       `k` is `metric_weights[i * len(metrics) + k]`. The array is empty without
-      `metrics`.
+      `metrics`;
+    - `travel_profile_access` (uint8, two values per piece): the access of the piece
+      in its direction, then against it (`scgraph.network_model.travel_profile_access`).
+      The array is empty when the pieces have no access.
 
     `flush` simplifies the shapes of the new pieces to within `tolerance_meters`
     (`simplify_shapes`) and stores them. `append` calls it every BATCH pieces.
@@ -139,6 +142,7 @@ class PieceArrays:
         way_ids="q",
         is_bridge_or_tunnel="B",
         metric_weights="d",
+        travel_profile_access="B",
     )
 
     def __init__(
@@ -181,6 +185,7 @@ class PieceArrays:
         way_id: int | None = None,
         is_bridge_or_tunnel: bool | None = None,
         metric_weights: Sequence[float] = (),
+        travel_profile_access: Sequence[int] | None = None,
     ) -> None:
         """Add one piece. `endpoint_coords` and `shape_points` are `[latitude, longitude]`
         points in degrees. `class_id` is the id of the class of the piece in the
@@ -189,6 +194,8 @@ class PieceArrays:
         `is_bridge_or_tunnel` says whether this way is a bridge or a tunnel. Both are
         None for pieces that do not come from ways. `metric_weights` gives the weight
         of the piece in each metric of `metrics`, in the same order.
+        `travel_profile_access` gives the access of the piece in its direction, then
+        against it, or None for pieces without access.
         """
         new = self._new
         new["origins"].append(origin_id)
@@ -209,6 +216,8 @@ class PieceArrays:
         if is_bridge_or_tunnel is not None:
             new["is_bridge_or_tunnel"].append(is_bridge_or_tunnel)
         new["metric_weights"].extend(metric_weights)
+        if travel_profile_access is not None:
+            new["travel_profile_access"].extend(travel_profile_access)
         self._starts.append(len(new["points"]) // 2)
         if len(self._starts) > self.BATCH:
             self.flush()

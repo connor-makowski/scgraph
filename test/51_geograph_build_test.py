@@ -36,7 +36,7 @@ from scgraph.network_assembly import assembly
 from scgraph.network_model import network_file
 from scgraph.sources.osm import FERRIES, MAIN_ROADS
 from scgraph.sources.osm import reader as osm
-from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import (
     build_way_filter,
     select_rail_with_class,
@@ -1256,7 +1256,7 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     strait_file = tmp_path / "strait.osm"
     strait_file.write_bytes(_FILES["/strait.osm"])
     select_roads, select_ferries, tag_keys = build_way_filter(
-        MAIN_ROADS + FERRIES, read_travel_profile("car")
+        MAIN_ROADS + FERRIES, read_travel_profile_table(["car"])
     )
     pieces = osm.build_way_pieces(
         str(strait_file),
@@ -1342,8 +1342,8 @@ def test_osm_extract_ways_logs_the_classes_that_have_no_edge(
 @pytest.mark.parametrize(
     "options_written_another_way",
     [
-        # `travel_profile` is "car" by default
-        {"classes": ["primary", "trunk"], "travel_profile": "car"},
+        # `travel_profiles` is ["car"] by default
+        {"classes": ["primary", "trunk"], "travel_profiles": ["car"]},
         # The same classes in another order, in a tuple
         {"classes": ("trunk", "primary")},
     ],
@@ -1389,7 +1389,7 @@ def test_the_same_options_written_another_way_find_the_same_build(
         ),
         # A misspelt travel profile: the message gives the closest name
         pytest.param(
-            {"travel_profile": "trucks"},
+            {"travel_profiles": ["trucks"]},
             "did you mean 'truck'",
             id="misspelt travel profile",
         ),
@@ -1564,7 +1564,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
     assert row["required_options"] == ["url"]
     # The defaults of `GeoGraph.load_from_osm`, and no elevation
     assert row["option_defaults"] == {
-        "travel_profile": "car",
+        "travel_profiles": ["car"],
         "travel_profile_rules": None,
         "classes": None,
         "max_km_between_nodes": 2,
@@ -1574,7 +1574,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
     }
     # `osm_region_multimodal` reads the main roads and the ferries by default
     assert rows["osm_region_multimodal"]["option_defaults"] == {
-        "travel_profile": "car",
+        "travel_profiles": ["car"],
         "travel_profile_rules": None,
         "classes": sorted(MAIN_ROADS + FERRIES),
         "max_km_between_nodes": 2,

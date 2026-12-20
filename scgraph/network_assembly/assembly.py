@@ -32,11 +32,13 @@ HOW A RUN GOES
 1. `build_graph_from_pieces` makes one edge from a one-way piece and two edges from a
    two-way piece. An edge has the class of its piece. `build_csr_from_edges` stores the
    edges by origin. It drops an edge from a node to itself. Of several edges between the
-   same two nodes, it keeps the shortest. In a graph with classes, the shortest edge of
-   each other class is a "parallel edge". `build_graph_from_pieces` splits the piece of
-   each parallel edge in two halves, with a new node between them (*How a piece is
-   split*). It then stores the edges again. So one edge at most goes from a node to
-   another, and the shortest edge of each class stays in the graph. A caller that
+   same two nodes, it keeps the shortest. In a graph with classes or with the travel
+   profile access of each edge (`edge_travel_profile_access`), the shortest edge of
+   each other pair (class, access) is a "parallel edge". `build_graph_from_pieces`
+   splits the piece of each parallel edge in two halves, with a new node between them
+   (*How a piece is split*). It then stores the edges again. So one edge at most goes
+   from a node to another, and the shortest edge of each pair (class, access) stays
+   in the graph. A caller that
    applies turn restrictions then calls `forbid_turns`, before stage 2. This function
    gives some junctions several nodes. `scgraph.network_model.turn_restrictions` gives the reason.
 2. `keep_strongly_connected_components` keeps the largest strongly connected
@@ -45,7 +47,9 @@ HOW A RUN GOES
    is dropped. A junction with a node in a kept component keeps all its nodes:
    `keep_components` adds the other nodes of the junction to this component. With
    `min_node_count_of_component=0`, `keep_components` keeps every node and every
-   edge.
+   edge. With two travel profiles or more, each travel profile keeps the components
+   of its own edges, in place of the components of all the edges
+   (`keep_components_of_each_travel_profile`).
 3. `contract_chains` removes each pass-through node. A pass-through node has exactly
    two neighbours, and a route that enters it can only go on to the other neighbour.
    There are two cases. Either an edge joins the node to each neighbour in each
@@ -61,7 +65,8 @@ HOW A RUN GOES
    steepest of their steepest grades. A node of a junction with several nodes is never
    removed. A node is also kept where a route through it changes its value in
    another array of the edges whose format in `network_file.ARRAYS` has
-   `is_equal_along_chain`. This rule compares the values in each direction.
+   `is_equal_along_chain`, such as the travel profile access. This rule compares the
+   values in each direction (`flag_nodes_where_values_change`).
 4. `build_chain_shapes` gives each contracted edge the shape points of its members,
    with the removed nodes between them.
 5. `assemble_network` numbers the nodes by node mode, then along a Hilbert curve. A
@@ -92,8 +97,8 @@ HOW A PIECE IS SPLIT
 A piece is split when one of its edges is a parallel edge. A two-way piece is split in
 both directions. The middle of a piece with `k` shape points is its shape point number
 `k // 2`, counted from 0. The middle of a piece without a shape point is the point
-halfway between its two ends. The new node is at the middle. Each half has the class and
-the direction of the piece. The polyline of a half is the line through its two ends and
+halfway between its two ends. The new node is at the middle. Each half has the class,
+the access and the direction of the piece. The polyline of a half is the line through its two ends and
 its shape points. The two halves share the length of the piece, and its weight in
 each other metric, in proportion to the great-circle lengths of their polylines. The new nodes get the ids below zero and below
 every id of the pieces: -1, then -2, when no piece has a negative id.
@@ -121,8 +126,8 @@ loses node 1. The second chain keeps node 2.
 
 THE C++ VERSION
 
-`build_csr_from_edges`, `find_strongly_connected_components`, `keep_junctions_whole` and
-`contract_chains` have a C++ version
+`build_csr_from_edges`, `find_strongly_connected_components`, `keep_junctions_whole`,
+`flag_nodes_where_values_change` and `contract_chains` have a C++ version
 (`cpp/src/network_assembly.hpp`), which a network of the planet needs. This module uses
 them when the extension is built, and they take `array` or `memoryview` buffers. The
 pure-Python versions give the same results. The namespace `python` of this module gives
@@ -175,6 +180,7 @@ def build_csr_from_edges_python(
     destinations: Sequence[int],
     weights: Sequence[int | float],
     edge_class_ids: Sequence[int] | None = None,
+    edge_travel_profile_access: Sequence[int] | None = None,
 ) -> tuple[array, array, array, array, array, array]:
     """Store edges by origin, in CSR arrays.
 
@@ -184,6 +190,8 @@ def build_csr_from_edges_python(
         weights: The length of each edge (float64).
         edge_class_ids: The id of the class of each edge (uint8), or None for edges
             without classes.
+        edge_travel_profile_access: The travel profile access of each edge (uint8),
+            or None for edges without access.
 
     Returns:
         `(external_node_ids, node_first_edge_ids, edge_destination_node_ids, weights, kept, parallel_edges)`.
@@ -196,14 +204,18 @@ def build_csr_from_edges_python(
         Of several edges between the same two nodes, the function keeps the shortest,
         and the first of the input when two are as short. `parallel_edges` (int32)
         lists the input indices of the parallel edges, in rising order. A parallel edge
-        is the shortest edge of its class between its two nodes, by the same rule, and
-        it is not the kept edge. Without `edge_class_ids`, `parallel_edges` is empty.
+        is the shortest edge of its pair (class, access) between its two nodes, by the
+        same rule, and it is not the kept edge. A missing array counts as one class or
+        one access for every edge. Without `edge_class_ids` and
+        `edge_travel_profile_access`, `parallel_edges` is empty.
     """
-    if not len(origins) == len(destinations) == len(weights) or (
-        edge_class_ids is not None and len(edge_class_ids) != len(origins)
+    if not len(origins) == len(destinations) == len(weights) or any(
+        values is not None and len(values) != len(origins)
+        for values in (edge_class_ids, edge_travel_profile_access)
     ):
         raise ValueError(
-            "expected one destination, one weight and one class for each edge"
+            "expected one destination, one weight, one class and one access "
+            "for each edge"
         )
     best = (
         {}
@@ -214,17 +226,28 @@ def build_csr_from_edges_python(
             and weights[i] < weights[best.setdefault(edge, i)]
         ):
             best[edge] = i
-    # (origin, destination, class) -> input index of the shortest edge so far
-    best_of_class = {}
-    classes = () if edge_class_ids is None else edge_class_ids
-    for i, edge in enumerate(zip(origins, destinations, classes)):
+    # (origin, destination, (class, access)) -> input index of the shortest edge
+    # so far
+    best_of_class_and_access = {}
+    classes_and_accesses = ()  # the class and the access of each edge
+    if edge_class_ids is not None or edge_travel_profile_access is not None:
+        classes_and_accesses = zip(
+            repeat(0) if edge_class_ids is None else edge_class_ids,
+            (
+                repeat(0)
+                if edge_travel_profile_access is None
+                else edge_travel_profile_access
+            ),
+        )
+    for i, edge in enumerate(zip(origins, destinations, classes_and_accesses)):
         if (
             edge[0] != edge[1]
-            and weights[i] < weights[best_of_class.setdefault(edge, i)]
+            and weights[i]
+            < weights[best_of_class_and_access.setdefault(edge, i)]
         ):
-            best_of_class[edge] = i
+            best_of_class_and_access[edge] = i
     parallel_edges = sorted(
-        i for edge, i in best_of_class.items() if best[edge[:2]] != i
+        i for edge, i in best_of_class_and_access.items() if best[edge[:2]] != i
     )
     external_node_ids = array("q", sorted({id for edge in best for id in edge}))
     position = {id: u for u, id in enumerate(external_node_ids)}
@@ -451,13 +474,60 @@ def contract_chains_python(
     )
 
 
+def flag_nodes_where_values_change_python(
+    node_first_edge_ids: Sequence[int],
+    edge_destination_node_ids: Sequence[int],
+    values: Sequence[int],
+) -> array:
+    """Flag each node where a route can change its value in an array of the edges.
+    Such a route enters the node `v` by an edge `a` from a node `u`, and leaves it by
+    an edge `b` to a node other than `u`, with `values[a] != values[b]`. So the rule
+    compares the values in each direction. A node with no such pair of edges is a
+    node that `contract_chains` may remove without a change of value along a chain.
+
+    Example: the road 1-2-3 goes both ways. Its edges from 1 to 2, from 2 to 1 and
+    from 3 to 2 have the value 3, and its edge from 2 to 3 the value 2. A route from
+    1 enters 2 with 3 and leaves it with 2, so node 2 is flagged.
+
+    Args:
+        node_first_edge_ids: For each node, the id of its first edge, and one more
+            value at the end: the count of the edges (int32).
+        edge_destination_node_ids: The destination id of each edge (int32).
+        values: The value of each edge (uint8).
+
+    Returns:
+        One byte for each node (uint8): 1 for a flagged node, and 0 otherwise.
+
+    Raises:
+        ValueError: `values` does not have one value for each edge.
+    """
+    if len(values) != len(edge_destination_node_ids):
+        raise ValueError("expected one value per edge")
+    flags = array("B", bytes(len(node_first_edge_ids) - 1))
+    for u in range(len(flags)):
+        for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1]):
+            v = edge_destination_node_ids[a]
+            flags[v] = flags[v] or any(
+                edge_destination_node_ids[b] != u and values[b] != values[a]
+                for b in range(
+                    node_first_edge_ids[v], node_first_edge_ids[v + 1]
+                )
+            )
+    return flags
+
+
 # The pure-Python functions are in this module, so the choice follows their
 # definitions. The C++ `contract_chains` returns a plain tuple, which the caller unpacks.
 try:
-    from scgraph.cpp import build_csr_from_edges, contract_chains
+    from scgraph.cpp import (
+        build_csr_from_edges,
+        contract_chains,
+        flag_nodes_where_values_change,
+    )
 except ImportError:
     build_csr_from_edges = build_csr_from_edges_python
     contract_chains = contract_chains_python
+    flag_nodes_where_values_change = flag_nodes_where_values_change_python
 
 
 def _list_edges(pieces, skipped=frozenset()):
@@ -465,10 +535,10 @@ def _list_edges(pieces, skipped=frozenset()):
     in its direction. A piece of `skipped` gives no edge.
 
     Returns:
-        Six arrays, with one value for each edge: the index of its piece, 1 if it goes
-        against its piece and 0 otherwise, the id of its origin, the id of its
-        destination, its length in km, and the id of its class. The last one is None
-        when the pieces have no class.
+        Seven arrays, with one value for each edge: the index of its piece, 1 if it
+        goes against its piece and 0 otherwise, the id of its origin, the id of its
+        destination, its length in km, the id of its class, and its travel profile
+        access. The last two are None when the pieces have no class, or no access.
     """
     piece, back = array("i"), array("b")
     for i, direction in enumerate(pieces.directions):
@@ -480,6 +550,11 @@ def _list_edges(pieces, skipped=frozenset()):
     ends, class_ids = (pieces.origins, pieces.destinations), None
     if len(pieces.class_ids):
         class_ids = array("B", (pieces.class_ids[i] for i in piece))
+    access, access_of_pieces = None, pieces.travel_profile_access
+    if len(access_of_pieces):
+        access = array(
+            "B", (access_of_pieces[2 * i + b] for i, b in zip(piece, back))
+        )
     return [
         piece,
         back,
@@ -487,6 +562,7 @@ def _list_edges(pieces, skipped=frozenset()):
         array("q", (ends[1 - b][i] for i, b in zip(piece, back))),
         array("d", (pieces.km[i] for i in piece)),
         class_ids,
+        access,
     ]
 
 
@@ -495,7 +571,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
     split*).
 
     Args:
-        pieces: The pieces, with their classes.
+        pieces: The pieces, with their classes and their access.
         split_pieces: The indices of the pieces to split.
         first_new_id: The id of the new node of the first split piece. Each next new
             node gets the id below.
@@ -544,6 +620,8 @@ def _split_pieces(pieces, split_pieces, first_new_id):
         way_id = pieces.way_ids[i] if len(pieces.way_ids) else None
         flags = pieces.is_bridge_or_tunnel
         is_bridge_or_tunnel = flags[i] if len(flags) else None
+        access = pieces.travel_profile_access
+        access_of_piece = access[2 * i : 2 * i + 2] if len(access) else None
         halves.append(
             pieces.origins[i],
             new_id,
@@ -555,6 +633,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
             way_id,
             is_bridge_or_tunnel,
             first_weights,
+            access_of_piece,
         )
         halves.append(
             new_id,
@@ -567,6 +646,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
             way_id,
             is_bridge_or_tunnel,
             [weight - first for weight, first in zip(weights, first_weights)],
+            access_of_piece,
         )
     halves.flush()
     return halves
@@ -590,7 +670,8 @@ def build_graph_from_pieces(
         The graph as a dict of arrays: `node_first_edge_ids`, `edge_destination_node_ids`, `metric_length`,
         `node_points`, `edge_first_shape_point_ids`, `shape_points` and `external_node_ids`, and
         `edge_class_ids` when the pieces have classes. The module docstring describes
-        them. When the pieces have way ids, `edge_way_ids` gives the id of the way
+        them. `edge_travel_profile_access` gives the access of each edge, when the
+        pieces have access. When the pieces have way ids, `edge_way_ids` gives the id of the way
         of each edge. It is not an array of a network file: the caller removes it
         when the turn restrictions are applied. `edge_is_bridge_or_tunnel` gives
         the flag of the piece of each edge, when the pieces come from ways.
@@ -627,13 +708,15 @@ def build_graph_from_pieces(
     first_edge_of_halves = len(piece)
     if split_pieces:
         # The edges are stored again, with the halves in place of the split pieces.
-        # This run gets no classes, so it splits nothing more. With classes, the
-        # second shortest edge of the class of a split piece would be parallel.
+        # This run gets no classes and no access, so it splits nothing more. With
+        # them, the second shortest edge of the class and the access of a split
+        # piece would be parallel.
         piece = back = columns = None  # freed before the edges are listed again
         piece, back, *columns = _list_edges(pieces, set(split_pieces))
         first_edge_of_halves = len(piece)
         for column, more in zip((piece, back, *columns), _list_edges(halves)):
-            column.extend(more)
+            if column is not None:
+                column.extend(more)
         (
             external_node_ids,
             node_first_edge_ids,
@@ -687,6 +770,10 @@ def build_graph_from_pieces(
     }
     if columns[3] is not None:
         graph["edge_class_ids"] = array("B", (columns[3][i] for i in kept))
+    if columns[4] is not None:
+        graph["edge_travel_profile_access"] = array(
+            "B", (columns[4][i] for i in kept)
+        )
     if edge_way_ids:
         graph["edge_way_ids"] = edge_way_ids
     if edge_is_bridge_or_tunnel:
@@ -701,6 +788,7 @@ def assemble_network(
     *,
     max_km_between_nodes: float,
     min_node_count_of_component: int | None,
+    travel_profile_count: int = 0,
 ) -> dict[str, array]:
     """Turn a graph into the arrays of a network file.
 
@@ -717,12 +805,18 @@ def assemble_network(
         min_node_count_of_component: The smallest number of nodes of a kept
             component. None keeps only the largest component, and 0 keeps every
             node and every edge.
+        travel_profile_count: The count of the rows of the travel profile table
+            of `edge_travel_profile_access`, as `keep_components` takes it.
 
     Returns:
         The arrays of the network file, as `network_file.write` takes them, and
         `node_mode_ids` if the graph has several node modes.
     """
-    graph = keep_components(graph, min_node_count_of_component)
+    graph = keep_components(
+        graph,
+        min_node_count_of_component,
+        travel_profile_count=travel_profile_count,
+    )
     with log_step(
         logger, "contract the chains", count_nodes_and_edges(graph)
     ) as counts:
@@ -795,7 +889,8 @@ def assemble_network(
 
 
 def forbid_turns(
-    graph: dict[str, array | memoryview], forbidden_turns: list[list[int]]
+    graph: dict[str, array | memoryview],
+    forbidden_turns: dict[tuple[int, ...], int],
 ) -> dict[str, array | memoryview]:
     """Add to a graph the nodes that make it follow forbidden turns
     (`scgraph.network_model.turn_restrictions` explains the method). The function logs its counts
@@ -804,16 +899,20 @@ def forbid_turns(
     Args:
         graph: The graph, as `build_graph_from_pieces` returns it, with
             `node_mode_ids` if it has several node modes.
-        forbidden_turns: The forbidden turns, each as a list of three node ids or
-            more.
+        forbidden_turns: The forbidden turns, each as a tuple of three node ids or
+            more, with the access that it closes, as `add_junction_nodes` takes
+            them. A forbidden turn names edges of roads only, which have their own
+            access: a connector, open to every travel profile, is never the last
+            edge of a forbidden turn.
 
     Returns:
         The graph with the added nodes. An added node comes right after the node of
         its junction. It has the values of this node in each array of the nodes.
         Each edge of the new graph has the shape of the edge of `graph` between the
         same two points, and its values in each array of the edges
-        (`network_file.list_arrays_of_entity`). Without a forbidden turn, the
-        function returns `graph` itself.
+        (`network_file.list_arrays_of_entity`). Its travel profile access loses the
+        bits of the travel profiles that may not make its turn. Without a
+        forbidden turn, the function returns `graph` itself.
     """
     if not forbidden_turns:
         return graph
@@ -830,10 +929,12 @@ def forbid_turns(
             edge_destination_node_ids,
             given_node_ids,
             given_edge_ids,
+            edge_travel_profile_access,
         ) = add_junction_nodes(
             graph["node_first_edge_ids"],
             graph["edge_destination_node_ids"],
             forbidden_turns,
+            graph.get("edge_travel_profile_access"),
         )
         starts, line = (
             graph["edge_first_shape_point_ids"],
@@ -851,7 +952,11 @@ def forbid_turns(
             "edge_first_shape_point_ids": edge_first_shape_point_ids,
             "shape_points": shape_points,
         }
+        if edge_travel_profile_access is not None:
+            new["edge_travel_profile_access"] = edge_travel_profile_access
         for name in network_file.list_arrays_of_entity(graph, "edge"):
+            if name in new:
+                continue
             values = memoryview(graph[name])
             new[name] = array(
                 values.format, (values[e] for e in given_edge_ids)
@@ -866,31 +971,27 @@ def _flag_nodes_to_keep(graph, arrays_equal_along_chain):
     The byte is 1 for a node of a junction with several nodes
     (`scgraph.network_model.turn_restrictions`). It is also 1 for a node where a
     route can change its value in one of `arrays_equal_along_chain`, other than
-    the classes. Such a route enters the node from one neighbour and leaves it to
-    another neighbour.
+    the classes (`flag_nodes_where_values_change`).
     """
     flags = bytearray(len(graph["external_node_ids"]))
     for junction in list_junctions_with_several_nodes(
         graph["external_node_ids"], graph.get("node_mode_ids")
     ):
         flags[junction.start : junction.stop] = bytes([1]) * len(junction)
-    node_first_edge_ids = graph["node_first_edge_ids"]
-    edge_destination_node_ids = graph["edge_destination_node_ids"]
     # `contract_chains` compares the classes itself
     for name, values in arrays_equal_along_chain.items():
-        if name == "edge_class_ids":
-            continue
-        for u in range(len(node_first_edge_ids) - 1):
-            for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1]):
-                v = edge_destination_node_ids[a]
-                for b in range(
-                    node_first_edge_ids[v], node_first_edge_ids[v + 1]
-                ):
-                    if (
-                        edge_destination_node_ids[b] != u
-                        and values[b] != values[a]
-                    ):
-                        flags[v] = 1
+        if name != "edge_class_ids":
+            flags = bytearray(
+                map(
+                    max,
+                    flags,
+                    flag_nodes_where_values_change(
+                        graph["node_first_edge_ids"],
+                        graph["edge_destination_node_ids"],
+                        values,
+                    ),
+                )
+            )
     return array("B", flags) if any(flags) else None
 
 
@@ -952,6 +1053,7 @@ def keep_components(
     min_node_count_of_component: int | None,
     *,
     keeps_edge_order: bool = False,
+    travel_profile_count: int = 0,
 ) -> dict[str, array]:
     """Keep the strongly connected components of a graph (stage 2 of the module
     docstring). The function logs its counts at DEBUG.
@@ -964,6 +1066,11 @@ def keep_components(
             and every edge: the function returns `graph`.
         keeps_edge_order: Whether the edges of each node keep their order, as in
             `order_nodes`. False sorts them by their new destination id.
+        travel_profile_count: The count of the rows of the travel profile table
+            of `edge_travel_profile_access`, or 0 for a graph without this array.
+            With 2 rows or more, each travel profile keeps the components of
+            its own edges (`keep_components_of_each_travel_profile`), in place
+            of the components of all the edges.
 
     Returns:
         The graph of the kept nodes, with the edges between two nodes of one
@@ -979,18 +1086,35 @@ def keep_components(
         "keep the strongly connected components",
         count_nodes_and_edges(graph),
     ) as counts:
-        is_node_kept, labels = keep_junctions_whole(
-            graph["external_node_ids"],
-            graph.get("node_mode_ids"),
-            *keep_strongly_connected_components(
-                graph["node_first_edge_ids"],
-                graph["edge_destination_node_ids"],
-                min_node_count_of_component,
-            ),
+        labels = is_edge_kept = None
+        if travel_profile_count > 1:
+            access, is_node_kept, is_edge_kept = (
+                keep_components_of_each_travel_profile(
+                    graph["node_first_edge_ids"],
+                    graph["edge_destination_node_ids"],
+                    graph["external_node_ids"],
+                    graph.get("node_mode_ids"),
+                    graph["edge_travel_profile_access"],
+                    travel_profile_count,
+                    min_node_count_of_component,
+                )
+            )
+            graph["edge_travel_profile_access"] = access
+        else:
+            is_node_kept, labels = keep_junctions_whole(
+                graph["external_node_ids"],
+                graph.get("node_mode_ids"),
+                *keep_strongly_connected_components(
+                    graph["node_first_edge_ids"],
+                    graph["edge_destination_node_ids"],
+                    min_node_count_of_component,
+                ),
+            )
+        kept_nodes = array(
+            "i", compress(range(len(is_node_kept)), is_node_kept)
         )
-        kept_nodes = array("i", compress(range(len(labels)), is_node_kept))
         given, graph = graph, renumber_nodes(
-            graph, kept_nodes, labels, keeps_edge_order
+            graph, kept_nodes, labels, keeps_edge_order, is_edge_kept
         )
         given.clear()  # freed now, not when the caller lets it go: one copy at a time
         counts.update(count_nodes_and_edges(graph, "kept_"))
@@ -1233,11 +1357,14 @@ def _select_nodes(graph, nodes):
     return selected
 
 
-def renumber_nodes(graph, order, labels=None, keeps_edge_order=False):
+def renumber_nodes(
+    graph, order, labels=None, keeps_edge_order=False, is_edge_kept=None
+):
     """Return `graph` with the nodes of `order` only. Node `order[i]` becomes node `i`, and
     the edges of each node are sorted by destination id, or keep their order with
     `keeps_edge_order`. With `labels`, an edge is kept only when
-    its two ends have the same label. A kept edge keeps its shape and its values in
+    its two ends have the same label. With `is_edge_kept`, one byte for each edge, an
+    edge of the byte 0 is dropped. A kept edge keeps its shape and its values in
     each array of the edges (`network_file.list_arrays_of_entity`).
     The points keep their type: int32 units of 1e-7 degree or float64 degrees. The new graph has no edge
     with a reversed shape: such an edge of `graph` gets the shape of its reverse
@@ -1280,9 +1407,13 @@ def renumber_nodes(graph, order, labels=None, keeps_edge_order=False):
             for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1])
         ]
         for v, a in edges if keeps_edge_order else sorted(edges):
-            if v >= 0 and (
-                labels is None
-                or labels[u] == labels[edge_destination_node_ids[a]]
+            if (
+                v >= 0
+                and (is_edge_kept is None or is_edge_kept[a])
+                and (
+                    labels is None
+                    or labels[u] == labels[edge_destination_node_ids[a]]
+                )
             ):
                 out["edge_destination_node_ids"].append(v)
                 if has_shapes:
@@ -1325,4 +1456,5 @@ python = SimpleNamespace(
     find_strongly_connected_components=find_strongly_connected_components_python,
     contract_chains=contract_chains_python,
     keep_junctions_whole=keep_junctions_whole_python,
+    flag_nodes_where_values_change=flag_nodes_where_values_change_python,
 )

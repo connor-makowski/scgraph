@@ -7,10 +7,10 @@ OpenStreetMap planet. It calls the `build` of this module.
 
 THE OPTIONS
 
-- `travel_profile` and `travel_profile_rules`: the travel profile of the roads, as
-  the arguments of `GeoGraph.load_from_osm`, with the same default. The profile chooses
-  the open roads and ferries, their directions and the forbidden turns. It has no
-  effect on the railways.
+- `travel_profiles` and `travel_profile_rules`: the travel profiles of the roads, as
+  the arguments of `GeoGraph.load_from_osm`, with the same default. Each profile
+  chooses its open roads and ferries, their directions and its forbidden turns. A
+  railway, a sea lane, a flight and a connector are open to every profile.
 - `classes`: the classes of the roads and of the ferries, as the argument of
   `GeoGraph.load_from_osm`. `MAIN_ROADS_AND_FERRIES` by default: the roads between
   large towns are the scale of the released networks. A name is a class of roads or
@@ -31,11 +31,11 @@ WHAT THE NETWORK HOLDS
 - A distance is in km along the network. There are no times and no costs: a user
   derives them from the km and the class of each edge.
 - Roads. By default, the network holds the motorway, trunk and primary roads, and
-  their links (`classes`). It leaves out a road that is closed to the travel
-  profile, and follows the one-way roads in their legal direction for the profile
-  (`scgraph.sources.osm.travel_profiles`).
+  their links (`classes`). It leaves out a road that is closed to every travel
+  profile. Each road edge keeps the travel profiles that may take it, in the legal
+  direction for each profile (`scgraph.sources.osm.travel_profiles`).
 - Turn restrictions. The network follows the turn restrictions of OpenStreetMap for
-  the travel profile, between two of these roads. `scgraph.sources.osm.reader`
+  each travel profile, between two of these roads. `scgraph.sources.osm.reader`
   explains which turn restrictions are read. `scgraph/network_model/turn_restrictions.py` explains how a network
   follows them: a junction may have several nodes at the same point, with the same
   id.
@@ -43,8 +43,8 @@ WHAT THE NETWORK HOLDS
   length of its route, and of the straight line from each end of the route to its
   road node. The pipeline reads as a ferry each way tagged `route=ferry` or
   `route=shuttle_train` (a train that carries cars and lorries, as in the Channel
-  Tunnel). It leaves out a ferry that is closed to the travel profile, such as a
-  ferry with `motor_vehicle=no` for a car. Each end of a ferry joins the closest
+  Tunnel). It leaves out a ferry that is closed to every travel profile, such as a
+  ferry with `motor_vehicle=no` for a car alone. Each end of a ferry joins the closest
   road node, if that node is within 2 km. A ferry with an end farther than 2 km from every road node is left
   out. A ferry drawn as several ways that meet at sea is left out too, because each
   of its parts has an end at sea.
@@ -112,7 +112,8 @@ NODES AND SHAPES
   loss and its steepest grade (`step3_elevation`), read every 30 m along its
   simplified shape from the AWS Terrain Tiles.
 - One edge at most goes from a node to another. Of several roads from one junction
-  to another, the build keeps the shortest of each class. The shortest of all joins
+  to another, the build keeps the shortest of each class and travel profile access
+  (`scgraph.network_assembly.assembly`). The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
   middle, with a negative id. The same rule holds for ferries and railways.
 
@@ -150,6 +151,7 @@ SOURCES AND LIMITS
   between two points of a river.
 """
 
+from collections.abc import Sequence
 import logging
 import os
 import warnings
@@ -171,8 +173,8 @@ from scgraph.sources.osm.reader import (
     read_turn_restrictions,
 )
 from scgraph.sources.osm.travel_profiles import (
-    DEFAULT_TRAVEL_PROFILE,
-    read_travel_profile,
+    DEFAULT_TRAVEL_PROFILES,
+    read_travel_profile_table,
 )
 from scgraph.sources.osm.way_filter import (
     build_way_filter,
@@ -191,11 +193,11 @@ from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 3
+PIPELINE_VERSION = 4
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = (
-    "travel_profile",
+    "travel_profiles",
     "travel_profile_rules",
     "classes",
     "max_km_between_nodes",
@@ -212,20 +214,27 @@ def resolve_options(options: dict) -> dict:
 
     The names of the classes come back sorted, each one once. So the same classes
     in another order are the same options, and the cache keeps one network for
-    them. `classes=None` gives `MAIN_ROADS_AND_FERRIES`, the default.
+    them. `classes=None` gives `MAIN_ROADS_AND_FERRIES`, the default. The names of
+    the travel profiles come back in the order of `TRAVEL_PROFILE_TABLE`.
 
     Raises:
-        TypeError: `classes` is a string, or a rule of the travel profile has the
-            wrong type. `add_elevations` is not true or false.
-        ValueError: The travel profile or a rule is unknown. A class is not a
-            class of roads or of ferries.
+        TypeError: `classes` or `travel_profiles` is a string, or a rule of a
+            travel profile has the wrong type. `add_elevations` is not true or
+            false.
+        ValueError: A travel profile or a rule is unknown, or a travel profile is
+            named twice. A class is not a class of roads or of ferries.
     """
     if "add_elevations" in options:
         check_is_bool(options["add_elevations"], "add_elevations")
-    read_travel_profile(
-        options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
+    travel_profile_table = read_travel_profile_table(
+        options.get("travel_profiles", DEFAULT_TRAVEL_PROFILES),
         options.get("travel_profile_rules"),
     )
+    if "travel_profiles" in options:
+        options = {
+            **options,
+            "travel_profiles": [row["name"] for row in travel_profile_table],
+        }
     class_names, edge_mode = resolve_classes(
         MAIN_ROADS_AND_FERRIES
         if options.get("classes") is None
@@ -284,7 +293,7 @@ download = (
 def build(
     files: dict[str, str],
     *,
-    travel_profile: str = DEFAULT_TRAVEL_PROFILE,
+    travel_profiles: Sequence[str] = DEFAULT_TRAVEL_PROFILES,
     travel_profile_rules: dict | None = None,
     classes: list[str] = MAIN_ROADS_AND_FERRIES,
     max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
@@ -295,14 +304,14 @@ def build(
     keep_tiles: bool = True,
     offline: bool | None = None,
     regions: list[str] | None = None,
-) -> tuple[dict, list[dict], list[dict]]:
+) -> tuple[dict, list[dict], list[dict], list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
     function with other values of the keywords.
 
     Args:
         files: The path of the downloaded file of each source of `SOURCE_TABLE`.
-        travel_profile, travel_profile_rules: The travel profile of the roads, as
-            `GeoGraph.load_from_osm` takes it.
+        travel_profiles, travel_profile_rules: The travel profiles of the roads, as
+            `GeoGraph.load_from_osm` takes them.
         classes: The classes of the roads and of the ferries, as `resolve_options`
             returns them.
         max_km_between_nodes: The length in km at which a way is cut, and at which a
@@ -324,11 +333,12 @@ def build(
             no node. None checks nothing.
 
     Returns:
-        `(arrays, node_mode_table, class_table, None)`: the arrays of the network
-        file, its node modes and its classes. The class table lists in
-        alphabetical order the names of `classes` and the classes of `CLASS_TABLE`
-        that are not roads, with `road_connector` (`build_class_table`). The
-        network has no travel profile table.
+        `(arrays, node_mode_table, class_table, travel_profile_table)`: the arrays
+        of the network file, its node modes, its classes and its travel profiles.
+        The class table lists in alphabetical order the names of `classes` and the
+        classes of `CLASS_TABLE` that are not roads, with `road_connector`
+        (`build_class_table`). The travel profile table holds the `name` of each
+        travel profile.
     """
 
     def folder(step):
@@ -337,9 +347,11 @@ def build(
     # 1. The railways and the roads, in one read of the extract. Each network has its
     # own junctions and its own pieces, so that a level crossing does not join them.
     # Each select function gives the class of a way with its direction.
-    profile = read_travel_profile(travel_profile, travel_profile_rules)
+    travel_profile_table = read_travel_profile_table(
+        travel_profiles, travel_profile_rules
+    )
     select_roads, select_ferries, road_tag_keys = build_way_filter(
-        classes, profile
+        classes, travel_profile_table
     )
     # The classes of the roads that the caller names, and every class of the
     # railways, of the sea lanes, of the flights and of the connectors
@@ -368,7 +380,7 @@ def build(
     # comes first in the join at the hubs (6), so its node ids do not change.
     with log_step(logger, "read the turn restrictions", {}) as counts:
         restrictions = read_turn_restrictions(
-            step1_osm_sources.get_source(files["osm"]), profile
+            step1_osm_sources.get_source(files["osm"]), travel_profile_table
         )
         forbidden_turns = list_forbidden_turns(roads, restrictions)
         counts["turn_restrictions"] = len(restrictions)
@@ -438,11 +450,17 @@ def build(
         graph,
         max_km_between_nodes=max_km_between_nodes,
         min_node_count_of_component=min_node_count_of_component,
+        travel_profile_count=len(travel_profile_table),
     )
     # 10. A region that no road, ferry or hub joins to the others may keep no node
     if regions and len(regions) > 1:
         _warn_of_regions_without_nodes(files["osm"], regions, arrays)
-    return arrays, NODE_MODE_TABLE, class_table, None
+    return (
+        arrays,
+        NODE_MODE_TABLE,
+        class_table,
+        [{"name": row["name"]} for row in travel_profile_table],
+    )
 
 
 def _warn_of_regions_without_nodes(

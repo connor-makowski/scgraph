@@ -10,13 +10,21 @@ ways). `scgraph.sources.osm.reader.build_way_pieces` takes the way filters of a 
 OpenStreetMap pipelines, from two things:
 
 - the names of the classes that the network may hold (`scgraph.sources.osm.classes`);
-- a travel profile, which says which of these ways are open, and in which
-  directions (`scgraph.sources.osm.travel_profiles`).
+- the travel profile table, which says which of these ways are open to each
+  travel profile, and in which directions (`scgraph.sources.osm.travel_profiles`).
 
-A way is kept when its class is one of the names, and the travel profile may take
+A way is kept when its class is one of the names, and one travel profile may take
 it. Example: with `["primary", "cycleway"]` and the profile `car`, a primary road
 is kept, and a cycleway is kept only where an access tag such as `motorcar=yes`
 opens it.
+
+These way filters return a `WaySelection`: the direction, the class, and the access
+of the way in each direction, as a pair `(forward, backward)`. Bit i of an access is set when the travel profile of row i
+may take the way in this direction (`scgraph.network_model.travel_profile_access`).
+Example: with the rows car and foot, a street with `oneway=yes` gives
+`WaySelection(0, "residential", (0b11, 0b10))`: car and foot go forward, and foot only goes
+backward. A way that is reversible or closed for one travel profile loses the bits
+of this profile only.
 
 A railway line takes its class from `select_rail_with_class`. A travel profile has
 no effect on railway lines.
@@ -24,8 +32,8 @@ no effect on railway lines.
 
 import difflib
 import warnings
-from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, NamedTuple
 
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.network_model.edge_classes import (
@@ -108,50 +116,73 @@ def resolve_classes(classes: Iterable[str] | None) -> tuple[list[str], str]:
     return class_names, edge_modes.pop()
 
 
+class WaySelection(NamedTuple):
+    """What a select function gives for one way that it keeps.
+
+    A way filter of the caller gives the direction alone, or the direction and the
+    class. `scgraph.sources.osm.reader` turns it into a `WaySelection`. Only the
+    way filters of `build_way_filter` give an access.
+    """
+
+    # 1 for one way in the order of the nodes, -1 against it, 0 for both ways
+    direction: int
+    class_name: str | None = None
+    # The access of the way forward, then backward, or None for a way without access
+    travel_profile_access: tuple[int, int] | None = None
+
+
 def warn_of_closed_classes(
-    class_names: Iterable[str], travel_profile: dict
+    class_names: Iterable[str], travel_profile_table: Sequence[dict]
 ) -> None:
     """Warn when every class of road that a caller names is closed by default to
-    the travel profile.
+    every travel profile of a read.
 
     The read then keeps only the ways that an access tag opens, so the network
     holds few ways or none. The classes of ferries do not count.
 
     Example: `CYCLEWAYS` with the profile `car` warns of `cycleway`.
-    `LOCAL_STREETS + CYCLEWAYS` with the profile `car` does not warn.
+    `LOCAL_STREETS + CYCLEWAYS` with the profile `car` does not warn, nor
+    `CYCLEWAYS` with the profiles `car` and `bike`.
 
     Args:
         class_names: The names of the classes that the caller gave.
-        travel_profile: A row, as `read_travel_profile` returns it.
+        travel_profile_table: The rows of the travel profiles, as
+            `read_travel_profile_table` returns them.
     """
     road_class_names = set(class_names) - set(FERRIES)
-    if road_class_names <= set(travel_profile["classes_closed_by_default"]):
+    if all(
+        road_class_names <= set(row["classes_closed_by_default"])
+        for row in travel_profile_table
+    ):
+        names = [row["name"] for row in travel_profile_table]
         warnings.warn(
             f"The classes {sorted(road_class_names)} are closed by default to "
-            f"the travel profile '{travel_profile['name']}': the read keeps their "
-            "ways only where an access tag opens them. Choose the travel profile "
-            "of these classes with the argument travel_profile",
+            f"the travel profiles {names}: the read keeps their ways only where "
+            "an access tag opens them. Choose the travel profile of these "
+            "classes with the argument travel_profiles",
             stacklevel=4,
         )
 
 
 def build_way_filter(
-    class_names: Iterable[str], travel_profile: dict
+    class_names: Iterable[str], travel_profile_table: Sequence[dict]
 ) -> tuple[Callable, Callable | None, tuple[str, ...]]:
     """Return the way filters and the tag keys that keep the ways of some classes
-    that are open to a travel profile.
+    that are open to a travel profile of a table.
 
-    Example: with `["motorway", "residential"]` and the profile `car`, the first
-    function returns `(1, "motorway")` for a motorway, `(0, "residential")` for a
-    two-way residential street and None for a primary road. The second value is
-    None, and the tag keys are `("highway",)`. With `"ferry"` among the names, the
-    second function returns `(0, "ferry")` for a ferry, and the tag keys are
-    `("highway", "route")`.
+    Example: with `["motorway", "residential"]` and the table of `car` alone, the
+    first function returns `WaySelection(1, "motorway", (1, 0))` for a motorway,
+    `WaySelection(0, "residential", (1, 1))` for a two-way residential street and None for a
+    primary road. The second value is None, and the tag keys are `("highway",)`.
+    With `"ferry"` among the names, the second function returns
+    `WaySelection(0, "ferry", (1, 1))` for a ferry, and the tag keys are `("highway", "route")`.
 
     Args:
         class_names: The names of the classes to keep, as `resolve_classes`
             returns them.
-        travel_profile: A row, as `read_travel_profile` returns it.
+        travel_profile_table: The rows of the travel profiles, as
+            `read_travel_profile_table` returns them. The way filters of railway
+            lines do not read them.
 
     Returns:
         The way filter of the ways, the way filter of the ferries, and the tag keys
@@ -173,20 +204,32 @@ def build_way_filter(
     # Each function tests the class first: a way of another class costs one lookup.
     def select_roads(tags):
         highway = tags.get("highway")
-        if highway not in class_names or is_closed_to(
-            tags, highway, travel_profile
-        ):
+        if highway not in class_names:
             return None
-        direction = get_way_direction(tags, travel_profile)
-        return None if direction is None else (direction, highway)
+        return select_open_way(tags, highway, get_way_direction)
 
     def select_ferries(tags):
         route = tags.get("route")
-        if route not in class_names or is_closed_to(
-            tags, route, travel_profile
-        ):
+        if route not in class_names:
             return None
-        return 0, route
+        # A ferry goes both ways for every travel profile
+        return select_open_way(tags, route, lambda tags, travel_profile: 0)
+
+    def select_open_way(tags, class_name, get_direction):
+        forward = backward = 0
+        for travel_profile_id, travel_profile in enumerate(
+            travel_profile_table
+        ):
+            if is_closed_to(tags, class_name, travel_profile):
+                continue
+            direction = get_direction(tags, travel_profile)
+            if direction is not None:
+                forward |= (direction >= 0) << travel_profile_id
+                backward |= (direction <= 0) << travel_profile_id
+        if not forward | backward:
+            return None
+        direction = 0 if forward and backward else 1 if forward else -1
+        return WaySelection(direction, class_name, (forward, backward))
 
     if class_names.isdisjoint(FERRIES):
         return select_roads, None, ("highway",)

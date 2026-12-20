@@ -31,19 +31,32 @@ nb::tuple bind_keep_junctions_whole(nb::ndarray<const ExternalId, nb::ndim<1>, n
 void bind_pipelines(nb::module_& m) {
     // Assembly kernels (contracts in scgraph/network_assembly/assembly.py)
     auto bind_csr = [](Int64Array origins, Int64Array destinations, DoubleArray weights,
-                       std::optional<Uint8Array> edge_class_ids) {
+                       std::optional<Uint8Array> edge_class_ids,
+                       std::optional<Uint8Array> edge_travel_profile_access) {
         const int64_t m = (int64_t)origins.shape(0);
         if ((int64_t)destinations.shape(0) != m || (int64_t)weights.shape(0) != m
-            || (edge_class_ids && (int64_t)edge_class_ids->shape(0) != m))
-            throw std::invalid_argument("expected one destination, one weight and one class for each edge");
+            || (edge_class_ids && (int64_t)edge_class_ids->shape(0) != m)
+            || (edge_travel_profile_access && (int64_t)edge_travel_profile_access->shape(0) != m))
+            throw std::invalid_argument(
+                "expected one destination, one weight, one class and one access for each edge");
         auto t = assembly::build_csr_from_edges(origins.data(), destinations.data(), weights.data(), m,
-                                                edge_class_ids ? edge_class_ids->data() : nullptr);
+                                                edge_class_ids ? edge_class_ids->data() : nullptr,
+                                                edge_travel_profile_access ? edge_travel_profile_access->data()
+                                                                           : nullptr);
         return nb::make_tuple(owned_view(std::move(t.external_node_ids)), owned_view(std::move(t.node_first_edge_ids)),
                               owned_view(std::move(t.edge_destination_node_ids)), owned_view(std::move(t.weights)),
                               owned_view(std::move(t.kept)), owned_view(std::move(t.parallel_edges)));
     };
     m.def("build_csr_from_edges", bind_csr, nb::arg("origins"), nb::arg("destinations"), nb::arg("weights"),
-          nb::arg("edge_class_ids") = nb::none());
+          nb::arg("edge_class_ids") = nb::none(), nb::arg("edge_travel_profile_access") = nb::none());
+    m.def("flag_nodes_where_values_change", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
+                                                Uint8Array values) {
+        if (values.shape(0) != edge_destination_node_ids.shape(0))
+            throw std::invalid_argument("expected one value per edge");
+        return owned_view(assembly::flag_nodes_where_values_change(
+            node_first_edge_ids.data(), edge_destination_node_ids.data(), values.data(),
+            (int64_t)node_first_edge_ids.shape(0) - 1, (int64_t)edge_destination_node_ids.shape(0)));
+    }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("values"));
     auto bind_scc = [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids) {
         auto c = assembly::find_strongly_connected_components(
             node_first_edge_ids.data(), edge_destination_node_ids.data(),
