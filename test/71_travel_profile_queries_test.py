@@ -261,3 +261,14 @@ def test_the_closest_node_is_the_node_where_a_query_by_car_starts(
 ):
     # The start of the footway, the node 2, is closer to the point
     assert road_and_footway.get_closest_node_id(_point(0.0015, 0.0)) == 0
+
+
+def test_get_multi_path_geojson_draws_the_route_of_the_travel_profile(square):
+    route = {"geograph": square, "origin": _CORNER_0, "properties": {}}
+    route |= {"destination": _CORNER_1, "travel_profile": "car"}
+
+    geojson = GeoGraph.get_multi_path_geojson([route])
+
+    # The car goes around the square, through the corner 2
+    line = geojson["features"][0]["geometry"]["coordinates"]
+    assert [0.01, 0.01] in line
