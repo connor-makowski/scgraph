@@ -81,8 +81,8 @@ class GeoGraphEdges:
                 else f"Unknown travel profile {name!r}"
             )
             + f": the travel profiles of this geograph are {travel_profiles}. "
-            f"Pass travel_profile={travel_profiles[0]!r} to the call, or set "
-            f"geograph.default_travel_profile = {travel_profiles[0]!r}"
+            f"Set geograph.default_travel_profile = {travel_profiles[0]!r}, or "
+            "name a travel profile in the call"
         )
 
     def _get_or_create_travel_profile_network(

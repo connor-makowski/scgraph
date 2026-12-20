@@ -30,6 +30,9 @@ from scgraph.network_model.node_modes import (
     get_default_node_mode_table,
     set_node_mode_name,
 )
+from scgraph.network_model.travel_profile_access import (
+    get_default_travel_profile,
+)
 from scgraph.network_model.turn_restrictions import has_turn_restrictions
 from scgraph.network_model import array_views
 from scgraph.network_model.array_views import get_shape_from_line
@@ -326,7 +329,7 @@ class GeoGraphIO:
 
         - Save the current geograph as a binary network file, much faster to load than graphjson
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
-        - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics and the GeoGraph defaults are saved; `default_metric` is not saved. A metric has its weights in the file, and a metric by travel profile has its definition (see `create_metric`)
+        - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics and the GeoGraph defaults are saved; `default_metric` and `default_travel_profile` are not saved. A metric has its weights in the file, and a metric by travel profile has its definition (see `create_metric`)
         - The elevations of the nodes and of the edges are saved, if the geograph has them (see `add_elevations`)
         - The nodes are written node mode by node mode, in the order of `node_modes`, and in Hilbert order within each node mode (nodes close on the globe get close ids); the geograph itself is not renumbered, and each node keeps its id in `external_node_ids`
         - A geograph loaded from a network file or from OpenStreetMap already has this order, until an edit adds a node. While its edges and its nodes are not edited, the save writes the arrays that it holds, without a copy
@@ -380,6 +383,15 @@ class GeoGraphIO:
                 f"{self.default_metric!r}. After the load, pass "
                 f"metric={self.default_metric!r} to each query, or set "
                 "geograph.default_metric.",
+                stacklevel=2,
+            )
+        if self.default_travel_profile != get_default_travel_profile(
+            self.travel_profiles
+        ):
+            warnings.warn(
+                "The file does not keep the default travel profile "
+                f"{self.default_travel_profile!r}. After the load, set "
+                "geograph.default_travel_profile.",
                 stacklevel=2,
             )
         check_save_path(filename)

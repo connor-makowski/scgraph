@@ -438,6 +438,7 @@ class GeoGraph(
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
         - The part keeps every metric, the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
         - The part is not the network file of this geograph: its `scgraph_file` is None
+        - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
         - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops every edge of another class, also the connectors between two node modes. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
         - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of the world
@@ -497,7 +498,12 @@ class GeoGraph(
             metadata["selection"]["parent_file_name"] = os.path.basename(
                 self.scgraph_file
             )
-        return GeoGraph._from_network_arrays(arrays, metadata)
+        part = GeoGraph._from_network_arrays(arrays, metadata)
+        if self.default_travel_profile in part.travel_profiles:
+            part.default_travel_profile = self.default_travel_profile
+        if self.default_metric in part.metrics:
+            part.default_metric = self.default_metric
+        return part
 
     @staticmethod
     def join(
@@ -683,7 +689,10 @@ class GeoGraph(
         travel_profile_id = self._find_travel_profile_id_of_query(
             travel_profile
         )
-        self._sync_graph_edits()
+        if travel_profile_id is not None:
+            # An edit may open a node to the travel profile. Without one, the index
+            # reads the nodes only.
+            self._sync_graph_edits()
         snap_index = self._get_or_create_travel_profile_network(
             travel_profile_id
         ).snap_indexes.get_index(self, node_modes, "node_modes")
@@ -726,6 +735,8 @@ class GeoGraph(
         - `ValueError`: `targets` contains an unknown target name, a travel profile breaks a rule of `get_route`, or a metric definition or hierarchy fails to build
         """
         selected = read_target_names(targets, GEOGRAPH_PREPARE_TARGETS)
+        if not selected:
+            return
         check_is_not_string(travel_profiles, "travel_profiles")
         travel_profile_ids = [
             self._find_travel_profile_id_of_query(travel_profile)
