@@ -104,12 +104,14 @@ A build of roads runs these steps in this order. Each line says, on the right, w
 read the ways -> build the graph -> list the forbidden turns
      -> join the hubs            each junction still has one node
      -> add the junction nodes   scgraph/network_model/turn_restrictions.py explains the method
-     -> keep the components      a junction keeps all its nodes or none
+     -> keep the components      a junction keeps all its nodes or none, for each travel profile
      -> contract the chains      never through a junction with several nodes
      -> order the nodes          the nodes of a junction stay together
 ```
 
 `load_from_osm` runs the same functions, without the hubs and without the contraction of the chains.
+
+One read keeps the ways of several travel profiles. The way filter gives each way its access in each direction, as two bytes: bit $i$ is set when the travel profile of row $i$ may take the way in this direction. A way is kept when one bit is set. Each piece of way carries these two bytes, and each edge gets the byte of its direction, `edge_travel_profile_access`. A read of roads writes this array and the travel profile table, also for one profile. The turn restrictions of every profile give one set of junction nodes. A forbidden turn removes only the bits of the profiles that it names. With two profiles or more, the docstring of `keep_components_of_each_travel_profile` in `scgraph/network_assembly/assembly.py` gives the components that the network keeps.
 
 The guide [Network Pipelines](scgraph/pipelines/README.md) follows one build, one derivation, one network release and one load, with the numbers of real runs.
 
@@ -193,7 +195,12 @@ A `GeoGraph` adds these attributes to its `Graph`:
 
 ### Network Arrays: One Form for Every Load and Save
 
-The **network arrays** of a network are its arrays, in a dict by the names of a network file (section 7). `network_file.ARRAYS` gives the format of each name: the entity that has one value in the array (a node, an edge or a shape point), its dtypes, and whether a file holds it. The assembly, the selection and the join read `ARRAYS`, so a new array needs no change in their code. Three arrays never enter a file:
+The **network arrays** of a network are its arrays, in a dict by the names of a network file (section 7). `network_file.ARRAYS` gives the format of each name: the entity that has one value in the array (a node, an edge or a shape point), its dtypes, and whether a file holds it. The format of an array of the edges also has two fields:
+
+* `is_equal_along_chain`: the edges of a contracted chain have one value, and the contracted edge gets it. The class of an edge and its travel profile access are such values. The assembly keeps a node where the class changes. It also keeps a node where the access changes along the chain, in one direction or the other.
+* `value_without_data`: the value of an edge that has no data in the array, such as a connector. The lengths and the elevations have their own rules. The join, the hub step of the pipelines and a `GeoGraph` carry another array of the edges only when its format has this value. An edit of the edges of a `GeoGraph` drops these arrays, except the classes and the travel profile access (*Classes and Metrics*).
+
+The assembly, the selection, the join and a `GeoGraph` read `ARRAYS`, so a new array needs no change in their code. A source that produces a new array of the edges adds its column to `PieceArrays` (`network_assembly/polylines.py`). Three arrays never enter a file:
 
 * `node_mode_ids`: the node mode id of each node. The header gives the count of the nodes of each node mode in its place.
 * `edge_is_bridge_or_tunnel`: 1 for an edge on a bridge or in a tunnel. The elevations read it.
@@ -216,7 +223,7 @@ Every loader produces network arrays and a header, then calls one constructor, `
 
 ### Selecting a Part and Joining Networks
 
-`GeoGraph.select` returns a new geograph of a part of a geograph: some node modes, some classes, the nodes inside a bbox, and the strongly connected components of a minimum size. It calls `network_selection.select_part`. The docstring of [`network_selection.py`](scgraph/network_assembly/network_selection.py) gives the steps with an example. Each step sets one byte for each node (`is_node_kept`) or each edge. The kernel `select_edges` then takes the part in one pass (`scgraph/cpp/src/edge_selection.hpp`, pure-Python version `scgraph/network_assembly/edge_selection.py`). No step loops in Python over the edges of the network. In a mapped file, an array that keeps one range of positions stays a view of the file.
+`GeoGraph.select` returns a new geograph of a part of a geograph: some node modes, some classes, some travel profiles, the nodes inside a bbox, and the strongly connected components of a minimum size. It calls `network_selection.select_part`. The docstring of [`network_selection.py`](scgraph/network_assembly/network_selection.py) gives the steps with an example. Each step sets one byte for each node (`is_node_kept`) or each edge. The kernel `select_edges` then takes the part in one pass (`scgraph/cpp/src/edge_selection.hpp`, pure-Python version `scgraph/network_assembly/edge_selection.py`). No step loops in Python over the edges of the network. In a mapped file, an array that keeps one range of positions stays a view of the file.
 
 The header of a part records the arguments of the call under the key `selection`. `derive_network_file` adds the `parent_content_sha256` and the `parent_file_name` of the parent file there. A part has no `scgraph_file`, because it is not the file of its parent.
 
@@ -234,7 +241,8 @@ The elevations of a geograph are data, not metrics. A geograph has them when `ha
 
 A `GeoGraph` also holds the class of each edge and the metrics of the network. Its code is in these modules:
 
-* `scgraph/network_model/edge_classes.py` holds the class of each edge, and finds it by the two nodes of the edge.
+* `scgraph/network_model/edge_classes.py` holds the class and the travel profile access of each edge, and finds them by the two nodes of the edge.
+* `scgraph/network_model/travel_profile_access.py` holds the rules of the travel profiles: the table, the bit of each travel profile, their join and their selection.
 * `scgraph/metrics/metric.py` holds the record of a metric, and computes its weights.
 * `scgraph/geographs/geograph.py` holds the constructor, the properties, the list of the nodes and the validation of nodes.
 * `scgraph/geographs/geograph_arrays.py` holds the conversion between a geograph and the arrays of a network file, which every loader and every save use.
@@ -257,6 +265,7 @@ Two docstrings explain this code with an example:
   * Without these arguments, a geograph made from a list of dictionaries has no classes.
 * **The array of the class ids**: A network file and the weights per km of `create_metric` need a `uint8` array by edge id: the class id of each edge. The geograph keeps this array beside the arrays of the edges.
 * **The metrics**: Each metric is one record, with a `float64` array of weights by edge id and the weight per km of the off-graph legs (`off_graph_weight_per_km`). The record of `length` has no array: its weights are those of `graph_object`. The geograph builds this record without a read of the edges, and builds it again when `graph_object` or `geograph_units` changes. The attribute `metrics` lists the names of the metrics, and `metric_table` gives their rows.
+* **The travel profiles**: [guides/networks.md](guides/networks.md#the-travel-profiles) defines a travel profile. `travel_profile_table` gives the rows of the travel profiles, from 1 to 8, each with its `name`. For each edge, the array `edge_travel_profile_access` holds one bit for each row: the bit is set when the travel profile may take the edge, in its direction. Section 7 gives the value 255. A query on a geograph of two travel profiles or more names one travel profile (*One `Graph` for each metric* below). `select(travel_profiles=[name])` gives the network of one travel profile.
 * **An edge without a class**: Its class id is 255, its edge mode is `None`, and it has no weight at a hub. In `create_metric`, it takes the weight per km of the edge mode `None`: a number of `weight_per_km` gives it, and a dict by edge mode gives it with the key `None`.
 * **The kernels**: The kernels of the weights have a C++ version (`scgraph/cpp/src/metric_weights.hpp`) and a pure-Python version (`scgraph/metrics/metric_weights.py`).
 * **The default metric**: `default_metric` names the metric of a query that names no metric. It is `length`, until the caller sets it. For example, after `load_from_osmnx_graph`, `geograph.default_metric = "travel_time"` makes a query find the fastest route, and the `length` of this geograph is still in km.
@@ -265,13 +274,16 @@ Two docstrings explain this code with an example:
   * In the C++ build, the graphs of all the metrics share `node_first_edge_ids` and `edge_destination_node_ids`.
   * A search on the graph of a metric returns `{"path", "weight"}`, and `weight` holds the weight of the route in the metric.
   * On a reduced geograph, the graph of each metric reads the one reduction of the geograph (section 4).
+  * On a geograph of two travel profiles or more, a query names a travel profile. Its graph holds the weights of the metric for this travel profile: the weights of the metric, with infinity on each edge that the profile may not take. Every search reads an infinite weight as a closed edge, so no kernel knows the travel profiles. An open edge keeps its weight, bit for bit.
+  * The geograph keeps these weights in one record for each pair (metric, travel profile), `length` included. Each record holds 8 bytes for each edge, beside the weights of the metric itself. On a geograph of two travel profiles or more, the first query builds the weights of every metric for every travel profile, so that a route does not depend on the order of the queries. An edit, `create_metric`, `remove_metric`, `add_elevations` and `reset_cache()` drop the records that they change.
+  * The reduction of such a geograph holds `length`, then the records of every travel profile (step 9 of the docstring of `scgraph/geographs/geograph_reduction.py`).
 
 **After an edit.** An edit of the graph changes the ids of the edges, so an array by edge id is out of date. This table gives what scgraph does with each part:
 
 | Part | After an edit | Computed again |
 | :--- | :--- | :--- |
-| The class of an edge | Stays the same, because the geograph finds it by the two nodes of the edge | Not needed |
-| The class of an edge of a removed node | Is forgotten: a node added later with the same id has none of these classes | Not needed |
+| The class and the travel profile access of an edge | Stay the same, because the geograph finds them by the two nodes of the edge. Every travel profile may take an added edge | Not needed |
+| The class and the travel profile access of an edge of a removed node | Are forgotten: a node added later with the same id has none of these values | Not needed |
 | The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | Are read again from `graph_object` at the next read of an edge or of a metric | At this next read |
 | The array of the class ids | Is dropped with the arrays of the edges | When `create_metric` or `save_as_scgraph` needs it |
 | The metrics created by `create_metric()` | Keep their saved definition (`MetricDefinition`). Their weights and metric `Graph` are dropped in O(1) | Lazily at the next read, query, or `prepare()`, in dependency order. Raises `ValueError` if `edge_weights` names a deleted edge |
@@ -307,7 +319,7 @@ An algorithm returns a dictionary:
 
 Three algorithms of `Graph` prepare a structure once and then answer queries from it:
 
-* **`cached_shortest_path`**: `get_shortest_path_tree(origin_id)` runs Dijkstra from one origin to every node. `get_tree_path` reads one path from that tree. `cached_shortest_path` keeps the tree of each origin, so a second query from the same origin runs no search. On a reduced graph, it builds the tree on the kept graph of the last level, as the other searches do (section 4).
+* **`cached_shortest_path`**: `get_shortest_path_tree(origin_id)` runs Dijkstra from one origin to every node. `get_tree_path` reads one path from that tree. `cached_shortest_path` keeps the tree of each origin, so a second query from the same origin runs no search. On a reduced graph, it builds the tree on the kept graph of the first level (section 4).
 * **`contraction_hierarchy`**: `create_contraction_hierarchy()` configures and optionally builds a read-only `CHGraph` and stores it on the graph. The preprocessing contracts the nodes in order of importance and adds shortcut edges. A query is a bidirectional Dijkstra search that only goes up in that order.
 * **`tnr`**: `create_tnr_hierarchy()` configures and optionally builds a read-only `TNRGraph`. A `TNRGraph` is a `CHGraph` with a set of transit nodes (the most important nodes) and a table of the distances between them. A long query reads the table instead of searching. Each node keeps a cone: the nodes below the transit nodes that a search upward from the node reaches. The C++ build stores a distance with each node of a cone, and the pure-Python build gives the same lengths without these distances.
 
@@ -339,6 +351,8 @@ An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bou
 
 `snap_to_node_modes` lists the node modes that a query point may snap to, in place of this default.
 
+**The travel profile.** A query of a travel profile snaps to a node with an edge that leaves it and is open to the travel profile.
+
 **The indexes.** The geograph has one `OrderedSnapIndex` of all its nodes. It builds one more `OrderedSnapIndex` for each node mode, at the first query that snaps to this node mode. A query point snaps to the closest node among the indexes of its node modes. The nodes of a network file are sorted by node mode, so the index of a node mode reads the points of its nodes in the file.
 
 `scgraph/snapping/node_snapping.py` holds these indexes and gives the index of a query. Its docstring gives an example with real values.
@@ -362,7 +376,7 @@ Example: the metric `hours` gives 1 / 30 hour to 1 km of an off-graph leg. The w
 If the straight line from origin to destination is not longer than the shortest connection of either point to the network, `scgraph` returns the straight line and runs no search. Both lengths include `snap_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
-* The search runs on the graph of the metric of the query: `get_graph_object(metric)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
+* The search runs on the graph of the metric and of the travel profile of the query: `get_graph_object(metric, travel_profile)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
 * No search takes a closed edge. When every route needs one, the search raises `PathNotFoundError`.
 * `dijkstra_buckets` and `bidirectional_buckets` group nodes into a ring of distance buckets instead of a priority queue (Dial's algorithm). [`scgraph/cpp/src/bucket_ring.hpp`](scgraph/cpp/src/bucket_ring.hpp) explains the bucket width, the ring size and the search steps; `scgraph/search/graph.py` is the pure-Python version.
 * `a_star` uses a distance to the destination as a lower bound. The argument `heuristic_fn` is the function that gives this distance:
@@ -533,7 +547,7 @@ def my_search(graph, origin_id, destination_id, **kwargs):
 * **On a reduced graph**: It replaces an end inside a chain by a dictionary of distances to the boundary nodes. It runs the function on `search_graph`. It then expands the returned path to the original nodes.
 * **With `bidirectional=True`**: The function can also read `graph.search_inverse_graph`.
 * **On a graph with higher levels** (section 4, step 4): It runs the function on the graph of the last level. The argument `graph` is then that graph, and `graph.search_graph` is its reduced graph. The nodes of this graph are the kept ids of the level below, from 0 to K-1. The decorator gives the origin and the destination in these ids, and returns the path in the node ids of the caller's graph. A function that reads node ids from another argument, such as a list of distances by node id, sets `uses_caller_graph=True`.
-* **The built-in algorithms**: They search the kept graph of the last level, not `search_graph`. `contraction_hierarchy` and `tnr` search the hierarchy of the deepest level that keeps 32 nodes or more.
+* **The built-in algorithms**: They search the kept graph of the last level, not `search_graph`. `cached_shortest_path` searches the kept graph of the first level. `contraction_hierarchy` and `tnr` search the hierarchy of the deepest level that keeps 32 nodes or more.
 * **With `uses_caller_graph=True`**: It runs the function on the caller's graph at the first reduction level, and `graph` is always the caller's graph. A function needs this option when it reads data owned by the caller's graph, such as a custom attribute.
 * **On a graph that is not reduced**: It calls the function directly.
 
@@ -571,7 +585,7 @@ flowchart TD
 ### Caches in Memory
 
 **Of a `Graph`.** A cache of a graph holds a structure that the graph built from its edges. `reset_cache(targets=None)` clears the caches of the list below. It keeps the settings that `create_reduction()`, `create_contraction_hierarchy()` and `create_tnr_hierarchy()` saved. The classes `ReductionSettings`, `CHSettings` and `TNRSettings` hold these settings. `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
-* the shortest path trees of `cached_shortest_path`. On a reduced graph, the graph keeps trees of the kept graph of the last level, and `get_cache()` gives them with one entry for each node;
+* the shortest path trees of `cached_shortest_path`. On a reduced graph, the graph keeps trees of the kept graph of the first level, and `get_cache()` gives them with one entry for each node;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the kept graph of the reduction, its inverse, and the maps between node ids and kept ids. The first search or the build of a higher level builds the kept graph and the maps. The first bidirectional search builds the inverse. The kept graph holds a copy of the edges of the reduced graph between kept nodes;
 * the graph of the next level (`_second_level_graph`), with its own reduction and its own caches, and so on for each higher level;
@@ -591,11 +605,13 @@ flowchart TD
 | :--- | :--- | :--- |
 | The snapping index of every node (`snap_index`), and the coordinates in radians | At the load of a network file, at `prepare(["snap_index"])`, or at the first snap | When the nodes change (`add_coord_node`, `remove_node`, `remove_coord_node`), or at `reset_cache()` |
 | One snapping index for each node mode | At the first query that snaps to this node mode | With `snap_index` |
+| On a geograph of two travel profiles or more, one snapping index for each node mode and each travel profile | At the first query of this travel profile that snaps to this node mode | With `snap_index`, and at an edit of the edges |
 | The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | At the first read of an edge or of a metric | At an edit of the geograph, at the first read after an edit of `graph_object`, or at `reset_cache()` |
 | The id of the class of each edge, by edge id | At the load of a network file with classes, or at the first call that needs the array (`create_metric` from weights per km, `save_as_scgraph`) | With the edges |
 | The computed weights of a metric created by `create_metric()` | At `create_metric(..., lazy=False)`, at `prepare(["metrics"])`, or at the next read | At an edit of the network or at `reset_cache()`. Its saved definition (`MetricDefinition`) stays so it recomputes lazily |
 | The ratio `min_weight_per_length_unit` of a metric: the smallest weight of one unit of length | At the first A* search by this metric | At an edit, at `reset_cache()`, or with the record of the metric |
 | The record of `length` | At the first read of `length` | When `graph_object` or `geograph_units` changes |
+| On a geograph of two travel profiles or more, the record of each metric for each travel profile, `length` included | At the first query, for every metric and every travel profile, so that a route does not depend on the order of the queries | At an edit, at `reset_cache()`, and when `create_metric`, `remove_metric` or `add_elevations` changes the metric or a metric that it reads. Its `Graph` is dropped with the `Graph` of each metric |
 | `geokdtree` (`_geokdtree`) | At the first read of `geokdtree` | With `snap_index`, when its setter gets `None` |
 | The `Graph` of each metric other than `length`, with its trees and its hierarchies | At the first query by this metric, at `prepare(["reduction"])` when a reduction is active, or at `prepare(["hierarchy"])` when a hierarchy is configured for that metric | At an edit of the network, at `reset_cache()`, at `remove_metric`, when `create_metric` replaces the metric, or when the shared reduction changes. Per-metric hierarchy settings stay alive across rebuilds until `remove_*_hierarchy()` or `remove_metric()` |
 | The graph of the kept nodes of the reduction (`_kept_node_graph`), which `get_pareto_routes` reads | At the first `get_pareto_routes` on a reduced geograph | With the reduction of the geograph (`_drop_reduction`) |
@@ -720,11 +736,12 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 | `metadata.node_modes` | `list[dict]` | One row for each node mode: its `name`, the `source` of its node ids, and its `node_count`. A row has `"has_turn_restrictions": true` when the node mode follows turn restrictions: a junction may then have several nodes (`scgraph/network_model/turn_restrictions.py`). A row has `"edge_source"`, a source name, when the edges of the node mode come from another source than its node ids: the row of `airport` has `"edge_source": "flights"`. |
 | `metadata.default_off_graph_circuity`, `metadata.default_snap_circuity` | `float` | The two circuity defaults of the `GeoGraph` that `save_as_scgraph` saved. A file without them (a file of a pipeline) loads with the defaults of the constructor, 1 and 4. |
 | `metadata.classes` | `list[dict]` | Only with `edge_class_ids`: one row for each class, its `name` and `edge_mode`. 255 rows at most. |
+| `metadata.travel_profiles` | `list[dict]` | Only with `edge_travel_profile_access`: one row for each travel profile, its `name`. 1 to 8 rows, with different names. |
 | `metadata.pipeline` | `dict` | The pipeline that built the file: `name`, `regions` (a sorted list, or null for a pipeline without regions), `PIPELINE_VERSION` as `version`, and `options` when the build has some. |
 | `metadata.software` | `dict` | The `scgraph` version, `backend` (`cpp` or `python`) and `platform` of the build. |
 | `metadata.sources` | `list[dict]` | The sources: name, URL, digest, size, license, credit, version. |
 | `metadata.description` | `str` | Optional. A text about the network. |
-| `metadata.selection` | `dict` | Only in a part of a network (`GeoGraph.select`, `derive_network_file`): the `node_modes`, `classes`, `bbox`, `node_modes_cut_by_bbox` and `min_node_count_of_component` of the selection. A part records `parent_file_name`, the name of the file that it was cut from: the parent file of `derive_network_file`, or the file that the geograph of `select` was opened from. A file of `derive_network_file` also records `parent_content_sha256`, the digest of its parent file. A part has no `description`. |
+| `metadata.selection` | `dict` | Only in a part of a network (`GeoGraph.select`, `derive_network_file`): the `node_modes`, `classes`, `bbox`, `node_modes_cut_by_bbox` and `min_node_count_of_component` of the selection, and its `travel_profiles` when it has some. A part records `parent_file_name`, the name of the file that it was cut from: the parent file of `derive_network_file`, or the file that the geograph of `select` was opened from. A file of `derive_network_file` also records `parent_content_sha256`, the digest of its parent file. A part has no `description`. |
 
 **A row of `metadata.metrics`.** It has the `name` of the metric (small letters, digits and `_`, starting with a letter), and may have a free-text `units` and `description`. The row of `length` has its `units`: `km`, `m`, `mi` or `ft`. Each other row has `off_graph_weight_per_km`, zero or more: the weight of 1 km of an off-graph leg.
 
@@ -752,6 +769,7 @@ The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitud
 | `metric_length` | `float64` | $M$ | edge | Its length, in the `units` of `length`. |
 | `metric_<name>` *(opt)* | `float64` | $M$ | edge | Its weight in the metric `<name>`, infinity if closed, never below zero or NaN. |
 | `edge_class_ids` *(opt)* | `uint8` | $M$ | edge | Its class id: a row of `metadata.classes`, or 255 for no class. |
+| `edge_travel_profile_access` *(opt)* | `uint8` | $M$ | edge | Its travel profile access: bit $i$ is set when the travel profile of row $i$ of `metadata.travel_profiles` may take the edge, in its direction. 255 opens it to every travel profile. With the rows `car` and `foot`, 2 is an edge open to `foot` only. |
 | `edge_elevation_gains_dm` *(opt)* | `uint16` | $M$ | edge | The height that it climbs along its line, in decimetres (`add_elevations`). |
 | `edge_elevation_losses_dm` *(opt)* | `uint16` | $M$ | edge | The height that it descends along its line, in decimetres. |
 | `edge_steepest_grades_permille` *(opt)* | `uint16` | $M$ | edge | Its steepest grade, in permille, in its direction. A file with the other elevation arrays may lack it. |
@@ -812,7 +830,8 @@ shape_points (4): [495300000, 4500000, 495200000, 8000000]
 6. The point arrays have one dtype.
 7. `metadata.node_modes` has 256 rows at most, whose `node_count` values sum to $N$.
 8. `edge_class_ids` and a list `classes` come together. The list has 255 rows at most, each with a `name` and an `edge_mode`.
-9. A read that copies the whole file checks the values: the node_first_edge_ids do not decrease, each destination id is a node, and each class id is a row of `metadata.classes`, or 255.
+9. `edge_travel_profile_access` and a list `travel_profiles` come together. The list has 1 to 8 rows, each with a `name`, and no two rows have the same name.
+10. A read that copies the whole file checks the values: the node_first_edge_ids do not decrease, each destination id is a node, and each class id is a row of `metadata.classes`, or 255. Each travel profile access is 255, or names at least one row of `metadata.travel_profiles` and no other bit.
 
 A mapped read does not check the values; the C++ graph checks node_first_edge_ids and edge_destination_node_ids when built. The read of a shape checks each edge with a reversed shape: it must have no shape point of its own, and its reverse edge must have some. Otherwise the read raises a `ValueError`.
 

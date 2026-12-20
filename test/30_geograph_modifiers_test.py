@@ -3,7 +3,7 @@ import pytest
 from copy import deepcopy
 from scgraph import GeoGraph
 from scgraph.utils import has_cpp, haversine
-from helpers import assert_result
+from helpers import assert_result, write_network_of_two_nodes
 
 _NODES = [[0, 0], [0, 1], [1, 0], [1, 1]]
 _GRAPH = [
@@ -332,6 +332,34 @@ def test_add_node_refuses_an_edge_to_a_node_that_is_not_in_the_graph(
 
     # The refusal comes before any change: node 0 gets no edge to a new node.
     assert graph.graph == [{1: 1.0}, {0: 1.0}]
+
+
+def test_an_edit_keeps_the_travel_profiles_of_the_other_edges_and_opens_its_edges_to_every_profile(
+    tmp_path,
+):
+    # The street is open to car and foot (bits 0 and 1) from node 0 to node 1,
+    # and to foot only (bit 1) back
+    path = write_network_of_two_nodes(
+        tmp_path / "street.scgraph",
+        [{"name": "car"}, {"name": "foot"}],
+        [0b11, 0b10],
+    )
+    geograph = GeoGraph.load_from_scgraph(path)
+
+    # The new node 2 joins node 1, its closest node, both ways
+    geograph.add_coord_node(
+        {"latitude": 0, "longitude": 0.02}, snap_type="closest"
+    )
+
+    assert [
+        (edge["origin_id"], edge["destination_id"], edge["travel_profiles"])
+        for edge in geograph.get_edges()
+    ] == [
+        (0, 1, ["car", "foot"]),
+        (1, 0, ["foot"]),
+        (1, 2, ["car", "foot"]),
+        (2, 1, ["car", "foot"]),
+    ]
 
 
 def test_remove_node_refuses_a_graph_without_nodes(graph_class):

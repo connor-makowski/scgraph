@@ -86,8 +86,8 @@ An **option** is a choice of the caller that changes the network. The command ta
 | Pipeline | Regions | Options |
 |---|---|---|
 | `eurostat_sea_lanes` | None | None |
-| `osm_extract_ways` | None | `url` (required), `travel_profile`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `load_shapes`, `add_elevations` |
-| `osm_region_multimodal` | One or more | `travel_profile`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `add_elevations` |
+| `osm_extract_ways` | None | `url` (required), `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `load_shapes`, `add_elevations` |
+| `osm_region_multimodal` | One or more | `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `add_elevations` |
 | `osm_world_multimodal` | None | The options of `osm_region_multimodal`, except `add_elevations`: this pipeline always adds the elevations |
 
 The docstring of each pipeline module gives the meaning and the default of each option.
@@ -119,15 +119,15 @@ flowchart TD
 #### 1. Downloading the Sources
 
 A **source** is a file that a pipeline reads. `SOURCE_TABLE` of the pipeline lists nine sources, one row for each.
-The runner brings each source into its work folder, calls the pipeline and keeps the network
-file in the cache. The runner downloads five sources
-and copies the four others, which are small tables kept with scgraph.
+The runner downloads each source into its work folder, calls the pipeline and keeps the network
+file in the cache. Four of the sources are the hub tables: the ports, the airports, the rail
+terminals and the flights. They are CSV files of the folder `hub_tables/` of the scgraph repository.
 
 | Source | What it is | Size |
 |---|---|---|
 | `sea` | the sea lanes of Eurostat SeaRoute | 7.0 MB |
 | `land`, `lakes`, `rivers` | Natural Earth, to tell land from water | 3.6, 1.6 and 2.3 MB |
-| `ports`, `airports`, `flights`, `rail_terminals` | the tables of the hubs and of the flights | under 1 MB each |
+| `ports`, `airports`, `flights`, `rail_terminals` | the hub tables | under 1 MB each |
 | `osm` | the Geofabrik extract of Denmark | 498.2 MB |
 
 The runner downloads the extract last. When a small source fails, the large download has not
@@ -610,8 +610,9 @@ Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_
   keyword parameters of `build` that a caller gives to `build_geograph` in `pipeline_options`. The
   cache keeps one network for each set of options. A function `resolve_options` checks them
   before any download. The docstring of `scgraph.pipelines` gives the rule.
-- **What `build` returns.** `build` returns `(arrays, node_mode_table, class_table)`. `arrays`
-  holds the arrays of the network file. The docstring of `scgraph.pipelines` gives the
+- **What `build` returns.** `build` returns `(arrays, node_mode_table, class_table,
+  travel_profile_table)`. `arrays` holds the arrays of the network file. The last value is
+  None for a network without travel profiles. The docstring of `scgraph.pipelines` gives the
   contract.
 - **The node modes of your pipeline.** `node_mode_table` has one dict for each node mode, with
   its `name` and its `source`. A pipeline module that keeps this table in a constant names it

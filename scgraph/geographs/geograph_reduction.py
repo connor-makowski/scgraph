@@ -96,6 +96,16 @@ How a run goes.
    beaten-edge removal at the second level depends on the weights. Each level follows the setting
    `routes_to_the_boundary` of the geograph. A level that the settings do not describe
    stores its routes to the boundary.
+9. A query on a geograph of two travel profiles or more names one travel profile. It reads
+   the record of its metric for this travel profile (`_read_metric`). This record holds the
+   weights of the metric, with infinity on each edge that the travel profile may not take.
+   The first query builds the record of every metric for every travel profile
+   (`_read_metrics_for_travel_profiles`). So the routes of a query do not depend on the
+   travel profiles of the queries before it. The metrics of the reduction are `length`,
+   which `graph_object` reads, then `length` and each other metric of the reduction for
+   each travel profile, in the order of `travel_profile_table`. Example: with the travel
+   profiles car and foot and the metric `hours`, the metric ids 0 to 4 are `length`,
+   `length` for car, `hours` for car, `length` for foot and `hours` for foot.
 
 Example. `load_geograph("europe")` calls `create_reduction(lazy=True)`, which records -1,
 "star_mesh" and 256.
@@ -319,17 +329,31 @@ class GeoGraphReduction:
 
     def _list_reduction_metrics(self) -> list[Metric]:
         # The records of the metrics of the reduction after `length`: the
-        # metrics that are not plain sums, in the order of `metrics`
-        return [
+        # metrics that are not plain sums, in the order of `metrics`. On a
+        # geograph of two travel profiles or more, they are the records of
+        # `length` and of these metrics for each travel profile (step 9 of the
+        # module docstring).
+        metric_records = [
             metric_record
             for metric_record in self._read_metrics().values()
             if metric_record.plain_sum_of is None
+        ]
+        records_for_travel_profiles = self._read_metrics_for_travel_profiles()
+        if not records_for_travel_profiles:
+            return metric_records
+        return [
+            records_for_travel_profiles[name, travel_profile_id]
+            for travel_profile_id in range(len(self.travel_profiles))
+            for name in ["length", *(record.name for record in metric_records)]
         ]
 
     def _find_reduction_metric_id(self, metric_record: Metric) -> int:
         # The id of a metric of the reduction: 0 for `length`, then 1 for the
         # first record of `_reduction_metrics`, and so on
-        if metric_record.name == "length":
+        if (
+            metric_record.name == "length"
+            and metric_record.travel_profile_id is None
+        ):
             return 0
         for metric_id, reduction_metric in enumerate(
             self._reduction_metrics, start=1
@@ -618,7 +642,10 @@ class GeoGraphReduction:
             )
         summed_weights = [
             self._get_reduction_weights_of_metric(
-                reduction, self._read_metric(name)
+                reduction,
+                self._read_metric(
+                    name, travel_profile_id=metric_record.travel_profile_id
+                ),
             )
             for name in metric_record.plain_sum_of
         ]
@@ -633,7 +660,7 @@ class GeoGraphReduction:
         )
 
     def _get_reduction_with_weights(
-        self, metric_names: list[str]
+        self, metric_names: list[str], travel_profile_id: int | None = None
     ) -> "tuple[GraphReduction, tuple, list, list] | None":
         """Return what a search by several metrics reads on a reduced geograph,
         as four items, in this order:
@@ -643,6 +670,8 @@ class GeoGraphReduction:
         3. the weights of each metric of `metric_names` in `reduced_graph`, by
            edge id;
         4. the same weights in `reduced_inverse_graph`.
+        The weights are those of the travel profile of `travel_profile_id`
+        when it is not None.
         Return None when the geograph is not reduced. A metric of the reduction
         gives its arrays of the reduction, and a plain sum gives new arrays.
         Like a query, the call builds the reduction again when the metrics
@@ -652,7 +681,10 @@ class GeoGraphReduction:
         Raises:
             ValueError: A name is not a metric of the geograph.
         """
-        metric_records = [self._read_metric(name) for name in metric_names]
+        metric_records = [
+            self._read_metric(name, travel_profile_id=travel_profile_id)
+            for name in metric_names
+        ]
         reduction = self._read_reduction()
         if reduction is None:
             return None

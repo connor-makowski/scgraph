@@ -441,11 +441,10 @@ class GeoGraphNetworks:
             - `kind`: str — `"built-in"` (a built-in geograph `load_geograph` downloaded, `.graphjson`, or its conversion, `.scgraph`), `"released"` (a network file `load_geograph` downloaded from a network release), `"built"` (a network `build_geograph` built) or `"building"` (the work folder of a build that is running, has failed or was interrupted; `clear_geograph_cache()` removes it)
             - `name`: str | None — the network name
             - `regions`: list[str] | None — the regions of a built network, read from the header of its file, if it has some
-            - `options`: dict — the options of a built network, or an empty dict for a build without options
             - `file`: str — the path of the file or folder
             - `bytes`: int — its size
             - for `"released"` only: `network_release`, the tag of the network release
-            - for `"built"` only: `pipeline_version` and `scgraph`, the versions of the network's pipeline and of scgraph that built it, read from the file (None if it can't be read)
+            - for `"built"` only: `options`, the dict of the options of the build (empty for a build without options), and `pipeline_version` and `scgraph`, the versions of the network's pipeline and of scgraph that built it, read from the file (None if it can't be read)
         """
         cache_path = resolve_cache_dir(cache_dir)
         info = [
@@ -578,7 +577,7 @@ class GeoGraphNetworks:
             - Default: None: no option
             - Example: `GeoGraph.build_geograph("osm_extract_ways", pipeline_options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "classes": ["primary", "secondary"]})`
             - Note: An option with its default value counts as an option that is not given. For `osm_extract_ways`, the same classes in another order are the same options
-            - Note: An option that the network does not have raises a ValueError before any download. `osm_extract_ways` raises a ValueError before any download in three more cases. Its `url` does not end with `.osm.pbf`, `.osm` or `.osm.bz2`. A name in its `classes` is not a class. Its `travel_profile` is unknown
+            - Note: An option that the network does not have raises a ValueError before any download. `osm_extract_ways` raises a ValueError before any download in three more cases. Its `url` does not end with `.osm.pbf`, `.osm` or `.osm.bz2`. A name in its `classes` is not a class. A name of its `travel_profiles` is unknown
         - `cache_dir`
             - Type: str | None
             - What: Path to the local cache directory

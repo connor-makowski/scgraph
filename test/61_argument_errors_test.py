@@ -13,7 +13,11 @@ from scgraph import GeoGraph, GridGraph
 from scgraph.search.graph import Graph as PyGraph
 from scgraph.sources.geojson import simplify_geojson
 
-from helpers import CppGraph, needs_the_cpp_extension
+from helpers import (
+    CppGraph,
+    needs_the_cpp_extension,
+    write_network_of_two_nodes,
+)
 
 # Three nodes on a line, linked both ways.
 _GRAPH = [{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}]
@@ -245,6 +249,18 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
         lambda geograph: geograph.select(
             node_modes_cut_by_bbox=[None], min_node_count_of_component=0
         ),
+        # A geograph without travel profiles has no travel profile `foot`
+        lambda geograph: geograph.select(
+            travel_profiles=["foot"], min_node_count_of_component=0
+        ),
+        lambda geograph: geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
+            travel_profile="foot",
+        ),
+        lambda geograph: geograph.create_contraction_hierarchy(
+            travel_profile="foot", lazy=True
+        ),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
         lambda geograph: geograph.create_reduction(level_count=0),
         lambda geograph: geograph.create_reduction(
@@ -260,6 +276,22 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
         # An empty string names no node mode. The loader checks node_mode
         # before it reads the file, so the file "missing" need not exist.
         lambda geograph: GeoGraph.load_from_geojson("missing", node_mode=""),
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing", travel_profiles=["car", "car"]
+        ),
+        # Rules for a travel profile that the load does not read
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing",
+            travel_profiles=["car"],
+            travel_profile_rules={"foot": {"follows_one_way": False}},
+        ),
+        # A way filter gives one direction for every travel profile
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing",
+            travel_profiles=["car", "foot"],
+            way_filter_fn=lambda tags: 0,
+            way_filter_tag_keys=("highway",),
+        ),
     ],
 )
 def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
@@ -334,7 +366,11 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         # A rule of a travel profile has the type of its field in
         # TRAVEL_PROFILE_TABLE
         lambda geograph: GeoGraph.load_from_osm(
-            "a.osm.pbf", travel_profile_rules={"follows_one_way": "yes"}
+            "a.osm.pbf",
+            travel_profile_rules={"car": {"follows_one_way": "yes"}},
+        ),
+        lambda geograph: GeoGraph.load_from_osm(
+            "a.osm.pbf", travel_profiles="car"
         ),
         # math.inf is the value for no cut by length
         lambda geograph: GeoGraph.load_from_osm(
@@ -349,6 +385,27 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
 def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
     with pytest.raises(TypeError):
         call(geograph)
+
+
+# A route needs one of the travel profiles, by its name
+@pytest.mark.parametrize("travel_profile", [None, "bike"])
+def test_a_route_on_a_geograph_of_two_travel_profiles_needs_one_of_them_and_lists_them(
+    tmp_path, travel_profile
+):
+    geograph = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "street.scgraph",
+            [{"name": "car"}, {"name": "foot"}],
+            [0b11, 0b11],
+        )
+    )
+
+    with pytest.raises(ValueError, match=re.escape("['car', 'foot']")):
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 0.01},
+            travel_profile=travel_profile,
+        )
 
 
 def test_a_reduction_rule_is_passed_by_keyword(graph_class):

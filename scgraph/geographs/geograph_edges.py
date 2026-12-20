@@ -17,6 +17,11 @@ except ImportError:
 class GeoGraphEdges:
     """The edges of a `GeoGraph`, each with its class."""
 
+    # The travel profile access of each edge of `graph_object`, by edge id, as
+    # `_read_edge_is_open_to_travel_profile` read it. None before its first call
+    # and after an edit.
+    _edge_travel_profile_access: array | None = None
+
     @property
     def class_table(self) -> list[dict]:
         """
@@ -35,6 +40,68 @@ class GeoGraphEdges:
         is empty for a geograph without classes.
         """
         return [class_row["name"] for class_row in self.class_table]
+
+    @property
+    def travel_profiles(self) -> list[str]:
+        """
+        The name of each travel profile of the network, in the order of
+        `travel_profile_table`. The list is empty for a geograph without travel
+        profiles.
+        """
+        return [row["name"] for row in self.travel_profile_table]
+
+    def _list_travel_profiles_of_searches(self) -> list[str | None]:
+        # The travel profiles that a search names. On a geograph of two travel
+        # profiles or more, a search names one of them, and reads the weights
+        # of its metric with infinity on each edge closed to it. On a geograph
+        # of one travel profile or none, every edge is open to a search: it
+        # names none, and reads the weights of its metric.
+        travel_profiles = self.travel_profiles
+        return travel_profiles if len(travel_profiles) > 1 else [None]
+
+    def _find_travel_profile_id_of_query(
+        self, travel_profile: str | None
+    ) -> int | None:
+        # The id of the travel profile whose closed edges a search skips. None
+        # when every edge is open to the query: the geograph has fewer than two
+        # travel profiles. A geograph of two travel profiles or more has no
+        # default travel profile.
+        travel_profiles = self.travel_profiles
+        travel_profiles_of_searches = self._list_travel_profiles_of_searches()
+        if travel_profiles_of_searches == [None] and travel_profile in [None, *travel_profiles]:
+            return None
+        if travel_profile is None or travel_profile not in travel_profiles_of_searches:
+            raise ValueError(
+                (
+                    "travel_profile must name one of the travel profiles "
+                    f"{travel_profiles} of this geograph: got {travel_profile!r}"
+                )
+                if travel_profiles
+                else "This geograph has no travel profiles: travel_profile "
+                f"must be None, got {travel_profile!r}"
+            )
+        return travel_profiles_of_searches.index(travel_profile)
+
+    def _read_edge_is_open_to_travel_profile(
+        self, travel_profile_id: int
+    ) -> bytes:
+        # One byte for each edge, by edge id: 1 when the travel profile may take
+        # the edge, 0 otherwise. An access of 255 has every bit set, so it opens
+        # the edge to every travel profile.
+        node_first_edge_ids, edge_destination_node_ids, _ = (
+            self._read_edge_arrays()
+        )
+        if self._edge_travel_profile_access is None:
+            self._edge_travel_profile_access = (
+                self._edge_classes.list_values_of_edges(
+                    "edge_travel_profile_access",
+                    node_first_edge_ids,
+                    edge_destination_node_ids,
+                )
+            )
+        return bytes(self._edge_travel_profile_access).translate(
+            bytes(access >> travel_profile_id & 1 for access in range(256))
+        )
 
     def _sync_graph_edits(self) -> bool:
         # Detect edits made directly on `graph_object` (or a replacement of
@@ -65,10 +132,11 @@ class GeoGraphEdges:
         self._sync_graph_edits()
         if self._edge_arrays is None:
             # Refresh edge arrays without dropping `_elevations` or
-            # `_edge_is_bridge_or_tunnel`, which `reset_cache()` preserves and
+            # `_arrays_of_loaded_edges`, which `reset_cache()` preserves and
             # `_invalidate_metrics_on_edit()` already dropped on a real edit.
             self._edge_arrays = graph._get_edge_arrays()
             self._edge_class_ids = None
+            self._edge_travel_profile_access = None
         elif rows is not None and sum(map(len, rows)) != len(
             self._edge_arrays[1]
         ):
@@ -83,14 +151,15 @@ class GeoGraphEdges:
         self,
         edge_arrays: tuple[array | memoryview, ...] | None,
         edge_class_ids: array | memoryview | None = None,
-        edge_is_bridge_or_tunnel: array | None = None,
+        arrays_of_loaded_edges: dict | None = None,
         elevations: dict | None = None,
     ) -> None:
         # Keep the arrays of the edges of `graph_object` for `_read_edge_arrays`:
         # `node_first_edge_ids`, `edge_destination_node_ids` and the lengths. `edge_class_ids` gives the
         # class id of each of these edges when a network file holds it. With
-        # None, `_read_edge_class_ids` computes it. `edge_is_bridge_or_tunnel`
-        # gives 1 for each edge on a bridge or in a tunnel (`load_from_osm`).
+        # None, `_read_edge_class_ids` computes it. `arrays_of_loaded_edges`
+        # gives the other arrays of these edges that the geograph passes on, by
+        # name, such as `edge_is_bridge_or_tunnel` (`load_from_osm`).
         # `elevations` gives the elevation arrays of the network, by their names
         # in a network file, when a network file holds them. `add_elevations`
         # computes them otherwise. An edit calls this method without these
@@ -99,7 +168,7 @@ class GeoGraphEdges:
         self._edge_arrays_graph = self.graph_object
         self._edge_arrays_edit_count = self.graph_object._edit_count
         self._edge_class_ids = edge_class_ids
-        self._edge_is_bridge_or_tunnel = edge_is_bridge_or_tunnel
+        self._arrays_of_loaded_edges = arrays_of_loaded_edges
         self._elevations = elevations
 
     def _read_edge_class_ids(self) -> array | memoryview | None:
@@ -109,9 +178,9 @@ class GeoGraphEdges:
         node_first_edge_ids, edge_destination_node_ids, _ = (
             self._read_edge_arrays()
         )
-        if self._edge_class_ids is None:
-            self._edge_class_ids = self._edge_classes.list_edge_class_ids(
-                node_first_edge_ids, edge_destination_node_ids
+        if self._edge_class_ids is None and self.class_table:
+            self._edge_class_ids = self._edge_classes.list_values_of_edges(
+                "edge_class_ids", node_first_edge_ids, edge_destination_node_ids
             )
         return self._edge_class_ids
 
@@ -135,6 +204,7 @@ class GeoGraphEdges:
         - A list with one dictionary for each edge, in the order of the origins: `{"origin_id", "destination_id", "length", "edge_class", "edge_mode", "metric_weights"}`
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
         - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric
+        - A geograph with travel profiles (see `travel_profile_table`) also gives `travel_profiles`, the names of the travel profiles that may take the edge in its direction
         - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
         node_first_edge_ids, edge_destination_node_ids, _ = (
@@ -191,6 +261,8 @@ class GeoGraphEdges:
         only those metrics (excluding any in `computing`) are populated."""
         _, edge_destination_node_ids, lengths = self._read_edge_arrays()
         find_class = self._edge_classes.find_class
+        find_value = self._edge_classes.find_value
+        travel_profiles = self.travel_profiles
         if include_metrics is not None:
             metrics = self._read_metrics(compute_weights=False)
             weights_of_metrics = []
@@ -221,7 +293,7 @@ class GeoGraphEdges:
         for origin_id, edge_id in edges:
             destination_id = edge_destination_node_ids[edge_id]
             class_row = find_class(origin_id, destination_id)
-            yield {
+            edge = {
                 "origin_id": origin_id,
                 "destination_id": destination_id,
                 "length": lengths[edge_id],
@@ -236,6 +308,17 @@ class GeoGraphEdges:
                     for key, values in elevation_values
                 },
             }
+            if travel_profiles:
+                # Bit i of the access is 1 when travel profile i may take the edge
+                access = find_value(
+                    "edge_travel_profile_access", origin_id, destination_id
+                )
+                edge["travel_profiles"] = [
+                    name
+                    for travel_profile_id, name in enumerate(travel_profiles)
+                    if access >> travel_profile_id & 1
+                ]
+            yield edge
 
     def _find_edge_ids_of_path(self, path: list[int]) -> list[int]:
         # The id of each edge of a path

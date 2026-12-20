@@ -80,11 +80,11 @@ The **node mode** of a node is the kind of place where the node is: `road`, `rai
 | The network release does not have the network | Raises `FileNotFoundError` |
 | `offline=True`, and the cache does not have the file | Raises `FileNotFoundError` |
 
-After an error, the cache is as it was before the call. You can make the call again.
+After a failed download, the cache is as it was before the call. You can make the call again.
 
 ### Loading the Same Network Again
 
-Each version of scgraph loads one network release, so the same version loads the same network on every machine. A later version of scgraph may load a newer network release. To load exactly the same network with a later version, record the tag of the network release and the `content_sha256` of the file. The `content_sha256` is the SHA-256 digest of the file, a fingerprint of its content.
+Each version of scgraph loads one network release, so the same version loads the same network on every machine. A later version of scgraph may load a newer network release. To load exactly the same network with a later version, record the tag of the network release and the `content_sha256` of the file. The `content_sha256` is the SHA-256 digest of the file after its first 40 bytes, a fingerprint of its content.
 
 ```py
 from scgraph.network_distribution import network_release
@@ -118,7 +118,7 @@ GeoGraph.list_geographs()
 # [..., {"name": "europe", "cached": True, "kind": "released", "description": "...", "nodes": ..., ...},
 #  {"name": "marnet", "cached": False, "kind": "built-in", "description": "...", "superseded_by": "world_sea"}, ...]
 
-# What the cache holds: one dict per file, with its kind, name, regions, options, file and bytes
+# What the cache holds: one dict per file, with its kind, name, regions, file and bytes
 GeoGraph.list_geograph_cache()
 ```
 
@@ -149,7 +149,7 @@ monaco_streets = GeoGraph.build_geograph(
     "osm_extract_ways",
     pipeline_options={
         "url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
-        "travel_profile": "bike",
+        "travel_profiles": ["bike"],
     },
 )
 
@@ -164,11 +164,11 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 | Pipeline | Network | Source |
 |---|---|---|
 | `eurostat_sea_lanes` | Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, Arctic passages removed (the older `marnet` has them) | Eurostat SeaRoute, GeoPackage at a fixed commit of its repository |
-| `osm_extract_ways` | The ways of some classes of one extract: roads with their ferries, or railway lines. Each edge has its class and every point of its way, and a route follows the turn restrictions of the travel profile. It is the network that `load_from_osm` loads from the same file with the same arguments | The OpenStreetMap extract at the address that you give, for example of [Geofabrik](https://download.geofabrik.de) or of [BBBike](https://download.bbbike.org/osm/bbbike/) |
-| `osm_region_multimodal` | Main roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from tables kept with scgraph (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
+| `osm_extract_ways` | The ways of some classes of one extract: roads with their ferries, or railway lines. Each edge has its class and every point of its way, and each edge keeps the travel profiles that may take it, with their turn restrictions. It is the network that `load_from_osm` loads from the same file with the same arguments | The OpenStreetMap extract at the address that you give, for example of [Geofabrik](https://download.geofabrik.de) or of [BBBike](https://download.bbbike.org/osm/bbbike/) |
+| `osm_region_multimodal` | Main roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from the hub tables of the scgraph repository, which a build downloads (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
 | `osm_world_multimodal` | `osm_region_multimodal` for the world, with the elevations (needs the C++ extension). This pipeline builds the released network `world_multimodal` | The sources of `osm_region_multimodal`, with the OpenStreetMap planet in place of the extracts, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the elevations. The planet is read by byte ranges and never stored |
 
-**The regions.** A region of `osm_region_multimodal` is the path of a [Geofabrik extract](https://download.geofabrik.de) in its download URL: `europe/luxembourg`, `europe/france/bretagne`, `north-america/us/texas`. Geofabrik lists [all its extracts](https://download.geofabrik.de/index-v1-nogeom.json) in a JSON file. A region that Geofabrik does not have raises a `ValueError` before the download of the extract.
+**The regions.** A region of `osm_region_multimodal` is the path of a [Geofabrik extract](https://download.geofabrik.de) in its download URL: `europe/luxembourg`, `europe/france/bretagne`, `north-america/us/texas`. Geofabrik lists [all its extracts](https://download.geofabrik.de/index-v1-nogeom.json) in a JSON file. A region that Geofabrik does not have raises a `ValueError` when scgraph requests its extract.
 
 Several regions give one network. The build downloads the extract of each region and merges them into one file, so a road that crosses the border of two regions stays joined. The same regions in another order give the same network.
 
@@ -185,8 +185,8 @@ paris_to_le_havre = GeoGraph.build_geograph(
 | Option | `osm_extract_ways` | `osm_region_multimodal` | `osm_world_multimodal` |
 |---|---|---|---|
 | `url`, the address of the extract | Needed | No | No |
-| `travel_profile`, `travel_profile_rules` | Yes | Yes, for the roads and the ferries | Yes, for the roads and the ferries |
-| `classes` | Yes. The default of `load_from_osm`: every road and path of the travel profile, and the ferries | Yes, classes of roads and of ferries. The default: `MAIN_ROADS + FERRIES` | As `osm_region_multimodal` |
+| `travel_profiles`, `travel_profile_rules` | Yes | Yes, for the roads and the ferries | Yes, for the roads and the ferries |
+| `classes` | Yes. The default of `load_from_osm`: every road and path of the travel profiles, and the ferries | Yes, classes of roads and of ferries. The default: `MAIN_ROADS + FERRIES` | As `osm_region_multimodal` |
 | `max_km_between_nodes`, `min_node_count_of_component` | Yes | Yes | Yes, with defaults of its own |
 | `load_shapes` | Yes | No | No |
 | `add_elevations` | Yes | Yes | No: the network always has the elevations |
@@ -257,6 +257,7 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 | `bbox` | The nodes inside the bounding box `(south, west, north, east)`, in degrees, for the node modes of `node_modes_cut_by_bbox` |
 | `node_modes_cut_by_bbox` | The node modes whose nodes outside the bbox are dropped. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air. Without this argument, the bbox drops the nodes of every node mode that are outside it |
 | `min_node_count_of_component` | The strongly connected components of at least this number of nodes. A bbox leaves small pieces of roads at its border, and the default drops them. The roads of an island are a separate component, and the default keeps them |
+| `travel_profiles` | The edges that one of these travel profiles may take ([*The Travel Profiles*](#the-travel-profiles) below) |
 
 The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
@@ -268,12 +269,15 @@ rail.create_metric(
     "freight_hours",
     weight_per_km={"rail": 1 / 80},
     class_weight_per_km={"rail_branch": None, "rail_other": None},
+    off_graph_weight_per_km=1 / 30,
     units="h",
 )
 rotterdam = {"latitude": 51.92, "longitude": 4.48}
 milan = {"latitude": 45.46, "longitude": 9.19}
 route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hours")
 ```
+
+`select(travel_profiles=[name])` gives the network of one travel profile. [*The Travel Profiles*](#the-travel-profiles) below gives the rules of a network of several travel profiles.
 
 **A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
@@ -297,8 +301,8 @@ iberia = GeoGraph.load_from_scgraph("iberia.scgraph")
 ```py
 # From a door in Paris to a door in Boston: the streets of each city for a bike,
 # and the sea lanes, the ports and the airports of the world between them
-paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", travel_profile="bike")
-boston = GeoGraph.load_from_osm("massachusetts-latest.osm.pbf", travel_profile="bike")
+paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", travel_profiles=["bike"])
+boston = GeoGraph.load_from_osm("massachusetts-latest.osm.pbf", travel_profiles=["bike"])
 world = GeoGraph.load_geograph("world_multimodal").select(node_modes=["sea", "port", "airport"])
 
 door_to_door = GeoGraph.join([paris, boston, world])
@@ -359,10 +363,10 @@ The [OSMnx notebook](https://colab.research.google.com/github/connor-makowski/sc
 
 Two arguments choose the ways of the network:
 
-- The **travel profile** is the rules of one kind of traffic: which ways are open, in which directions, and which turns are forbidden. The profiles are `"car"`, `"truck"`, `"bike"` and `"foot"`, a person on foot. A profile sets no speed: a metric does.
+- A **travel profile** is the rules of one kind of traffic: which ways are open, in which directions, and which turns are forbidden. The profiles are `"car"`, `"truck"`, `"bike"` and `"foot"`, a person on foot. A profile sets no speed: a metric does. `travel_profiles` names the profiles of the network: `["car"]` by default.
 - `classes` says which classes of ways the network may hold, such as the roads between towns, or every street.
 
-A way is kept when its class is in `classes` and the travel profile may take it.
+A way is kept when its class is in `classes` and one travel profile may take it. Each edge keeps the travel profiles that may take it, in its direction ([*The Travel Profiles*](#the-travel-profiles) below).
 
 The network has one node mode: `road` for roads, paths and ferries, or `rail` for railway lines. So `select(node_modes=["road"])`, `snap_to_node_modes=["road"]` and `GeoGraph.join` work on it as on a released network. The classes of a `way_filter_fn` that scgraph does not know give a node mode without a name. `node_mode` gives the name, such as `node_mode="road"`.
 
@@ -375,7 +379,7 @@ michigan_roads.create_metric("minutes", weight_per_km={"road": 60 / 50}, off_gra
 from scgraph.sources.osm import MOTORWAYS, RAILWAY_LINES, ROADS_BETWEEN_TOWNS
 
 # The roads between towns that a bike may take: no motorway and no trunk road
-michigan_by_bike = GeoGraph.load_from_osm("michigan-latest.osm.pbf", travel_profile="bike", classes=ROADS_BETWEEN_TOWNS)
+michigan_by_bike = GeoGraph.load_from_osm("michigan-latest.osm.pbf", travel_profiles=["bike"], classes=ROADS_BETWEEN_TOWNS)
 # The motorways only, with their links
 michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=MOTORWAYS)
 # The railway lines, without yards, sidings and spurs, in both directions
@@ -395,16 +399,32 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 
 - **Access.** A tag closes a way to the profile that it names: `access=private`, `motor_vehicle=no`, `hgv=no`, `bicycle=no`, `foot=no`. The most specific tag decides, so a way with `access=private` and `foot=yes` is open to a person on foot. A way for local traffic (`destination`, `delivery`, `customers`) stays open, because a trip may start or end there.
 - **Closed by default.** A tag of the profile opens a class that is closed by default to it: `bicycle=yes` opens a footway to a bike. The general tags `access=yes` and `vehicle=yes` do not open it.
-- **Railway lines.** The travel profile has no effect on them.
+- **Railway lines.** The travel profiles have no effect on them.
+- **Several profiles.** `travel_profiles=["car", "foot"]` gives one network with the ways of both profiles. A footway is open to `foot` only. A one-way street is open to `car` in one direction, and to `foot` in both. The travel profile table of the network follows the order of `TRAVEL_PROFILE_TABLE`, whatever the order of the names.
 
-`scgraph.sources.osm.TRAVEL_PROFILE_TABLE` holds the rules of each profile, with one row for each profile. `travel_profile_rules` replaces some fields of the row of the profile. The field `vehicle` gives the size of a vehicle. A way with a limit below this size, such as a `maxheight` below the height of the vehicle, is left out.
+A network file can hold several travel profiles. For each edge, it holds the travel profiles that may take the edge, in its direction. `load_from_osm` and the OpenStreetMap pipelines build such a network in one read of the file:
+
+- `travel_profile_table` lists the travel profiles of the geograph, one row `{"name": ...}` for each, and `travel_profiles` gives their names.
+- `get_edges` gives the names of the travel profiles that may take each edge, under the key `travel_profiles`.
+- A query names its travel profile: `get_route(..., travel_profile="foot")`. The route then takes only the edges that this profile may take. The guide [Routing](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#the-travel-profile-of-a-query) gives the rules.
+- `select` keeps the strongly connected components of each travel profile, as `min_node_count_of_component` sets them. So a travel profile keeps no fragment of streets that its routes cannot enter or leave.
+- An edge without data on travel profiles is open to every travel profile: a connector of a join, an edge that `add_edge` adds, and each edge of a joined geograph without travel profiles.
+
+```py
+# The streets of a car and the footways, in one read of the file
+streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "foot"])
+# A route on the streets that a person on foot may take, in each direction
+route = streets.get_route(origin=origin, destination=destination, travel_profile="foot")
+```
+
+`scgraph.sources.osm.TRAVEL_PROFILE_TABLE` holds the rules of each profile, with one row for each profile. `travel_profile_rules` gives, by the name of a profile, the fields of its row that change. The field `vehicle` gives the size of a vehicle. A way with a limit below this size, such as a `maxheight` below the height of the vehicle, is closed to this profile.
 
 ```py
 # A truck 4.2 m high. A metric makes the residential streets slow, so the route avoids them where it can
 boston = GeoGraph.load_from_osm(
     "massachusetts-latest.osm.pbf",
-    travel_profile="truck",
-    travel_profile_rules={"vehicle": {"height_in_meters": 4.2}},
+    travel_profiles=["truck"],
+    travel_profile_rules={"truck": {"vehicle": {"height_in_meters": 4.2}}},
 )
 boston.create_metric(
     "truck_hours",
@@ -435,13 +455,13 @@ The class of a road is its `highway` value in OpenStreetMap, such as `residentia
 | The high-speed lines and the main lines | `MAIN_RAILWAY_LINES` | `rail_highspeed`, `rail_main` |
 | Every railway line, without yards, sidings and spurs | `RAILWAY_LINES` | `MAIN_RAILWAY_LINES`, `rail_branch`, `rail_other` |
 
-Without `classes`, the load keeps `ROADS_AND_PATHS` and `FERRIES`, so the network holds every street that the travel profile may take. Only `FERRIES` holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. One call reads roads and ferries, or railway lines, not both. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that holds roads and railway lines, linked at the rail terminals.
+Without `classes`, the load keeps `ROADS_AND_PATHS` and `FERRIES`, so the network holds every street that the travel profiles may take. Only `FERRIES` holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. One call reads roads and ferries, or railway lines, not both. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that holds roads and railway lines, linked at the rail terminals.
 
-A name that is not a class raises a `ValueError` before the file is read, with the closest name. When every class of road that `classes` names is closed by default to the travel profile, such as `CYCLEWAYS` for a car, the load warns.
+A name that is not a class raises a `ValueError` before the file is read, with the closest name. When every class of road that `classes` names is closed by default to every profile of `travel_profiles`, such as `CYCLEWAYS` for a car alone, the load warns.
 
-The load keeps the largest strongly connected component. In such a component, every node can reach every other node. A list such as `LOCAL_STREETS + CYCLEWAYS` leaves out the larger roads that link the districts of a city. The largest component is then a small part of the city. `min_node_count_of_component=0` keeps every component.
+The load keeps the largest strongly connected component. In such a component, every node can reach every other node. With two travel profiles or more, each profile keeps the largest component of its own edges, and the network holds the components of every profile (the docstring of `load_from_osm`, `min_node_count_of_component`). A list such as `LOCAL_STREETS + CYCLEWAYS` leaves out the larger roads that link the districts of a city. The largest component is then a small part of the city. `min_node_count_of_component=0` keeps every component.
 
-**Ways that `classes` cannot name.** `way_filter_fn` takes the tags of a way and gives its direction. The direction is 1 for one way in the order of the nodes of the way, -1 for one way against that order, and 0 for both ways. None leaves the way out. The function may also give a pair of the direction and the name of a class, such as `"river"`. Only the ways with one of the tag keys of `way_filter_tag_keys` reach the function. With `way_filter_fn`, the caller decides the open ways and their directions. The travel profile chooses the turn restrictions only.
+**Ways that `classes` cannot name.** `way_filter_fn` takes the tags of a way and gives its direction. The direction is 1 for one way in the order of the nodes of the way, -1 for one way against that order, and 0 for both ways. None leaves the way out. The function may also give a pair of the direction and the name of a class, such as `"river"`. Only the ways with one of the tag keys of `way_filter_tag_keys` reach the function. With `way_filter_fn`, the caller decides the open ways and their directions. `travel_profiles` then names one profile, which chooses the turn restrictions only.
 
 ```py
 # The rivers and the canals, in both directions, with their kind as their class
@@ -464,7 +484,7 @@ Ways meet only where they share an OSM node, so roads that cross on a bridge or 
 
 ### Turn Restrictions
 
-A **turn restriction** of OpenStreetMap forbids a turn at a junction, such as `no_left_turn`. It can also give the only turn that is allowed, such as `only_straight_on`. `load_from_osm` reads the turn restrictions of the file, and a route makes none of the turns that they forbid for the travel profile:
+A **turn restriction** of OpenStreetMap forbids a turn at a junction, such as `no_left_turn`. It can also give the only turn that is allowed, such as `only_straight_on`. `load_from_osm` reads the turn restrictions of the file, and a route makes none of the turns that they forbid for its travel profile:
 
 ```py
 # Every street of a city that a car may take, with nodes about 200 m apart
@@ -473,7 +493,7 @@ paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", max_km_between_no
 paris_any_turn = GeoGraph.load_from_osm(
     "ile-de-france-latest.osm.pbf",
     max_km_between_nodes=0.2,
-    travel_profile_rules={"follows_turn_restrictions": False},
+    travel_profile_rules={"car": {"follows_turn_restrictions": False}},
 )
 ```
 
@@ -482,7 +502,7 @@ paris_any_turn = GeoGraph.load_from_osm(
 - The `path` of a result may hold any node of a junction. `geograph.external_node_ids[node_id]` gives the OpenStreetMap id of the junction for each of them.
 - A query point that snaps to a junction is connected to each node of the junction. So a route can end there from any street, and a route that starts there can take any street.
 - A node mode whose load added nodes for turn restrictions has `"has_turn_restrictions": True` in its row of `node_mode_table`. `save_as_scgraph` and `save_as_graphjson` keep the turn restrictions. `save_as_geojson` writes the lines of the edges only. A geograph loaded from a GeoJSON file has no turn restrictions.
-- The turn restrictions are those of the travel profile: a car by default. The restrictions that hold for some hours only are not read. Rule 4 of the docstring of `scgraph/sources/osm/travel_profiles.py` gives the rules.
+- The turn restrictions are those of each travel profile: a car by default. In a network of several profiles, a forbidden turn closes its last edge to the profiles that it names only. So a turn closed to `car` stays open to `foot`. The restrictions that hold for some hours only are not read. Rule 4 of the docstring of `scgraph/sources/osm/travel_profiles.py` gives the rules.
 - The pipelines `osm_extract_ways`, `osm_region_multimodal` and `osm_world_multimodal` follow the turn restrictions too, between the roads that they keep.
 - `add_coord_edge` joins two nodes, and not the other nodes of their junctions.
 - A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction.

@@ -61,7 +61,7 @@ print(route["length"])  # the km of the route
 | The same result later, on any machine | a released network, with the tag of its network release and the checksum `content_sha256` of its file (see the guide Networks) | `GeoGraph.load_geograph("europe", network_release=..., content_sha256=...)` |
 | A part of a large network, such as the Iberian Peninsula | a released network, cut by a bounding box `(south, west, north, east)`. The sea lanes, the ports and the airports stay whole | `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` |
 | Current data for one region or several | a network built on your machine (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])` |
-| The streets of a city, for a car, a truck, a bike or a person on foot | a network built once from an OpenStreetMap extract, with the **travel profile** of the traffic: the ways that it may take, their directions and the turn restrictions (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_extract_ways", pipeline_options={"url": ..., "travel_profile": "bike"})` |
+| The streets of a city, for a car, a truck, a bike or a person on foot | a network built once from an OpenStreetMap extract, with the **travel profiles** of the traffic: the ways that each may take, their directions and the turn restrictions (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_extract_ways", pipeline_options={"url": ..., "travel_profiles": ["bike"]})` |
 | Your own lines | a GeoJSON or an OpenStreetMap file | `GeoGraph.load_from_geojson(file)` or `GeoGraph.load_from_osm(file)` |
 | One network from several networks, such as the streets of two cities and the sea lanes between them | the networks, joined at their ports, airports and rail terminals | `GeoGraph.join([paris, boston, world_sea])` |
 | A result of scgraph 3.6.0, unchanged | a deprecated network of 3.6.0 | `GeoGraph.load_geograph("marnet")`, with a `DeprecationWarning` |
@@ -137,7 +137,7 @@ Two guides give more detail: [Networks](https://github.com/connor-makowski/scgra
 
 ### Faster Repeated Queries
 
-A loader reduces its network once, and every query is then faster. With `cached_shortest_path`, the first query from an origin stores its shortest paths, and a later query from this origin reads them.
+The first query of a loaded network builds its reduction, and every later query is faster. With `cached_shortest_path`, the first query from an origin stores its shortest paths, and a later query from this origin reads them.
 
 ```py
 for city in cities[1:]:  # many destinations from one origin
@@ -203,7 +203,7 @@ The public names of scgraph are the names of the table below. They keep working 
 |---|---|
 | Routes on a network | `scgraph.GeoGraph`, its methods and its attribute `reduction_level_statistics`, `scgraph.network_distribution.network_release.TAG` |
 | Parts, joins and elevations of a network | The methods `select`, `join`, `add_elevations` and `get_node_elevations` of `scgraph.GeoGraph`, and its attribute `has_elevations` |
-| Metrics, classes, node modes and edge modes of a network | The methods `create_metric`, `remove_metric`, `get_graph_object`, `get_nodes`, `get_edges` and `get_path_edges` of `scgraph.GeoGraph`, and its attributes `metrics`, `metric_table`, `default_metric`, `classes`, `class_table`, `node_modes` and `node_mode_table` |
+| Metrics, classes, travel profiles, node modes and edge modes of a network | The methods `create_metric`, `remove_metric`, `get_graph_object`, `get_nodes`, `get_edges` and `get_path_edges` of `scgraph.GeoGraph`, and its attributes `metrics`, `metric_table`, `default_metric`, `classes`, `class_table`, `travel_profiles`, `travel_profile_table`, `node_modes` and `node_mode_table` |
 | Your own graph or grid | `scgraph.Graph` and its attribute `reduction_level_statistics`, `scgraph.CHGraph`, `scgraph.TNRGraph`, `scgraph.GridGraph`, `scgraph.PathNotFoundError`, `scgraph.NegativeCycleError` |
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.sources.geojson`, `scgraph.geometry.visvalingam`, `scgraph.geometry.douglas_peucker` |
@@ -248,4 +248,4 @@ The developer guide, [`DEVELOPMENT.md` on `dev`](https://github.com/connor-makow
 
 Originally inspired by [searoute](https://github.com/genthalili/searoute-py), including the use of one of their [datasets](https://github.com/genthalili/searoute-py/blob/main/searoute/data/marnet_densified_v2_old.geojson) that has been modified to work with this package.
 
-The released networks are built from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors), Eurostat SeaRoute, Natural Earth, the World Port Index, OurAirports, Wikidata, flight data of OpenSky, the US Bureau of Transportation Statistics and Eurostat, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), whose [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) gives the credit lines of their sources. [scgraph/pipelines/data/README.md](https://github.com/connor-makowski/scgraph/blob/main/scgraph/pipelines/data/README.md) gives the license of each table.
+The released networks are built from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors), Eurostat SeaRoute, Natural Earth, the World Port Index, OurAirports, Wikidata, flight data of OpenSky, the US Bureau of Transportation Statistics and Eurostat, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), whose [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) gives the credit lines of their sources. [hub_tables/README.md](https://github.com/connor-makowski/scgraph/blob/main/hub_tables/README.md) gives the license of each table.

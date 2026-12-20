@@ -1484,12 +1484,13 @@ class GraphAlgorithms:
         """
         Function:
 
-        - Get the shortest path between two nodes in the graph attempting to use a cached shortest path tree if available
-        - If a cached shortest path tree is not available, it will compute the shortest path tree and cache it for future use if specified by `cache`
-        - Without a reduction, builds each tree with Dijkstra on the graph and reads it with get_tree_path
-        - After `create_reduction()`, builds each tree on the kept graph of the last level, as the other searches do. `get_cache()` then gives `inf` on each node that a level reduces, except on the origin. Both builds do the same
-        - Stores cached shortest path trees in a list (self._cache) where the index corresponds to the origin node id
-        - Note: If you modify this graph after caching shortest path trees, the cached trees may become invalid
+        - Get the shortest path between two nodes in the graph, from the shortest path tree of the origin
+        - The first query from an origin computes the tree of this origin and keeps it. A later query from this origin reads the tree
+        - Use it for many queries from one origin: the first query takes longer than a search of `dijkstra`
+        - The graph keeps one tree for each origin searched, until `reset_cache(["shortest_path_trees"])` or an edit of the graph. A geograph has one graph for each metric and each travel profile, and each graph keeps its own trees. No limit bounds the memory of the trees
+        - Without a reduction, builds each tree with Dijkstra on the graph and reads it with get_tree_path. A tree holds one weight for each node of the graph
+        - After `create_reduction()`, builds each tree on the kept graph of level 1, also when the reduction has several levels. A tree then holds one weight for each node that level 1 keeps. A tree on a higher level is smaller, but each later query then takes longer. `get_cache()` gives `inf` on each node that level 1 reduces, except on the origin. Both builds do the same
+        - With several origin nodes, the call runs `dijkstra` and keeps no tree
 
         Required Arguments:
 
@@ -1532,12 +1533,18 @@ class GraphAlgorithms:
 
         if is_single_origin:
             if self._reduction is not None:
+                # A tree of the cache is on the kept graph of level 1, so a
+                # later query replaces its two ends on one level only. A tree
+                # on a higher level is smaller, but a later query then
+                # replaces its ends on every level, and this step takes longer
+                # than the read of the tree.
                 return self._find_route_with_kept_trees(
                     self._kept_cache,
                     orig_node,
                     origin_id,
                     destination_id,
                     weight_only,
+                    max_descent_levels=0,
                 )
             if self._cache[orig_node] == 0:
                 self._cache[orig_node] = self._get_shortest_path_tree(
@@ -1556,7 +1563,7 @@ class GraphAlgorithms:
             weight_only=weight_only,
         )
 
-    # `run_with_reduced` gives the search the graph of the last level, and the
+    # `run_with_reduced` gives the search the kept ids of one level, and the
     # trees belong to the graph of the caller. So the method calls
     # `run_with_reduced` itself, without the decorator `algorithm`, and this
     # mark keeps it in the list of the algorithms.
@@ -1622,8 +1629,14 @@ class GraphAlgorithms:
             tree = self._get_shortest_path_tree(self.search_graph, origin_id)
             find_route = partial(self.get_tree_path, tree_data=tree)
         else:
+            # The call frees its tree when it returns, so the tree is on the
+            # kept graph of the last level, where its build takes the least
+            # time.
             find_route = partial(
-                self._find_route_with_kept_trees, {}, origin_id
+                self._find_route_with_kept_trees,
+                {},
+                origin_id,
+                max_descent_levels=-1,
             )
         routes = []
         for node_ids in node_ids_of_each_destination:
@@ -1650,19 +1663,24 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         weight_only: bool,
+        max_descent_levels: int,
     ) -> dict:
         """The route of `cached_shortest_path` on a reduced graph, with the trees
         of `kept_trees`: the call reads the tree of the origin there, and adds
         it when it is missing. `origin_id` holds the one node `origin_node_id`.
+        The trees are on the kept graph of the level that `max_descent_levels`
+        gives: 0 gives level 1, and -1 gives the last level
+        (`run_with_reduced`). Every call with one `kept_trees` gives the same
+        `max_descent_levels`.
         """
         start_distance = normalize_node_input(origin_id)[origin_node_id]
 
         def find_route_in_the_tree_of_the_origin(
             level, origin_id, destination_id, weight_only=False
         ):
-            # `run_with_reduced` gives the ends in the kept ids of the last
-            # level. The first query from the origin builds its tree on the
-            # kept graph of this level. The tree holds the distances without
+            # `run_with_reduced` gives the ends in the kept ids of one level.
+            # The first query from the origin builds its tree on the kept
+            # graph of this level. The tree holds the distances without
             # the start distance, so that a later query from this origin can
             # give another start distance.
             tree = kept_trees.get(origin_node_id)
@@ -1694,6 +1712,7 @@ class GraphAlgorithms:
             destination_id=destination_id,
             weight_only=weight_only,
             _use_kept_graph=True,
+            _max_descent_levels=max_descent_levels,
         )
 
     def _validate_non_negative_weights_for_hierarchy(self) -> None:
@@ -2330,16 +2349,12 @@ class Graph(
 
     def get_cache(self) -> list[dict | None]:
         """Return the cached shortest path trees. On a reduced graph, the call
-        expands each tree of the kept nodes of the last level to a tree with one
-        entry for each node of the graph, without changing the cache."""
+        expands each tree of the kept nodes of level 1 to a tree with one entry
+        for each node of the graph, without changing the cache."""
         result = list(super().get_cache())
         if self._kept_cache and self._reduction is not None:
-            # The trees hold the kept ids of the last level. This list gives
-            # the node id of each of them, as `run_with_reduced` builds it.
-            level, kept_ids = self, self._kept_node_ids
-            while level._second_level_graph is not None:
-                level = level._second_level_graph
-                kept_ids = level._get_or_build_to_orig(kept_ids)
+            # The trees hold the kept ids of level 1.
+            kept_ids = self._kept_node_ids
             n = len(self._graph)
             for orig_node, kept_tree in self._kept_cache.items():
                 full_dist = [float("inf")] * n

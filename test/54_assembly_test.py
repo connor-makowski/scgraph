@@ -98,6 +98,28 @@ def test_csr_from_edges_stores_the_shortest_edges_by_origin(
     assert tuple(map(list, result)) == csr
 
 
+# Three edges of class 0 go from 10 to 20. Edge 0 is open to car and foot
+# (0b11), the edges 1 and 2 to foot only (0b10). Edge 1 is the shortest edge of
+# its class and its access, so it is parallel to the kept edge 0.
+@both_backends
+def test_csr_from_edges_finds_a_parallel_edge_of_the_same_class_and_another_access(
+    backend,
+):
+    origins, destinations, weights, edge_class_ids = _columns(
+        [(10, 20, 1.0, 0), (10, 20, 2.0, 0), (10, 20, 3.0, 0)]
+    )
+
+    parallel_edges = backend.build_csr_from_edges(
+        origins,
+        destinations,
+        weights,
+        edge_class_ids,
+        array("B", [0b11, 0b10, 0b10]),
+    )[5]
+
+    assert list(parallel_edges) == [1]
+
+
 def _random_edges(seed):
     # Few ids, so many self-loops and edges between the same two nodes; integer
     # weights, so ties
@@ -471,6 +493,32 @@ def test_a_contracted_edge_climbs_what_its_members_climb(tmp_path):
     ) == {(1, 3): (12 + 23, 200, 23), (3, 1): (32 + 21, 200, 32)}
 
 
+def test_a_chain_is_not_contracted_where_its_travel_profiles_change_in_one_direction(
+    tmp_path,
+):
+    # The road 1-2-3 has pieces of 1 km, both ways. Car and foot (bits 0 and 1)
+    # may take each edge, except the edge from 2 to 3: foot only.
+    places = {1: [0, 0], 2: [0, 0.01], 3: [0, 0.02]}
+    pieces = PieceArrays(work_dir=tmp_path)
+    for origin in (1, 2):
+        pieces.append(
+            origin, origin + 1, 1.0, 0, [places[origin], places[origin + 1]], []
+        )
+    graph = assembly.build_graph_from_pieces(pieces)
+    edge_ids = _by_external_node_ids(graph, lambda edge: edge)
+    graph["edge_travel_profile_access"] = array("B", [0b11] * len(edge_ids))
+    graph["edge_travel_profile_access"][edge_ids[2, 3]] = 0b10
+
+    arrays = assembly.assemble_network(
+        graph, max_km_between_nodes=100, min_node_count_of_component=1
+    )
+
+    # Place 2 stays: an edge from 1 to 3 would be open to car
+    assert _by_external_node_ids(
+        arrays, lambda edge: arrays["edge_travel_profile_access"][edge]
+    ) == {(1, 2): 0b11, (2, 1): 0b11, (2, 3): 0b10, (3, 2): 0b11}
+
+
 def test_pieces_with_and_without_a_class_are_refused():
     pieces = PieceArrays()
     pieces.append(1, 2, 1.0, 0, [[0, 0], [0, 0.01]], [], 5)
@@ -492,7 +540,7 @@ FORK_CLASS_IDS = [5, 3, 5, 3, 5]
 # `scgraph.network_model.turn_restrictions` explains the node that this forbidden turn adds to
 # J. The street from W then enters the added node, and no street enters the
 # node of the junction.
-NO_TURN_FROM_W_TO_B = [W, J, B]
+NO_TURN_FROM_W_TO_B = {(W, J, B): 1}
 
 
 def _fork_graph():
@@ -524,7 +572,7 @@ def _length_class_and_shape(arrays):
 def test_an_edge_of_an_added_node_has_the_length_the_class_and_the_shape_of_its_street():
     fork = _fork_graph()
 
-    with_added_node = assembly.forbid_turns(fork, [NO_TURN_FROM_W_TO_B])
+    with_added_node = assembly.forbid_turns(fork, NO_TURN_FROM_W_TO_B)
 
     # The added node has the id of J in the source. So its edge to A, and the
     # edge that enters it from W, are read here as the streets (J, A) and (W, J).
@@ -536,13 +584,26 @@ def test_an_edge_of_an_added_node_has_the_length_the_class_and_the_shape_of_its_
 # A route may start at a junction that no route enters. So a junction with a
 # node in a kept component keeps all its nodes, with their edges.
 def test_a_kept_junction_keeps_its_node_that_no_edge_enters():
-    with_added_node = assembly.forbid_turns(
-        _fork_graph(), [NO_TURN_FROM_W_TO_B]
-    )
+    with_added_node = assembly.forbid_turns(_fork_graph(), NO_TURN_FROM_W_TO_B)
 
     kept = assembly.keep_components(with_added_node, None)
 
     # The street from J to B is an edge of the first node of the junction only.
+    assert set(_length_class_and_shape(kept)) == set(FORK_STREETS)
+
+
+# Each of two travel profiles keeps the components of its own edges first. A
+# kept junction then keeps the edges of all its nodes for each profile.
+def test_a_kept_junction_keeps_its_node_that_no_edge_enters_for_each_travel_profile():
+    fork = _fork_graph()
+    fork["edge_travel_profile_access"] = array("B", [0b11] * len(FORK_STREETS))
+    # The turn is forbidden to both travel profiles
+    with_added_node = assembly.forbid_turns(fork, {(W, J, B): 0b11})
+
+    kept = assembly.keep_components(
+        with_added_node, None, travel_profile_count=2
+    )
+
     assert set(_length_class_and_shape(kept)) == set(FORK_STREETS)
 
 
