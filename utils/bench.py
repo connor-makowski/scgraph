@@ -56,8 +56,9 @@ Subsets (--only) and the changes that need them:
                state (weight_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       weight matrix, cached shortest path, a metric and a query by it,
-               Visvalingam; Western Europe with automatic levels: weight matrix and
-               cached shortest path (C++ build only)
+               Visvalingam; Western Europe with automatic levels: weight matrix,
+               also in another metric, and cached shortest path, also by the
+               method of Graph (C++ build only)
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
                cpp/src/float4.hpp, snapping/snap_index.py, geometry/hilbert.py)
@@ -395,6 +396,12 @@ def read_metric_weights(route):
     if "metric_weights" in route:
         return route["metric_weights"]
     return route.get("metric_totals", {})
+
+
+def read_route_weight(route):
+    """The weight of a route of a search of `Graph`. A version before the key
+    `weight` names it `length`."""
+    return route["weight"] if "weight" in route else route["length"]
 
 
 def round_length(length):
@@ -1090,6 +1097,74 @@ def bench_misc_with_automatic_levels(results):
             f"cached|{label}, Automatic Levels",
             round_length(out["length"]),
         )
+
+    # A later query through get_route spends most of its time outside the tree:
+    # it snaps two points and builds the result. This row reads the tree alone,
+    # by the method of Graph with its third argument true: the call then builds
+    # no path. The versions name this argument weight_only or length_only.
+    graph_object = geo.graph_object
+    graph_object.reset_cache(["shortest_path_trees"])
+    node_count = len(geo.nodes)
+    origin_id = 0
+    destination_ids = list(
+        range(node_count // (2 * HITS), node_count, node_count // HITS)
+    )[:HITS]
+    graph_object.cached_shortest_path(origin_id, destination_ids[0], True)
+
+    def graph_hits():
+        return [
+            graph_object.cached_shortest_path(origin_id, destination_id, True)
+            for destination_id in destination_ids
+        ]
+
+    ms, routes = timed(graph_hits)
+    results.cell(
+        "misc",
+        [
+            "Cached Shortest Path of Graph (Tree Hit, Weight Only, "
+            "Automatic Levels)",
+            WESTERN_EUROPE,
+        ],
+        "Time",
+        ms / HITS,
+    )
+    results.check(
+        "misc",
+        "cached|Graph, Tree Hit, Automatic Levels",
+        round_length(sum(read_route_weight(route) for route in routes)),
+    )
+
+    # The weight matrix in another metric reads the path of each route, so it
+    # does not use the kernel of the row Weight Matrix. This row comes last, because
+    # create_metric changes the geograph. A version without `output_metric`
+    # leaves the row empty.
+    get_weight_matrix = get_weight_matrix_method(geo)
+    if "output_metric" not in inspect.signature(get_weight_matrix).parameters:
+        return
+    geo.create_metric("hours", **HOURS_METRIC)
+    # Builds anything made at first use, so that it is not timed below
+    get_weight_matrix(points[:2], off_graph_circuity=1, output_metric="hours")
+    ms, dm = timed(
+        get_weight_matrix,
+        points,
+        off_graph_circuity=1,
+        output_metric="hours",
+    )
+    results.cell(
+        "misc",
+        [
+            "Weight Matrix in Another Metric (10x10 = 100 points, "
+            "Automatic Levels)",
+            WESTERN_EUROPE,
+        ],
+        "Time",
+        ms,
+    )
+    results.check(
+        "misc",
+        "weight_matrix|Another Metric, Automatic Levels",
+        round_length(sum(d for row in dm for d in row if d is not None)),
+    )
 
 
 def bench_snap(results):

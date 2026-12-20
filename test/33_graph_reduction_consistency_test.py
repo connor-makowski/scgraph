@@ -927,10 +927,10 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
         assert after == results, graph
 
 
-# On a reduction of two levels, the cached tree holds the nodes that the last
-# level keeps. The grid of 4 x 4 nodes of GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES keeps 5
-# nodes at its second level, and its node 0 is reduced. So the tree of node 0
-# holds 6 distances, each the distance of the graph without reduction.
+# On a reduction of two levels, the cached tree holds the nodes that level 1
+# keeps. The grid of 4 x 4 nodes of GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES keeps
+# 8 nodes at level 1, and its node 0 is reduced. So the tree of node 0 holds
+# 9 distances, each the distance of the graph without reduction.
 def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(
     graph_class,
 ):
@@ -944,7 +944,7 @@ def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(
     tree = g.get_cache()[0]["weights"]
     full = reference.get_shortest_path_tree(0)["weights"]
     reached = {v: d for v, d in enumerate(tree) if d < float("inf")}
-    assert len(reached) == 6
+    assert len(reached) == 9
     assert reached == pytest.approx({v: full[v] for v in reached})
 
 

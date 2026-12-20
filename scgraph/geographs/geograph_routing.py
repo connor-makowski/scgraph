@@ -673,7 +673,7 @@ class GeoGraphRouting:
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for shortest path calculation. Can be a string name of a method on the underlying Graph object, or any callable.
-            - A function of `@Graph.algorithm`, passed by its name or by itself, gets the graph of the metric as `self`. It searches the reduced graph.
+            - A function of `@Graph.algorithm`, passed by itself or by the name that `name=` gives it, gets the graph of the metric as `self`. It searches the reduced graph.
             - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. `graph` holds the edges of the graph that is not reduced: `graph[u]` is a dict {node id: weight}.
             - A callable returns a dict with `path`, the list of the node ids of the route, and `weight`, the sum of the weights of its edges.
             - Default: 'bidirectional_buckets'
