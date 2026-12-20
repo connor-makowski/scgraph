@@ -52,7 +52,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | `uv run nox` | Run tests (C++ then no-C++) across Python 3.11–3.15 and PyPy 3.11 (no-C++ only), and the lint session |
 | `uv run nox -s tests-3.14` | Run both build variants on a single Python version |
 | `uv run utils/bench.py` | Run timing benchmarks (about 40 s) and write `benchmark.md`. Sections in its docstring: `load`, `prepare`, `query`, `distance`, `grid`, `misc`, `snap`, and `synthetic` with `--only` |
-| `python3 utils/compare_versions.py BASE HEAD` | Benchmark two git refs side by side (pass `WORKTREE` to measure uncommitted staged, unstaged, and untracked changes); options in `--help` |
+| `python3 utils/compare_versions.py BASE HEAD` | Benchmark two git refs side by side. `WORKTREE` stands for the files of the checkout, with uncommitted changes and untracked files; options in `--help` |
 | `uv run utils/prettify.py` | Remove unused imports (ruff), format (black) |
 | `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, the imports of `scgraph` with `utils/check_domain_imports.py`, and the snippets of the documents with `utils/check_document_snippets.py`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
 
