@@ -162,6 +162,41 @@ def test_pareto_routes_include_the_route_that_no_weighted_sum_finds(
     ]
 
 
+def test_a_result_of_more_than_1000_routes_warns_and_names_max_routes():
+    # Ten diamonds in a row. The diamond d has two branches from the node 3 * d
+    # to the node 3 * d + 3: one of (1 + 2**d) hours and 1 euro, and one of
+    # 1 hour and (1 + 2**d) euros. Each choice of ten branches has other hours,
+    # and its euros are 1053 minus its hours: the front has 2**10 routes.
+    edges = {}
+    for diamond_id in range(10):
+        first_id, weight = 3 * diamond_id, 1 + 2**diamond_id
+        for middle_id, weights in [
+            (first_id + 1, (weight, 1)),
+            (first_id + 2, (1, weight)),
+        ]:
+            edges[(first_id, middle_id)] = weights
+            edges[(middle_id, first_id + 3)] = (0.5, 0.5)
+    graph = [{} for _ in range(31)]
+    for origin_id, destination_id in edges:
+        graph[origin_id][destination_id] = 1.0
+    geograph = GeoGraph(graph=graph, nodes=[[0, id / 100] for id in range(31)])
+    for metric_id, name in enumerate(["hours", "euros"]):
+        geograph.create_metric(
+            name,
+            weight_per_km=1,
+            edge_weights={edge: w[metric_id] for edge, w in edges.items()},
+        )
+
+    with pytest.warns(UserWarning, match="returned 1024 routes.*max_routes"):
+        routes = geograph.get_pareto_routes(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 0.3},
+            ["hours", "euros"],
+        )
+
+    assert len(routes) == 1024
+
+
 def test_max_routes_keeps_the_routes_with_the_smallest_first_weight():
     results = _example_geograph().get_pareto_routes(
         ORIGIN, DESTINATION, ["hours", "euros"], max_routes=2, output_path=True

@@ -1487,7 +1487,7 @@ class GraphAlgorithms:
         - Get the shortest path between two nodes in the graph, from the shortest path tree of the origin
         - The first query from an origin computes the tree of this origin and keeps it. A later query from this origin reads the tree
         - Use it for many queries from one origin: the first query takes longer than a search of `dijkstra`
-        - The graph keeps one tree for each origin searched, until `reset_cache(["shortest_path_trees"])` or an edit of the graph. A geograph has one graph for each metric, so it keeps one tree for each origin and each metric. No limit bounds the memory of the trees
+        - The graph keeps one tree for each origin searched, until `reset_cache(["shortest_path_trees"])` or an edit of the graph. A geograph has one graph for each metric and each travel profile, and each graph keeps its own trees. No limit bounds the memory of the trees
         - Without a reduction, builds each tree with Dijkstra on the graph and reads it with get_tree_path. A tree holds one weight for each node of the graph
         - After `create_reduction()`, builds each tree on the kept graph of level 1, also when the reduction has several levels. A tree then holds one weight for each node that level 1 keeps. A tree on a higher level is smaller, but each later query then takes longer. `get_cache()` gives `inf` on each node that level 1 reduces, except on the origin. Both builds do the same
         - With several origin nodes, the call runs `dijkstra` and keeps no tree

@@ -17,6 +17,11 @@ except ImportError:
 class GeoGraphEdges:
     """The edges of a `GeoGraph`, each with its class."""
 
+    # The travel profile access of each edge of `graph_object`, by edge id, as
+    # `_read_edge_is_open_to_travel_profile` read it. None before its first call
+    # and after an edit.
+    _edge_travel_profile_access: array | None = None
+
     @property
     def class_table(self) -> list[dict]:
         """
@@ -45,15 +50,58 @@ class GeoGraphEdges:
         """
         return [row["name"] for row in self.travel_profile_table]
 
-    def _check_one_travel_profile(self) -> None:
-        # A search reads one weight for each edge, so it cannot keep each travel
-        # profile on the edges that it may take.
-        if len(self.travel_profile_table) > 1:
+    def _list_travel_profiles_of_searches(self) -> list[str | None]:
+        # The travel profiles that a search names. On a geograph of two travel
+        # profiles or more, a search names one of them, and reads the weights
+        # of its metric with infinity on each edge closed to it. On a geograph
+        # of one travel profile or none, every edge is open to a search: it
+        # names none, and reads the weights of its metric.
+        travel_profiles = self.travel_profiles
+        return travel_profiles if len(travel_profiles) > 1 else [None]
+
+    def _find_travel_profile_id_of_query(
+        self, travel_profile: str | None
+    ) -> int | None:
+        # The id of the travel profile whose closed edges a search skips. None
+        # when every edge is open to the query: the geograph has fewer than two
+        # travel profiles. A geograph of two travel profiles or more has no
+        # default travel profile.
+        travel_profiles = self.travel_profiles
+        travel_profiles_of_searches = self._list_travel_profiles_of_searches()
+        if travel_profiles_of_searches == [None] and travel_profile in [None, *travel_profiles]:
+            return None
+        if travel_profile is None or travel_profile not in travel_profiles_of_searches:
             raise ValueError(
-                f"This geograph has the travel profiles {self.travel_profiles}, "
-                "and a search runs on the network of one travel profile. "
-                "select(travel_profiles=[name]) gives the network of one of them"
+                (
+                    "travel_profile must name one of the travel profiles "
+                    f"{travel_profiles} of this geograph: got {travel_profile!r}"
+                )
+                if travel_profiles
+                else "This geograph has no travel profiles: travel_profile "
+                f"must be None, got {travel_profile!r}"
             )
+        return travel_profiles_of_searches.index(travel_profile)
+
+    def _read_edge_is_open_to_travel_profile(
+        self, travel_profile_id: int
+    ) -> bytes:
+        # One byte for each edge, by edge id: 1 when the travel profile may take
+        # the edge, 0 otherwise. An access of 255 has every bit set, so it opens
+        # the edge to every travel profile.
+        node_first_edge_ids, edge_destination_node_ids, _ = (
+            self._read_edge_arrays()
+        )
+        if self._edge_travel_profile_access is None:
+            self._edge_travel_profile_access = (
+                self._edge_classes.list_values_of_edges(
+                    "edge_travel_profile_access",
+                    node_first_edge_ids,
+                    edge_destination_node_ids,
+                )
+            )
+        return bytes(self._edge_travel_profile_access).translate(
+            bytes(access >> travel_profile_id & 1 for access in range(256))
+        )
 
     def _sync_graph_edits(self) -> bool:
         # Detect edits made directly on `graph_object` (or a replacement of
@@ -88,6 +136,7 @@ class GeoGraphEdges:
             # `_invalidate_metrics_on_edit()` already dropped on a real edit.
             self._edge_arrays = graph._get_edge_arrays()
             self._edge_class_ids = None
+            self._edge_travel_profile_access = None
         elif rows is not None and sum(map(len, rows)) != len(
             self._edge_arrays[1]
         ):

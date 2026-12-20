@@ -265,7 +265,7 @@ Two docstrings explain this code with an example:
   * Without these arguments, a geograph made from a list of dictionaries has no classes.
 * **The array of the class ids**: A network file and the weights per km of `create_metric` need a `uint8` array by edge id: the class id of each edge. The geograph keeps this array beside the arrays of the edges.
 * **The metrics**: Each metric is one record, with a `float64` array of weights by edge id and the weight per km of the off-graph legs (`off_graph_weight_per_km`). The record of `length` has no array: its weights are those of `graph_object`. The geograph builds this record without a read of the edges, and builds it again when `graph_object` or `geograph_units` changes. The attribute `metrics` lists the names of the metrics, and `metric_table` gives their rows.
-* **The travel profiles**: A travel profile is the rules of one kind of traffic on the roads, such as `car` or `foot`. `travel_profile_table` gives the rows of the travel profiles, from 1 to 8, each with its `name`. For each edge, the array `edge_travel_profile_access` holds one bit for each row: the bit is set when the travel profile may take the edge, in its direction. The value 255 opens the edge to every travel profile: a connector of a join, an edge that an edit adds, and each edge of a network without travel profiles have it. A search reads one weight for each edge, so a query on a geograph of two travel profiles or more raises a `ValueError`. `select(travel_profiles=[name])` gives the network of one travel profile.
+* **The travel profiles**: [guides/networks.md](guides/networks.md#the-travel-profiles) defines a travel profile. `travel_profile_table` gives the rows of the travel profiles, from 1 to 8, each with its `name`. For each edge, the array `edge_travel_profile_access` holds one bit for each row: the bit is set when the travel profile may take the edge, in its direction. Section 7 gives the value 255. A query on a geograph of two travel profiles or more names one travel profile (*One `Graph` for each metric* below). `select(travel_profiles=[name])` gives the network of one travel profile.
 * **An edge without a class**: Its class id is 255, its edge mode is `None`, and it has no weight at a hub. In `create_metric`, it takes the weight per km of the edge mode `None`: a number of `weight_per_km` gives it, and a dict by edge mode gives it with the key `None`.
 * **The kernels**: The kernels of the weights have a C++ version (`scgraph/cpp/src/metric_weights.hpp`) and a pure-Python version (`scgraph/metrics/metric_weights.py`).
 * **The default metric**: `default_metric` names the metric of a query that names no metric. It is `length`, until the caller sets it. For example, after `load_from_osmnx_graph`, `geograph.default_metric = "travel_time"` makes a query find the fastest route, and the `length` of this geograph is still in km.
@@ -274,6 +274,9 @@ Two docstrings explain this code with an example:
   * In the C++ build, the graphs of all the metrics share `node_first_edge_ids` and `edge_destination_node_ids`.
   * A search on the graph of a metric returns `{"path", "weight"}`, and `weight` holds the weight of the route in the metric.
   * On a reduced geograph, the graph of each metric reads the one reduction of the geograph (section 4).
+  * On a geograph of two travel profiles or more, a query names a travel profile. Its graph holds the weights of the metric for this travel profile: the weights of the metric, with infinity on each edge that the profile may not take. Every search reads an infinite weight as a closed edge, so no kernel knows the travel profiles. An open edge keeps its weight, bit for bit.
+  * The geograph keeps these weights in one record for each pair (metric, travel profile), `length` included. Each record holds 8 bytes for each edge, beside the weights of the metric itself. On a geograph of two travel profiles or more, the first query builds the weights of every metric for every travel profile, so that a route does not depend on the order of the queries. An edit, `create_metric`, `remove_metric`, `add_elevations` and `reset_cache()` drop the records that they change.
+  * The reduction of such a geograph holds `length`, then the records of every travel profile (step 9 of the docstring of `scgraph/geographs/geograph_reduction.py`).
 
 **After an edit.** An edit of the graph changes the ids of the edges, so an array by edge id is out of date. This table gives what scgraph does with each part:
 
@@ -348,6 +351,8 @@ An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bou
 
 `snap_to_node_modes` lists the node modes that a query point may snap to, in place of this default.
 
+**The travel profile.** A query of a travel profile snaps to a node with an edge that leaves it and is open to the travel profile.
+
 **The indexes.** The geograph has one `OrderedSnapIndex` of all its nodes. It builds one more `OrderedSnapIndex` for each node mode, at the first query that snaps to this node mode. A query point snaps to the closest node among the indexes of its node modes. The nodes of a network file are sorted by node mode, so the index of a node mode reads the points of its nodes in the file.
 
 `scgraph/snapping/node_snapping.py` holds these indexes and gives the index of a query. Its docstring gives an example with real values.
@@ -371,7 +376,7 @@ Example: the metric `hours` gives 1 / 30 hour to 1 km of an off-graph leg. The w
 If the straight line from origin to destination is not longer than the shortest connection of either point to the network, `scgraph` returns the straight line and runs no search. Both lengths include `snap_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
-* The search runs on the graph of the metric of the query: `get_graph_object(metric)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
+* The search runs on the graph of the metric and of the travel profile of the query: `get_graph_object(metric, travel_profile)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
 * No search takes a closed edge. When every route needs one, the search raises `PathNotFoundError`.
 * `dijkstra_buckets` and `bidirectional_buckets` group nodes into a ring of distance buckets instead of a priority queue (Dial's algorithm). [`scgraph/cpp/src/bucket_ring.hpp`](scgraph/cpp/src/bucket_ring.hpp) explains the bucket width, the ring size and the search steps; `scgraph/search/graph.py` is the pure-Python version.
 * `a_star` uses a distance to the destination as a lower bound. The argument `heuristic_fn` is the function that gives this distance:
@@ -600,11 +605,13 @@ flowchart TD
 | :--- | :--- | :--- |
 | The snapping index of every node (`snap_index`), and the coordinates in radians | At the load of a network file, at `prepare(["snap_index"])`, or at the first snap | When the nodes change (`add_coord_node`, `remove_node`, `remove_coord_node`), or at `reset_cache()` |
 | One snapping index for each node mode | At the first query that snaps to this node mode | With `snap_index` |
+| On a geograph of two travel profiles or more, one snapping index for each node mode and each travel profile | At the first query of this travel profile that snaps to this node mode | With `snap_index`, and at an edit of the edges |
 | The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | At the first read of an edge or of a metric | At an edit of the geograph, at the first read after an edit of `graph_object`, or at `reset_cache()` |
 | The id of the class of each edge, by edge id | At the load of a network file with classes, or at the first call that needs the array (`create_metric` from weights per km, `save_as_scgraph`) | With the edges |
 | The computed weights of a metric created by `create_metric()` | At `create_metric(..., lazy=False)`, at `prepare(["metrics"])`, or at the next read | At an edit of the network or at `reset_cache()`. Its saved definition (`MetricDefinition`) stays so it recomputes lazily |
 | The ratio `min_weight_per_length_unit` of a metric: the smallest weight of one unit of length | At the first A* search by this metric | At an edit, at `reset_cache()`, or with the record of the metric |
 | The record of `length` | At the first read of `length` | When `graph_object` or `geograph_units` changes |
+| On a geograph of two travel profiles or more, the record of each metric for each travel profile, `length` included | At the first query, for every metric and every travel profile, so that a route does not depend on the order of the queries | At an edit, at `reset_cache()`, and when `create_metric`, `remove_metric` or `add_elevations` changes the metric or a metric that it reads. Its `Graph` is dropped with the `Graph` of each metric |
 | `geokdtree` (`_geokdtree`) | At the first read of `geokdtree` | With `snap_index`, when its setter gets `None` |
 | The `Graph` of each metric other than `length`, with its trees and its hierarchies | At the first query by this metric, at `prepare(["reduction"])` when a reduction is active, or at `prepare(["hierarchy"])` when a hierarchy is configured for that metric | At an edit of the network, at `reset_cache()`, at `remove_metric`, when `create_metric` replaces the metric, or when the shared reduction changes. Per-metric hierarchy settings stay alive across rebuilds until `remove_*_hierarchy()` or `remove_metric()` |
 | The graph of the kept nodes of the reduction (`_kept_node_graph`), which `get_pareto_routes` reads | At the first `get_pareto_routes` on a reduced geograph | With the reduction of the geograph (`_drop_reduction`) |

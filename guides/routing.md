@@ -73,13 +73,32 @@ route = oceania.get_route(
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#3-answering-a-geographic-query) explains the weight of the off-graph legs in a search, when a point has several nodes.
 
-`get_closest_node_id` gives the id of the node that a point snaps to with the default `origin_snap_type`, `'closest'`. It takes the same node modes as `snap_to_node_modes`. With this id, you can read the data of the node, or search `get_graph_object()` from it:
+`get_closest_node_id` gives the id of the node that a point snaps to with the default `origin_snap_type`, `'closest'`. It takes the same node modes as `snap_to_node_modes`. With this id, you can read the data of the node, or search `get_graph_object()` from it.
 
 ```py
 # The road node closest to the port of Wellington, and its elevation in metres
 node_id = oceania.get_closest_node_id({"latitude": -41.28, "longitude": 174.78}, node_modes=["road"])
 elevation_m = oceania.get_node_elevations([node_id])[0]
 ```
+
+On a network of two travel profiles or more, give the same `travel_profile` to both calls.
+
+## The Travel Profile of a Query
+
+[Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles) defines a travel profile. A network of several travel profiles holds the ways of each one. A query on such a network names one travel profile:
+
+```py
+streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "foot"])
+by_car = streets.get_route(origin=origin, destination=destination, travel_profile="car")
+on_foot = streets.get_route(origin=origin, destination=destination, travel_profile="foot")
+```
+
+- The route takes only the edges that its travel profile may take, in their direction.
+- Each query point snaps to a node with an edge that leaves it and is open to the travel profile. So a query of a car snaps to a road, also when a footway is closer to the point.
+- `get_route`, `get_weight_matrix`, `get_pareto_routes`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
+- A network of two travel profiles or more has no default travel profile. A query without `travel_profile`, or with an unknown name, raises a `ValueError` that lists the travel profiles.
+- An edge keeps its weight in each metric for each travel profile that may take it. So the route has the weight of the route on `select(travel_profiles=[name])`, when the two networks have the same components.
+- On a geograph of two travel profiles or more, the geograph keeps the weights of each metric for each travel profile. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md) (section 2) gives their memory.
 
 ## Choosing an Algorithm
 
@@ -149,7 +168,7 @@ to_london = world_sea.get_route(
 )
 ```
 
-The first call from an origin takes longer than a query of `dijkstra`. So `cached_shortest_path` saves time only when an origin has many destinations. The geograph keeps one tree for each origin and each metric, and no limit bounds this memory. An edit of the network or `reset_cache(["shortest_path_trees"])` frees the trees. On a reduced network, a tree holds one weight for each node that the first level of the reduction keeps.
+The first call from an origin takes longer than a query of `dijkstra`. So `cached_shortest_path` saves time only when an origin has many destinations. The geograph keeps one tree for each origin, each metric and each travel profile, and no limit bounds this memory. An edit of the network or `reset_cache(["shortest_path_trees"])` frees the trees. On a reduced network, a tree holds one weight for each node that the first level of the reduction keeps.
 
 ### Weight Matrix
 

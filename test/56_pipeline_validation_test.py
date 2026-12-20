@@ -4,7 +4,7 @@ import importlib
 
 import pytest
 
-from helpers import great_circle_km
+from helpers import great_circle_km, write_network_of_two_nodes
 from scgraph import GeoGraph, pipelines
 from scgraph.pipelines.steps.step4_validation_cases import (
     load_validation_cases,
@@ -107,6 +107,26 @@ def test_a_route_much_longer_than_its_reference_fails(two_towns):
 
     assert not result.is_success
     assert result.failures[0]["id"] == "west_town_east_town"
+
+
+def test_a_network_of_several_travel_profiles_is_checked_on_the_edges_of_car(
+    tmp_path,
+):
+    # The street of 1 km is open to car (bit 1) only, and foot is the first
+    # travel profile
+    street = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "street.scgraph",
+            [{"name": "foot"}, {"name": "car"}],
+            [0b10, 0b10],
+        )
+    )
+
+    result = validate_network(
+        street, [a_case("route_lengths", destination=(0, 0.01), reference=1.0)]
+    )
+
+    assert result.is_success
 
 
 def test_a_road_distance_fails_when_the_road_goes_one_way_only():
