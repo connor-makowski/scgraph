@@ -168,7 +168,7 @@ to_london = world_sea.get_route(
 )
 ```
 
-The first call from an origin takes longer than a query of `dijkstra`. So `cached_shortest_path` saves time only when an origin has many destinations. The geograph keeps one tree for each origin and each metric, and no limit bounds this memory. An edit of the network or `reset_cache(["shortest_path_trees"])` frees the trees. On a reduced network, a tree holds one weight for each node that the first level of the reduction keeps.
+The first call from an origin takes longer than a query of `dijkstra`. So `cached_shortest_path` saves time only when an origin has many destinations. The geograph keeps one tree for each origin, each metric and each travel profile, and no limit bounds this memory. An edit of the network or `reset_cache(["shortest_path_trees"])` frees the trees. On a reduced network, a tree holds one weight for each node that the first level of the reduction keeps.
 
 ### Weight Matrix
 
