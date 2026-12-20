@@ -88,7 +88,7 @@ print(output)
 # Birmingham and Zaragoza are off the graph. They snap to London and to Madrid, their closest nodes
 ```
 
-`algorithm_fn` takes an algorithm of `@Graph.algorithm`, by its name or by its function. The algorithm then searches the reduced graph of the geograph:
+`algorithm_fn` takes an algorithm of `@Graph.algorithm`, by its function, or by the name that `name=` gives it. The algorithm then searches the reduced graph of the geograph:
 
 ```py
 @Graph.algorithm(name="my_search")
@@ -153,7 +153,7 @@ my_geograph.remove_coord_node()
 
 **Metrics after an edit.** Metrics created with `create_metric()` keep their definition across edits and recompute lazily, while raw metrics without a definition are removed with a `UserWarning` ([Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-by-time-cost-and-co2)). If a metric names a removed edge in `edge_weights`, recomputing it raises a `ValueError`.
 
-An edit on `graph_object`, as above, triggers this invalidation at the next call that reads the metrics. Change the edges of `graph_object` only with `add_edge`, `remove_edge`, `add_node` and `remove_node`. If you change the edges in another way, `create_metric` and `save_as_scgraph` raise a `ValueError`.
+An edit on `graph_object`, as above, triggers this invalidation at the next call that reads the metrics. Change the edges of `graph_object` only with `add_edge`, `remove_edge`, `add_node` and `remove_node`. With the C++ extension, a write into `graph_object.graph` changes a copy and has no effect. In pure Python, such a write changes the edges. scgraph detects it only when the geograph read its edges before the write, and the write changed their count.
 
 **The classes stay.** The methods `add_edge`, `add_coord_edge`, `add_coord_node` and `add_haversine_edge` of a geograph take the keyword `edge_class`: a name of `geograph.classes`.
 
@@ -214,7 +214,6 @@ output = gridGraph.get_route(
     origin={"x": 2, "y": 10},
     destination={"x": 18, "y": 10},
     output_coordinate_path="list_of_lists",  # or 'list_of_dicts' (default)
-    cache=True,  # Cache the origin tree for fast repeated queries
 )
 
 print(output)

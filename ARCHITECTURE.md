@@ -316,7 +316,7 @@ An algorithm returns a dictionary:
 
 Three algorithms of `Graph` prepare a structure once and then answer queries from it:
 
-* **`cached_shortest_path`**: `get_shortest_path_tree(origin_id)` runs Dijkstra from one origin to every node. `get_tree_path` reads one path from that tree. `cached_shortest_path` keeps the tree of each origin, so a second query from the same origin runs no search. On a reduced graph, it builds the tree on the kept graph of the last level, as the other searches do (section 4).
+* **`cached_shortest_path`**: `get_shortest_path_tree(origin_id)` runs Dijkstra from one origin to every node. `get_tree_path` reads one path from that tree. `cached_shortest_path` keeps the tree of each origin, so a second query from the same origin runs no search. On a reduced graph, it builds the tree on the kept graph of the first level (section 4).
 * **`contraction_hierarchy`**: `create_contraction_hierarchy()` configures and optionally builds a read-only `CHGraph` and stores it on the graph. The preprocessing contracts the nodes in order of importance and adds shortcut edges. A query is a bidirectional Dijkstra search that only goes up in that order.
 * **`tnr`**: `create_tnr_hierarchy()` configures and optionally builds a read-only `TNRGraph`. A `TNRGraph` is a `CHGraph` with a set of transit nodes (the most important nodes) and a table of the distances between them. A long query reads the table instead of searching. Each node keeps a cone: the nodes below the transit nodes that a search upward from the node reaches. The C++ build stores a distance with each node of a cone, and the pure-Python build gives the same lengths without these distances.
 
@@ -542,7 +542,7 @@ def my_search(graph, origin_id, destination_id, **kwargs):
 * **On a reduced graph**: It replaces an end inside a chain by a dictionary of distances to the boundary nodes. It runs the function on `search_graph`. It then expands the returned path to the original nodes.
 * **With `bidirectional=True`**: The function can also read `graph.search_inverse_graph`.
 * **On a graph with higher levels** (section 4, step 4): It runs the function on the graph of the last level. The argument `graph` is then that graph, and `graph.search_graph` is its reduced graph. The nodes of this graph are the kept ids of the level below, from 0 to K-1. The decorator gives the origin and the destination in these ids, and returns the path in the node ids of the caller's graph. A function that reads node ids from another argument, such as a list of distances by node id, sets `uses_caller_graph=True`.
-* **The built-in algorithms**: They search the kept graph of the last level, not `search_graph`. `contraction_hierarchy` and `tnr` search the hierarchy of the deepest level that keeps 32 nodes or more.
+* **The built-in algorithms**: They search the kept graph of the last level, not `search_graph`. `cached_shortest_path` searches the kept graph of the first level. `contraction_hierarchy` and `tnr` search the hierarchy of the deepest level that keeps 32 nodes or more.
 * **With `uses_caller_graph=True`**: It runs the function on the caller's graph at the first reduction level, and `graph` is always the caller's graph. A function needs this option when it reads data owned by the caller's graph, such as a custom attribute.
 * **On a graph that is not reduced**: It calls the function directly.
 
@@ -580,7 +580,7 @@ flowchart TD
 ### Caches in Memory
 
 **Of a `Graph`.** A cache of a graph holds a structure that the graph built from its edges. `reset_cache(targets=None)` clears the caches of the list below. It keeps the settings that `create_reduction()`, `create_contraction_hierarchy()` and `create_tnr_hierarchy()` saved. The classes `ReductionSettings`, `CHSettings` and `TNRSettings` hold these settings. `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
-* the shortest path trees of `cached_shortest_path`. On a reduced graph, the graph keeps trees of the kept graph of the last level, and `get_cache()` gives them with one entry for each node;
+* the shortest path trees of `cached_shortest_path`. On a reduced graph, the graph keeps trees of the kept graph of the first level, and `get_cache()` gives them with one entry for each node;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the kept graph of the reduction, its inverse, and the maps between node ids and kept ids. The first search or the build of a higher level builds the kept graph and the maps. The first bidirectional search builds the inverse. The kept graph holds a copy of the edges of the reduced graph between kept nodes;
 * the graph of the next level (`_second_level_graph`), with its own reduction and its own caches, and so on for each higher level;

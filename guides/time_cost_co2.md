@@ -115,7 +115,7 @@ A weighted sum can also add two metrics of different units: `weighted_sum_of={"c
 - **The way.** A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. `class_weight_per_km` and `weight_at_hub` need `weight_per_km`.
 - **The off-graph legs.** `off_graph_weight_per_km` gives the weight of 1 km of an off-graph leg. A call with `edge_weight_fn` or with a dict of `weight_per_km` gives it. Without it, a number of `weight_per_km` gives this weight, and a weighted sum adds the weights of its metrics.
 - **The classes.** Each class that has an edge needs a weight per km: its own, or that of its edge mode. A geograph without classes takes one number as `weight_per_km`.
-- **The values.** A weight is a number of zero or more. A wrong argument raises a `ValueError` that names it.
+- **The values.** A weight is a number of zero or more. A wrong value raises a `ValueError` that names the argument, and a wrong type raises a `TypeError`.
 - **The name.** A metric of the same name is replaced, and `remove_metric(name)` removes a metric.
 - **Lazy computation.** Pass `lazy=True` to validate argument types, metric names, class/mode keys, and `off_graph_weight_per_km` at the call. Edge-dependent checks and weight computation run at `prepare()` or the next read.
 
@@ -201,7 +201,7 @@ The search keeps several routes at each node, so it takes longer than `get_route
 | `dominance_tolerance` | The result leaves out a route when a returned route is within this tolerance of it in every metric. With `0.01`, each Pareto route has a returned route within 1 % of it in every metric | `0`: every Pareto route |
 | `max_search_labels` | A **label** is a route from the origin to one node that the search keeps. The search stops when it has made `max_search_labels` labels. It returns the Pareto routes that it found, and warns. The warning gives the weight in the first metric below which the result holds every Pareto route. A search that stops before it finds a route raises a `MemoryError` | 30,000,000 labels |
 
-On `europe`, each road node keeps the routes of many combinations of road, rail, sea and air. So the search makes many labels at each road node. The count of labels grows with the length of the route. When the search reaches `max_search_labels`, it returns the Pareto routes that it found so far, and warns. A loaded network is already reduced, because its loader reduces it ([Graph Reduction](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction)). To make fewer labels, load the network without the roads: `GeoGraph.load_geograph("europe").select(node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a network without the roads has no flight.
+On `europe`, each road node keeps the routes of many combinations of road, rail, sea and air. So the search makes many labels at each road node. The count of labels grows with the length of the route. When the search reaches `max_search_labels`, it returns the Pareto routes that it found so far, and warns. A loaded network needs no call for its reduction, because its first query builds it ([Graph Reduction](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction)). To make fewer labels, load the network without the roads: `GeoGraph.load_geograph("europe").select(node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a route that starts on a railway or at sea takes no flight. A place that snaps to an airport still gets a route by air: give `snap_to_node_modes` to start on a railway or at a port.
 
 Each query point snaps to its closest node. The docstring of [`get_pareto_routes`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.get_pareto_routes) gives every argument.
 
@@ -232,12 +232,12 @@ A geograph lists its node modes, classes, metrics, nodes and edges. A plural nam
 
 ```py
 europe.node_modes  # ['road', 'rail', ...]: the names of the node modes
-europe.classes  # ['motorway', 'motorway_link', ...]: the names of the classes
+europe.classes  # ['babelmandeb', 'bering', ...]: the names of the classes, in alphabetical order
 europe.metrics  # ['length', 'hours', ...]: the names of the metrics
 
 # One row for each: the source of a node mode, the edge mode of a class, the units of a metric
 europe.node_mode_table  # [{'name': 'road', 'source': 'osm', ...}, ...]
-europe.class_table  # [{'name': 'motorway', 'edge_mode': 'road'}, ...]
+europe.class_table  # [{'edge_mode': 'sea', 'name': 'babelmandeb'}, ...]
 europe.metric_table  # [{'name': 'length', 'units': 'km', ...}, {'name': 'hours', 'units': 'h', ...}, ...]
 
 # The airports around Paris: bbox is (south, west, north, east) in degrees

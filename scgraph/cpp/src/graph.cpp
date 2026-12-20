@@ -138,27 +138,18 @@ std::unordered_map<int, TreeData> Graph::materialize_cache() const {
     if (kept_cache_.empty() || !reduction_) {
         return cache;
     }
-    // The trees hold the kept ids of the last level. kept_ids gives the node id of each of
-    // them, as run_reduced_entries builds it.
-    const Graph* level = this;
-    level->ensure_kept_graph();
-    const std::vector<int32_t>* kept_ids = &kept_node_ids_;
-    while (level->get_second_level_graph() && level->get_second_level_graph()->get_reduction()) {
-        level = level->get_second_level_graph().get();
-        level->ensure_kept_graph();
-        kept_ids = &level->get_kept_to_root_orig(kept_ids->data());
-    }
     std::unordered_map<int, TreeData> out = cache;
     const int n = this->size();
     const double inf = std::numeric_limits<double>::infinity();
+    // The trees hold the kept ids of level 1 (cached_shortest_path).
     for (const auto& [orig, kt] : kept_cache_) {
         std::vector<double> dists(static_cast<size_t>(n), inf);
         std::vector<int> preds(static_cast<size_t>(n), -1);
-        for (size_t c = 0; c < kept_ids->size(); ++c) {
-            const int v = (*kept_ids)[c];
+        for (size_t c = 0; c < kept_node_ids_.size(); ++c) {
+            const int v = kept_node_ids_[c];
             dists[v] = kt.distances[c];
             if (kt.predecessors[c] >= 0) {
-                preds[v] = (*kept_ids)[kt.predecessors[c]];
+                preds[v] = kept_node_ids_[kt.predecessors[c]];
             } else if (std::isfinite(kt.distances[c]) && v != orig) {
                 preds[v] = orig;
             }
@@ -1253,11 +1244,15 @@ GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVari
 }
 
 GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) {
-    return find_route_with_trees(origin_id, destination_id, weight_only, kept_cache_, cache);
+    // A tree of the cache is on the kept graph of level 1, so a later query replaces its two
+    // ends on one level only. A tree on a higher level is smaller, but a later query then
+    // replaces its ends on every level, and this step takes longer than the read of the tree.
+    return find_route_with_trees(origin_id, destination_id, weight_only, 0, kept_cache_, cache);
 }
 
 GraphResult Graph::find_route_with_trees(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                         bool weight_only, std::unordered_map<int, KeptTreeData>& kept_trees,
+                                         bool weight_only, int max_descent_levels,
+                                         std::unordered_map<int, KeptTreeData>& kept_trees,
                                          std::unordered_map<int, TreeData>& trees) {
     input_check(origin_id, destination_id);
     ensure_reduction();
@@ -1335,6 +1330,7 @@ GraphResult Graph::find_route_with_trees(const NodeIdVariant& origin_id, const N
 
     ReducedQueryOptions opts;
     opts.weight_only = weight_only;
+    opts.max_descent_levels = max_descent_levels;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_cached);
 }
 
@@ -1348,14 +1344,15 @@ std::vector<std::vector<int>> Graph::find_paths_from_origin(
         }
     }
     // The trees of this call live in these two maps, so the call reads no tree of the cache
-    // and adds none.
+    // and adds none. The call frees its tree when it returns, so the tree is on the kept graph
+    // of the last level, where its build takes the least time.
     std::unordered_map<int, KeptTreeData> kept_trees;
     std::unordered_map<int, TreeData> trees;
     std::vector<std::vector<int>> paths;
     for (const auto& node_ids : node_ids_of_each_destination) {
         try {
             paths.push_back(find_route_with_trees(origin_id, std::set<int>(node_ids.begin(), node_ids.end()), false,
-                                                  kept_trees, trees)
+                                                  -1, kept_trees, trees)
                                 .path);
         } catch (const PathNotFoundException&) {
             paths.emplace_back();
