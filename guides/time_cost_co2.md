@@ -63,6 +63,7 @@ route["transfers"]  # [{'node_id': ..., 'node_mode': 'airport'}, ...]: each tran
 The first leg and the last leg are the two off-graph legs: their `edge_mode` is `off_graph`. An off-graph leg ends at a node of the network: this node is not a transfer. Here each query point is less than 0.5 km from its node, so the loop prints 0 km for each off-graph leg.
 
 The hours of a leg by air include the wait at its two airports: 3 hours at each, from `weight_at_hub`. A leg also holds `class_lengths` and `coordinate_path`. `class_lengths` gives the km of the leg on each class.
+On a network of two travel profiles or more, a leg of the mode `road`, `off_graph` or None also holds `travel_profile`: the name of the travel profile of the route.
 
 ## Three Ways to Compute the Weights
 
