@@ -81,10 +81,6 @@ class GeoGraphArrays:
             network_file.read_node_mode_table_and_ids(metadata, node_count)
         )
         graph = Graph._from_edge_arrays(*edge_arrays)
-        for row in metric_table[1:]:
-            check_weights(
-                row["name"], arrays[f"metric_{row['name']}"], *edge_arrays[:2]
-            )
         # `cls` is `GeoGraph`, whose constructor takes these arguments
         geograph = cast("type[GeoGraph]", cls)(
             graph=graph,
@@ -139,16 +135,20 @@ class GeoGraphArrays:
                 arrays.get("edge_class_ids"),
                 arrays.get("edge_travel_profile_access"),
             )
-        geograph._metrics = {
-            row["name"]: Metric(
-                row["name"],
+        for row in metric_table[1:]:
+            name = row["name"]
+            if "definition" in row:
+                geograph._create_metric_of_header(row)
+                continue
+            weights = arrays[f"metric_{name}"]
+            check_weights(name, weights, *edge_arrays[:2])
+            geograph._metrics[name] = Metric(
+                name,
                 row.get("units"),
                 row.get("description"),
-                arrays[f"metric_{row['name']}"],
+                weights,
                 row["off_graph_weight_per_km"],
             )
-            for row in metric_table[1:]
-        }
         geograph._length_description = metric_table[0].get("description")
         geograph.metadata = {
             key: value
@@ -199,6 +199,7 @@ class GeoGraphArrays:
         arrays.update(
             (f"metric_{name}", metric_record.weights)
             for name, metric_record in metrics.items()
+            if not metric_record.is_by_travel_profile
         )
         if self._elevations is not None:
             arrays.update(self._elevations)
@@ -247,7 +248,7 @@ class GeoGraphArrays:
             node_mode_table=self.node_mode_table,
             node_mode_ids=node_mode_ids,
             metric_table=self.metric_table[:1]
-            + [record.get_info() for record in metrics.values()],
+            + [record.get_info(for_header=True) for record in metrics.values()],
             class_table=(
                 self.class_table if "edge_class_ids" in arrays else None
             ),

@@ -34,6 +34,14 @@ HOW THE WEIGHTS ARE COMPUTED
 names. A "kernel" is a loop over all the edges, in C++ and in pure Python.
 `scgraph/cpp/src/metric_weights.hpp` explains the kernels of the metrics.
 
+METRICS BY TRAVEL PROFILE
+
+On a geograph of two travel profiles or more, a metric is "by travel profile" when a
+weight is a dictionary `{travel profile: weight}`, or when it sums such a metric. The
+geograph keeps its definition, and no weights. For a query by car, the weight of `car`
+replaces each dictionary: `{"road": {"car": 0.02, "bike": 0.07}}` gives `{"road": 0.02}`.
+The `TravelProfileNetwork` of the car keeps the weights that this definition gives.
+
 THE RULE: RECOMPUTABLE AND RAW METRICS
 
 A metric created by `create_metric` keeps its `MetricDefinition`: the saved
@@ -60,13 +68,13 @@ is the weighted sum `{"hours": 30, "length": 0.5}`:
 """
 
 from array import array
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from itertools import compress
 from math import inf, isfinite, nan
 import numbers
 from operator import truediv
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from scgraph.network_model.edge_classes import find_edge_id
 from scgraph.network_model.network_file import NO_CLASS_ID
@@ -100,7 +108,7 @@ class MetricDefinition:
     weight_at_hub: dict | None = None
     weighted_sum_of: dict[str, float] | None = None
     edge_weight_fn: Callable | None = None
-    off_graph_weight_per_km: float | None = None
+    off_graph_weight_per_km: float | dict | None = None
     edge_weights: dict[tuple[int, int], float | None] | None = None
     available_metrics: tuple[str, ...] | None = None
 
@@ -120,7 +128,7 @@ class Metric:
     # are the lengths of `graph_object`), and None for a metric with a `definition`
     # whose weights have not been computed yet or were invalidated.
     weights: array | memoryview | None
-    # The weight of 1 km of an off-graph leg
+    # The weight of 1 km of an off-graph leg, unused before a definition is resolved
     off_graph_weight_per_km: float
     # The result of `get_min_weight_per_length_unit`, at the first A* search.
     min_weight_per_length_unit: float | None = None
@@ -147,15 +155,24 @@ class Metric:
     # the weights of the metric for this travel profile: infinity on each edge
     # that the profile may not take. None for the record of the metric itself.
     travel_profile_id: int | None = None
+    # True for a metric by travel profile (module docstring)
+    is_by_travel_profile: bool = False
 
-    def get_info(self) -> dict:
-        """Return the info of the metric: what describes it, without its weights."""
+    def get_info(self, for_header: bool = False) -> dict:
+        """Return the info of the metric: what describes it, without its weights. The
+        header of a network file holds its `definition` encoded."""
         info = {
             "name": self.name,
             "units": self.units,
             "description": self.description,
             "off_graph_weight_per_km": self.off_graph_weight_per_km,
         }
+        if self.is_by_travel_profile and self.definition is not None:
+            # The definition also gives the weight of an off-graph leg
+            info["off_graph_weight_per_km"] = None
+            info["definition"] = encode_definition(self.definition)
+            if not for_header:
+                info["definition"] = decode_definition(info["definition"])
         return {key: value for key, value in info.items() if value is not None}
 
     def convert_weight(
@@ -214,6 +231,93 @@ class Metric:
                 filter(isfinite, ratios), default=0.0
             )
         return self.min_weight_per_length_unit
+
+
+def resolve_definition_for_travel_profile(
+    name: str, definition: MetricDefinition, travel_profile: str | None
+) -> MetricDefinition:
+    """Return the definition of the metric `name` with the weights of `travel_profile`.
+
+    Raises:
+        ValueError: A dictionary does not name `travel_profile`, or the network has none.
+    """
+
+    def resolve(argument, weight):
+        if not isinstance(weight, Mapping):
+            return weight
+        if travel_profile is None:
+            raise ValueError(
+                f"{argument}={dict(weight)}: this network has no travel profiles"
+            )
+        if travel_profile not in weight or (
+            weight[travel_profile] is None
+            and argument == "off_graph_weight_per_km"
+        ):
+            raise ValueError(
+                f"The metric {name!r} has no weight for the travel profile "
+                f"{travel_profile!r} in {argument}={dict(weight)}. Give a weight for "
+                f"each travel profile, such as {{{travel_profile!r}: 1 / 60, ...}}: "
+                "math.inf closes the edges to a travel profile"
+            )
+        _check_weight_per_km_value(
+            f"{argument}[{travel_profile!r}]", weight[travel_profile]
+        )
+        return weight[travel_profile]
+
+    resolved = {}
+    for argument in ("weight_per_km", "class_weight_per_km"):
+        weights = getattr(definition, argument)
+        if isinstance(weights, Mapping):
+            resolved[argument] = {
+                key: resolve(f"{argument}[{key!r}]", weight)
+                for key, weight in weights.items()
+            }
+    resolved["off_graph_weight_per_km"] = resolve(
+        "off_graph_weight_per_km", definition.off_graph_weight_per_km
+    )
+    return replace(definition, **resolved)
+
+
+def copy_weights(
+    weights: object,
+    convert_key: Callable = lambda key: key,
+    convert_weight: Callable = lambda weight: weight,
+) -> Any:
+    """Return a copy of nested dictionaries of weights, with each key and each weight
+    converted. A value that is no dictionary is one weight."""
+    if not isinstance(weights, Mapping):
+        return convert_weight(weights)
+    return {
+        convert_key(key): copy_weights(weight, convert_key, convert_weight)
+        for key, weight in weights.items()
+    }
+
+
+def encode_definition(definition: MetricDefinition) -> dict:
+    """Return the arguments of `create_metric` that a definition holds, as the JSON
+    header of a network file holds them. JSON has no infinity and no key None: an infinite
+    weight is null, and the edge mode None has the key "null"."""
+    return {
+        argument: copy_weights(
+            value,
+            lambda key: "null" if key is None else key,
+            lambda weight: None if weight in (None, inf) else float(weight),
+        )
+        for argument, value in vars(definition).items()
+        if value is not None
+    }
+
+
+def decode_definition(encoded_definition: dict) -> dict:
+    """Return the arguments of `create_metric` that `encode_definition` encoded."""
+    definition = copy_weights(
+        encoded_definition,
+        convert_weight=lambda weight: inf if weight is None else weight,
+    )
+    weight_per_km = definition.get("weight_per_km")
+    if isinstance(weight_per_km, dict) and "null" in weight_per_km:
+        weight_per_km[None] = weight_per_km.pop("null")
+    return definition
 
 
 def resolve_weights_per_km(
@@ -306,7 +410,8 @@ def resolve_weights_per_km(
     )
     class_weights_per_km = array("d", [nan] * class_id_count)
     if None in weight_per_km_of_edge_mode:
-        class_weights_per_km[NO_CLASS_ID] = weight_per_km_of_edge_mode[None]
+        weight = weight_per_km_of_edge_mode[None]
+        class_weights_per_km[NO_CLASS_ID] = parse_weight(weight)
     elif count_edges_of_class_id(NO_CLASS_ID):
         raise ValueError(
             "weight_per_km gives no weight for the edge mode None of the edges "
@@ -559,7 +664,9 @@ def _refuse_unknown_edge_modes(
         if key not in edge_modes:
             raise ValueError(
                 f"{argument_name} has the key {key!r}, which is no edge mode of "
-                f"this geograph: its edge modes are {edge_modes}"
+                f"this geograph: its edge modes are {edge_modes}. A weight per km "
+                "by travel profile has the form {edge mode: {travel profile: "
+                "weight}}"
             )
 
 

@@ -257,7 +257,6 @@ def join_network_arrays(
         )
     (geograph_units,) = units
     elevation_names = _find_kept_elevation_names(networks)
-    _warn_of_dropped_metrics(networks)
     # The node mode table and the node mode ids of each network
     node_mode_tables, node_mode_ids_of_networks = zip(
         *(
@@ -326,17 +325,22 @@ def join_network_arrays(
         class_name
         for edges in connectors.values()
         for _, class_name in edges.values()
-        if class_name is not None
     )
+    class_rows_of_connectors = [
+        CLASS_TABLE[CLASS_IDS[name]]
+        for name in class_names_of_connectors
+        if name is not None
+    ]
     class_table, joined_class_ids = join_class_tables(
         [
             *(metadata.get("classes") or [] for _, metadata in networks),
-            [
-                CLASS_TABLE[CLASS_IDS[name]]
-                for name in class_names_of_connectors
-            ],
+            class_rows_of_connectors,
         ]
     )
+    edge_modes = {row["edge_mode"] for row in class_rows_of_connectors}
+    if None in class_names_of_connectors:
+        edge_modes.add("null")  # the header writes the edge mode None so
+    metric_table = _join_metric_tables(networks, edge_modes)
     travel_profile_table, access_translations = join_travel_profile_tables(
         [metadata.get("travel_profiles") or [] for _, metadata in networks]
     )
@@ -435,7 +439,7 @@ def join_network_arrays(
         build_metadata,
         node_mode_table=node_mode_table,
         node_mode_ids=node_mode_ids,
-        metric_table=[{"name": "length", "units": geograph_units}],
+        metric_table=metric_table,
         class_table=class_table if class_table else None,
         travel_profile_table=travel_profile_table or None,
         # The first network gives the defaults of the off-graph legs
@@ -464,22 +468,34 @@ def _find_kept_elevation_names(networks):
     return kept_names
 
 
-def _warn_of_dropped_metrics(networks):
-    """Warn once of the metrics other than `length`, which the join drops."""
-    dropped = list(
-        dict.fromkeys(
-            row["name"]
-            for _, metadata in networks
-            for row in metadata["metrics"][1:]
-        )
-    )
+def _join_metric_tables(networks, edge_modes_of_connectors):
+    """The rows of the metrics of the joined network: `length`, and each metric by
+    travel profile that has the same row in every network and a weight for each edge
+    mode of the connectors. Warn once of the other metrics, which the join drops.
+    """
+    tables = [metadata["metrics"] for _, metadata in networks]
+    joined = {"length": {"name": "length", "units": tables[0][0]["units"]}}
+    for row in tables[0][1:]:
+        definition = row.get("definition")
+        if definition is None or any(row not in table for table in tables):
+            continue
+        weight_per_km = definition.get("weight_per_km")
+        # A sum needs the metrics that it names, which come before it
+        if joined.keys() >= definition.get("weighted_sum_of", {}).keys() and (
+            not isinstance(weight_per_km, dict)
+            or weight_per_km.keys() >= edge_modes_of_connectors
+        ):
+            joined[row["name"]] = row
+    names = dict.fromkeys(row["name"] for table in tables for row in table)
+    dropped = [name for name in names if name not in joined]
     if dropped:
         warnings.warn(
-            f"The join drops the metrics {dropped} and keeps `length` only. A "
-            "metric by edge mode must name every edge mode of the joined network: "
-            "call create_metric() on the joined geograph",
+            f"The join drops the metrics {dropped}. It keeps `length`, and a metric by "
+            "travel profile that is the same in every geograph and has a weight for "
+            "each connector. Call create_metric() on the joined geograph",
             stacklevel=4,
         )
+    return list(joined.values())
 
 
 def _join_sources(networks):

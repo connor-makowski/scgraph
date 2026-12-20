@@ -25,7 +25,8 @@ and `port` to the node 3.
 A metric is one weight for every edge, under a name. The header lists the metrics of
 the file in `metadata["metrics"]`, and `length` is the first one. The file holds one
 array `metric_<name>` for each metric. Example: a file with the metrics `length` and
-`travel_time` holds `metric_length` and `metric_travel_time`.
+`travel_time` holds `metric_length` and `metric_travel_time`. A metric by travel
+profile has no array: its row has a `definition`, the arguments of `create_metric`.
 
 This module is internal. Its functions are `read`, `write`, `get_scgraph_info`,
 `check_content`, `build_header_metadata` and `list_cited_sources`.
@@ -321,8 +322,9 @@ def build_header_metadata(
             of the metric, its `units` and its `description`. The info of a metric
             other than `length` also has `off_graph_weight_per_km`: the weight of
             1 km of an off-graph leg, the straight line between a query point and
-            its node. The default, None, is the info of lengths in km, without a
-            description, as every reader and `save_as_scgraph` write it.
+            its node. A metric by travel profile has a `definition` in its place.
+            The default, None, is the info of lengths in km, without a description,
+            as every reader and `save_as_scgraph` write it.
         class_table: One row for each class, for a network with `edge_class_ids`. A row
             gives the `name` of the class and the `edge_mode` of its edges.
         travel_profile_table: One row for each travel profile, for a network with
@@ -804,7 +806,7 @@ def _check(filename, arrays, metadata, should_check_values=True):
             metadata.get(key) == value,
             f"{key} must be {value!r}, not {metadata.get(key)!r}",
         )
-    # Each metric has its info in the header and one array of weights
+    # Each metric has its info in the header, and one array of weights or a `definition`
     metric_table = metadata["metrics"]
     require(
         metric_table
@@ -814,7 +816,11 @@ def _check(filename, arrays, metadata, should_check_values=True):
     )
     weights_array_names = sorted(filter(_is_weights_array, arrays))
     require(
-        sorted(f"metric_{row['name']}" for row in metric_table)
+        sorted(
+            f"metric_{row['name']}"
+            for row in metric_table
+            if "definition" not in row
+        )
         == weights_array_names,
         "one array of weights per metric expected",
     )
@@ -823,8 +829,11 @@ def _check(filename, arrays, metadata, should_check_values=True):
         "one weight per edge expected",
     )
     require(
-        all("off_graph_weight_per_km" in row for row in metric_table[1:]),
-        "a metric other than length must give off_graph_weight_per_km",
+        all(
+            {"off_graph_weight_per_km", "definition"} & row.keys()
+            for row in metric_table[1:]
+        ),
+        "a metric after length must give off_graph_weight_per_km or definition",
     )
     if should_check_values:
         # The loops over the edges run in C (map, min, max), not in Python
