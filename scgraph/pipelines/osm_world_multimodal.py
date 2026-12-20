@@ -30,7 +30,7 @@ from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.search.graph_backend import has_cpp
 from scgraph.sources.osm.travel_profiles import DEFAULT_TRAVEL_PROFILES
 
-PIPELINE_VERSION = 4
+PIPELINE_VERSION = 5
 
 # The sources of the regional pipeline, with the planet in place of the extract
 SOURCE_TABLE = [
