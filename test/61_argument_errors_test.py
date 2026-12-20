@@ -242,6 +242,7 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
+        lambda geograph: geograph.get_nodes(bbox=(0, 0, 1, float("nan"))),
         lambda geograph: geograph.select(
             bbox=(1, 0, 0, 1), min_node_count_of_component=0
         ),

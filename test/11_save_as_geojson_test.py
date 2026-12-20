@@ -179,6 +179,43 @@ def test_load_from_geojson_brings_a_longitude_back_within_180_degrees(
     assert [0, loaded_longitude] in loaded.nodes
 
 
+def test_load_from_geojson_joins_two_lines_that_meet_at_longitude_180(tmp_path):
+    # RFC 7946 cuts a line at longitude 180: the first line ends at 180 and the
+    # second starts at -180
+    lines = [[[179, 0], [180, 10]], [[-180, 10], [-179, 0]]]
+    geometry = {"type": "MultiLineString", "coordinates": lines}
+    path = tmp_path / "lines.geojson"
+    path.write_text(
+        json.dumps({"type": "GeometryCollection", "geometries": [geometry]})
+    )
+
+    route = GeoGraph.load_from_geojson(str(path)).get_route(
+        origin={"latitude": 0, "longitude": 179},
+        destination={"latitude": 0, "longitude": -179},
+    )
+
+    # The route goes from (0, 179) up to (10, 180) and down to (0, -179)
+    assert route["length"] == pytest.approx(
+        great_circle_km([0, 179], [10, 180])
+        + great_circle_km([10, 180], [0, -179])
+    )
+
+
+def test_select_with_a_bbox_that_crosses_longitude_180_keeps_both_sides(
+    tmp_path,
+):
+    path = tmp_path / "line.geojson"
+    # A line along the equator, from 170 E across longitude 180 to 170 W
+    longitudes = [170, 177, 179, -179, -177, -170]
+    _write_geojson_line(path, [[longitude, 0] for longitude in longitudes])
+    loaded = GeoGraph.load_from_geojson(str(path), max_km_between_nodes=0)
+
+    # As the bbox of Fiji in RFC 7946 (west 177, east -178), it crosses 180
+    part = loaded.select(bbox=(-1, 177, 1, -177), min_node_count_of_component=0)
+
+    assert sorted(lon for _, lon in part.nodes) == [-179, -177, 177, 179]
+
+
 def test_load_from_geojson_accepts_a_point_at_the_pole(tmp_path):
     path = tmp_path / "line.geojson"
     _write_geojson_line(path, [[12, 89.5], [12.5, 90]])

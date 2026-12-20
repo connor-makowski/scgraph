@@ -379,7 +379,7 @@ class GeoGraph(
         Optional Arguments:
 
         - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
-        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its south above its north, or its west beyond its east, raises a ValueError
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north raises a ValueError
 
         Returns:
 
@@ -446,7 +446,7 @@ class GeoGraph(
             - Default: None (every edge)
         - `bbox`
             - Type: Sequence[float] | None
-            - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
+            - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`: a west larger than the east crosses longitude 180. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
             - Default: None (no node is cut)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None
@@ -470,7 +470,7 @@ class GeoGraph(
 
         - `TypeError` if `node_modes`, `classes`, `node_modes_cut_by_bbox` or `travel_profiles` is a string (give a list of names)
         - `ValueError` if a name is not a node mode, a class or a travel profile of this geograph, or `travel_profiles` is empty
-        - `ValueError` if the south of the bbox is above its north, or its west is beyond its east
+        - `ValueError` if the south of the bbox is above its north
         - `ValueError` if `node_modes_cut_by_bbox` is given without `bbox`
         - `ValueError` if the part holds no node
         """

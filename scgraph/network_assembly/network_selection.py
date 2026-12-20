@@ -16,7 +16,8 @@ and `derive_network_file` call it. A part keeps:
 - the edges that a travel profile of `travel_profiles` may take, such as `foot`
   (`scgraph.network_model.travel_profile_access`);
 - the nodes inside a bbox. A bbox is a rectangle of latitudes and longitudes:
-  `(south, west, north, east)`, in degrees. The bbox cuts only the node modes of
+  `(south, west, north, east)`, in degrees. A bbox whose west is larger than its
+  east crosses longitude 180. The bbox cuts only the node modes of
   `node_modes_cut_by_bbox`. The nodes of the other node modes all stay;
 - the strongly connected components of at least `min_node_count_of_component` nodes.
   In such a component, every node can reach every other node.
@@ -112,6 +113,7 @@ import logging
 from array import array
 from collections.abc import Iterable, Sequence
 from itertools import compress, repeat
+from math import isnan
 from operator import add, and_
 
 from scgraph.geometry.coordinates import encode_coordinate, get_units_per_degree
@@ -141,22 +143,24 @@ MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART = 10
 
 
 def check_bbox(bbox: Sequence[float]) -> None:
-    """Refuse a bbox whose south is above its north, or whose west is beyond its
-    east.
+    """Refuse a bbox whose south is above its north, or whose west or east is NaN.
+
+    A bbox whose west is larger than its east crosses longitude 180 (RFC 7946,
+    section 5.2). Example: Fiji is `(-20, 177, -16, -178)`.
 
     Args:
         bbox: `(south, west, north, east)`, in degrees.
 
     Raises:
-        ValueError: The bbox does not hold its four values in this order. A value
-            that is not a number (NaN) also raises it.
+        ValueError: The south is above the north, or a value is not a number (NaN).
     """
     south, west, north, east = bbox
-    # A NaN fails each comparison, so it fails this test too
-    if not (south <= north and west <= east):
+    # A NaN south fails the comparison. A NaN west or east would make every
+    # longitude fall outside the bbox, so the test names them.
+    if not south <= north or isnan(west) or isnan(east):
         raise ValueError(
-            f"bbox {bbox} has its south above its north, or its west beyond "
-            "its east: a bbox is (south, west, north, east)"
+            f"bbox {bbox} has its south above its north, or a value that is not "
+            "a number: a bbox is (south, west, north, east)"
         )
 
 
@@ -167,10 +171,16 @@ def is_inside_bbox(
 
     Args:
         latitude, longitude: The point, in the unit of the bbox.
-        bbox: `(south, west, north, east)`.
+        bbox: `(south, west, north, east)`. A bbox whose west is larger than its
+            east crosses longitude 180: it holds the longitudes from the west up to
+            180 and from -180 up to the east.
     """
     south, west, north, east = bbox
-    return south <= latitude <= north and west <= longitude <= east
+    if west <= east:
+        is_in_longitudes = west <= longitude <= east
+    else:
+        is_in_longitudes = longitude >= west or longitude <= east
+    return south <= latitude <= north and is_in_longitudes
 
 
 def select_part(
@@ -197,8 +207,9 @@ def select_part(
         node_modes: The names of the node modes to keep. None keeps every node mode.
         classes: The names of the classes of the edges to keep. None keeps every
             edge.
-        bbox: `(south, west, north, east)`, in degrees. A node of a node mode that
-            the bbox cuts is kept when it is inside the bbox. None cuts no node.
+        bbox: `(south, west, north, east)`, in degrees. A west larger than the east
+            crosses longitude 180. A node of a node mode that the bbox cuts is kept
+            when it is inside the bbox. None cuts no node.
         node_modes_cut_by_bbox: The names of the node modes that the bbox cuts. None
             lets the bbox cut every node mode.
         min_node_count_of_component: The smallest number of nodes of a kept strongly
