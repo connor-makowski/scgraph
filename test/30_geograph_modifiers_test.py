@@ -152,6 +152,19 @@ def test_remove_coord_node_restores_path():
     )
 
 
+# The edge from the added node to its neighbor is removed first. The edge from the
+# neighbor to the added node stays, and the removal of the node removes it.
+def test_remove_coord_node_removes_an_edge_without_an_edge_back():
+    g = _fresh()
+    node_id = g.add_coord_node({"latitude": 0.1, "longitude": 0.1})
+    neighbor_id = g.get_edges(origin_id=node_id)[0]["destination_id"]
+    g.remove_edge(node_id, neighbor_id)
+
+    g.remove_coord_node()
+
+    assert g.get_edges() == _fresh().get_edges()
+
+
 # The four nodes of the geograph come from its creation: no node was added, so
 # remove_coord_node has no node to remove.
 def test_remove_coord_node_refuses_a_node_that_add_coord_node_did_not_add():
