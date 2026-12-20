@@ -48,7 +48,7 @@ WHAT A PIPELINE MODULE HOLDS
 - `build(files)`: the function that builds the network. `files` gives the path of the
   downloaded file of each source, by the name of the source. `build` also takes the
   options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns
-  `(arrays, node_mode_table, class_table)`:
+  `(arrays, node_mode_table, class_table, travel_profile_table)`:
     - `arrays` holds the arrays of the network file, as `network_file.write` takes
       them. The nodes are already in the order of the file: by node mode, then along
       a Hilbert curve (`scgraph.network_assembly.assembly.order_nodes` gives this
@@ -59,6 +59,10 @@ WHAT A PIPELINE MODULE HOLDS
     - `class_table` lists the classes that `edge_class_ids` of `arrays` gives (see
       *The classes*), or is None for a network without classes. The runner writes
       it into the header of the network file.
+    - `travel_profile_table` lists the travel profiles that
+      `edge_travel_profile_access` of `arrays` names, or is None for a network
+      without travel profiles (see *The travel profiles*). The runner writes it into
+      the header of the network file.
   `build` may take a keyword `work_dir`. The runner then passes its work folder. A
   long build keeps files there between its steps, and a later build resumes from
   them. `build` may also take a keyword `cache_dir`. The runner then passes the
@@ -157,6 +161,16 @@ alphabetical order, and gives the edge mode of each class.
 A network file holds the class of each edge and one row `{"name", "edge_mode"}` for each
 class (`ARCHITECTURE.md`, section 7), and `network_file.read` returns them. A GeoGraph
 loaded from the file holds them: `GeoGraph.class_table` and `GeoGraph.get_edges`.
+
+THE TRAVEL PROFILES
+
+`travel_profile_table`, the fourth value of `build`, has one row for each travel
+profile: a dict that starts with its `name`. For each edge,
+`edge_travel_profile_access` of `arrays` holds one byte, the access of the edge.
+`scgraph.network_model.travel_profile_access` defines a travel profile and the access,
+and gives the rules. A GeoGraph loaded from the file holds them:
+`GeoGraph.travel_profile_table`, `GeoGraph.get_edges` and
+`GeoGraph.select(travel_profiles=...)`.
 
 HOW TO RUN A PIPELINE
 
@@ -264,7 +278,7 @@ def build(files):
         max_km_between_nodes=MAX_KM_BETWEEN_NODES,
         min_node_count_of_component=None,  # the largest component only
     )
-    return arrays, [{"name": None}], None
+    return arrays, [{"name": None}], None, None
 ```
 
 The build reads the ways, stores them as a graph, keeps the largest strongly

@@ -324,10 +324,11 @@ def build(
             no node. None checks nothing.
 
     Returns:
-        `(arrays, node_mode_table, class_table)`: the arrays of the network file, its
-        node modes and its classes. The class table lists in alphabetical order
-        the names of `classes` and the classes of `CLASS_TABLE` that are not
-        roads, with `road_connector` (`build_class_table`).
+        `(arrays, node_mode_table, class_table, None)`: the arrays of the network
+        file, its node modes and its classes. The class table lists in
+        alphabetical order the names of `classes` and the classes of `CLASS_TABLE`
+        that are not roads, with `road_connector` (`build_class_table`). The
+        network has no travel profile table.
     """
 
     def folder(step):
@@ -441,7 +442,7 @@ def build(
     # 10. A region that no road, ferry or hub joins to the others may keep no node
     if regions and len(regions) > 1:
         _warn_of_regions_without_nodes(files["osm"], regions, arrays)
-    return arrays, NODE_MODE_TABLE, class_table
+    return arrays, NODE_MODE_TABLE, class_table, None
 
 
 def _warn_of_regions_without_nodes(

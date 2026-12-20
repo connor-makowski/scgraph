@@ -127,7 +127,7 @@ def _read_lane_edges(files, class_ids):
 
 def build(
     files: dict[str, str],
-) -> tuple[dict[str, array], list[dict], list[dict]]:
+) -> tuple[dict[str, array], list[dict], list[dict], None]:
     """Build the sea lanes, with the class of each edge.
 
     A lane gives one node for each of its points, and one edge each way between two
@@ -146,10 +146,10 @@ def build(
         files: The path of the downloaded file of the source `sea_lanes`.
 
     Returns:
-        `(arrays, node_mode_table, class_table)`: the arrays that
+        `(arrays, node_mode_table, class_table, None)`: the arrays that
         `build_sea_lane_arrays` gives, the table of one node mode without a name, and
         the class table of the classes of a lane (`build_class_table`): `open_sea`
-        and the passages.
+        and the passages. The network has no travel profile table.
     """
     class_table = build_class_table(
         row["name"]
@@ -163,6 +163,7 @@ def build(
         ),
         get_default_node_mode_table(),
         class_table,
+        None,
     )
 
 

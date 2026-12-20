@@ -130,6 +130,7 @@ def derive_network_file(
     min_node_count_of_component: int | None = (
         MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART
     ),
+    travel_profiles: list[str] | None = None,
     save_shapes: bool = True,
 ) -> str:
     """Write a part of the network of a network file as a new network file, without a
@@ -152,13 +153,16 @@ def derive_network_file(
             connected component. The default removes the small fragments that a bbox
             cuts at its border, and keeps the roads of a small island. None keeps the
             largest component only. 0 keeps every node and every edge.
+        travel_profiles: The names of the travel profiles to keep. None keeps every
+            travel profile.
         save_shapes: Whether the derived file holds the shapes of the edges.
 
     Returns:
         The `content_sha256` of the derived file.
 
     Raises:
-        TypeError: `node_modes`, `classes` or `node_modes_cut_by_bbox` is a string.
+        TypeError: `node_modes`, `classes`, `node_modes_cut_by_bbox` or
+            `travel_profiles` is a string.
         ValueError: The parent file has no `pipeline` in its header, so no
             validation case applies to the derived file. Or the bbox has its south
             above its north, or its west beyond its east. Or a name of the
@@ -180,6 +184,7 @@ def derive_network_file(
             bbox=bbox,
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
+            travel_profiles=travel_profiles,
         )
     except ValueError as error:
         raise ValueError(f"{parent_file}: {error}") from error

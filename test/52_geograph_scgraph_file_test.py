@@ -6,7 +6,7 @@ import pickle
 from array import array
 
 import pytest
-from helpers import write_elevation_tile
+from helpers import write_elevation_tile, write_network_of_two_nodes
 
 from scgraph import GeoGraph
 from scgraph.geometry import coordinates
@@ -866,6 +866,11 @@ def test_a_file_with_a_weight_below_zero_is_refused_at_load(tmp_path):
             "one edge_has_reversed_shape value per edge",
             id="fewer flags of a reversed shape than edges",
         ),
+        pytest.param(
+            {"edge_travel_profile_access": array("B", [1, 1])},
+            "travel_profiles exactly when",
+            id="travel profile access without a table of travel profiles",
+        ),
     ],
 )
 def test_writing_arrays_that_do_not_fit_together_is_refused(
@@ -1153,6 +1158,68 @@ def test_a_part_of_some_classes_keeps_their_edges_with_their_weights(tmp_path):
         (10, 11, "motorway", 1.0, 10.0),
         (11, 10, "primary", 1.5, 15.0),
     ]
+
+
+CAR_AND_FOOT = [{"name": "car"}, {"name": "foot"}]
+
+
+def test_a_saved_network_keeps_the_travel_profiles_of_each_edge_in_its_direction(
+    tmp_path,
+):
+    # The street is open to car and foot (bits 0 and 1) from node 0 to node 1,
+    # and to foot only (bit 1) back
+    path = write_network_of_two_nodes(
+        tmp_path / "street.scgraph", CAR_AND_FOOT, [0b11, 0b10]
+    )
+    saved_path = tmp_path / "saved.scgraph"
+    GeoGraph.load_from_scgraph(path).save_as_scgraph(saved_path)
+
+    saved = GeoGraph.load_from_scgraph(saved_path)
+
+    assert [
+        (edge["origin_id"], edge["destination_id"], edge["travel_profiles"])
+        for edge in saved.get_edges()
+    ] == [(0, 1, ["car", "foot"]), (1, 0, ["foot"])]
+
+
+def test_a_part_of_one_travel_profile_keeps_the_edges_that_it_may_take(
+    tmp_path,
+):
+    # Only foot (bit 2) may take the edge 0 -> 1, and only car and bike (bits 0
+    # and 1) the edge 1 -> 0. In the part, foot is the row 0, so bit 0.
+    path = write_network_of_two_nodes(
+        tmp_path / "street.scgraph",
+        [{"name": "car"}, {"name": "bike"}, {"name": "foot"}],
+        [0b100, 0b011],
+    )
+
+    part = GeoGraph.load_from_scgraph(path).select(
+        travel_profiles=["foot"], min_node_count_of_component=0
+    )
+
+    assert [
+        (edge["origin_id"], edge["destination_id"], edge["travel_profiles"])
+        for edge in part.get_edges()
+    ] == [(0, 1, ["foot"])]
+
+
+def test_a_part_keeps_the_strongly_connected_components_of_each_travel_profile(
+    tmp_path,
+):
+    # Car may go from node 0 to node 1 only, so it has no component of two nodes.
+    # Foot may take the street both ways.
+    path = write_network_of_two_nodes(
+        tmp_path / "street.scgraph", CAR_AND_FOOT, [0b11, 0b10]
+    )
+
+    part = GeoGraph.load_from_scgraph(path).select(
+        min_node_count_of_component=2
+    )
+
+    assert [
+        (edge["origin_id"], edge["destination_id"], edge["travel_profiles"])
+        for edge in part.get_edges()
+    ] == [(0, 1, ["foot"]), (1, 0, ["foot"])]
 
 
 def _shape_from_11_to_10(geograph):

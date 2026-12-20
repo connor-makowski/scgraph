@@ -8,7 +8,7 @@ Each test builds its geographs on the equator, where 0.1 degree of longitude is
 import copy
 
 import pytest
-from helpers import write_elevation_tile
+from helpers import write_elevation_tile, write_network_of_two_nodes
 
 from scgraph import GeoGraph
 from scgraph.utils import haversine
@@ -543,4 +543,43 @@ def test_a_connector_enters_the_first_node_of_a_junction_and_leaves_from_each():
     ] == [
         *junction,
         joined.nodes.index([0, 1]),
+    ]
+
+
+def test_a_join_gives_the_travel_profiles_of_each_edge_by_the_rows_of_the_joined_table(
+    tmp_path,
+):
+    # In the first geograph, car (bit 0) may take the edges of 1 km from node 0
+    # to node 1, and foot (bit 1) the edge back. In the second, foot is row 0,
+    # and may take its two edges of 2 km. The third has no travel profiles:
+    # every travel profile may take its edges of 3 km.
+    car_and_foot = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "car_and_foot.scgraph",
+            [{"name": "car"}, {"name": "foot"}],
+            [0b01, 0b10],
+            km=1.0,
+        )
+    )
+    foot = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "foot.scgraph", [{"name": "foot"}], [0b1, 0b1], km=2.0
+        )
+    )
+    without_travel_profiles = GeoGraph(
+        graph=[{1: 3.0}, {0: 3.0}], nodes=[[0, 0], [0, 0.01]]
+    )
+
+    with pytest.warns(UserWarning, match="adds no connector"):
+        joined = GeoGraph.join([car_and_foot, foot, without_travel_profiles])
+
+    assert sorted(
+        (edge["length"], edge["travel_profiles"]) for edge in joined.get_edges()
+    ) == [
+        (1.0, ["car"]),
+        (1.0, ["foot"]),
+        (2.0, ["foot"]),
+        (2.0, ["foot"]),
+        (3.0, ["car", "foot"]),
+        (3.0, ["car", "foot"]),
     ]

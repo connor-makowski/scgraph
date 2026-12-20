@@ -54,6 +54,11 @@ from scgraph.network_model.node_modes import (
     get_default_node_mode_table,
 )
 from scgraph.infrastructure.array_checks import is_sorted
+from scgraph.network_model.travel_profile_access import (
+    OPEN_TO_EVERY_TRAVEL_PROFILE,
+    check_travel_profile_table,
+    has_valid_travel_profile_access,
+)
 
 try:
     from scgraph.cpp import remove_reversed_shapes
@@ -110,6 +115,9 @@ NO_CLASS_ID = 255
 # and it is stored after metric_length.
 # edge_class_ids (optional): for each edge, the position of its class in
 # metadata["classes"], or NO_CLASS_ID for an edge without a class.
+# edge_travel_profile_access (optional, with metadata["travel_profiles"]): for each
+# edge, the bits of the travel profiles that may take it, or 255 for every travel
+# profile (`scgraph.network_model.travel_profile_access`).
 # edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
 # together): the elevation gain and loss of each edge in decimetres, and the
 # elevation of each node in metres (`GeoGraph.add_elevations`).
@@ -134,6 +142,12 @@ ARRAYS = {
         ("uint8",),
         is_equal_along_chain=True,
         value_without_data=NO_CLASS_ID,
+    ),
+    "edge_travel_profile_access": ArrayFormat(
+        "edge",
+        ("uint8",),
+        is_equal_along_chain=True,
+        value_without_data=OPEN_TO_EVERY_TRAVEL_PROFILE,
     ),
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
     "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),
@@ -243,6 +257,7 @@ RESERVED_METADATA_KEYS = frozenset(
         "metrics",
         "node_modes",
         "classes",
+        "travel_profiles",
         "node_order",
         "content_sha256",
         "format_version",
@@ -285,6 +300,7 @@ def build_header_metadata(
     node_mode_ids: bytes | array | memoryview,
     metric_table: list[dict] | None = None,
     class_table: list[dict] | None = None,
+    travel_profile_table: list[dict] | None = None,
     geograph_defaults: dict | None = None,
 ) -> dict:
     """Return the metadata that `write` takes, for a network whose nodes are in the
@@ -309,6 +325,9 @@ def build_header_metadata(
             description, as every reader and `save_as_scgraph` write it.
         class_table: One row for each class, for a network with `edge_class_ids`. A row
             gives the `name` of the class and the `edge_mode` of its edges.
+        travel_profile_table: One row for each travel profile, for a network with
+            `edge_travel_profile_access`. A row gives the `name` of the travel
+            profile.
         geograph_defaults: A dict that holds the defaults of a geograph, such as the
             attributes of a geograph or the header of another network. The header
             keeps the keys of `GEOGRAPH_DEFAULT_KEYS` that the dict has. None keeps
@@ -316,7 +335,7 @@ def build_header_metadata(
 
     Returns:
         The keys that scgraph sets itself (`crs`, `metrics`, `node_modes`, `classes`,
-        `node_order`), then the keys of `build_metadata`, then the defaults of the
+        `travel_profiles`, `node_order`), then the keys of `build_metadata`, then the defaults of the
         geograph.
 
     Raises:
@@ -357,6 +376,11 @@ def build_header_metadata(
             else {}
         ),
         **({"classes": class_table} if class_table is not None else {}),
+        **(
+            {"travel_profiles": travel_profile_table}
+            if travel_profile_table is not None
+            else {}
+        ),
         "node_order": NODE_ORDER,
         **build_metadata,
         **get_geograph_defaults(geograph_defaults or {}),
@@ -907,12 +931,38 @@ def _check(filename, arrays, metadata, should_check_values=True):
         "classes" not in metadata or "edge_class_ids" in arrays,
         "the header has classes, and the file has no array `edge_class_ids`",
     )
+    # Each value of `edge_travel_profile_access` names rows of the list
+    # `metadata["travel_profiles"]`
+    has_travel_profiles = "edge_travel_profile_access" in arrays
+    require(
+        has_travel_profiles == ("travel_profiles" in metadata),
+        "the header has travel_profiles exactly when the file has the array "
+        "`edge_travel_profile_access`",
+    )
+    require(
+        not has_travel_profiles
+        or len(arrays["edge_travel_profile_access"]) == m,
+        "one travel profile access per edge expected",
+    )
     try:
         check_node_mode_count(len(node_mode_table))
         if "edge_class_ids" in arrays:
             check_class_count(len(metadata["classes"]))
+        if has_travel_profiles:
+            check_travel_profile_table(metadata["travel_profiles"])
     except ValueError as error:
         raise ValueError(f"{filename}: {error}") from None
+    # A mapped read does not check the values: it does not read the arrays
+    require(
+        not should_check_values
+        or not has_travel_profiles
+        or has_valid_travel_profile_access(
+            arrays["edge_travel_profile_access"],
+            len(metadata["travel_profiles"]),
+        ),
+        "invalid travel profile access: an access of 0, or a bit of a travel "
+        "profile that the header does not have",
+    )
 
 
 def _has_valid_class_ids(edge_class_ids, class_count):

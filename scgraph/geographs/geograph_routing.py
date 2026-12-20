@@ -630,6 +630,7 @@ class GeoGraphRouting:
 
         - Find the shortest route between two points. A route is the way through the network from the origin to the destination, with its length and its weights. `path` lists the node ids of the route
         - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping. The parameters `origin_snap_type`, `destination_snap_type`, `snap_circuity`, `snap_lat_lon_bound`, `max_auto_snap_lat_lon_bound` and `snap_to_node_modes` set it
+        - A geograph of two travel profiles or more raises a ValueError. `select(travel_profiles=[name])` gives the network of one travel profile (see `select`)
 
         - Return a dictionary that describes the route, with the keys:
             - `path`: With `output_path=True`, the list of the node ids of the route, in the order that the route visits them
@@ -1276,6 +1277,7 @@ class GeoGraphRouting:
 
         - `TypeError`: `metrics` is a string: give a list of names
         - `ValueError`: An argument is wrong. The message names it
+        - `ValueError`: The geograph has two travel profiles or more, as in `get_route`
         - `PathNotFoundError`: No route joins the two points with edges that are open in every metric of `metrics`
         - `MemoryError`: The search made more than `max_search_labels` labels before it found a route
         """
@@ -1506,6 +1508,7 @@ class GeoGraphRouting:
         max_search_labels: int | None,
     ) -> tuple[int | None, int | None]:
         """Raise the error that names a wrong argument of `get_pareto_routes`."""
+        self._check_one_travel_profile()
         check_is_not_string(metrics, "metrics")
         if len(metrics) < 2 or len(set(metrics)) != len(metrics):
             raise ValueError(
@@ -1852,7 +1855,7 @@ class GeoGraphRouting:
         - The entry at (i, j) is the weight of the shortest route from origin i to destination j, in `output_metric`. It is 0 when the two points are the same point
         - A pair of points without a route has the weight None, and the call warns once with the number of such pairs
         - With the metric `length`, the weights are distances in the units specified by `output_length_units`
-        - An unknown `metric` or `output_metric` raises a ValueError
+        - An unknown `metric` or `output_metric` raises a ValueError, as a geograph of two travel profiles or more does (see `get_route`)
         - EG:
         ```
         [
