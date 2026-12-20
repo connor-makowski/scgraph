@@ -202,9 +202,11 @@ def read_line_pieces(
 
     The read rounds each point to `decimal_places_of_coordinates`, as
     `simplify_geojson` does. The points of the lines that round to one place are one
-    "vertex". A vertex that two lines share, or that one line passes twice, is a
-    junction. `scgraph.network_assembly.polylines.cut_polylines` then cuts each line at
-    its junctions, at its last point, and where a piece reaches `max_km_between_nodes`.
+    "vertex". Two points with the same latitude, at longitude 180 and at -180, are one
+    place too: the vertex keeps the longitude of the first of them in the file. A
+    vertex that two lines share, or that one line passes twice, is a junction.
+    `scgraph.network_assembly.polylines.cut_polylines` then cuts each line at its
+    junctions, at its last point, and where a piece reaches `max_km_between_nodes`.
     A line goes both ways.
 
     Example: the lines A-B-C and B-D share the point B. With `max_km_between_nodes`
@@ -242,6 +244,10 @@ def read_line_pieces(
     else:
         raise ValueError(f"Unsupported GeoJSON type: {data['type']}")
     lines = []  # (class name, points) for each line of two points or more
+    # RFC 7946 cuts a line at longitude 180: one line ends at 180 and the next starts
+    # at -180, one meridian. The first of the two points in the file gives the point
+    # of both ends, so that they are one vertex and the lines join.
+    first_point_at_180 = {}  # latitude -> point
     for geometry, properties in features:
         if geometry.get("type") == "LineString":
             coordinates = [geometry.get("coordinates", [])]
@@ -256,6 +262,8 @@ def read_line_pieces(
                 point = format_coord_tuple(
                     lon_lat, decimal_places_of_coordinates
                 )
+                if abs(point[0]) == 180:
+                    point = first_point_at_180.setdefault(point[1], point)
                 if not points or point != points[-1]:
                     points.append(point)
             if len(points) > 1:

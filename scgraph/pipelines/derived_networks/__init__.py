@@ -70,21 +70,26 @@ _LAND_NODE_MODES = ["road", "rail", "rail_terminal"]
 # The networks that a network release derives from the file of `world_multimodal`.
 # An entry gives the arguments of `derive_network_file` for one network. `node_modes`
 # names the node modes to keep. `bbox` is the rectangle that cuts the nodes of
-# `node_modes_cut_by_bbox`, as (south, west, north, east) in degrees.
+# `node_modes_cut_by_bbox`, as (south, west, north, east) in degrees. A west larger
+# than the east crosses longitude 180: `oceania` goes east from 110 to -134. The
+# bboxes hold whole these lands at their edges: the Azores in `europe`, the Aleutian
+# Islands in `north_america`, the Canary Islands, Cape Verde, Réunion and
+# Mauritius in `africa`, the Maldives in `west_south_asia`, Chukotka in `north_asia`,
+# and Samoa, Tonga, the Cook Islands and French Polynesia in `oceania`.
 DERIVED_NETWORKS: dict[str, dict] = {
     "world_sea": {"node_modes": ["sea", "port"]},
     "world_rail": {"node_modes": ["rail", "rail_terminal"]},
     **{
         name: {"bbox": bbox, "node_modes_cut_by_bbox": _LAND_NODE_MODES}
         for name, bbox in {
-            "europe": (34, -25, 72, 45),
-            "north_america": (7, -170, 84, -50),
+            "europe": (34, -32, 72, 45),
+            "north_america": (7, 172, 84, -50),
             "south_america": (-57, -82, 13, -34),
-            "africa": (-35, -18, 38, 52),
-            "west_south_asia": (5, 25, 45, 98),
+            "africa": (-35, -26, 38, 58),
+            "west_south_asia": (-1, 25, 45, 98),
             "east_southeast_asia": (-11, 92, 55, 150),
-            "north_asia": (40, 45, 78, 180),
-            "oceania": (-50, 110, 0, 180),
+            "north_asia": (40, 45, 78, -169),
+            "oceania": (-50, 110, 0, -134),
         }.items()
     },
 }
@@ -112,10 +117,15 @@ def describe_derived_network(name: str) -> str:
     if bbox is None:
         return _MODE_NETWORK_DESCRIPTIONS[name]
     south, west, north, east = bbox
+    # A west larger than the east crosses longitude 180: the two longitudes alone
+    # would describe the other side of the world
+    crossing = (
+        f", going east from {west} across longitude 180" if west > east else ""
+    )
     return (
         f"The part of world_multimodal between latitudes {south} and {north} and "
-        f"longitudes {west} and {east}, with every sea lane, port and airport of "
-        "the world"
+        f"longitudes {west} and {east}{crossing}, with every sea lane, port and "
+        "airport of the world"
     )
 
 
@@ -144,8 +154,9 @@ def derive_network_file(
         node_modes: The names of the node modes to keep. None keeps every node mode.
         classes: The names of the classes of the edges to keep. None keeps every
             edge.
-        bbox: `(south, west, north, east)`, in degrees. A node of a node mode that
-            the bbox cuts is kept when it is inside the bbox. None cuts no node.
+        bbox: `(south, west, north, east)`, in degrees. A west larger than the east
+            crosses longitude 180. A node of a node mode that the bbox cuts is kept
+            when it is inside the bbox. None cuts no node.
         node_modes_cut_by_bbox: The names of the node modes that the bbox cuts. None
             lets the bbox cut every node mode. Example: `["road", "rail"]` keeps every
             sea node of a network that has sea lanes, wherever it is.
@@ -165,7 +176,7 @@ def derive_network_file(
             `travel_profiles` is a string.
         ValueError: The parent file has no `pipeline` in its header, so no
             validation case applies to the derived file. Or the bbox has its south
-            above its north, or its west beyond its east. Or a name of the
+            above its north. Or a name of the
             arguments is not in the parent file, or the derived file would hold no
             node.
     """

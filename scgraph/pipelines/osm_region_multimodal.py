@@ -193,7 +193,7 @@ from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 4
+PIPELINE_VERSION = 5
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = (
@@ -382,7 +382,7 @@ def build(
         restrictions = read_turn_restrictions(
             step1_osm_sources.get_source(files["osm"]), travel_profile_table
         )
-        forbidden_turns = list_forbidden_turns(roads, restrictions)
+        forbidden_turns = list_forbidden_turns(roads, restrictions, classes)
         counts["turn_restrictions"] = len(restrictions)
         counts["forbidden_turns"] = len(forbidden_turns)
     # 3. The sea lanes, with the passage of each lane as its class

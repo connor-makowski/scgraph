@@ -67,13 +67,67 @@ logger = logging.getLogger(__name__)
 _GRAPHJSON_SNAP_CIRCUITY_KEY = "default_node_addition_circuity"
 
 
+def _build_route_geometry(points: list[list[float]]) -> dict:
+    """Return the GeoJSON geometry of a route, cut where it crosses longitude 180.
+
+    A map joins two points with a straight line. So it would draw the step from
+    longitude 179 to longitude -177 across the whole world. Two points more than
+    180 degrees of longitude apart are on opposite sides of longitude 180. The line is
+    cut there, at the latitude of the straight line between the two points.
+
+    Example: [179, 10], [-177, 30] crosses after 1 of its 4 degrees of longitude.
+    It gives the lines [179, 10], [180, 15] and [-180, 15], [-177, 30].
+
+    Longitudes 180 and -180 are the same place. A point there takes the sign of
+    the line that reaches it, and at the start of the route, the sign of the first
+    point elsewhere. So a route that only touches longitude 180 stays one line, and
+    a route with a point there is cut at this point.
+
+    A network may hold longitudes beyond 180, such as 190. Each one is first brought
+    back between -180 and 180: 190 becomes -170.
+
+    Args:
+        points: The [longitude, latitude] of each point of the route.
+
+    Returns:
+        A LineString, or a MultiLineString for a route that crosses.
+    """
+    points = [
+        [x if -180 <= x <= 180 else (x + 180) % 360 - 180, y] for x, y in points
+    ]
+    lines = [[]]
+    last_longitude = next((x for x, _ in points if abs(x) != 180), 0)
+    last_latitude = 0
+    for longitude, latitude in points:
+        if abs(longitude - last_longitude) > 180:
+            side = 180.0 if last_longitude > 0 else -180.0
+            if abs(longitude) == 180:
+                longitude = side
+            else:
+                degrees_before = 180 - abs(last_longitude)
+                degrees_after = 180 - abs(longitude)
+                latitude_of_cut = last_latitude + (
+                    latitude - last_latitude
+                ) * degrees_before / (degrees_before + degrees_after)
+                if degrees_before > 0:
+                    lines[-1].append([side, latitude_of_cut])
+                lines.append([[-side, latitude_of_cut]])
+        lines[-1].append([longitude, latitude])
+        last_longitude, last_latitude = longitude, latitude
+    if len(lines) == 1:
+        return {"type": "LineString", "coordinates": lines[0]}
+    return {"type": "MultiLineString", "coordinates": lines}
+
+
 def get_line_path(
     output: list | dict, filename: str | os.PathLike | None = None
 ) -> dict:
     """
     Function:
 
-    - Convert a `get_route` output into a GeoJSON LineString dictionary object
+    - Convert a `get_route` output into a GeoJSON geometry: a dictionary that holds a LineString or a MultiLineString
+    - A route that crosses longitude 180 gives a MultiLineString, cut at this longitude, as RFC 7946 (section 3.1.9) asks. A map then draws no line across the world
+    - A longitude beyond 180 is brought back between -180 and 180: 190 becomes -170
     - Optionally save the output to a file
 
     Required Arguments:
@@ -91,28 +145,21 @@ def get_line_path(
         - Note: if `filename` is not None, the output will be saved to the specified path
         - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
     """
-    if isinstance(output["coordinate_path"], list):
+    if not any(isinstance(i, dict) for i in output["coordinate_path"]):
         if output.get("long_first"):
             coordinates = output["coordinate_path"]
         else:
             coordinates = [[i[1], i[0]] for i in output["coordinate_path"]]
-        linestring = {
-            "type": "LineString",
-            "coordinates": coordinates,
-        }
-    elif isinstance(output["coordinate_path"], dict):
-        linestring = {
-            "type": "LineString",
-            "coordinates": [
-                [i["longitude"], i["latitude"]]
-                for i in output["coordinate_path"]
-            ],
-        }
+    else:
+        coordinates = [
+            [i["longitude"], i["latitude"]] for i in output["coordinate_path"]
+        ]
+    geometry = _build_route_geometry(coordinates)
     if filename:
         check_save_path(filename)
         with open(filename, "w") as f:
-            f.write(json.dumps(linestring))
-    return linestring
+            f.write(json.dumps(geometry))
+    return geometry
 
 
 class GeoGraphIO:
@@ -131,6 +178,7 @@ class GeoGraphIO:
 
         - Save the current geograph object as a geojson file specifed by `filename`
         - This is useful for understanding the underlying geograph and for debugging purposes
+        - The file has one line for each edge, so that `load_from_geojson` reads the same edges. A map draws an edge that crosses longitude 180 across the world
         - The file holds the lines of the edges only: a geograph loaded from it follows no turn restriction
         - To save a part of a network, select it with `select`, then save it
         - The file is written one edge at a time, so a large network does not need the whole file in memory
@@ -1131,7 +1179,9 @@ class GeoGraphIO:
         get_intermediate_nodes: bool = True,
     ) -> dict:
         """
-        Creates a GeoJSON file with one feature for each item of `routes`: the shortest route from its origin to its destination.
+        Creates a GeoJSON file with one feature for each item of `routes`: the best route from its origin to its destination.
+
+        The geometry of a feature is a LineString, or a MultiLineString for a route that crosses longitude 180 (see `get_line_path`).
 
         Required Parameters:
 
@@ -1149,6 +1199,12 @@ class GeoGraphIO:
                     - Dictionary with the properties of the route
                     - Everything in this dictionary will be included in the output GeoJSON file as properties of the route.
                     - EG: {"id":"route_1", "name":"Route 1", "color":"#ff0000"}
+                - metric: str (optional)
+                    - The metric that the route minimises, as `metric` of `get_route`
+                    - EG: "hours"
+                - travel_profile: str (optional)
+                    - The travel profile of the route, as `travel_profile` of `get_route`
+                    - EG: "bike"
 
         Optional Parameters:
 
@@ -1160,7 +1216,8 @@ class GeoGraphIO:
         - `show_progress`
             - Deprecated and without effect. The progress is logged at INFO, once for each tenth of the routes.
         - `get_intermediate_nodes`: bool
-            - Whether to include intermediate nodes in the shortest route calculation
+            - If True, the line of a route holds the shape of each of its edges (if it exists)
+            - If False, the line joins the nodes of the route
             - Default: True
 
         Returns
@@ -1195,7 +1252,9 @@ class GeoGraphIO:
             shortest_path = route["geograph"].get_route(
                 origin=route["origin"],
                 destination=route["destination"],
-                get_intermediate_nodes=True,
+                metric=route.get("metric"),
+                travel_profile=route.get("travel_profile"),
+                get_intermediate_nodes=get_intermediate_nodes,
             )
             shortest_line_path = get_line_path(shortest_path)
             output["features"].append(

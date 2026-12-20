@@ -151,6 +151,14 @@ A turn restriction gives no forbidden turn in these cases:
   its other end, where the next `via` way or the `to` way leaves.
 - It is an `only_` restriction with the same way as `from` and as `to`.
 
+When the read keeps the local streets, `list_forbidden_turns` also forbids the U-turns
+in the middle of the streets that leave a junction with a forbidden turn
+(`forbid_u_turns_in_streets`). The class `residential` among the classes of the read
+says that it keeps them. In a network of main roads, the next junction can be many km
+away. A real car turns back before it, in a side street that the network does not
+hold. So a route in such a network may turn back at any node. The same holds for a
+read with a way filter of the caller, because scgraph does not know what it keeps.
+
 HOW THE WAYS OF TWO NODE MODES ARE KEPT SEPARATE
 
 One read is used for every node mode. Each node mode has its own junctions and its own
@@ -184,6 +192,7 @@ from scgraph.network_assembly import assembly
 from scgraph.network_model.edge_classes import CLASS_IDS, build_class_table
 from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
 from scgraph.network_model.node_modes import build_node_mode_table_from_classes
+from scgraph.network_model.turn_restrictions import forbid_u_turns_in_streets
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.sources.osm.travel_profiles import get_turn_restriction_kind
 from scgraph.sources.osm.way_filter import (
@@ -778,7 +787,9 @@ def read_turn_restrictions(
 
 
 def list_forbidden_turns(
-    graph: dict, restrictions: Sequence[TurnRestriction]
+    graph: dict,
+    restrictions: Sequence[TurnRestriction],
+    class_names: Iterable[str] | None,
 ) -> dict[tuple[int, ...], int]:
     """Give turn restrictions as the forbidden turns of a graph (the docstring of
     this module, *How a turn restriction is read*).
@@ -790,11 +801,14 @@ def list_forbidden_turns(
             step reads it.
         restrictions: The turn restrictions, as `read_turn_restrictions` returns
             them.
+        class_names: The names of the classes that the read keeps, or None for a
+            read with a way filter of the caller.
 
     Returns:
         The forbidden turns, each as a tuple of node ids of the graph, with the
         `closed_access` of its turn restrictions: the bits of their travel
-        profiles together.
+        profiles together. With the class `residential` in `class_names`, the
+        U-turns that `forbid_u_turns_in_streets` adds are among them.
     """
     edge_way_ids = graph.pop("edge_way_ids", None)
     if edge_way_ids is None or not restrictions:
@@ -896,7 +910,14 @@ def list_forbidden_turns(
             ),
             restriction.closed_access,
         )
-    return forbidden_turns
+    if class_names is None or "residential" not in class_names:
+        return forbidden_turns
+    return forbid_u_turns_in_streets(
+        node_first_edge_ids,
+        edge_destination_node_ids,
+        forbidden_turns,
+        graph.get("edge_travel_profile_access"),
+    )
 
 
 def _follow_via_ways(from_edges, edges_of_via_ways):
@@ -1000,7 +1021,7 @@ def read_network_arrays(
             name: class_id for class_id, name in enumerate(class_names)
         }
     else:
-        class_ids = {}
+        class_names, class_ids = None, {}
         select = _give_ids_to_classes(way_filter_fn, class_ids)
         select_ferries = None
         tag_keys = (
@@ -1032,7 +1053,9 @@ def read_network_arrays(
             {"name": row["name"]} for row in travel_profile_table
         ]
     forbidden_turns = list_forbidden_turns(
-        arrays, read_turn_restrictions(filename, travel_profile_table)
+        arrays,
+        read_turn_restrictions(filename, travel_profile_table),
+        class_names,
     )
     arrays = assembly.forbid_turns(arrays, forbidden_turns)
     arrays = assembly.keep_components(

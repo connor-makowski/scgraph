@@ -70,6 +70,38 @@ a boulevard. The forbidden turn is `[A, J, K, B]`, and it adds two nodes:
 A route that arrives at K from J, and did not come from A, is at the node K itself.
 It may go on to B.
 
+WHERE A ROUTE TURNS BACK AFTER A FORBIDDEN TURN
+
+A route that may not turn at a junction can go on, turn back, and pass the junction
+again. A driver turns back at another junction, or at a dead end. But a graph also has
+nodes in the middle of a street: where the build cuts a long street, or where a footway
+crosses it.
+
+A node is "in the middle of a street" for a travel profile when the edges that are
+open to the profile join it to exactly two neighbors, in both directions. After a
+junction with a forbidden turn, `forbid_u_turns_in_streets` forbids to turn back at
+these nodes, up to the next node that is not in the middle of a street. The reader of
+OpenStreetMap calls this function only for a network that holds the local streets
+(`scgraph.sources.osm.reader.list_forbidden_turns`).
+
+    W ----- J ----- M ----- N      forbidden turn: [W, J, S]
+            |       :              M is in the middle of the street for a car.
+            S       :              A footway (:) crosses the street at M.
+
+The function adds `[J, M, J]` for a car. With streets of 1 km and M halfway, a car
+goes from W to S by N in 4 km, as in a network without the footway. A person on foot
+has three neighbors at M, so M is a junction for this travel profile.
+
+A street that goes on in one direction only ends the walk at the node where this
+part starts. A forbidden turn that closes the way on, such as `no_straight_on`, also
+ends the walk: at this node, a route can only turn back. So each street where the
+function adds a turn is open in both directions, up to its end. A route can go on to
+this end and come back.
+
+The graph keeps one edge from a node to another. So a dead end that ends in a small
+loop, with one node in the loop, looks like a longer dead end: a car goes to the node
+of the loop, and turns back there.
+
 HOW THE NODES ARE ADDED
 
 An "arrival" is a list of nodes that a route has just visited, one right after the
@@ -133,6 +165,76 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
     from scgraph.geographs.geograph import GeoGraph
+
+
+def forbid_u_turns_in_streets(
+    node_first_edge_ids: Sequence[int],
+    edge_destination_node_ids: Sequence[int],
+    forbidden_turns: Mapping[tuple[int, ...], int],
+    edge_travel_profile_access: Sequence[int] | None = None,
+) -> dict[tuple[int, ...], int]:
+    """Forbid to turn back in the middle of the streets that leave a junction with a
+    forbidden turn (module docstring, *Where a route turns back after a forbidden
+    turn*).
+
+    Args:
+        node_first_edge_ids, edge_destination_node_ids, forbidden_turns,
+            edge_travel_profile_access: The graph and its forbidden turns, as
+            `add_junction_nodes` takes them. The graph holds the roads only. With
+            a hub, the function would follow its connectors as streets.
+
+    Returns:
+        `forbidden_turns` and the turns that the function adds. The closed access
+        of an added turn has the bits of the travel profiles that have a forbidden
+        turn at the junction and the middle of a street at the node.
+    """
+    turns = dict(forbidden_turns)
+    access = edge_travel_profile_access
+
+    def list_next_ids(node_id, bit):
+        # The nodes that the travel profile of `bit` reaches from a node by one edge
+        return [
+            edge_destination_node_ids[edge_id]
+            for edge_id in range(
+                node_first_edge_ids[node_id], node_first_edge_ids[node_id + 1]
+            )
+            if access is None or access[edge_id] & bit
+        ]
+
+    for bit in (1 << travel_profile_id for travel_profile_id in range(8)):
+        junction_ids = {
+            node_id
+            for turn, closed_access in forbidden_turns.items()
+            if closed_access & bit
+            for node_id in turn[1:-1]
+        }
+        if not junction_ids:
+            continue
+        # The count of the open edges that enter each node
+        in_edge_counts = array("i", bytes(4 * (len(node_first_edge_ids) - 1)))
+        for edge_id, destination_id in enumerate(edge_destination_node_ids):
+            if access is None or access[edge_id] & bit:
+                in_edge_counts[destination_id] += 1
+        for junction_id in junction_ids:
+            for node_id in list_next_ids(junction_id, bit):
+                previous_id = junction_id
+                # A closed loop comes back to the junction
+                while node_id != junction_id and in_edge_counts[node_id] == 2:
+                    next_ids = list_next_ids(node_id, bit)
+                    if len(next_ids) != 2 or previous_id not in next_ids:
+                        break
+                    next_ids.remove(previous_id)
+                    # One more street enters the node, or the street goes on one way
+                    if node_id not in list_next_ids(next_ids[0], bit):
+                        break
+                    # A forbidden turn closes the way on, so the only way out is back
+                    way_on = (previous_id, node_id, next_ids[0])
+                    if forbidden_turns.get(way_on, 0) & bit:
+                        break
+                    turn = (previous_id, node_id, previous_id)
+                    turns[turn] = turns.get(turn, 0) | bit
+                    previous_id, node_id = node_id, next_ids[0]
+    return turns
 
 
 def add_junction_nodes(

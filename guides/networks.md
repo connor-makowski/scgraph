@@ -28,14 +28,14 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 | `world_multimodal` | The main roads, the railways, the sea lanes and the regular flights of the world. Ports, airports and rail terminals join them |
 | `world_sea` | The sea lanes and the ports of the world |
 | `world_rail` | The railways and the rail terminals of the world |
-| `europe` | Latitudes 34 to 72, longitudes -25 to 45 |
-| `north_america` | Latitudes 7 to 84, longitudes -170 to -50 |
+| `europe` | Latitudes 34 to 72, longitudes -32 to 45 |
+| `north_america` | Latitudes 7 to 84, longitudes 172 east to -50, across longitude 180 |
 | `south_america` | Latitudes -57 to 13, longitudes -82 to -34 |
-| `africa` | Latitudes -35 to 38, longitudes -18 to 52 |
-| `west_south_asia` | Latitudes 5 to 45, longitudes 25 to 98 |
+| `africa` | Latitudes -35 to 38, longitudes -26 to 58 |
+| `west_south_asia` | Latitudes -1 to 45, longitudes 25 to 98 |
 | `east_southeast_asia` | Latitudes -11 to 55, longitudes 92 to 150 |
-| `north_asia` | Latitudes 40 to 78, longitudes 45 to 180 |
-| `oceania` | Latitudes -50 to 0, longitudes 110 to 180 |
+| `north_asia` | Latitudes 40 to 78, longitudes 45 east to -169, across longitude 180 |
+| `oceania` | Latitudes -50 to 0, longitudes 110 east to -134, across longitude 180 |
 
 Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air.
 
@@ -254,7 +254,7 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 |---|---|
 | `node_modes` | The nodes of these node modes only |
 | `classes` | The edges of these classes only |
-| `bbox` | The nodes inside the bounding box `(south, west, north, east)`, in degrees, for the node modes of `node_modes_cut_by_bbox` |
+| `bbox` | The nodes inside the bounding box `(south, west, north, east)`, in degrees, for the node modes of `node_modes_cut_by_bbox`. A west larger than the east crosses longitude 180: `(-20, 177, -16, -178)` is Fiji |
 | `node_modes_cut_by_bbox` | The node modes whose nodes outside the bbox are dropped. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air. Without this argument, the bbox drops the nodes of every node mode that are outside it |
 | `min_node_count_of_component` | The strongly connected components of at least this number of nodes. A bbox leaves small pieces of roads at its border, and the default drops them. The roads of an island are a separate component, and the default keeps them |
 | `travel_profiles` | The edges that one of these travel profiles may take ([*The Travel Profiles*](#the-travel-profiles) below) |
@@ -497,7 +497,7 @@ paris_any_turn = GeoGraph.load_from_osm(
 )
 ```
 
-**What changes in the geograph.** A junction with a turn restriction has more than one node. These nodes have the same point and the same external id, and their node ids are consecutive. Every search works on this graph without a change. On the streets of Paris, Berlin and Greater London, the turn restrictions add 1 to 3 % of nodes.
+**What changes in the geograph.** A junction with a turn restriction has more than one node. These nodes have the same point and the same external id, and their node ids are consecutive. Every search works on this graph without a change. On the streets of Paris, Berlin and Greater London, the turn restrictions add a few percent of nodes.
 
 - The `path` of a result may hold any node of a junction. `geograph.external_node_ids[node_id]` gives the OpenStreetMap id of the junction for each of them.
 - A query point that snaps to a junction is connected to each node of the junction. So a route can end there from any street, and a route that starts there can take any street.
@@ -505,7 +505,7 @@ paris_any_turn = GeoGraph.load_from_osm(
 - The turn restrictions are those of each travel profile: a car by default. In a network of several profiles, a forbidden turn closes its last edge to the profiles that it names only. So a turn closed to `car` stays open to `foot`. The restrictions that hold for some hours only are not read. Rule 4 of the docstring of `scgraph/sources/osm/travel_profiles.py` gives the rules.
 - The pipelines `osm_extract_ways`, `osm_region_multimodal` and `osm_world_multimodal` follow the turn restrictions too, between the roads that they keep.
 - `add_coord_edge` joins two nodes, and not the other nodes of their junctions.
-- A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction. In a network of several travel profiles, the place where a footway crosses a street is a node of the street. A car may turn back there, after a junction where its turn is forbidden. So its route can be shorter than in a network of `car` alone.
+- A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction. A network that holds the local streets has one more rule. After a junction where a turn is forbidden, a travel profile turns back only at another junction or at a dead end of its own streets. So a car does not turn back where a footway crosses the street. This rule needs the class `residential` in `classes`, and a read without `way_filter_fn`. A car cannot turn back where the `bbox` of `select` cuts a street between two junctions. So the part can lose the piece of this street after a junction where a turn is forbidden.
 
 The module [`scgraph/network_model/turn_restrictions.py`](https://github.com/connor-makowski/scgraph/blob/main/scgraph/network_model/turn_restrictions.py) explains the method, with diagrams.
 

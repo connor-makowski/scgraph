@@ -441,3 +441,39 @@ def test_a_geokdtree_that_is_assigned_snaps_the_nodes_of_the_geograph():
     geograph.geokdtree = GeoKDTree(points=[[0.0, 10.0], [0.0, 0.0]])
 
     assert geograph.snap_index.closest_idx([0.0, 0.0]) == 1
+
+
+def _region_with_a_port_abroad():
+    # Two road nodes on the equator, a port that joins them, and a port 59
+    # degrees of longitude away, which only a sea lane reaches
+    return GeoGraph(
+        graph=[
+            {1: 111.0},
+            {0: 111.0, 2: 1.0},
+            {1: 1.0, 3: 6560.0},
+            {2: 6560.0},
+        ],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 1.01], [0.0, 60.0]],
+        node_mode_ids=[0, 0, 1, 1],
+        node_mode_table=[{"name": "road"}, {"name": "port"}],
+    )
+
+
+def test_a_route_to_a_place_without_roads_warns_and_names_the_node_modes():
+    with pytest.warns(
+        UserWarning, match=r"destination.*snap_to_node_modes=\['road', 'port'\]"
+    ):
+        _region_with_a_port_abroad().get_route(
+            {"latitude": 0.0, "longitude": 0.0},
+            {"latitude": 0.0, "longitude": 60.01},
+        )
+
+
+def test_a_route_to_a_point_near_a_port_that_a_road_joins_gives_no_warning():
+    # The destination is 27.8 km from a road and 26.7 km from the port of the region
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _region_with_a_port_abroad().get_route(
+            {"latitude": 0.0, "longitude": 0.0},
+            {"latitude": 0.0, "longitude": 1.25},
+        )
