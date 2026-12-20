@@ -170,3 +170,14 @@ def test_a_point_snaps_to_a_node_with_an_edge_that_leaves_it_and_is_open_to_the_
 
     # The first point of the route on the network is the start of the road
     assert route["coordinate_path"][1] == [0.0, 0.0]
+
+
+def test_get_multi_path_geojson_draws_the_route_of_the_travel_profile(square):
+    route = {"geograph": square, "origin": _CORNER_0, "properties": {}}
+    route |= {"destination": _CORNER_1, "travel_profile": "car"}
+
+    geojson = GeoGraph.get_multi_path_geojson([route])
+
+    # The car goes around the square, through the corner 2
+    line = geojson["features"][0]["geometry"]["coordinates"]
+    assert [0.01, 0.01] in line
