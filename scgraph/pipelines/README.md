@@ -389,7 +389,7 @@ extension. The parent file is the `world_multimodal` of the network release
 | the parent file | 4,127,093 | 7,374,783 |
 | select the nodes and the edges of the part | 147,205 | 366,416 |
 
-- **Select the nodes.** The bbox of `oceania` is `(-50, 110, 0, 180)`. It selects the roads,
+- **Select the nodes.** The bbox of `oceania` was `(-50, 110, 0, 180)` in this derivation. It selects the roads,
   the railways and the rail terminals inside it. The sea lanes, the ports and the airports of
   the world all stay, so a route may leave the bbox by sea or by air.
 - **Keep the components.** In the same step, the selection finds 49 nodes apart from the

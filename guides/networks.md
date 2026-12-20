@@ -28,14 +28,14 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 | `world_multimodal` | The main roads, the railways, the sea lanes and the regular flights of the world. Ports, airports and rail terminals join them |
 | `world_sea` | The sea lanes and the ports of the world |
 | `world_rail` | The railways and the rail terminals of the world |
-| `europe` | Latitudes 34 to 72, longitudes -25 to 45 |
-| `north_america` | Latitudes 7 to 84, longitudes -170 to -50 |
+| `europe` | Latitudes 34 to 72, longitudes -32 to 45 |
+| `north_america` | Latitudes 7 to 84, longitudes 172 east to -50, across longitude 180 |
 | `south_america` | Latitudes -57 to 13, longitudes -82 to -34 |
-| `africa` | Latitudes -35 to 38, longitudes -18 to 52 |
-| `west_south_asia` | Latitudes 5 to 45, longitudes 25 to 98 |
+| `africa` | Latitudes -35 to 38, longitudes -26 to 58 |
+| `west_south_asia` | Latitudes -1 to 45, longitudes 25 to 98 |
 | `east_southeast_asia` | Latitudes -11 to 55, longitudes 92 to 150 |
-| `north_asia` | Latitudes 40 to 78, longitudes 45 to 180 |
-| `oceania` | Latitudes -50 to 0, longitudes 110 to 180 |
+| `north_asia` | Latitudes 40 to 78, longitudes 45 east to -169, across longitude 180 |
+| `oceania` | Latitudes -50 to 0, longitudes 110 east to -134, across longitude 180 |
 
 Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air.
 
@@ -254,7 +254,7 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 |---|---|
 | `node_modes` | The nodes of these node modes only |
 | `classes` | The edges of these classes only |
-| `bbox` | The nodes inside the bounding box `(south, west, north, east)`, in degrees, for the node modes of `node_modes_cut_by_bbox` |
+| `bbox` | The nodes inside the bounding box `(south, west, north, east)`, in degrees, for the node modes of `node_modes_cut_by_bbox`. A west larger than the east crosses longitude 180: `(-20, 177, -16, -178)` is Fiji |
 | `node_modes_cut_by_bbox` | The node modes whose nodes outside the bbox are dropped. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air. Without this argument, the bbox drops the nodes of every node mode that are outside it |
 | `min_node_count_of_component` | The strongly connected components of at least this number of nodes. A bbox leaves small pieces of roads at its border, and the default drops them. The roads of an island are a separate component, and the default keeps them |
 | `travel_profiles` | The edges that one of these travel profiles may take ([*The Travel Profiles*](#the-travel-profiles) below) |
