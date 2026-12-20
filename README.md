@@ -137,7 +137,7 @@ Two guides give more detail: [Networks](https://github.com/connor-makowski/scgra
 
 ### Faster Repeated Queries
 
-A loader reduces its network once, and every query is then faster. With `cached_shortest_path`, the first query from an origin stores its shortest paths, and a later query from this origin reads them.
+The first query of a loaded network builds its reduction, and every later query is faster. With `cached_shortest_path`, the first query from an origin stores its shortest paths, and a later query from this origin reads them.
 
 ```py
 for city in cities[1:]:  # many destinations from one origin
