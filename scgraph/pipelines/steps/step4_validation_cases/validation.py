@@ -16,6 +16,9 @@ from typing import TYPE_CHECKING
 
 from scgraph.search.errors import PathNotFoundError
 from scgraph.geometry.distances import haversine
+from scgraph.network_model.travel_profile_access import (
+    get_default_travel_profile,
+)
 
 if TYPE_CHECKING:
     from scgraph.geographs.geograph import GeoGraph
@@ -411,7 +414,7 @@ def _select_node_modes(geograph: "GeoGraph", node_modes: tuple) -> "GeoGraph":
         node_modes=sorted(node_modes) or None,
         min_node_count_of_component=0,
         travel_profiles=(
-            ["car" if "car" in travel_profiles else travel_profiles[0]]
+            [get_default_travel_profile(travel_profiles) or travel_profiles[0]]
             if has_several_travel_profiles
             else None
         ),

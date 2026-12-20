@@ -50,6 +50,25 @@ from collections.abc import Sequence
 MAX_TRAVEL_PROFILE_COUNT = 8
 # The access of an edge without access data. Every travel profile may take it.
 OPEN_TO_EVERY_TRAVEL_PROFILE = 255
+# The travel profile of a query that names none, on a network that has it. A read
+# of OpenStreetMap that names no travel profile reads the roads for it.
+DEFAULT_TRAVEL_PROFILE = "car"
+
+
+def get_default_travel_profile(travel_profiles: Sequence[str]) -> str | None:
+    """Return the travel profile of a query that names none:
+    DEFAULT_TRAVEL_PROFILE when the network has it, otherwise the only travel
+    profile of the network, otherwise None.
+
+    Example: `["bike", "car"]` gives `"car"`, `["bike"]` gives `"bike"`, and
+    `["bike", "foot"]` gives None.
+
+    Args:
+        travel_profiles: The names of the travel profiles of the network.
+    """
+    if DEFAULT_TRAVEL_PROFILE in travel_profiles:
+        return DEFAULT_TRAVEL_PROFILE
+    return travel_profiles[0] if len(travel_profiles) == 1 else None
 
 
 def check_travel_profile_table(travel_profile_table: object) -> None:

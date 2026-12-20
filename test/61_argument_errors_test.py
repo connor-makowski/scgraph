@@ -387,20 +387,20 @@ def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
         call(geograph)
 
 
-# A route needs one of the travel profiles, by its name
-@pytest.mark.parametrize("travel_profile", [None, "bike"])
+# A network without the profile `car` has no default travel profile
+@pytest.mark.parametrize("travel_profile", [None, "car"])
 def test_a_route_on_a_geograph_of_two_travel_profiles_needs_one_of_them_and_lists_them(
     tmp_path, travel_profile
 ):
     geograph = GeoGraph.load_from_scgraph(
         write_network_of_two_nodes(
             tmp_path / "street.scgraph",
-            [{"name": "car"}, {"name": "foot"}],
+            [{"name": "bike"}, {"name": "foot"}],
             [0b11, 0b11],
         )
     )
 
-    with pytest.raises(ValueError, match=re.escape("['car', 'foot']")):
+    with pytest.raises(ValueError, match=re.escape("['bike', 'foot']")):
         geograph.get_route(
             origin={"latitude": 0, "longitude": 0},
             destination={"latitude": 0, "longitude": 0.01},
