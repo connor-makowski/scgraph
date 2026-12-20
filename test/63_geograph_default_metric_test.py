@@ -55,3 +55,14 @@ def test_a_query_fails_when_the_geograph_lost_its_default_metric(towns):
 
     with pytest.raises(ValueError, match="`default_metric` of this geograph"):
         towns.get_route(POINT_OF_WEST, POINT_OF_EAST)
+
+
+def test_get_multi_path_geojson_draws_the_route_of_the_metric(towns):
+    route = {"geograph": towns, "origin": POINT_OF_WEST, "properties": {}}
+    route |= {"destination": POINT_OF_EAST, "metric": "hours"}
+
+    geojson = GeoGraph.get_multi_path_geojson([route])
+
+    # The fastest route goes through NORTH
+    line = geojson["features"][0]["geometry"]["coordinates"]
+    assert [0.01, 0.01] in line

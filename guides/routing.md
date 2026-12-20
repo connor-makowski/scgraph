@@ -65,6 +65,19 @@ route = oceania.get_route(
 
 `snap_to_node_modes` chooses only the two nodes where the route starts and ends. Between them, the route can take any edge: here it takes a flight.
 
+**A trip that leaves the region of a network.** A regional network, such as `oceania`, holds the roads of its region, and the ports, the airports and the sea lanes of the whole world. A point outside the region still snaps to a road of the region, at any distance. Name the node modes of such a trip:
+
+```py
+# Rotterdam is far from the roads of oceania, and close to a port
+route = oceania.get_route(
+    origin={"latitude": -33.87, "longitude": 151.21},     # Sydney
+    destination={"latitude": 51.95, "longitude": 4.05},  # Rotterdam
+    snap_to_node_modes=["road", "port"],
+)
+```
+
+Without `snap_to_node_modes`, `get_route` gives a `UserWarning` when a port, an airport or a rail terminal is closer to a point than the closest road, by more than 20 km. The warning gives the list to write. A built network joins each of these places to a road within 20 km, if there is one. So the network has no road near this place. `get_route` with `weight_only=True`, `get_weight_matrix` and `get_pareto_routes` do not give it.
+
 `origin_snap_type` chooses the candidate nodes of the origin, among the nodes of these node modes. The search links the origin to each candidate by an off-graph leg, and the route starts at one of them. `destination_snap_type` does the same for the destination:
 
 - `'closest'`, the default: the closest node.

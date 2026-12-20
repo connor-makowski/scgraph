@@ -497,7 +497,7 @@ paris_any_turn = GeoGraph.load_from_osm(
 )
 ```
 
-**What changes in the geograph.** A junction with a turn restriction has more than one node. These nodes have the same point and the same external id, and their node ids are consecutive. Every search works on this graph without a change. On the streets of Paris, Berlin and Greater London, the turn restrictions add 1 to 3 % of nodes.
+**What changes in the geograph.** A junction with a turn restriction has more than one node. These nodes have the same point and the same external id, and their node ids are consecutive. Every search works on this graph without a change. On the streets of Paris, Berlin and Greater London, the turn restrictions add a few percent of nodes.
 
 - The `path` of a result may hold any node of a junction. `geograph.external_node_ids[node_id]` gives the OpenStreetMap id of the junction for each of them.
 - A query point that snaps to a junction is connected to each node of the junction. So a route can end there from any street, and a route that starts there can take any street.
@@ -505,7 +505,7 @@ paris_any_turn = GeoGraph.load_from_osm(
 - The turn restrictions are those of each travel profile: a car by default. In a network of several profiles, a forbidden turn closes its last edge to the profiles that it names only. So a turn closed to `car` stays open to `foot`. The restrictions that hold for some hours only are not read. Rule 4 of the docstring of `scgraph/sources/osm/travel_profiles.py` gives the rules.
 - The pipelines `osm_extract_ways`, `osm_region_multimodal` and `osm_world_multimodal` follow the turn restrictions too, between the roads that they keep.
 - `add_coord_edge` joins two nodes, and not the other nodes of their junctions.
-- A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction. In a network of several travel profiles, the place where a footway crosses a street is a node of the street. A car may turn back there, after a junction where its turn is forbidden. So its route can be shorter than in a network of `car` alone.
+- A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction. A network that holds the local streets has one more rule. After a junction where a turn is forbidden, a travel profile turns back only at another junction or at a dead end of its own streets. So a car does not turn back where a footway crosses the street. This rule needs the class `residential` in `classes`, and a read without `way_filter_fn`. A car cannot turn back where the `bbox` of `select` cuts a street between two junctions. So the part can lose the piece of this street after a junction where a turn is forbidden.
 
 The module [`scgraph/network_model/turn_restrictions.py`](https://github.com/connor-makowski/scgraph/blob/main/scgraph/network_model/turn_restrictions.py) explains the method, with diagrams.
 

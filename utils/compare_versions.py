@@ -6,12 +6,16 @@ Compare the speed of two versions of scgraph on this machine, with utils/bench.p
     python3 utils/compare_versions.py main origin/dev
     # a PR against dev, on the sections it touches
     python3 utils/compare_versions.py origin/dev my-branch --only query
+    # your uncommitted work against dev
+    python3 utils/compare_versions.py origin/dev WORKTREE --only query
     # the same, and the report written into the description of PR 123
     python3 utils/compare_versions.py origin/dev my-branch --only query --post 123
 
 BASE and HEAD are git refs of this repository (tag, branch, remote branch such as
-origin/dev, SHA): committed code only, uncommitted changes are not measured. Both
-versions run the utils/bench.py of the current checkout, so their rows are the same.
+origin/dev, SHA). The word WORKTREE, for BASE or HEAD, stands for the files of this
+checkout as they are on disk: committed, staged, unstaged and untracked, but not
+ignored. The tables show it with the short id of its tree. Both versions run the
+utils/bench.py of the current checkout, so their rows are the same.
 
 What it does, printing each step:
   1. builds one environment per version and backend in bench-results/envs/, from the
@@ -58,6 +62,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -78,6 +83,7 @@ BACKENDS = {
 }
 # Not needed to build or run scgraph: keeps each source copy about 1 MB
 NOT_BUILT = ["docs", "geographs", "static", "examples", "test", "doc_template"]
+WORKTREE = "WORKTREE"
 START, END = "<!-- scgraph-bench:start -->", "<!-- scgraph-bench:end -->"
 GITHUB_LIMIT = 65536
 PYTHON = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -87,9 +93,12 @@ class Stop(Exception):
     """A failure with a message for the user (printed without a traceback)."""
 
 
-def git(*args):
+def git(*args, env=None):
     done = subprocess.run(
-        ["git", "-C", str(ROOT), *args], capture_output=True, text=True
+        ["git", "-C", str(ROOT), *args],
+        capture_output=True,
+        text=True,
+        env=env,
     )
     if done.returncode:
         raise Stop(done.stderr.strip() or f"git {' '.join(args)} failed")
@@ -104,9 +113,28 @@ def slug(text):
     return re.sub(r"[^A-Za-z0-9._+-]+", "-", text).strip("-")
 
 
+def write_worktree_tree():
+    """Return the id of a git tree that holds the files of this checkout.
+
+    Git adds the files to a copy of the index, so the index does not change.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        index = Path(folder) / "index"
+        shutil.copy2(ROOT / git("rev-parse", "--git-path", "index"), index)
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        git("add", "-A", env=env)
+        return git("write-tree", env=env)
+
+
 class Version:
     def __init__(self, ref):
         self.ref = ref
+        if ref == WORKTREE:
+            self.sha = write_worktree_tree()
+            self.short = self.sha[:7]
+            head = git("rev-parse", "--short", "HEAD")
+            self.about = f"uncommitted files on top of {head}"
+            return
         try:
             self.sha = git("rev-parse", "--verify", f"{ref}^{{commit}}")
         except Stop:
@@ -142,11 +170,14 @@ def preflight(base, head, args):
             ["gh", "auth", "status"], capture_output=True
         ).returncode:
             raise Stop("--post: gh is not logged in (run: gh auth login)")
-    if git("rev-parse", "HEAD") in (base.sha, head.sha) and git(
-        "status", "--porcelain", "--untracked-files=no"
+    if (
+        WORKTREE not in (base.ref, head.ref)
+        and git("rev-parse", "HEAD") in (base.sha, head.sha)
+        and git("status", "--porcelain", "--untracked-files=no")
     ):
         print(
             "Note: the checkout has uncommitted changes; they are not measured."
+            f" Pass {WORKTREE} as a ref to measure them."
         )
 
 
@@ -446,7 +477,7 @@ def main():
     parser.add_argument(
         "head",
         metavar="HEAD",
-        help="git ref compared with it (e.g. a PR branch)",
+        help="git ref compared with it (e.g. a PR branch, or WORKTREE for uncommitted files)",
     )
     parser.add_argument(
         "--backends",

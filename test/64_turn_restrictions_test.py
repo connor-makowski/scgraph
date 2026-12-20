@@ -14,7 +14,7 @@ from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import build_way_filter
 from scgraph.network_model.turn_restrictions import add_junction_nodes
 from scgraph.network_assembly import assembly
-from scgraph.sources.osm import reader as osm
+from scgraph.sources.osm import ROADS_AND_PATHS, reader as osm
 
 osmium = pytest.importorskip("osmium")
 
@@ -68,9 +68,9 @@ NO_LEFT_TURN_AT_B = {
 }
 
 
-def _write_streets(tmp_path, turn_restriction, ways=_WAYS, way_tags=None):
-    """Write an OpenStreetMap file of the six places, with `ways` and one turn
-    restriction. A way is a primary road, with the tags that `way_tags` gives
+def _write_streets(tmp_path, *turn_restrictions, ways=_WAYS, way_tags=None):
+    """Write an OpenStreetMap file of the six places, with `ways` and the turn
+    restrictions. A way is a primary road, with the tags that `way_tags` gives
     for its id, if any. Return the path of the file."""
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<osm version="0.6">']
     # An OpenStreetMap file lists its nodes by rising id
@@ -82,34 +82,38 @@ def _write_streets(tmp_path, turn_restriction, ways=_WAYS, way_tags=None):
         tags = {"highway": "primary"} | (way_tags or {}).get(ref, {})
         lines += [f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()]
         lines.append("</way>")
-    members = [
-        ("way", turn_restriction["from"], "from"),
-        *((kind, ref, "via") for kind, ref in turn_restriction["via"]),
-        ("way", turn_restriction["to"], "to"),
-    ]
-    tags = {"type": "restriction"} | {
-        key: value
-        for key, value in turn_restriction.items()
-        if key not in ("from", "via", "to")
-    }
-    lines.append('<relation id="1" version="1">')
-    lines += [
-        f'<member type="{kind}" ref="{ref}" role="{role}"/>'
-        for kind, ref, role in members
-    ]
-    lines += [f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()]
-    lines.append("</relation></osm>")
+    for relation, turn_restriction in enumerate(turn_restrictions, start=1):
+        members = [
+            ("way", turn_restriction["from"], "from"),
+            *((kind, ref, "via") for kind, ref in turn_restriction["via"]),
+            ("way", turn_restriction["to"], "to"),
+        ]
+        tags = {"type": "restriction"} | {
+            key: value
+            for key, value in turn_restriction.items()
+            if key not in ("from", "via", "to")
+        }
+        lines.append(f'<relation id="{relation}" version="1">')
+        lines += [
+            f'<member type="{kind}" ref="{ref}" role="{role}"/>'
+            for kind, ref, role in members
+        ]
+        lines += [f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()]
+        lines.append("</relation>")
+    lines.append("</osm>")
     path = tmp_path / "streets.osm"
     path.write_text("\n".join(lines))
     return str(path)
 
 
 def _load(
-    tmp_path, turn_restriction, ways=_WAYS, way_tags=None, **load_arguments
+    tmp_path, *turn_restrictions, ways=_WAYS, way_tags=None, **load_arguments
 ):
-    """Load the six places and their streets, with one turn restriction."""
+    """Load the six places and their streets, with the turn restrictions."""
     return GeoGraph.load_from_osm(
-        _write_streets(tmp_path, turn_restriction, ways, way_tags),
+        _write_streets(
+            tmp_path, *turn_restrictions, ways=ways, way_tags=way_tags
+        ),
         **load_arguments,
     )
 
@@ -332,6 +336,96 @@ def test_a_turn_restriction_closes_a_turn_to_its_travel_profile_only(
     assert _km(one_profile, WEST, NORTH) == pytest.approx(expected_km)
 
 
+# A point halfway between B and EAST
+CROSSING = 107
+_POINTS[CROSSING] = (0.0, 0.015)
+
+
+# The footway crosses the east street at CROSSING. It is a street for a person on
+# foot only, so CROSSING is a junction for this travel profile, and for a car it is
+# in the middle of the east street.
+@pytest.mark.parametrize(
+    "travel_profile, expected_km",
+    [("car", 5 * STREET_KM), ("foot", 4 * STREET_KM)],
+)
+def test_a_travel_profile_turns_back_at_the_next_junction_of_its_own_streets(
+    tmp_path, travel_profile, expected_km
+):
+    footway = 6
+    streets = _load(
+        tmp_path,
+        NO_LEFT_TURN_AT_B | {"restriction:foot": "no_left_turn"},
+        ways=_WAYS
+        | {EAST_STREET: [B, CROSSING, EAST], footway: [CROSSING, BEND]},
+        way_tags={footway: {"highway": "footway"}},
+        travel_profiles=["car", "foot"],
+        classes=ROADS_AND_PATHS,
+    )
+
+    one_profile = streets.select(
+        travel_profiles=[travel_profile], min_node_count_of_component=None
+    )
+
+    assert _km(one_profile, WEST, NORTH) == pytest.approx(expected_km)
+
+
+def test_a_car_turns_back_in_the_middle_of_a_road_without_the_local_streets(
+    tmp_path,
+):
+    # Two ways meet at CROSSING, in the middle of the road from B to EAST. The read
+    # leaves out the side streets, where a real car could turn back.
+    roads = _load(
+        tmp_path,
+        NO_LEFT_TURN_AT_B,
+        ways=_WAYS | {EAST_STREET: [B, CROSSING], 6: [CROSSING, EAST]},
+        classes=["primary"],
+    )
+    assert _km(roads, WEST, NORTH) == pytest.approx(4 * STREET_KM)
+
+
+# CROSSING is the next point after B, where the route turns back. The streets of
+# `one_way_streets` go one way.
+@pytest.mark.parametrize(
+    "streets, one_way_streets, more_turn_restrictions",
+    [
+        # One street enters CROSSING
+        ({EAST_STREET: [B, CROSSING, EAST], 6: [NORTH, CROSSING]}, [6], []),
+        # One street enters CROSSING and one leaves it, with no way back from EAST
+        (
+            {EAST_STREET: [B, CROSSING], 6: [NORTH, CROSSING]}
+            | {7: [CROSSING, EAST]},
+            [6, 7],
+            [],
+        ),
+        # A driver who comes from B may not go on to EAST
+        (
+            {EAST_STREET: [B, CROSSING], 6: [CROSSING, EAST]},
+            [],
+            [
+                {
+                    "restriction": "no_straight_on",
+                    "from": EAST_STREET,
+                    "via": [("node", CROSSING)],
+                    "to": 6,
+                }
+            ],
+        ),
+    ],
+    ids=["one_enters", "one_enters_and_one_leaves", "no_straight_on"],
+)
+def test_a_route_turns_back_at_a_point_that_is_not_in_the_middle_of_a_street(
+    tmp_path, streets, one_way_streets, more_turn_restrictions
+):
+    network = _load(
+        tmp_path,
+        NO_LEFT_TURN_AT_B,
+        *more_turn_restrictions,
+        ways=_WAYS | streets,
+        way_tags=dict.fromkeys(one_way_streets, {"oneway": "yes"}),
+    )
+    assert _km(network, WEST, NORTH) == pytest.approx(4 * STREET_KM)
+
+
 NO_LEFT_TURN_FOR_TRUCKS = {
     "restriction:hgv": "no_left_turn",
     "from": MIDDLE_STREET,
@@ -510,7 +604,9 @@ def test_a_built_network_keeps_the_junction_of_a_turn_restriction(tmp_path):
     graph = assembly.build_graph_from_pieces(pieces["road"])
     graph = assembly.forbid_turns(
         graph,
-        list_forbidden_turns(graph, read_turn_restrictions(streets, car)),
+        list_forbidden_turns(
+            graph, read_turn_restrictions(streets, car), ["primary"]
+        ),
     )
     arrays = assembly.assemble_network(
         graph, max_km_between_nodes=2, min_node_count_of_component=None

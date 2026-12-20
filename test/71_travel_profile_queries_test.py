@@ -425,3 +425,14 @@ def test_a_file_with_a_wrong_definition_of_a_metric_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="definition of the metric 'hours'"):
         GeoGraph.load_from_scgraph(path)
+
+
+def test_get_multi_path_geojson_draws_the_route_of_the_travel_profile(square):
+    route = {"geograph": square, "origin": _CORNER_0, "properties": {}}
+    route |= {"destination": _CORNER_1, "travel_profile": "car"}
+
+    geojson = GeoGraph.get_multi_path_geojson([route])
+
+    # The car goes around the square, through the corner 2
+    line = geojson["features"][0]["geometry"]["coordinates"]
+    assert [0.01, 0.01] in line
