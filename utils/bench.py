@@ -1135,7 +1135,7 @@ def bench_misc_with_automatic_levels(results):
     )
 
     # The weight matrix in another metric reads the path of each route, so it
-    # does not use the kernel of the row above. This row comes last, because
+    # does not use the kernel of the row Weight Matrix. This row comes last, because
     # create_metric changes the geograph. A version without `output_metric`
     # leaves the row empty.
     get_weight_matrix = get_weight_matrix_method(geo)
