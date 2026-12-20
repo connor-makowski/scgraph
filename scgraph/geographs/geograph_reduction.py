@@ -323,14 +323,18 @@ class GeoGraphReduction:
         - The rows describe the levels that the graph of `length` reads: `get_graph_object("length")`. The first level serves every metric.
         - On a geograph of two travel profiles or more, they are the levels of `default_travel_profile`.
         - The graph of each other metric builds its own second level with the same kept nodes, and builds any higher levels from its own weights.
-        - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`. A read builds nothing.
+        - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`, and when a query needs a `default_travel_profile` that the geograph does not have. A read builds nothing.
         - `Graph.reduction_level_statistics` describes the rows.
 
         Returns:
 
         - A new list of rows, each a dict that starts with `name`
         """
-        travel_profile_id = self._find_travel_profile_id_of_query(None)
+        try:
+            travel_profile_id = self._find_travel_profile_id_of_query(None)
+        except ValueError:
+            # A property that raises breaks `inspect.getmembers`
+            return []
         if travel_profile_id is None:
             return self.graph_object.reduction_level_statistics
         length = self._get_or_create_travel_profile_network(

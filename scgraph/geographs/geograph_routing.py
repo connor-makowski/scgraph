@@ -308,13 +308,16 @@ class GeoGraphUtils:
             - What: The name of a travel profile of `travel_profiles`, as in
               `get_route`. An edge of the route that this profile may not take
               has the weight infinity
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the `travel_profile` of `path_result`, or the
+              `default_travel_profile` of the geograph when it has none)
 
         Returns:
 
         - The weight of the route in the metric: a length in
           `output_length_units`, or a weight in the unit of another metric
         """
+        if travel_profile is None:
+            travel_profile = path_result.get("travel_profile")
         return self._get_path_weight(
             path_result,
             off_graph_circuity,

@@ -85,6 +85,14 @@ def test_a_route_without_travel_profile_follows_the_default_of_the_user(square):
     assert route["length"] == pytest.approx(_STRAIGHT_KM)
 
 
+def test_a_part_keeps_the_default_travel_profile_of_the_user(square):
+    square.default_travel_profile = "foot"
+
+    part = square.select(min_node_count_of_component=0)
+
+    assert part.default_travel_profile == "foot"
+
+
 def test_a_weight_matrix_of_a_travel_profile_holds_the_weights_of_its_routes(
     square,
 ):
@@ -155,6 +163,14 @@ def test_prepare_builds_what_the_queries_of_two_travel_profiles_read(
 
     assert "reduce the graph" not in caplog.text
     assert "build the snapping index" not in caplog.text
+
+
+def test_the_weight_of_a_route_is_the_weight_for_its_travel_profile(square):
+    walk = square.get_route(
+        _CORNER_0, _CORNER_1, travel_profile="foot", output_path=True
+    )
+
+    assert square.get_path_weight(walk) == pytest.approx(_STRAIGHT_KM)
 
 
 def test_the_weight_of_a_path_for_a_travel_profile_is_infinite_on_an_edge_closed_to_it(
