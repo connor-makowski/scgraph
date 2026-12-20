@@ -1,7 +1,8 @@
 """Roads, railways, sea lanes and flights of the world, joined at ports, airports and
 rail terminals: `osm_region_multimodal` for the OpenStreetMap planet.
 
-- Distances, node modes, classes, hubs and connectors are as in `osm_region_multimodal`.
+- Distances, node modes, classes, travel profiles, hubs and connectors are
+  as in `osm_region_multimodal`.
 - The options are those of `osm_region_multimodal`, without `add_elevations`: the
   network always has the elevations of its nodes and of its edges. The defaults differ for two
   options: `max_km_between_nodes` is 10, and `min_node_count_of_component` is 1,000.
@@ -28,9 +29,8 @@ import os
 from scgraph.pipelines import osm_region_multimodal as regional
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.search.graph_backend import has_cpp
-from scgraph.sources.osm.travel_profiles import DEFAULT_TRAVEL_PROFILES
 
-PIPELINE_VERSION = 5
+PIPELINE_VERSION = 6
 
 # The sources of the regional pipeline, with the planet in place of the extract
 SOURCE_TABLE = [
@@ -57,9 +57,11 @@ resolve_options = regional.resolve_options
 def build(
     files: dict[str, str],
     *,
-    travel_profiles: Sequence[str] = DEFAULT_TRAVEL_PROFILES,
+    travel_profiles: Sequence[
+        str
+    ] = regional.TRAVEL_PROFILES_OF_RELEASED_NETWORKS,
     travel_profile_rules: dict | None = None,
-    classes: list[str] = regional.MAIN_ROADS_AND_FERRIES,
+    classes: list[str] = regional.CLASSES_OF_RELEASED_NETWORKS,
     max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
     min_node_count_of_component: int | None = MIN_NODE_COUNT_OF_COMPONENT,
     work_dir: str | os.PathLike | None = None,

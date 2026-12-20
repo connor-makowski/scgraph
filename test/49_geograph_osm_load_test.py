@@ -726,6 +726,30 @@ def test_a_way_closed_to_the_travel_profile_is_left_out(
     assert edges == {(2, 3), (3, 2)}
 
 
+# A path runs beside the first road, and the traffic of `tag_key` must take it. A read
+# without one of the classes of such a path keeps the road in place of its path.
+@pytest.mark.parametrize(
+    "travel_profile, tag_key, classes, open_roads",
+    [
+        ("bike", "bicycle", ["cycleway", "path", "footway"], {(2, 3), (3, 2)}),
+        ("foot", "foot", ["cycleway", "path", "footway"], {(2, 3), (3, 2)}),
+        ("bike", "bicycle", ["cycleway"], {(1, 2), (2, 1), (2, 3), (3, 2)}),
+        ("foot", "foot", ["footway"], {(1, 2), (2, 1), (2, 3), (3, 2)}),
+    ],
+)
+def test_a_road_beside_a_path_is_closed_only_with_every_class_of_such_a_path(
+    tmp_path, travel_profile, tag_key, classes, open_roads
+):
+    road_beside_a_path = {"highway": "primary", tag_key: "use_sidepath"}
+    edges = _edges_of_streets(
+        tmp_path,
+        [road_beside_a_path, {"highway": "primary"}],
+        travel_profiles=[travel_profile],
+        classes=["primary", *classes],
+    )
+    assert edges == open_roads
+
+
 def test_the_most_specific_access_tag_key_decides(tmp_path):
     # `foot` is more specific than `access`: the street is open to a person on foot
     private_street_open_to_persons_on_foot = {

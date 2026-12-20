@@ -8,13 +8,14 @@ OpenStreetMap planet. It calls the `build` of this module.
 THE OPTIONS
 
 - `travel_profiles` and `travel_profile_rules`: the travel profiles of the roads, as
-  the arguments of `GeoGraph.load_from_osm`, with the same default. Each profile
-  chooses its open roads and ferries, their directions and its forbidden turns. A
-  railway, a sea lane, a flight and a connector are open to every profile.
+  the arguments of `GeoGraph.load_from_osm`. `car`, `truck` and `bike` by default, as
+  in the released networks. Each profile chooses its open roads and ferries, their
+  directions and its forbidden turns. A railway, a sea lane, a flight and a connector
+  are open to every profile.
 - `classes`: the classes of the roads and of the ferries, as the argument of
-  `GeoGraph.load_from_osm`. `MAIN_ROADS_AND_FERRIES` by default: the roads between
-  large towns are the scale of the released networks. A name is a class of roads or
-  of ferries. None gives the default.
+  `GeoGraph.load_from_osm`. `CLASSES_OF_RELEASED_NETWORKS` by default: the main
+  roads, the secondary roads and the ferries, as in the released networks. A name is
+  a class of roads or of ferries. None gives the default.
 - `max_km_between_nodes`: the length in km at which a way is cut, and at which a
   chain is cut. 2 by default
   (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`).
@@ -30,10 +31,12 @@ WHAT THE NETWORK HOLDS
 
 - A distance is in km along the network. There are no times and no costs: a user
   derives them from the km and the class of each edge.
-- Roads. By default, the network holds the motorway, trunk and primary roads, and
-  their links (`classes`). It leaves out a road that is closed to every travel
-  profile. Each road edge keeps the travel profiles that may take it, in the legal
-  direction for each profile (`scgraph.sources.osm.travel_profiles`).
+- Roads. By default, the network holds the motorway, trunk, primary and secondary
+  roads, and their links (`classes`). It leaves out a road that is closed to every
+  travel profile. Each road edge keeps the travel profiles that may take it, in the
+  legal direction for each profile (`scgraph.sources.osm.travel_profiles`).
+  `guides/networks.md`, *The Travel Profiles*, gives the limits of these roads for a
+  bike and for a truck.
 - Turn restrictions. The network follows the turn restrictions of OpenStreetMap for
   each travel profile, between two of these roads. `scgraph.sources.osm.reader`
   explains which turn restrictions are read. `scgraph/network_model/turn_restrictions.py` explains how a network
@@ -166,16 +169,13 @@ from scgraph.network_model.node_modes import (
 )
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
 from scgraph.network_model.edge_classes import CLASS_TABLE, build_class_table
-from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS
+from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS, SECONDARY_ROADS
 from scgraph.sources.osm.reader import (
     build_way_pieces,
     list_forbidden_turns,
     read_turn_restrictions,
 )
-from scgraph.sources.osm.travel_profiles import (
-    DEFAULT_TRAVEL_PROFILES,
-    read_travel_profile_table,
-)
+from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import (
     build_way_filter,
     resolve_classes,
@@ -193,7 +193,7 @@ from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 5
+PIPELINE_VERSION = 6
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = (
@@ -204,9 +204,12 @@ OPTIONS = (
     "min_node_count_of_component",
     "add_elevations",
 )
+# The travel profiles of a build that names none. `foot` is not among them, because a
+# person on foot needs the streets, and these networks do not hold them.
+TRAVEL_PROFILES_OF_RELEASED_NETWORKS = ("car", "truck", "bike")
 # The classes of the roads and of the ferries of a build that names none, sorted as
 # `resolve_options` sorts the classes of a caller
-MAIN_ROADS_AND_FERRIES = sorted(MAIN_ROADS + FERRIES)
+CLASSES_OF_RELEASED_NETWORKS = sorted(MAIN_ROADS + SECONDARY_ROADS + FERRIES)
 
 
 def resolve_options(options: dict) -> dict:
@@ -214,7 +217,7 @@ def resolve_options(options: dict) -> dict:
 
     The names of the classes come back sorted, each one once. So the same classes
     in another order are the same options, and the cache keeps one network for
-    them. `classes=None` gives `MAIN_ROADS_AND_FERRIES`, the default. The names of
+    them. `classes=None` gives `CLASSES_OF_RELEASED_NETWORKS`, the default. The names of
     the travel profiles come back in the order of `TRAVEL_PROFILE_TABLE`.
 
     Raises:
@@ -227,7 +230,7 @@ def resolve_options(options: dict) -> dict:
     if "add_elevations" in options:
         check_is_bool(options["add_elevations"], "add_elevations")
     travel_profile_table = read_travel_profile_table(
-        options.get("travel_profiles", DEFAULT_TRAVEL_PROFILES),
+        options.get("travel_profiles", TRAVEL_PROFILES_OF_RELEASED_NETWORKS),
         options.get("travel_profile_rules"),
     )
     if "travel_profiles" in options:
@@ -236,7 +239,7 @@ def resolve_options(options: dict) -> dict:
             "travel_profiles": [row["name"] for row in travel_profile_table],
         }
     class_names, edge_mode = resolve_classes(
-        MAIN_ROADS_AND_FERRIES
+        CLASSES_OF_RELEASED_NETWORKS
         if options.get("classes") is None
         else options["classes"]
     )
@@ -293,9 +296,9 @@ download = (
 def build(
     files: dict[str, str],
     *,
-    travel_profiles: Sequence[str] = DEFAULT_TRAVEL_PROFILES,
+    travel_profiles: Sequence[str] = TRAVEL_PROFILES_OF_RELEASED_NETWORKS,
     travel_profile_rules: dict | None = None,
-    classes: list[str] = MAIN_ROADS_AND_FERRIES,
+    classes: list[str] = CLASSES_OF_RELEASED_NETWORKS,
     max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
     min_node_count_of_component: int | None = None,
     work_dir: str | os.PathLike | None = None,

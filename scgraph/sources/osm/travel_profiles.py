@@ -56,6 +56,13 @@ closes the way when each part does. Any other value keeps the way open: `yes`,
 `designated`, `destination`, `delivery`, `customers`. A trip may start or end on
 a way for local traffic, and the read cannot tell such a trip from another.
 
+The value `use_sidepath` says that a path runs beside the road, and that a bike or a
+person on foot must take it. Mappers give this side path the class `cycleway`, `path`
+or `footway`. So the value closes the road only when the read keeps these three
+classes. Without one of them, the network may not hold the side path. The road then
+stands for its side path and stays open, also when its class is closed by default,
+such as a trunk road for a bike.
+
 A way of a class in `classes_closed_by_default` is closed, unless an access tag
 key more specific than `vehicle` and `access` opens it. The general keys `vehicle`
 and `access` (`GENERAL_ACCESS_TAG_KEYS`) do not open such a way. This is the rule of
@@ -69,6 +76,9 @@ Examples:
 - `highway=residential, access=private, foot=yes` is closed to a car. It is open
   to a person on foot, because `foot` comes before `access`.
 - `highway=primary, bicycle=no` is closed to a bike.
+- `highway=primary, bicycle=use_sidepath` is closed to a bike in a read of
+  `ROADS_AND_PATHS`, which holds the three classes of a side path. It is open to a
+  bike in a read of `MAIN_ROADS`, or of `LOCAL_STREETS + CYCLEWAYS`.
 - `highway=primary, hgv=no` is closed to a truck and open to a car.
 - `highway=footway, bicycle=yes` is open to a bike.
 - `highway=trunk, bicycle=yes` is open to a bike.
@@ -163,6 +173,8 @@ __all__ = ["TRAVEL_PROFILE_TABLE"]
 CLOSING_VALUES = frozenset(
     ("no", "private", "agricultural", "forestry", "military", "use_sidepath")
 )
+# The classes that a path beside a road can have
+SIDE_PATH_CLASSES = frozenset(("cycleway", "path", "footway"))
 # The access tag keys of every vehicle, or of every traffic. A value of these keys
 # does not open a class that is closed by default to a profile.
 GENERAL_ACCESS_TAG_KEYS = frozenset(("vehicle", "access"))
@@ -244,8 +256,8 @@ TRAVEL_PROFILE_TABLE = [
         "vehicle": {},
     },
 ]
-# The travel profiles of a read that names none: `load_from_osm` and the pipelines
-# of OpenStreetMap read the roads for a car by default
+# The travel profiles of a read that names none, in `load_from_osm` and in the
+# pipeline `osm_extract_ways`
 DEFAULT_TRAVEL_PROFILES = (DEFAULT_TRAVEL_PROFILE,)
 
 _ONE_WAY = {"yes": 1, "true": 1, "1": 1, "-1": -1, "reverse": -1}
@@ -363,7 +375,11 @@ def _replace_fields(row: dict, new_fields: object) -> dict:
 
 
 def is_closed_to(
-    tags: "osmium.osm.TagList", class_name: str, travel_profile: dict
+    tags: "osmium.osm.TagList",
+    class_name: str,
+    travel_profile: dict,
+    *,
+    keeps_side_paths: bool,
 ) -> bool:
     """Return True when the way is closed to the travel profile, by rules 1 and 3
     of the module docstring.
@@ -373,6 +389,8 @@ def is_closed_to(
         class_name: The class of the way: its `highway` value, or its `route`
             value for a ferry.
         travel_profile: A row, as `read_travel_profile_table` returns it.
+        keeps_side_paths: Whether the read keeps every class that the path beside a
+            road can have (`SIDE_PATH_CLASSES`).
     """
     deciding_key = next(
         (key for key in travel_profile["access_tag_keys"] if key in tags), None
@@ -380,8 +398,10 @@ def is_closed_to(
     if deciding_key is not None:
         access = tags.get(deciding_key)
         # Mappers write `agricultural;forestry` for two kinds of traffic
-        if access in CLOSING_VALUES or all(
-            part.strip() in CLOSING_VALUES for part in access.split(";")
+        if all(
+            part.strip() in CLOSING_VALUES
+            and (keeps_side_paths or part.strip() != "use_sidepath")
+            for part in access.split(";")
         ):
             return True
     if (

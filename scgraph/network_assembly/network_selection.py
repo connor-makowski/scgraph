@@ -59,9 +59,11 @@ edge of the network. Step 4 then takes the part in one pass.
    the kept edge gets its own shape points: the points of the reverse edge, read
    backwards.
 5. Build the header. The node mode table holds the kept node modes, each with the
-   count of its nodes, and the travel profile table the kept travel profiles. The
-   class table and the metric table stay whole. Each node keeps its id in the
-   network as its external node id.
+   count of its nodes, and the travel profile table the kept travel profiles. A
+   travel profile is the rules of one kind of traffic on the roads. So a part that
+   holds only railways, sea lanes and flights, such as `world_rail`, has no travel
+   profile table and no access. The class table and the metric table stay whole. Each
+   node keeps its id in the network as its external node id.
 
 The nodes and the edges of each node keep their order. So a search visits the edges of
 the part in the order of the network, and two routes of the same length give the same
@@ -339,6 +341,11 @@ def select_part(
             "and classes inside the bbox"
         )
     # 5. Build the header
+    if travel_profile_table and _has_no_road(
+        part, metadata.get("classes") or []
+    ):
+        travel_profile_table = None
+        del part["edge_travel_profile_access"]
     node_mode_ids = bytes(part.pop("node_mode_ids"))
     removed_sources = _find_used_sources(node_mode_table) - _find_used_sources(
         kept_node_mode_table
@@ -471,6 +478,18 @@ def _flag_kept_classes(metadata, classes):
     return bytes(
         class_id < len(class_names) and class_names[class_id] in classes
         for class_id in range(256)
+    )
+
+
+def _has_no_road(part, class_table):
+    """Whether every edge of the part is a railway, a sea lane or a flight. An edge
+    without a class can be a road."""
+    edge_modes = {
+        class_id: row["edge_mode"] for class_id, row in enumerate(class_table)
+    }
+    return "edge_class_ids" in part and all(
+        edge_modes.get(class_id) in ("rail", "sea", "air")
+        for class_id in set(bytes(part["edge_class_ids"]))
     )
 
 

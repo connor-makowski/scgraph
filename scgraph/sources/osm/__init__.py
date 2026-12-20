@@ -25,6 +25,7 @@ from scgraph.sources.osm.classes import (
     REGIONAL_ROADS,
     ROADS_AND_PATHS,
     ROADS_BETWEEN_TOWNS,
+    SECONDARY_ROADS,
 )
 from scgraph.sources.osm.travel_profiles import TRAVEL_PROFILE_TABLE
 
@@ -45,5 +46,6 @@ __all__ = [
     "REGIONAL_ROADS",
     "ROADS_AND_PATHS",
     "ROADS_BETWEEN_TOWNS",
+    "SECONDARY_ROADS",
     "TRAVEL_PROFILE_TABLE",
 ]

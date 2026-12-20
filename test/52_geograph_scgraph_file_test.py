@@ -1222,6 +1222,22 @@ def test_a_part_keeps_the_strongly_connected_components_of_each_travel_profile(
     ] == [(0, 1, ["foot"]), (1, 0, ["foot"])]
 
 
+def test_a_part_without_roads_has_no_travel_profile(tmp_path):
+    path = str(tmp_path / "modes.scgraph")
+    _write_road_port_and_sea(path, "d")
+    arrays, metadata = network_file.read(path)
+    # Only car (bit 0) may take the edges, also at sea
+    arrays["edge_travel_profile_access"] = array("B", [0b01] * 7)
+    metadata["travel_profiles"] = CAR_AND_FOOT
+    network_file.write(path, arrays, metadata)
+
+    sea = GeoGraph.load_from_scgraph(path).select(
+        node_modes=["sea", "port"], min_node_count_of_component=0
+    )
+
+    assert sea.travel_profiles == []
+
+
 def _shape_from_11_to_10(geograph):
     ids = list(geograph.external_node_ids)
     return geograph.intermediate_nodes[ids.index(11)][ids.index(10)]

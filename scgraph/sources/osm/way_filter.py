@@ -42,7 +42,11 @@ from scgraph.network_model.edge_classes import (
     build_class_table,
 )
 from scgraph.sources.osm.classes import FERRIES, ROADS_AND_PATHS
-from scgraph.sources.osm.travel_profiles import get_way_direction, is_closed_to
+from scgraph.sources.osm.travel_profiles import (
+    SIDE_PATH_CLASSES,
+    get_way_direction,
+    is_closed_to,
+)
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
@@ -220,7 +224,12 @@ def build_way_filter(
         for travel_profile_id, travel_profile in enumerate(
             travel_profile_table
         ):
-            if is_closed_to(tags, class_name, travel_profile):
+            if is_closed_to(
+                tags,
+                class_name,
+                travel_profile,
+                keeps_side_paths=SIDE_PATH_CLASSES <= class_names,
+            ):
                 continue
             direction = get_direction(tags, travel_profile)
             if direction is not None:

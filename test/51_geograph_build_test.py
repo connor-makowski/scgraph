@@ -34,7 +34,7 @@ from helpers import (
 from scgraph import GeoGraph, pipelines
 from scgraph.network_assembly import assembly
 from scgraph.network_model import network_file
-from scgraph.sources.osm import FERRIES, MAIN_ROADS
+from scgraph.sources.osm import FERRIES, MAIN_ROADS, SECONDARY_ROADS
 from scgraph.sources.osm import reader as osm
 from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import (
@@ -995,7 +995,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
     strait = GeoGraph.build_geograph(
         "osm_region_multimodal",
         regions=["strait"],
-        pipeline_options={"add_elevations": True},
+        pipeline_options={"travel_profiles": ["car"], "add_elevations": True},
         cache_dir=tmp_path,
     )
 
@@ -1572,11 +1572,11 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "load_shapes": True,
         "add_elevations": False,
     }
-    # `osm_region_multimodal` reads the main roads and the ferries by default
+    # `osm_region_multimodal` reads the main and secondary roads and the ferries by default
     assert rows["osm_region_multimodal"]["option_defaults"] == {
-        "travel_profiles": ["car"],
+        "travel_profiles": ["car", "truck", "bike"],
         "travel_profile_rules": None,
-        "classes": sorted(MAIN_ROADS + FERRIES),
+        "classes": sorted(MAIN_ROADS + SECONDARY_ROADS + FERRIES),
         "max_km_between_nodes": 2,
         "min_node_count_of_component": None,
         "add_elevations": False,
@@ -2168,7 +2168,8 @@ def test_each_edge_has_the_class_of_its_way_its_connector_or_its_flight(
     assert class_names == sorted(class_names)
 
 
-# `classes=None` is the default of the pipeline: the main roads and the ferries.
+# `classes=None` is the default of the pipeline: the main and secondary roads and the
+# ferries.
 # So the call finds the network of the coast in the cache, and builds nothing.
 def test_classes_none_finds_the_build_of_the_default_classes(coast_cache):
     coast = GeoGraph.build_geograph(
