@@ -505,7 +505,7 @@ paris_any_turn = GeoGraph.load_from_osm(
 - The turn restrictions are those of each travel profile: a car by default. In a network of several profiles, a forbidden turn closes its last edge to the profiles that it names only. So a turn closed to `car` stays open to `foot`. The restrictions that hold for some hours only are not read. Rule 4 of the docstring of `scgraph/sources/osm/travel_profiles.py` gives the rules.
 - The pipelines `osm_extract_ways`, `osm_region_multimodal` and `osm_world_multimodal` follow the turn restrictions too, between the roads that they keep.
 - `add_coord_edge` joins two nodes, and not the other nodes of their junctions.
-- A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction.
+- A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction. In a network of several travel profiles, the place where a footway crosses a street is a node of the street. A car may turn back there, after a junction where its turn is forbidden. So its route can be shorter than in a network of `car` alone.
 
 The module [`scgraph/network_model/turn_restrictions.py`](https://github.com/connor-makowski/scgraph/blob/main/scgraph/network_model/turn_restrictions.py) explains the method, with diagrams.
 
