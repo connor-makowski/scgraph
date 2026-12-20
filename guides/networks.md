@@ -25,7 +25,7 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 
 | Name | What it holds |
 |---|---|
-| `world_multimodal` | The main roads, the railways, the sea lanes and the regular flights of the world. Ports, airports and rail terminals join them |
+| `world_multimodal` | The main and secondary roads, the railways, the sea lanes and the regular flights of the world. Ports, airports and rail terminals join them |
 | `world_sea` | The sea lanes and the ports of the world |
 | `world_rail` | The railways and the rail terminals of the world |
 | `europe` | Latitudes 34 to 72, longitudes -25 to 45 |
@@ -37,7 +37,7 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 | `north_asia` | Latitudes 40 to 78, longitudes 45 to 180 |
 | `oceania` | Latitudes -50 to 0, longitudes 110 to 180 |
 
-The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck. `world_sea` and `world_rail` hold no road, so they have no travel profile.
+The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck. `world_sea` and `world_rail` hold no road, so they have no travel profile.
 
 Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air.
 
@@ -167,7 +167,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 |---|---|---|
 | `eurostat_sea_lanes` | Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, Arctic passages removed (the older `marnet` has them) | Eurostat SeaRoute, GeoPackage at a fixed commit of its repository |
 | `osm_extract_ways` | The ways of some classes of one extract: roads with their ferries, or railway lines. Each edge has its class and every point of its way, and each edge keeps the travel profiles that may take it, with their turn restrictions. It is the network that `load_from_osm` loads from the same file with the same arguments | The OpenStreetMap extract at the address that you give, for example of [Geofabrik](https://download.geofabrik.de) or of [BBBike](https://download.bbbike.org/osm/bbbike/) |
-| `osm_region_multimodal` | Main roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from the hub tables of the scgraph repository, which a build downloads (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
+| `osm_region_multimodal` | Main and secondary roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from the hub tables of the scgraph repository, which a build downloads (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
 | `osm_world_multimodal` | `osm_region_multimodal` for the world, with the elevations (needs the C++ extension). This pipeline builds the released network `world_multimodal` | The sources of `osm_region_multimodal`, with the OpenStreetMap planet in place of the extracts, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the elevations. The planet is read by byte ranges and never stored |
 
 **The regions.** A region of `osm_region_multimodal` is the path of a [Geofabrik extract](https://download.geofabrik.de) in its download URL: `europe/luxembourg`, `europe/france/bretagne`, `north-america/us/texas`. Geofabrik lists [all its extracts](https://download.geofabrik.de/index-v1-nogeom.json) in a JSON file. A region that Geofabrik does not have raises a `ValueError` when scgraph requests its extract.
@@ -188,7 +188,7 @@ paris_to_le_havre = GeoGraph.build_geograph(
 |---|---|---|---|
 | `url`, the address of the extract | Needed | No | No |
 | `travel_profiles`, `travel_profile_rules` | Yes. The default of `load_from_osm`: `car` | Yes, for the roads and the ferries. The default: `car`, `truck` and `bike` | As `osm_region_multimodal` |
-| `classes` | Yes. The default of `load_from_osm`: every road and path of the travel profiles, and the ferries | Yes, classes of roads and of ferries. The default: `MAIN_ROADS + FERRIES` | As `osm_region_multimodal` |
+| `classes` | Yes. The default of `load_from_osm`: every road and path of the travel profiles, and the ferries | Yes, classes of roads and of ferries. The default: `MAIN_ROADS + SECONDARY_ROADS + FERRIES` | As `osm_region_multimodal` |
 | `max_km_between_nodes`, `min_node_count_of_component` | Yes | Yes | Yes, with defaults of its own |
 | `load_shapes` | Yes | No | No |
 | `add_elevations` | Yes | Yes | No: the network always has the elevations |
@@ -405,12 +405,12 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **Roads beside a path.** The tags `bicycle=use_sidepath` and `foot=use_sidepath` close a road whose traffic must take the path beside it. They close it when `classes` holds `cycleway`, `path` and `footway`. Without one of these classes, the network may not hold the path, so the road stays open. It stays open also when its class is closed by default, such as a trunk road for a bike.
 - **Several profiles.** `travel_profiles=["car", "foot"]` gives one network with the ways of both profiles. A footway is open to `foot` only. A one-way street is open to `car` in one direction, and to `foot` in both. The travel profile table of the network follows the order of `TRAVEL_PROFILE_TABLE`, whatever the order of the names.
 
-**The limits on the main roads.** The released networks and the networks of `osm_region_multimodal` hold the main roads for `car`, `truck` and `bike`.
+**The limits of these networks.** The released networks and the networks of `osm_region_multimodal` hold the main roads and the secondary roads (`MAIN_ROADS + SECONDARY_ROADS`) for `car`, `truck` and `bike`.
 
-- **A bike follows the main roads.** These networks hold no street and no cycle path. Many trunk roads are closed to a bike, so its roads form separate parts, and the closest one can be many km away. `build_geograph("osm_extract_ways", ...)` builds the streets and the cycle paths of a region.
+- **A bike follows the roads between towns.** These networks hold no tertiary road, no street and no cycle path. Many trunk roads are closed to a bike, so its roads form separate parts, and the closest one can be many km away. `build_geograph("osm_extract_ways", ...)` builds the streets and the cycle paths of a region.
 - **A bike can take a train, a ship or a flight.** The connectors of the hubs are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. `europe.select(node_modes=["road"], travel_profiles=["bike"])` keeps the roads of a bike only. A route between two separate parts of these roads then raises `PathNotFoundError`.
 - **A truck has no size.** A low bridge or a weight limit closes a road only in a build whose `travel_profile_rules` give the size of the truck.
-- **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives the main roads only.
+- **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives these roads only.
 
 A network file can hold several travel profiles. For each edge, it holds the travel profiles that may take the edge, in its direction. `load_from_osm` and the OpenStreetMap pipelines build such a network in one read of the file:
 
@@ -454,8 +454,9 @@ The class of a road is its `highway` value in OpenStreetMap, such as `residentia
 | The ways | Named list | The classes that it holds |
 |---|---|---|
 | The motorways | `MOTORWAYS` | `motorway` and its link |
-| The roads between large towns: the roads of the released networks | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
-| The roads between towns and villages | `REGIONAL_ROADS` | `secondary`, `tertiary` and their links |
+| The roads between large towns | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
+| The roads that often link towns | `SECONDARY_ROADS` | `secondary` and its link |
+| The roads between towns and villages | `REGIONAL_ROADS` | `SECONDARY_ROADS`, `tertiary` and its link |
 | The streets of a town | `LOCAL_STREETS` | `unclassified`, `residential`, `living_street` |
 | The cycleways | `CYCLEWAYS` | `cycleway` |
 | The ways of persons on foot | `FOOTWAYS` | `footway`, `pedestrian`, `path`, `steps` |

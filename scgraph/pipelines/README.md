@@ -91,7 +91,7 @@ An **option** is a choice of the caller that changes the network. The command ta
 | `osm_world_multimodal` | None | The options of `osm_region_multimodal`, except `add_elevations`: this pipeline always adds the elevations |
 
 A **travel profile** is the rules of one kind of traffic on the roads. `osm_extract_ways` reads
-the ways of `car` by default. The two multimodal pipelines read the main roads for `car`, `truck`
+the ways of `car` by default. The two multimodal pipelines read the main and secondary roads for `car`, `truck`
 and `bike`. The guide [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles)
 gives the rules of each travel profile, and the limits of these networks for a bike and for a truck.
 
