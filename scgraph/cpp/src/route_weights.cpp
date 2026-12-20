@@ -38,11 +38,10 @@ thread_local ReducedQueryScratch tl_scratch_for_chains;
 //   1. find_entries_on_each_level replaces each end once by its entries on each level, as step 4
 //      of run_reduced_entries does, without a search. The entries of one level are the ends of
 //      the next level. The entries of the last level are kept ids of its kept graph.
-//   2. The call builds the tree of each origin on the last level from the entries of the origin,
-//      as cached_shortest_path does. The tree lives until the row of the origin is written: the
-//      call reads no tree of kept_cache_ and adds none. The weight of a
-//      pair is the smallest sum of a tree distance and the distance of a destination entry with
-//      the same kept id.
+//   2. The call builds the tree of each origin on the last level from the entries of the origin.
+//      The tree lives until the row of the origin is written: the call reads no tree of
+//      kept_cache_ and adds none. The weight of a pair is the smallest sum of a tree distance
+//      and the distance of a destination entry with the same kept id.
 //   3. On each level, lower_weights_with_routes_in_chains takes each chain that holds an entry of the
 //      origin. It skips a destination when the smallest distance of the origin in the chain,
 //      plus the smallest distance of the destination in the chain, is not below the weight of
