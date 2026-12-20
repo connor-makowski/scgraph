@@ -109,6 +109,8 @@ read the ways -> build the graph -> list the forbidden turns
      -> order the nodes          the nodes of a junction stay together
 ```
 
+When the read keeps the local streets, the forbidden turns include some U-turns in the middle of a street. `turn_restrictions.py` gives the rule (*Where a route turns back after a forbidden turn*).
+
 `load_from_osm` runs the same functions, without the hubs and without the contraction of the chains.
 
 One read keeps the ways of several travel profiles. The way filter gives each way its access in each direction, as two bytes: bit $i$ is set when the travel profile of row $i$ may take the way in this direction. A way is kept when one bit is set. Each piece of way carries these two bytes, and each edge gets the byte of its direction, `edge_travel_profile_access`. A read of roads writes this array and the travel profile table, also for one profile. The turn restrictions of every profile give one set of junction nodes. A forbidden turn removes only the bits of the profiles that it names. With two profiles or more, the docstring of `keep_components_of_each_travel_profile` in `scgraph/network_assembly/assembly.py` gives the components that the network keeps.
