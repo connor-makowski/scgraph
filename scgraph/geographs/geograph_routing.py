@@ -314,7 +314,9 @@ class GeoGraphUtils:
               `get_route`. An edge of the route that this profile may not take
               has the weight infinity
             - Default: None (the `travel_profile` of `path_result`, or the
-              `default_travel_profile` of the geograph when it has none)
+              name in its `travel_profiles`, which a route of
+              `get_pareto_routes` gives. The `default_travel_profile` of the
+              geograph when it has neither)
 
         Returns:
 
@@ -322,7 +324,9 @@ class GeoGraphUtils:
           `output_length_units`, or a weight in the unit of another metric
         """
         if travel_profile is None:
-            travel_profile = path_result.get("travel_profile")
+            travel_profile = path_result.get(
+                "travel_profile", path_result.get("travel_profiles", [None])[0]
+            )
         return self._get_path_weight(
             path_result,
             off_graph_circuity,
@@ -576,6 +580,13 @@ class GeoGraphRouting:
         off_graph_legs = self._get_off_graph_legs(
             path, origin, destination, off_graph_circuity, travel_profile_id
         )
+        # A vehicle of the travel profile drives the road legs and the off-graph
+        # legs. A train, a ship or a plane carries the other legs.
+        if travel_profile_id is not None:
+            travel_profile = self.travel_profiles[travel_profile_id]
+            for leg in legs + off_graph_legs:
+                if leg["edge_mode"] in ("road", None, "off_graph"):
+                    leg["travel_profile"] = travel_profile
         return [off_graph_legs[0], *legs, *off_graph_legs[1:]], transfers
 
     def _get_transfers(self, legs: list[dict]) -> list[dict]:
@@ -692,7 +703,7 @@ class GeoGraphRouting:
             - `length`: The length of the route, in `output_length_units`
             - `travel_profile`: The name of the travel profile of the route, on a geograph of two travel profiles or more only
             - `metric_weights`: A dictionary `{name: weight}` with the weight of the route in each metric of `metrics`. The weight of a route in a metric is the sum of the weights of its edges and of its two off-graph legs. `metric_weights["length"]` is `length`. The weight in another metric is in the unit of this metric
-            - `legs`: With `output_legs=True`, the legs of the route in their order. A leg is a part of the route on one mode, as a dictionary `{"edge_mode", "length", "metric_weights", "class_lengths", "coordinate_path"}`
+            - `legs`: With `output_legs=True`, the legs of the route in their order. A leg is a part of the route on one mode, as a dictionary `{"edge_mode", "length", "metric_weights", "class_lengths", "coordinate_path"}`. On a geograph of two travel profiles or more, a leg of the mode 'road', 'off_graph' or None also has `travel_profile`: the name of the travel profile of the route
                 - `edge_mode` is the edge mode of the edges of the leg (see `class_table` in the docstring of the `GeoGraph` constructor). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
                 - The first and the last leg are the off-graph legs, of the mode 'off_graph'
                 - An off-graph leg is the straight line from the origin to the first node of the route, or from the last node of the route to the destination
@@ -1329,7 +1340,7 @@ class GeoGraphRouting:
         output_path: bool = False,
         output_legs: bool = False,
         get_intermediate_nodes: bool | None = None,
-        travel_profile: str | None = None,
+        travel_profiles: list[str] | None = None,
     ) -> list[dict]:
         """
         Function:
@@ -1338,7 +1349,8 @@ class GeoGraphRouting:
         - A route dominates another route when its weight is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto route is a route that no other route dominates. The weights of the Pareto routes form the Pareto front
         - Return a list with one dictionary for each Pareto route.
           The list is sorted by the weight in the first metric of `metrics`, then in the second, and so on.
-          Each dictionary has the keys of a result of `get_route`: `length`, `metric_weights`, `coordinate_path`, `travel_profile` as in `get_route`, and `path`, `legs` and `transfers` on request.
+          Each dictionary has the keys of a result of `get_route`: `length`, `metric_weights`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
+          On a geograph of two travel profiles or more, it also has `travel_profiles`: the list of the travel profiles of the route, such as `["bike"]`. It has no key `travel_profile`.
           `metric_weights` gives the weight of the route in every metric of the geograph, also in a metric that `metrics` does not name
         - EG: `geograph.get_pareto_routes(origin, destination, ["hours", "euros"])` returns the fastest route, the cheapest route, and every route between them that no other route makes both faster and cheaper
         - Notes:
@@ -1424,14 +1436,15 @@ class GeoGraphRouting:
             - Type: bool
             - What: If True, each coordinate path holds the shape of each edge (if it exists)
             - Default: self.default_get_intermediate_nodes
-        - `travel_profile`
-            - Type: str | None
-            - What: The name of a travel profile of `travel_profiles`, as in `get_route`
+        - `travel_profiles`
+            - Type: list of str | None
+            - What: A list with the name of one travel profile of the geograph, such as `["bike"]`. The routes take only the edges that this travel profile may take, as in `get_route`
             - Default: None (the `default_travel_profile` of the geograph)
+            - Note: An empty list, a list of two names or more, and an unknown name raise a ValueError. On a geograph without travel profiles, a name raises a ValueError, as in `get_route`
 
         Raises:
 
-        - `TypeError`: `metrics` is a string: give a list of names
+        - `TypeError`: `metrics` or `travel_profiles` is a string: give a list of names
         - `ValueError`: An argument is wrong. The message names it
         - `PathNotFoundError`: No route joins the two points with edges that are open in every metric of `metrics`
         - `MemoryError`: The search made more than `max_search_labels` labels before it found a route
@@ -1439,8 +1452,14 @@ class GeoGraphRouting:
         max_routes, max_search_labels = self._check_pareto_arguments(
             metrics, max_routes, dominance_tolerance, max_search_labels
         )
+        check_is_not_string(travel_profiles, "travel_profiles")
+        if travel_profiles is not None and len(travel_profiles) != 1:
+            raise ValueError(
+                "get_pareto_routes takes one travel profile in this version, "
+                f"such as travel_profiles=['car']: got {travel_profiles!r}"
+            )
         travel_profile_id = self._find_travel_profile_id_of_query(
-            travel_profile
+            None if travel_profiles is None else travel_profiles[0]
         )
         origin_coordinates = read_query_point(origin, "origin")
         destination_coordinates = read_query_point(destination, "destination")
@@ -1567,7 +1586,7 @@ class GeoGraphRouting:
                     "metric.",
                     stacklevel=2,
                 )
-        return [
+        routes = [
             self._build_route_result(
                 {"path": path},
                 origin_coordinates,
@@ -1583,6 +1602,10 @@ class GeoGraphRouting:
             )
             for path, edge_ids in paths
         ]
+        if travel_profile_id is not None:
+            for route in routes:
+                route["travel_profiles"] = [route.pop("travel_profile")]
+        return routes
 
     def _search_pareto_paths(
         self,

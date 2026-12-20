@@ -112,10 +112,32 @@ def test_the_pareto_routes_of_a_travel_profile_take_only_the_edges_that_it_may_t
     square.create_metric("hours", weight_per_km=1 / 30)
 
     routes = square.get_pareto_routes(
-        _CORNER_0, _CORNER_1, ["length", "hours"], travel_profile="car"
+        _CORNER_0, _CORNER_1, ["length", "hours"], travel_profiles=["car"]
     )
 
     assert [route["length"] for route in routes] == [pytest.approx(_AROUND_KM)]
+
+
+def _pareto_routes_by_length_and_hours(square, **options):
+    square.create_metric("hours", weight_per_km=1 / 30)
+    return square.get_pareto_routes(
+        _CORNER_0, _CORNER_1, ["length", "hours"], **options
+    )
+
+
+def test_a_pareto_route_names_its_travel_profile(square):
+    routes = _pareto_routes_by_length_and_hours(
+        square, travel_profiles=["foot"]
+    )
+
+    assert [route["travel_profiles"] for route in routes] == [["foot"]]
+
+
+def test_the_pareto_routes_of_two_travel_profiles_are_refused(square):
+    with pytest.raises(ValueError, match="one travel profile"):
+        _pareto_routes_by_length_and_hours(
+            square, travel_profiles=["car", "foot"]
+        )
 
 
 @pytest.mark.filterwarnings("ignore:.*pure-Python.*:UserWarning")
@@ -168,6 +190,16 @@ def test_prepare_builds_what_the_queries_of_two_travel_profiles_read(
 def test_the_weight_of_a_route_is_the_weight_for_its_travel_profile(square):
     walk = square.get_route(
         _CORNER_0, _CORNER_1, travel_profile="foot", output_path=True
+    )
+
+    assert square.get_path_weight(walk) == pytest.approx(_STRAIGHT_KM)
+
+
+def test_the_weight_of_a_pareto_route_is_the_weight_for_its_travel_profile(
+    square,
+):
+    (walk,) = _pareto_routes_by_length_and_hours(
+        square, travel_profiles=["foot"], output_path=True
     )
 
     assert square.get_path_weight(walk) == pytest.approx(_STRAIGHT_KM)
@@ -327,6 +359,20 @@ def test_a_route_has_the_hours_and_the_euros_of_its_travel_profile(
     assert route["metric_weights"]["hours"] == pytest.approx(hours)
     assert route["metric_weights"]["euros"] == pytest.approx(20 * hours)
     assert changed.metric_table[1]["definition"] == _HOURS
+
+
+def test_each_road_leg_and_off_graph_leg_names_its_travel_profile(
+    square_with_hours,
+):
+    route = square_with_hours.get_route(
+        _WEST_OF_CORNER_0, _CORNER_1, travel_profile="foot", output_legs=True
+    )
+
+    assert [leg["travel_profile"] for leg in route["legs"]] == [
+        "foot",
+        "foot",
+        "foot",
+    ]
 
 
 def test_a_join_at_a_road_needs_no_weight_for_an_edge_without_a_class(
