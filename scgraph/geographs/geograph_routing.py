@@ -892,7 +892,9 @@ class GeoGraphRouting:
                 f"{'output_path' if output_path else 'output_legs'}=True"
             )
         # The graph whose weights are those of the metric
-        travel_profile_id = self._find_travel_profile_id_of_query(travel_profile)
+        travel_profile_id = self._find_travel_profile_id_of_query(
+            travel_profile
+        )
         graph_object = self._get_graph_object(metric, travel_profile_id)
         search_function = self._build_search_function(
             algorithm_fn,
@@ -1342,7 +1344,9 @@ class GeoGraphRouting:
         max_routes, max_search_labels = self._check_pareto_arguments(
             metrics, max_routes, dominance_tolerance, max_search_labels
         )
-        travel_profile_id = self._find_travel_profile_id_of_query(travel_profile)
+        travel_profile_id = self._find_travel_profile_id_of_query(
+            travel_profile
+        )
         origin_coordinates = read_query_point(origin, "origin")
         destination_coordinates = read_query_point(destination, "destination")
         if get_intermediate_nodes is None:
@@ -1960,7 +1964,9 @@ class GeoGraphRouting:
             off_graph_circuity = self.default_off_graph_circuity
         if metric is None:
             metric = self.default_metric
-        travel_profile_id = self._find_travel_profile_id_of_query(travel_profile)
+        travel_profile_id = self._find_travel_profile_id_of_query(
+            travel_profile
+        )
         graph_object = self._get_graph_object(metric, travel_profile_id)
         if output_metric is None:
             output_metric = metric
@@ -2038,7 +2044,9 @@ class GeoGraphRouting:
                 )
                 for weight, destination in zip(weights, snapped_destinations)
             ]
-            for origin, weights in zip(snapped_origins, weights_from_each_origin)
+            for origin, weights in zip(
+                snapped_origins, weights_from_each_origin
+            )
         ]
         failed_pairs = sum(row.count(None) for row in output_matrix)
         if failed_pairs:

@@ -68,9 +68,15 @@ class GeoGraphEdges:
         # default travel profile.
         travel_profiles = self.travel_profiles
         travel_profiles_of_searches = self._list_travel_profiles_of_searches()
-        if travel_profiles_of_searches == [None] and travel_profile in [None, *travel_profiles]:
+        if travel_profiles_of_searches == [None] and travel_profile in [
+            None,
+            *travel_profiles,
+        ]:
             return None
-        if travel_profile is None or travel_profile not in travel_profiles_of_searches:
+        if (
+            travel_profile is None
+            or travel_profile not in travel_profiles_of_searches
+        ):
             raise ValueError(
                 (
                     "travel_profile must name one of the travel profiles "
