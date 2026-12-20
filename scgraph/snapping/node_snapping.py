@@ -1,8 +1,8 @@
 """The snapping of a query point to its closest node in a GeoGraph.
 
-Each `GeoGraph` has one `SnapIndexes`, in `GeoGraph._snap_indexes`. The public
-name of this module is `SnapIndex`. The other names of this module are
-internal.
+A `GeoGraph` has one `SnapIndexes` for each travel profile that a query has named, in
+its `TravelProfileNetwork` (`scgraph/geographs/travel_profile_network.py`). The public
+name of this module is `SnapIndex`. The other names of this module are internal.
 
 WORDS
 
@@ -22,17 +22,17 @@ WORDS
 - A `SnapIndex` is the snapping index of the points of a caller. It uses
   an `OrderedSnapIndex`, and it also takes scattered points.
 
-WHAT IT HOLDS
+WHERE THE INDEXES ARE
 
-- The index of every node: the `OrderedSnapIndex` of `GeoGraph.nodes`. `GeoGraph.snap_index`
-  reads it.
-- The index of each node mode, by the name of the node mode and the travel profile of
-  the query.
+- The index of every node is `GeoGraph.snap_index`: one `OrderedSnapIndex` of
+  `GeoGraph.nodes`, which every travel profile shares.
+- The index of each node mode is in the `SnapIndexes` of the travel profile of the
+  query. When a node mode holds every node of the geograph, its index reads
+  `GeoGraph.snap_index`. So a geograph of road nodes has one index.
 
 Each index is built at its first use. When the nodes change, the geograph sets
-`snap_index` to None: a new, empty `SnapIndexes` replaces this one. When the edges
-change, the geograph drops the indexes of the queries of a travel profile
-(`drop_indexes_of_travel_profiles`).
+`snap_index` to None, and a new, empty `SnapIndexes` replaces each one. An edit of the
+edges drops the indexes of a travel profile, because they read the open edges.
 
 THE DEFAULT RULE
 
@@ -340,63 +340,30 @@ _USE_EVERY_NODE = object()
 
 
 class SnapIndexes:
-    """The snapping indexes of a geograph: of every node, and of each node mode.
+    """The snapping indexes of the queries of one travel profile, or of every
+    query of a geograph of fewer than two: one for each node mode.
 
     A `SnapIndexes` does not keep its geograph: each call receives it. So a
     geograph that the caller drops is freed at once.
     """
 
-    def __init__(self, index_of_every_node=None):
-        # An `OrderedSnapIndex`, a `NodeIdSnapIndex`, or the `GeoKDTree` that the caller set
-        self._index_of_every_node = index_of_every_node
-        # {(name of a node mode, id of a travel profile or None): its index, or
-        # None when no node of the node mode is open to the travel profile}
+    def __init__(self, travel_profile_id: int | None = None):
+        # The id of the travel profile in `travel_profile_table`, or None for
+        # every node. A query of a travel profile snaps to a node with an edge
+        # that leaves it and is open to the travel profile.
+        self._travel_profile_id = travel_profile_id
+        # {name of a node mode: its index, or None when no node of the node mode
+        # is open to the travel profile}
         self._index_of_each_node_mode = {}
-        # Cached result of `get_index(geograph, None)`, by the id of the travel
-        # profile or None, or `_USE_EVERY_NODE` to avoid keeping a reference to
-        # `geograph` via `LazyEveryNodeSnapIndex`.
-        self._default_index_of_each_travel_profile = {}
-
-    def drop_indexes_of_travel_profiles(self) -> None:
-        """Forget the indexes of the queries of a travel profile. Such an index
-        keeps each node with an edge that leaves it and is open to the travel
-        profile, so an edit of the edges changes it. The other indexes read the
-        nodes only."""
-        self._index_of_each_node_mode = {
-            (node_mode, travel_profile_id): index
-            for (node_mode, travel_profile_id), index in (
-                self._index_of_each_node_mode.items()
-            )
-            if travel_profile_id is None
-        }
-        self._default_index_of_each_travel_profile = {
-            travel_profile_id: index
-            for travel_profile_id, index in (
-                self._default_index_of_each_travel_profile.items()
-            )
-            if travel_profile_id is None
-        }
-
-    def get_index_of_every_node(self, geograph: "GeoGraph"):
-        """Return the snapping index of every node, built at the first call."""
-        if self._index_of_every_node is None:
-            with log_step(
-                logger,
-                "build the snapping index",
-                {"nodes": len(geograph.nodes)},
-            ) as values:
-                self._index_of_every_node = _build_snap_index(geograph.nodes)
-                values["sorted_for_the_index"] = isinstance(
-                    self._index_of_every_node, NodeIdSnapIndex
-                )
-        return self._index_of_every_node
+        # Cached result of `get_index(geograph, None)`, or `_USE_EVERY_NODE` to
+        # avoid keeping a reference to `geograph` via `LazyEveryNodeSnapIndex`.
+        self._default_index = None
 
     def get_index(
         self,
         geograph: "GeoGraph",
         snap_to_node_modes: list[str] | None,
         argument: str = "snap_to_node_modes",
-        travel_profile_id: int | None = None,
     ) -> QuerySnapIndex:
         """
         Return the snapping index of the nodes that a query point may snap to.
@@ -408,33 +375,24 @@ class SnapIndexes:
                 module docstring).
             argument: The name of this argument in the public method, for the
                 messages of the errors.
-            travel_profile_id: The id of the travel profile of the query in
-                `travel_profile_table`, or None for every node. A query of a
-                travel profile snaps to a node with an edge that leaves it and is
-                open to the travel profile.
 
         Raises:
             ValueError: A name of the list is not in `node_modes`, or no node has a
                 node mode of the list. An empty list is such a list. Or no node
                 has an edge that leaves it and is open to the travel profile.
         """
+        travel_profile_id = self._travel_profile_id
         if snap_to_node_modes is None:
-            cached = self._default_index_of_each_travel_profile.get(
-                travel_profile_id
-            )
+            cached = self._default_index
             if cached is not None:
                 return (
                     LazyEveryNodeSnapIndex(geograph)
                     if cached is _USE_EVERY_NODE
                     else cached
                 )
-            indexes = self._list_indexes(
-                geograph, [ROAD_NODE_MODE], travel_profile_id
-            )
+            indexes = self._list_indexes(geograph, [ROAD_NODE_MODE])
             if not indexes and travel_profile_id is None:
-                self._default_index_of_each_travel_profile[None] = (
-                    _USE_EVERY_NODE
-                )
+                self._default_index = _USE_EVERY_NODE
                 return LazyEveryNodeSnapIndex(geograph)
             # Without a road node open to the travel profile, a point snaps to
             # its closest node open to it
@@ -445,7 +403,6 @@ class SnapIndexes:
                     if indexes
                     else [row.get("name") for row in geograph.node_mode_table]
                 ),
-                travel_profile_id,
             )
             if not indexes:
                 raise ValueError(
@@ -457,9 +414,7 @@ class SnapIndexes:
                 if len(indexes) == 1
                 else _CombinedSnapIndex(indexes, geograph.nodes)
             )
-            self._default_index_of_each_travel_profile[travel_profile_id] = (
-                result
-            )
+            self._default_index = result
             return result
         else:
             # A query cannot name the node mode without a name
@@ -472,9 +427,7 @@ class SnapIndexes:
                 snap_to_node_modes,
                 argument,
             )
-            indexes = self._list_indexes(
-                geograph, snap_to_node_modes, travel_profile_id
-            )
+            indexes = self._list_indexes(geograph, snap_to_node_modes)
             if not indexes:
                 raise ValueError(
                     f"{argument} names no node mode that a node of this geograph "
@@ -496,21 +449,33 @@ class SnapIndexes:
         self,
         geograph: "GeoGraph",
         node_modes: Iterable[str | None],
-        travel_profile_id: int | None,
     ) -> list[NodeIdSnapIndex]:
         # The index of each of these node modes that has a node open to the
         # travel profile, built at its first use. A name given twice counts once.
         indexes = []
         for node_mode in dict.fromkeys(node_modes):
-            key = (node_mode, travel_profile_id)
-            if key not in self._index_of_each_node_mode:
-                self._index_of_each_node_mode[key] = _build_index_of_node_mode(
-                    geograph, node_mode, travel_profile_id
+            if node_mode not in self._index_of_each_node_mode:
+                self._index_of_each_node_mode[node_mode] = (
+                    _build_index_of_node_mode(
+                        geograph, node_mode, self._travel_profile_id
+                    )
                 )
-            index = self._index_of_each_node_mode[key]
+            index = self._index_of_each_node_mode[node_mode]
             if index is not None:
                 indexes.append(index)
         return indexes
+
+
+def build_index_of_every_node(
+    nodes: Sequence,
+) -> OrderedSnapIndex | NodeIdSnapIndex:
+    """Build the snapping index of every node of a geograph, and log the step."""
+    with log_step(
+        logger, "build the snapping index", {"nodes": len(nodes)}
+    ) as values:
+        index = _build_snap_index(nodes)
+        values["sorted_for_the_index"] = isinstance(index, NodeIdSnapIndex)
+    return index
 
 
 def _build_index_of_node_mode(
@@ -543,6 +508,11 @@ def _build_index_of_node_mode(
         )
     if not node_ids:
         return None
+    if len(node_ids) == len(geograph.nodes):
+        # The index of every node serves this node mode: its answers are node ids
+        return NodeIdSnapIndex(
+            range(len(node_ids)), geograph.snap_index, geograph.nodes
+        )
     with log_step(
         logger,
         "build the snapping index",

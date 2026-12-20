@@ -160,6 +160,9 @@ from numbers import Real
 from typing import TYPE_CHECKING
 
 from scgraph.infrastructure.argument_checks import check_is_not_string
+from scgraph.network_model.travel_profile_access import (
+    DEFAULT_TRAVEL_PROFILE,
+)
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
@@ -255,7 +258,7 @@ TRAVEL_PROFILE_TABLE = [
 ]
 # The travel profiles of a read that names none, in `load_from_osm` and in the
 # pipeline `osm_extract_ways`
-DEFAULT_TRAVEL_PROFILES = ("car",)
+DEFAULT_TRAVEL_PROFILES = (DEFAULT_TRAVEL_PROFILE,)
 
 _ONE_WAY = {"yes": 1, "true": 1, "1": 1, "-1": -1, "reverse": -1}
 # The values of `oneway` for a way whose direction changes with the time

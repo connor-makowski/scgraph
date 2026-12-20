@@ -30,6 +30,9 @@ from scgraph.network_model.node_modes import (
     get_default_node_mode_table,
     set_node_mode_name,
 )
+from scgraph.network_model.travel_profile_access import (
+    get_default_travel_profile,
+)
 from scgraph.network_model.turn_restrictions import has_turn_restrictions
 from scgraph.network_model import array_views
 from scgraph.network_model.array_views import get_shape_from_line
@@ -366,7 +369,7 @@ class GeoGraphIO:
 
         - Save the current geograph as a binary network file, much faster to load than graphjson
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
-        - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics with their weights and the GeoGraph defaults are saved; `default_metric` is not saved
+        - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics with their weights and the GeoGraph defaults are saved; `default_metric` and `default_travel_profile` are not saved
         - The elevations of the nodes and of the edges are saved, if the geograph has them (see `add_elevations`)
         - The nodes are written node mode by node mode, in the order of `node_modes`, and in Hilbert order within each node mode (nodes close on the globe get close ids); the geograph itself is not renumbered, and each node keeps its id in `external_node_ids`
         - A geograph loaded from a network file or from OpenStreetMap already has this order, until an edit adds a node. While its edges and its nodes are not edited, the save writes the arrays that it holds, without a copy
@@ -420,6 +423,15 @@ class GeoGraphIO:
                 f"{self.default_metric!r}. After the load, pass "
                 f"metric={self.default_metric!r} to each query, or set "
                 "geograph.default_metric.",
+                stacklevel=2,
+            )
+        if self.default_travel_profile != get_default_travel_profile(
+            self.travel_profiles
+        ):
+            warnings.warn(
+                "The file does not keep the default travel profile "
+                f"{self.default_travel_profile!r}. After the load, set "
+                "geograph.default_travel_profile.",
                 stacklevel=2,
             )
         check_save_path(filename)
@@ -608,8 +620,8 @@ class GeoGraphIO:
                 - Directions: a car, a truck and a bike follow the one-way streets, and leave out a way with `oneway=reversible` or `oneway=alternating`. The tag `oneway:bicycle=no` applies to a bike, and the tag `oneway:foot=yes` applies to a person on foot
                 - Turn restrictions: a car, a truck and a bike follow them. A person on foot follows only a tag such as `restriction:foot`
             - Default: `["car"]` (`scgraph.sources.osm.travel_profiles.DEFAULT_TRAVEL_PROFILES`)
-            - Example: `["car", "foot"]` keeps the streets of a car and the footways. A one-way street gives an edge for car and foot in its direction, and an edge for foot only against it. A query names its travel profile: `get_route(..., travel_profile="foot")`
-            - Note: The rows of `travel_profile_table` follow the order of `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`, whatever the order of the names. A query on a network of two travel profiles or more names one of them (see `get_route`)
+            - Example: `["car", "foot"]` keeps the streets of a car and the footways. A one-way street gives an edge for car and foot in its direction, and an edge for foot only against it. A query takes "car" by default, or names its travel profile: `get_route(..., travel_profile="foot")`
+            - Note: The rows of `travel_profile_table` follow the order of `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`, whatever the order of the names.
             - Note: The travel profiles have no effect on railway lines: a read of railway lines has no `travel_profile_table`
             - Note: With `way_filter_fn`, the caller decides the open ways and their directions. `travel_profiles` then names one profile, which chooses the turn restrictions only. The network has no `travel_profile_table`
         - `travel_profile_rules`
@@ -953,7 +965,7 @@ class GeoGraphIO:
         - `metadata` holds what the file says about how the network was built (`sources`, `pipeline`, ...), which `save_as_scgraph` writes back by default
         - `scgraph_file` is the path of the file that was read: `GeoGraph.get_scgraph_info(geograph.scgraph_file)` gives its `content_sha256` and the credit line to cite (`attribution`). A later change of the geograph, such as an edit, does not change `scgraph_file`.
         - The geograph records the default reduction of `create_reduction`, which the first query builds. Call `remove_reduction()` after the load to drop it
-        - The snapping index (`snap_index`) is built while loading, so that the first query is as fast as the next ones. On a file with road nodes and other nodes, the first query also builds the index of the road nodes
+        - The snapping index that a query reads by default is built while loading. On a file of two travel profiles or more, the first query of each travel profile builds its own index
 
         Required Arguments:
 
@@ -1001,10 +1013,11 @@ class GeoGraphIO:
             raise ValueError(f"{filename}: {error}") from error
         geograph.scgraph_file = filename
         # Every route snaps its points (node ids depend on how the file was sorted): the
-        # index is built now, not at the first query (an empty network has none)
-        if len(geograph.nodes):
+        # index is built now, not at the first query (an empty network has none,
+        # and a network of two travel profiles or more at the first query of each)
+        if len(geograph.nodes) and not geograph.travel_profiles[1:]:
             try:
-                geograph.snap_index  # noqa: B018 (reading it builds the index)
+                geograph.prepare(["snap_index"])
             except ValueError as error:  # e.g. coordinates that are not finite
                 raise ValueError(f"{filename}: {error}") from error
         return geograph

@@ -203,7 +203,7 @@ The public names of scgraph are the names of the table below. They keep working 
 |---|---|
 | Routes on a network | `scgraph.GeoGraph`, its methods and its attribute `reduction_level_statistics`, `scgraph.network_distribution.network_release.TAG` |
 | Parts, joins and elevations of a network | The methods `select`, `join`, `add_elevations` and `get_node_elevations` of `scgraph.GeoGraph`, and its attribute `has_elevations` |
-| Metrics, classes, travel profiles, node modes and edge modes of a network | The methods `create_metric`, `remove_metric`, `get_graph_object`, `get_nodes`, `get_edges` and `get_path_edges` of `scgraph.GeoGraph`, and its attributes `metrics`, `metric_table`, `default_metric`, `classes`, `class_table`, `travel_profiles`, `travel_profile_table`, `node_modes` and `node_mode_table` |
+| Metrics, classes, travel profiles, node modes and edge modes of a network | The methods `create_metric`, `remove_metric`, `get_graph_object`, `get_nodes`, `get_edges` and `get_path_edges` of `scgraph.GeoGraph`, and its attributes `metrics`, `metric_table`, `default_metric`, `classes`, `class_table`, `travel_profiles`, `travel_profile_table`, `default_travel_profile`, `node_modes` and `node_mode_table` |
 | Your own graph or grid | `scgraph.Graph` and its attribute `reduction_level_statistics`, `scgraph.CHGraph`, `scgraph.TNRGraph`, `scgraph.GridGraph`, `scgraph.PathNotFoundError`, `scgraph.NegativeCycleError` |
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.sources.geojson`, `scgraph.geometry.visvalingam`, `scgraph.geometry.douglas_peucker` |

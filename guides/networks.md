@@ -416,7 +416,7 @@ A network file can hold several travel profiles. For each edge, it holds the tra
 
 - `travel_profile_table` lists the travel profiles of the geograph, one row `{"name": ...}` for each, and `travel_profiles` gives their names.
 - `get_edges` gives the names of the travel profiles that may take each edge, under the key `travel_profiles`.
-- A query names its travel profile: `get_route(..., travel_profile="foot")`. The route then takes only the edges that this profile may take. The guide [Routing](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#the-travel-profile-of-a-query) gives the rules.
+- A query takes the travel profile `car` by default. It can name another one: `get_route(..., travel_profile="foot")`. The route then takes only the edges that this profile may take. The guide [Routing](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#the-travel-profile-of-a-query) gives the rules.
 - `select` keeps the strongly connected components of each travel profile, as `min_node_count_of_component` sets them. So a travel profile keeps no fragment of streets that its routes cannot enter or leave.
 - An edge without data on travel profiles is open to every travel profile: a connector of a join, an edge that `add_edge` adds, and each edge of a joined geograph without travel profiles.
 

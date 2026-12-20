@@ -1,6 +1,7 @@
-"""A query on a geograph of several travel profiles names one travel profile. It
-takes only the edges that this profile may take. Each of its points snaps to a node
-with an edge that leaves it and is open to the travel profile."""
+"""A query on a geograph of several travel profiles names one travel profile, or
+takes the default one. It takes only the edges that this profile may take. Each of its
+points snaps to a node with an edge that leaves it and is open to the travel profile.
+"""
 
 import math
 
@@ -68,6 +69,30 @@ def test_a_route_takes_only_the_edges_that_its_travel_profile_may_take(
     assert route["length"] == pytest.approx(expected_km)
 
 
+def test_a_route_without_travel_profile_is_a_route_by_car(square):
+    route = square.get_route(_CORNER_0, _CORNER_1)
+
+    assert route["travel_profile"] == "car"
+    assert route["length"] == pytest.approx(_AROUND_KM)
+
+
+def test_a_route_without_travel_profile_follows_the_default_of_the_user(square):
+    square.default_travel_profile = "foot"
+
+    route = square.get_route(_CORNER_0, _CORNER_1)
+
+    assert route["travel_profile"] == "foot"
+    assert route["length"] == pytest.approx(_STRAIGHT_KM)
+
+
+def test_a_part_keeps_the_default_travel_profile_of_the_user(square):
+    square.default_travel_profile = "foot"
+
+    part = square.select(min_node_count_of_component=0)
+
+    assert part.default_travel_profile == "foot"
+
+
 def test_a_weight_matrix_of_a_travel_profile_holds_the_weights_of_its_routes(
     square,
 ):
@@ -91,6 +116,61 @@ def test_the_pareto_routes_of_a_travel_profile_take_only_the_edges_that_it_may_t
     )
 
     assert [route["length"] for route in routes] == [pytest.approx(_AROUND_KM)]
+
+
+@pytest.mark.filterwarnings("ignore:.*pure-Python.*:UserWarning")
+def test_the_pareto_routes_of_a_car_take_no_footway_between_two_reduced_nodes(
+    tmp_path,
+):
+    # A street goes through the points 0 to 4, and a footway joins the points 0
+    # and 2. With one node in each chain, the points 0 and 2 are two chains.
+    points = [(0.0, 0.0), (0.0, 0.01), (0.01, 0.01), (0.01, 0.02), (0.0, 0.02)]
+    street = [(i, j, CAR_AND_FOOT) for i in range(5) for j in (i - 1, i + 1)]
+    network = GeoGraph.load_from_scgraph(
+        write_network_of_points_and_edges(
+            tmp_path / "street.scgraph",
+            CAR_AND_FOOT_TABLE,
+            points,
+            sorted(
+                [edge for edge in street if 0 <= edge[1] < 5]
+                + [(0, 2, FOOT), (2, 0, FOOT)]
+            ),
+        )
+    )
+    network.create_metric("hours", weight_per_km=1 / 30)
+    network.create_reduction(
+        max_node_count_of_chain=1, routes_to_the_boundary="searched"
+    )
+
+    routes = network.get_pareto_routes(
+        _point(*points[0]),
+        _point(*points[4]),
+        ["length", "hours"],
+        output_path=True,
+    )
+
+    assert [route["path"] for route in routes] == [[0, 1, 2, 3, 4]]
+
+
+def test_prepare_builds_what_the_queries_of_two_travel_profiles_read(
+    square, caplog
+):
+    square.prepare(travel_profiles=["car", "foot"])
+
+    with caplog.at_level("DEBUG", logger="scgraph"):
+        square.get_route(_CORNER_0, _CORNER_1, travel_profile="car")
+        square.get_route(_CORNER_0, _CORNER_1, travel_profile="foot")
+
+    assert "reduce the graph" not in caplog.text
+    assert "build the snapping index" not in caplog.text
+
+
+def test_the_weight_of_a_route_is_the_weight_for_its_travel_profile(square):
+    walk = square.get_route(
+        _CORNER_0, _CORNER_1, travel_profile="foot", output_path=True
+    )
+
+    assert square.get_path_weight(walk) == pytest.approx(_STRAIGHT_KM)
 
 
 def test_the_weight_of_a_path_for_a_travel_profile_is_infinite_on_an_edge_closed_to_it(
@@ -145,12 +225,10 @@ def test_the_settings_of_a_hierarchy_serve_every_travel_profile(square):
     assert contracted_node_ids
 
 
-def test_a_point_snaps_to_a_node_with_an_edge_that_leaves_it_and_is_open_to_the_travel_profile(
-    tmp_path,
-):
-    # A footway runs 222 m north of a road. The origin is 56 m from the start of
-    # the footway, and 167 m from the start of the road.
-    road_and_footway = GeoGraph.load_from_scgraph(
+@pytest.fixture
+def road_and_footway(tmp_path):
+    """A footway runs 222 m north of a road."""
+    return GeoGraph.load_from_scgraph(
         write_network_of_points_and_edges(
             tmp_path / "road_and_footway.scgraph",
             CAR_AND_FOOT_TABLE,
@@ -164,12 +242,25 @@ def test_a_point_snaps_to_a_node_with_an_edge_that_leaves_it_and_is_open_to_the_
         )
     )
 
+
+def test_a_point_snaps_to_a_node_with_an_edge_that_leaves_it_and_is_open_to_the_travel_profile(
+    road_and_footway,
+):
+    # The origin is 56 m from the start of the footway, and 167 m from the start
+    # of the road
     route = road_and_footway.get_route(
         _point(0.0015, 0.0), _point(0.0015, 0.01), travel_profile="car"
     )
 
     # The first point of the route on the network is the start of the road
     assert route["coordinate_path"][1] == [0.0, 0.0]
+
+
+def test_the_closest_node_is_the_node_where_a_query_by_car_starts(
+    road_and_footway,
+):
+    # The start of the footway, the node 2, is closer to the point
+    assert road_and_footway.get_closest_node_id(_point(0.0015, 0.0)) == 0
 
 
 def test_get_multi_path_geojson_draws_the_route_of_the_travel_profile(square):
