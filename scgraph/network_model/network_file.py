@@ -31,6 +31,7 @@ This module is internal. Its functions are `read`, `write`, `get_scgraph_info`,
 `check_content`, `build_header_metadata` and `list_cited_sources`.
 `read_node_mode_table_and_ids` gives the node mode id of each node from the rows of
 the header. `ARRAYS` gives the format of each array of a network, and
+`get_array_format` gives the format of one array, also for the weights of a metric.
 `list_arrays_of_entity` lists the arrays of the nodes, of the edges or of the shape
 points.
 """
@@ -85,15 +86,27 @@ class ArrayFormat(NamedTuple):
     # Whether a network file holds the array. A read of a source also builds
     # arrays that a file does not hold, and `write` leaves them out.
     is_in_file: bool = True
+    # Whether every edge of a contracted chain has the same value. The
+    # contraction keeps a node where the value changes, and a contracted edge
+    # gets the value of its members.
+    is_equal_along_chain: bool = False
+    # The value of an edge that has no data in this array, such as a connector
+    # of a join. A join and a geograph carry the array only with such a value.
+    # None for an array with its own rule (the lengths, the elevations), or
+    # that no later step reads.
+    value_without_data: int | None = None
 
 
+# The value of `edge_class_ids` for an edge without a class. The id of a class is
+# below it: a network holds 255 classes at most.
+NO_CLASS_ID = 255
 # The format of each array of a network, by name. `write` stores the arrays in the
 # order of this table: the graph that a search reads, the class of each edge, the
 # nodes, then the edge shapes, if any.
 # node_first_edge_ids: the id of the first edge of each node, then the count of the
 # edges. edge_first_shape_point_ids: the same for the shape points of each edge.
 # metric_length: the length of each edge. The array `metric_<name>` of another metric
-# is not listed here: it has the format of metric_length (see `_get_array_format`),
+# is not listed here: it has the format of metric_length (see `get_array_format`),
 # and it is stored after metric_length.
 # edge_class_ids (optional): for each edge, the position of its class in
 # metadata["classes"], or NO_CLASS_ID for an edge without a class.
@@ -116,7 +129,12 @@ ARRAYS = {
     "node_first_edge_ids": ArrayFormat("node", ("int32",)),
     "edge_destination_node_ids": ArrayFormat("edge", ("int32",)),
     "metric_length": ArrayFormat("edge", ("float64",)),
-    "edge_class_ids": ArrayFormat("edge", ("uint8",)),
+    "edge_class_ids": ArrayFormat(
+        "edge",
+        ("uint8",),
+        is_equal_along_chain=True,
+        value_without_data=NO_CLASS_ID,
+    ),
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
     "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),
     "edge_steepest_grades_permille": ArrayFormat("edge", ("uint16",)),
@@ -124,11 +142,13 @@ ARRAYS = {
     "external_node_ids": ArrayFormat("node", ("int32", "int64")),
     "node_elevations_m": ArrayFormat("node", ("int16",)),
     "edge_first_shape_point_ids": ArrayFormat("edge", ("int32",)),
-    "edge_has_reversed_shape": ArrayFormat("edge", ("uint8",)),
+    "edge_has_reversed_shape": ArrayFormat(
+        "edge", ("uint8",), value_without_data=0
+    ),
     "shape_points": ArrayFormat("shape_point", COORDINATE_DTYPES),
     "node_mode_ids": ArrayFormat("node", ("uint8",), is_in_file=False),
     "edge_is_bridge_or_tunnel": ArrayFormat(
-        "edge", ("uint8",), is_in_file=False
+        "edge", ("uint8",), is_in_file=False, value_without_data=0
     ),
     "edge_way_ids": ArrayFormat("edge", ("int64",), is_in_file=False),
 }
@@ -155,9 +175,6 @@ SHAPE_ARRAYS = (
     "edge_has_reversed_shape",
     "shape_points",
 )
-# The value of `edge_class_ids` for an edge without a class. The id of a class is
-# below it: a network holds 255 classes at most.
-NO_CLASS_ID = 255
 _ALIGN = 64
 _PREAMBLE = 48  # magic, digest, header length
 
@@ -195,7 +212,7 @@ def list_arrays_of_entity(
         name
         for name in _sort_names(arrays)
         if name not in _ARRAYS_OF_IDS_OF_OTHER_ENTITIES
-        and getattr(_get_array_format(name), "entity", None) == entity
+        and getattr(get_array_format(name), "entity", None) == entity
     ]
 
 
@@ -447,12 +464,12 @@ def write(
     arrays = {
         name: arrays[name]
         for name in _sort_names(arrays)
-        if getattr(_get_array_format(name), "is_in_file", True)
+        if getattr(get_array_format(name), "is_in_file", True)
     }
     dtype_of_array = {}
     for name, values in arrays.items():
         size = memoryview(values).itemsize
-        array_format = _get_array_format(name)
+        array_format = get_array_format(name)
         if array_format is None:
             raise ValueError(f"A network file holds no array named '{name}'")
         dtypes = array_format.dtypes
@@ -695,7 +712,7 @@ def _read(filename, file, mapped):
         view = memoryview(mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ))
     arrays = {}
     for name, entry in header["arrays"].items():
-        array_format = _get_array_format(name)
+        array_format = get_array_format(name)
         if array_format is None:
             continue  # added by a later version, not needed to read the graph
         dtypes = array_format.dtypes
@@ -927,9 +944,10 @@ def _sort_names(arrays):
     return [name for name in names if name in arrays]
 
 
-def _get_array_format(name):
-    # The format of the array `name`. None for an array that this version of
-    # scgraph does not know. The weights of every metric have the same format.
+def get_array_format(name: str) -> ArrayFormat | None:
+    """Return the format of the array `name`, or None for an array that this
+    version of scgraph does not know. The weights of every metric have the format
+    of `metric_length`."""
     return ARRAYS.get("metric_length" if _is_weights_array(name) else name)
 
 

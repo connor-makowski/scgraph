@@ -49,6 +49,7 @@ from scgraph.network_assembly.network_joining import (
     append_edges_with_connectors,
 )
 from scgraph.geometry.distances import haversine
+from scgraph.network_model import network_file
 
 if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask
@@ -148,8 +149,10 @@ def join_networks_at_hubs(
         joined of each kind. `node_mode_ids` gives the position of the node mode of each
         node in `node_modes`. `external_node_ids` keeps each layer's ids and gives each
         hub its id in its table. `edge_class_ids` gives the id of the class of each edge
-        in `class_table`, and `edge_is_bridge_or_tunnel` its flag: 0 for a
-        connector or a flight.
+        in `class_table`. The joined network also holds each other array of the
+        edges of the layers that has a `value_without_data`
+        (`network_file.ArrayFormat`), such as `edge_is_bridge_or_tunnel`. A
+        connector or a flight gets this value.
     """
     layers = {mode: _Network(network) for mode, network in layers.items()}
     # The class id of a connector, by the network that it reaches, and of a flight
@@ -234,9 +237,18 @@ def join_networks_at_hubs(
         "edge_first_shape_point_ids": array("i", [0]),
         "shape_points": array("i"),
         "external_node_ids": array("q"),
-        "edge_class_ids": array("B"),
-        "edge_is_bridge_or_tunnel": array("B"),
         "node_mode_ids": array("B"),
+        # The arrays of the edges of the layers that give a value to an edge
+        # without data, such as `edge_class_ids`. The join drops the others.
+        **{
+            name: array(memoryview(layer.network[name]).format)
+            for layer in layers.values()
+            for name in network_file.list_arrays_of_entity(
+                layer.network, "edge"
+            )
+            if network_file.get_array_format(name).value_without_data
+            is not None
+        },
     }
     for mode, layer in layers.items():
         joined["node_points"] += array("i", layer.network["node_points"])
@@ -270,12 +282,19 @@ def _append_edges(joined, edges):
     joined arrays, sorted by destination id, and end their node there. A shape is a
     list of points in degrees.
     """
+    # A connector or a flight has no data in the other arrays of the edges
+    values_without_data = {
+        name: network_file.get_array_format(name).value_without_data
+        for name in network_file.list_arrays_of_entity(joined, "edge")
+        if name not in ("metric_length", "edge_class_ids")
+    }
     for v in sorted(edges):
         km, shape, class_id = edges[v]
         joined["edge_destination_node_ids"].append(v)
         joined["metric_length"].append(km)
         joined["edge_class_ids"].append(class_id)
-        joined["edge_is_bridge_or_tunnel"].append(0)  # a connector or a flight
+        for name, value in values_without_data.items():
+            joined[name].append(value)
         (shape_points,) = encode_coordinates(
             [[x for point in shape for x in point]], "int32"
         )

@@ -728,6 +728,11 @@ def assemble_network(
         elevations = {
             name: graph[name] for name in EDGE_ELEVATION_ARRAYS if name in graph
         }
+        arrays_equal_along_chain = {
+            name: memoryview(graph[name])
+            for name in network_file.list_arrays_of_entity(graph, "edge")
+            if network_file.get_array_format(name).is_equal_along_chain
+        }
         (
             kept,
             node_first_edge_ids,
@@ -755,9 +760,11 @@ def assemble_network(
             "shape_points": points,
             **_select_nodes(graph, kept),
         }
-        if edge_class_ids is not None:  # the members of an edge have one class
-            graph["edge_class_ids"] = array(
-                "B", (edge_class_ids[members[i]] for i in member_offsets[:-1])
+        # The members of a contracted edge have one value in each of these
+        # arrays, so the first member gives it
+        for name, values in arrays_equal_along_chain.items():
+            graph[name] = array(
+                values.format, (values[members[i]] for i in member_offsets[:-1])
             )
         # A contracted edge climbs and descends what its members do, because
         # each node of a chain is a sample of the elevations. Its steepest
