@@ -41,8 +41,8 @@ the path of an extract on Geofabrik, a server of OpenStreetMap files. An **extra
 OpenStreetMap file of one region.
 
 The build ran on 2026-11-20 on Linux, with the C++ extension, from the extract of 2026-11-18.
-All the numbers of Part 1 come from the log of this build. A later build gives other numbers,
-because the extract and the code change.
+All the numbers of Part 1 come from the log of this build, which read the roads for `car` alone.
+A later build gives other numbers, because the extract and the code change.
 
 ### Build Command
 
@@ -89,6 +89,11 @@ An **option** is a choice of the caller that changes the network. The command ta
 | `osm_extract_ways` | None | `url` (required), `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `load_shapes`, `add_elevations` |
 | `osm_region_multimodal` | One or more | `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `add_elevations` |
 | `osm_world_multimodal` | None | The options of `osm_region_multimodal`, except `add_elevations`: this pipeline always adds the elevations |
+
+A **travel profile** is the rules of one kind of traffic on the roads. `osm_extract_ways` reads
+the ways of `car` by default. The two multimodal pipelines read the main roads for `car`, `truck`
+and `bike`. The guide [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles)
+gives the rules of each travel profile, and the limits of these networks for a bike and for a truck.
 
 The docstring of each pipeline module gives the meaning and the default of each option.
 `GeoGraph.list_buildable_geographs()` gives the same names and defaults.
@@ -404,7 +409,8 @@ parent file, under the key `selection`.
 The **`content_sha256`** of a network file is the SHA-256 digest of its bytes from byte 40 to
 the end. The first 40 bytes hold `SCGRAPH1` (8 bytes) and this digest (32 bytes).
 
-A derived file keeps the length and the class of each edge. `oceania` has roads, so a query
+A derived file keeps the length, the class and the travel profiles of each edge. `world_sea` and
+`world_rail` hold no road, so they have no travel profile. `oceania` has roads, so a query
 point snaps to its closest road node by default. `world_sea` holds no road, and a query point
 snaps to its closest node.
 

@@ -995,7 +995,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
     strait = GeoGraph.build_geograph(
         "osm_region_multimodal",
         regions=["strait"],
-        pipeline_options={"add_elevations": True},
+        pipeline_options={"travel_profiles": ["car"], "add_elevations": True},
         cache_dir=tmp_path,
     )
 
@@ -1574,7 +1574,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
     }
     # `osm_region_multimodal` reads the main roads and the ferries by default
     assert rows["osm_region_multimodal"]["option_defaults"] == {
-        "travel_profiles": ["car"],
+        "travel_profiles": ["car", "truck", "bike"],
         "travel_profile_rules": None,
         "classes": sorted(MAIN_ROADS + FERRIES),
         "max_km_between_nodes": 2,
@@ -1879,6 +1879,7 @@ def test_a_route_from_the_road_to_the_sea_lane_passes_through_a_port(
         destination={"latitude": 0, "longitude": 0.3},
         output_coordinate_path="list_of_lists",
         snap_to_node_modes=["road", "sea"],
+        travel_profile="car",
     )
 
     assert [-0.004, 0.001] in route["coordinate_path"]  # the bend of the road
@@ -1994,6 +1995,7 @@ def test_a_route_makes_no_turn_that_a_turn_restriction_forbids(tmp_path):
     route = network.get_route(
         origin={"latitude": -0.01, "longitude": 0},  # node 2
         destination={"latitude": 0, "longitude": -0.01},  # node 7
+        travel_profile="car",
     )
 
     # The route goes on to node 4, turns back there and passes node 1 again:
@@ -2190,6 +2192,7 @@ def test_a_query_point_at_sea_snaps_to_a_road_node_of_a_multimodal_network(
         origin={"latitude": -0.01, "longitude": 0},
         destination={"latitude": 0, "longitude": 0.3},
         output_path=True,
+        travel_profile="car",
     )
 
     assert _get_node_mode_names(coast_network)[route["path"][-1]] == "road"

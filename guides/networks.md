@@ -37,6 +37,8 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 | `north_asia` | Latitudes 40 to 78, longitudes 45 to 180 |
 | `oceania` | Latitudes -50 to 0, longitudes 110 to 180 |
 
+The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck. `world_sea` and `world_rail` hold no road, so they have no travel profile.
+
 Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air.
 
 Distances are in kilometers. `GeoGraph.list_geographs()` lists every network that `load_geograph` takes. For a released network, it gives the numbers of nodes and of edges. It also gives the sizes of the downloads and the date of the newest source data. The [releases page](https://github.com/connor-makowski/scgraph/releases) of the repository shows the files of each network release.
@@ -185,7 +187,7 @@ paris_to_le_havre = GeoGraph.build_geograph(
 | Option | `osm_extract_ways` | `osm_region_multimodal` | `osm_world_multimodal` |
 |---|---|---|---|
 | `url`, the address of the extract | Needed | No | No |
-| `travel_profiles`, `travel_profile_rules` | Yes | Yes, for the roads and the ferries | Yes, for the roads and the ferries |
+| `travel_profiles`, `travel_profile_rules` | Yes. The default of `load_from_osm`: `car` | Yes, for the roads and the ferries. The default: `car`, `truck` and `bike` | As `osm_region_multimodal` |
 | `classes` | Yes. The default of `load_from_osm`: every road and path of the travel profiles, and the ferries | Yes, classes of roads and of ferries. The default: `MAIN_ROADS + FERRIES` | As `osm_region_multimodal` |
 | `max_km_between_nodes`, `min_node_count_of_component` | Yes | Yes | Yes, with defaults of its own |
 | `load_shapes` | Yes | No | No |
@@ -399,8 +401,16 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 
 - **Access.** A tag closes a way to the profile that it names: `access=private`, `motor_vehicle=no`, `hgv=no`, `bicycle=no`, `foot=no`. The most specific tag decides, so a way with `access=private` and `foot=yes` is open to a person on foot. A way for local traffic (`destination`, `delivery`, `customers`) stays open, because a trip may start or end there.
 - **Closed by default.** A tag of the profile opens a class that is closed by default to it: `bicycle=yes` opens a footway to a bike. The general tags `access=yes` and `vehicle=yes` do not open it.
-- **Railway lines.** The travel profiles have no effect on them.
+- **Railway lines.** The travel profiles have no effect on them. A part without roads, such as `select(node_modes=["rail"])`, has no travel profile.
+- **Roads beside a path.** The tags `bicycle=use_sidepath` and `foot=use_sidepath` close a road whose traffic must take the path beside it. They close it when `classes` holds `cycleway`, `path` and `footway`. Without one of these classes, the network may not hold the path, so the road stays open. It stays open also when its class is closed by default, such as a trunk road for a bike.
 - **Several profiles.** `travel_profiles=["car", "foot"]` gives one network with the ways of both profiles. A footway is open to `foot` only. A one-way street is open to `car` in one direction, and to `foot` in both. The travel profile table of the network follows the order of `TRAVEL_PROFILE_TABLE`, whatever the order of the names.
+
+**The limits on the main roads.** The released networks and the networks of `osm_region_multimodal` hold the main roads for `car`, `truck` and `bike`.
+
+- **A bike follows the main roads.** These networks hold no street and no cycle path. Many trunk roads are closed to a bike, so its roads form separate parts, and the closest one can be many km away. `build_geograph("osm_extract_ways", ...)` builds the streets and the cycle paths of a region.
+- **A bike can take a train, a ship or a flight.** The connectors of the hubs are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. `europe.select(node_modes=["road"], travel_profiles=["bike"])` keeps the roads of a bike only. A route between two separate parts of these roads then raises `PathNotFoundError`.
+- **A truck has no size.** A low bridge or a weight limit closes a road only in a build whose `travel_profile_rules` give the size of the truck.
+- **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives the main roads only.
 
 A network file can hold several travel profiles. For each edge, it holds the travel profiles that may take the edge, in its direction. `load_from_osm` and the OpenStreetMap pipelines build such a network in one read of the file:
 
