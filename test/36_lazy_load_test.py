@@ -18,9 +18,9 @@ def test_lazy_load_geograph_defers_download():
         assert not cached_file.exists()
 
         # Query shortest path - triggers load
-        result = geo.get_shortest_path(
-            origin_node={"latitude": 30, "longitude": 160},
-            destination_node={"latitude": 30, "longitude": -160},
+        result = geo.get_route(
+            origin={"latitude": 30, "longitude": 160},
+            destination={"latitude": 30, "longitude": -160},
         )
         assert geo._initialized is True
         assert cached_file.exists()
@@ -74,7 +74,7 @@ def test_lazy_load_attribute_access():
 def test_lazy_load_distance_matrix():
     with tempfile.TemporaryDirectory() as tmp:
         geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        matrix = geo.distance_matrix(
+        matrix = geo.get_weight_matrix(
             [
                 {"latitude": 30, "longitude": 160},
                 {"latitude": 30, "longitude": -160},
@@ -96,7 +96,7 @@ def test_lazy_load_repr_and_dir():
 
         # dir SHOULD trigger load
         d = dir(geo)
-        assert "get_shortest_path" in d
+        assert "get_route" in d
         assert "nodes" in d
         assert geo._initialized is True
 
@@ -122,9 +122,9 @@ def test_lazy_load_from_graphjson():
         assert geo._initialized is False
 
         # Query
-        res = geo.get_shortest_path(
-            origin_node={"latitude": 10.0, "longitude": 20.0},
-            destination_node={"latitude": 10.0, "longitude": 21.0},
+        res = geo.get_route(
+            origin={"latitude": 10.0, "longitude": 20.0},
+            destination={"latitude": 10.0, "longitude": 21.0},
         )
         assert geo._initialized is True
         assert res["length"] == 100

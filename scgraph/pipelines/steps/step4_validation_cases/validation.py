@@ -77,11 +77,11 @@ def _find_path(
     kept. The next routes from the same origin are read from that tree."""
     options = {"algorithm_fn": "cached_shortest_path"} if from_tree else {}
     try:
-        return network.get_shortest_path(
+        return network.get_route(
             {"latitude": origin[0], "longitude": origin[1]},
             {"latitude": destination[0], "longitude": destination[1]},
             metric="length",
-            totals_only=not with_path,
+            weight_only=not with_path,
             snap_to_node_modes=_list_snap_to_node_modes(network, case),
             **options,
         )
@@ -93,7 +93,7 @@ def _find_path_km(
     network, case, origin, destination, **options
 ) -> float | None:
     route = _find_path(network, case, origin, destination, **options)
-    return None if route is None else route["metric_totals"]["length"]
+    return None if route is None else route["metric_weights"]["length"]
 
 
 def _find_closest_node(network, point, node_mode=None) -> tuple:
@@ -280,7 +280,7 @@ def _check_hub(network, case) -> str | None:
             first_mode = mode
             _, end = _find_closest_node(network, hub, mode)
         try:
-            path = network.get_shortest_path(
+            path = network.get_route(
                 {"latitude": hub[0], "longitude": hub[1]},
                 {"latitude": end[0], "longitude": end[1]},
                 output_path=True,
@@ -394,15 +394,27 @@ def load_validation_cases(
 
 
 def _select_node_modes(geograph: "GeoGraph", node_modes: tuple) -> "GeoGraph":
-    """Return the part of `geograph` with the nodes and edges of `node_modes` only.
-    Return `geograph` itself when it holds no other node mode."""
+    """Return the part of `geograph` with the nodes and edges of `node_modes` only,
+    and with the edges of one travel profile when it has two or more (see
+    `validate_network`). Return `geograph` itself when it holds no other node mode
+    and at most one travel profile."""
     names = {name for name in geograph.node_modes if name is not None}
-    if not node_modes or names <= set(node_modes):
+    travel_profiles = geograph.travel_profiles
+    has_several_travel_profiles = len(travel_profiles) > 1
+    if not has_several_travel_profiles and (
+        not node_modes or names <= set(node_modes)
+    ):
         return geograph
     # Every component stays: a case checks the network as the build wrote it.
     # No reduction: each kind of case other than coverage makes a few queries.
     part = geograph.select(
-        node_modes=sorted(node_modes), min_node_count_of_component=0
+        node_modes=sorted(node_modes) or None,
+        min_node_count_of_component=0,
+        travel_profiles=(
+            ["car" if "car" in travel_profiles else travel_profiles[0]]
+            if has_several_travel_profiles
+            else None
+        ),
     )
     part.remove_reduction()
     return part
@@ -420,7 +432,9 @@ def validate_network(
     The points of a case snap to the nodes of the node modes of its kind: a road node
     for a road distance, any node for a hub. The usual choice of node modes for a
     query does not apply: a hub case starts at the node of its hub, which is not a
-    road node.
+    road node. On a network of two travel profiles or more, the cases are checked
+    on the edges of the travel profile `car` when the network has it, otherwise of
+    its first travel profile, because the reference values are driving routes.
 
     Args:
         geograph: The geograph of a built network, for example the one that

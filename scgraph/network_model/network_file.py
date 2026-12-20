@@ -31,6 +31,7 @@ This module is internal. Its functions are `read`, `write`, `get_scgraph_info`,
 `check_content`, `build_header_metadata` and `list_cited_sources`.
 `read_node_mode_table_and_ids` gives the node mode id of each node from the rows of
 the header. `ARRAYS` gives the format of each array of a network, and
+`get_array_format` gives the format of one array, also for the weights of a metric.
 `list_arrays_of_entity` lists the arrays of the nodes, of the edges or of the shape
 points.
 """
@@ -53,6 +54,11 @@ from scgraph.network_model.node_modes import (
     get_default_node_mode_table,
 )
 from scgraph.infrastructure.array_checks import is_sorted
+from scgraph.network_model.travel_profile_access import (
+    OPEN_TO_EVERY_TRAVEL_PROFILE,
+    check_travel_profile_table,
+    has_valid_travel_profile_access,
+)
 
 try:
     from scgraph.cpp import remove_reversed_shapes
@@ -85,18 +91,33 @@ class ArrayFormat(NamedTuple):
     # Whether a network file holds the array. A read of a source also builds
     # arrays that a file does not hold, and `write` leaves them out.
     is_in_file: bool = True
+    # Whether every edge of a contracted chain has the same value. The
+    # contraction keeps a node where the value changes, and a contracted edge
+    # gets the value of its members.
+    is_equal_along_chain: bool = False
+    # The value of an edge that has no data in this array, such as a connector
+    # of a join. A join and a geograph carry the array only with such a value.
+    # None for an array with its own rule (the lengths, the elevations), or
+    # that no later step reads.
+    value_without_data: int | None = None
 
 
+# The value of `edge_class_ids` for an edge without a class. The id of a class is
+# below it: a network holds 255 classes at most.
+NO_CLASS_ID = 255
 # The format of each array of a network, by name. `write` stores the arrays in the
 # order of this table: the graph that a search reads, the class of each edge, the
 # nodes, then the edge shapes, if any.
 # node_first_edge_ids: the id of the first edge of each node, then the count of the
 # edges. edge_first_shape_point_ids: the same for the shape points of each edge.
 # metric_length: the length of each edge. The array `metric_<name>` of another metric
-# is not listed here: it has the format of metric_length (see `_get_array_format`),
+# is not listed here: it has the format of metric_length (see `get_array_format`),
 # and it is stored after metric_length.
 # edge_class_ids (optional): for each edge, the position of its class in
 # metadata["classes"], or NO_CLASS_ID for an edge without a class.
+# edge_travel_profile_access (optional, with metadata["travel_profiles"]): for each
+# edge, the bits of the travel profiles that may take it, or 255 for every travel
+# profile (`scgraph.network_model.travel_profile_access`).
 # edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
 # together): the elevation gain and loss of each edge in decimetres, and the
 # elevation of each node in metres (`GeoGraph.add_elevations`).
@@ -116,7 +137,18 @@ ARRAYS = {
     "node_first_edge_ids": ArrayFormat("node", ("int32",)),
     "edge_destination_node_ids": ArrayFormat("edge", ("int32",)),
     "metric_length": ArrayFormat("edge", ("float64",)),
-    "edge_class_ids": ArrayFormat("edge", ("uint8",)),
+    "edge_class_ids": ArrayFormat(
+        "edge",
+        ("uint8",),
+        is_equal_along_chain=True,
+        value_without_data=NO_CLASS_ID,
+    ),
+    "edge_travel_profile_access": ArrayFormat(
+        "edge",
+        ("uint8",),
+        is_equal_along_chain=True,
+        value_without_data=OPEN_TO_EVERY_TRAVEL_PROFILE,
+    ),
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
     "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),
     "edge_steepest_grades_permille": ArrayFormat("edge", ("uint16",)),
@@ -124,11 +156,13 @@ ARRAYS = {
     "external_node_ids": ArrayFormat("node", ("int32", "int64")),
     "node_elevations_m": ArrayFormat("node", ("int16",)),
     "edge_first_shape_point_ids": ArrayFormat("edge", ("int32",)),
-    "edge_has_reversed_shape": ArrayFormat("edge", ("uint8",)),
+    "edge_has_reversed_shape": ArrayFormat(
+        "edge", ("uint8",), value_without_data=0
+    ),
     "shape_points": ArrayFormat("shape_point", COORDINATE_DTYPES),
     "node_mode_ids": ArrayFormat("node", ("uint8",), is_in_file=False),
     "edge_is_bridge_or_tunnel": ArrayFormat(
-        "edge", ("uint8",), is_in_file=False
+        "edge", ("uint8",), is_in_file=False, value_without_data=0
     ),
     "edge_way_ids": ArrayFormat("edge", ("int64",), is_in_file=False),
 }
@@ -155,9 +189,6 @@ SHAPE_ARRAYS = (
     "edge_has_reversed_shape",
     "shape_points",
 )
-# The value of `edge_class_ids` for an edge without a class. The id of a class is
-# below it: a network holds 255 classes at most.
-NO_CLASS_ID = 255
 _ALIGN = 64
 _PREAMBLE = 48  # magic, digest, header length
 
@@ -195,7 +226,7 @@ def list_arrays_of_entity(
         name
         for name in _sort_names(arrays)
         if name not in _ARRAYS_OF_IDS_OF_OTHER_ENTITIES
-        and getattr(_get_array_format(name), "entity", None) == entity
+        and getattr(get_array_format(name), "entity", None) == entity
     ]
 
 
@@ -214,24 +245,27 @@ def get_coordinate_dtype(arrays: dict[str, array | memoryview]) -> str:
 # them (a file of a pipeline) gives the defaults of the constructor.
 GEOGRAPH_DEFAULT_KEYS = (
     "default_off_graph_circuity",
-    "default_node_addition_circuity",
+    "default_snap_circuity",
 )
 
 # Header keys that scgraph writes or computes itself, which build metadata cannot set
 RESERVED_METADATA_KEYS = frozenset(
     {
         *GEOGRAPH_DEFAULT_KEYS,
+        "default_node_addition_circuity",
         "crs",
         "metrics",
         "node_modes",
         "classes",
+        "travel_profiles",
         "node_order",
         "content_sha256",
         "format_version",
         "nodes",
         "edges",
         "coordinate_dtype",
-        "has_intermediate_nodes",
+        "has_shapes",
+        "has_elevations",
         "has_external_node_ids",
         "attribution",
         "data_up_to",
@@ -266,6 +300,7 @@ def build_header_metadata(
     node_mode_ids: bytes | array | memoryview,
     metric_table: list[dict] | None = None,
     class_table: list[dict] | None = None,
+    travel_profile_table: list[dict] | None = None,
     geograph_defaults: dict | None = None,
 ) -> dict:
     """Return the metadata that `write` takes, for a network whose nodes are in the
@@ -290,6 +325,9 @@ def build_header_metadata(
             description, as every reader and `save_as_scgraph` write it.
         class_table: One row for each class, for a network with `edge_class_ids`. A row
             gives the `name` of the class and the `edge_mode` of its edges.
+        travel_profile_table: One row for each travel profile, for a network with
+            `edge_travel_profile_access`. A row gives the `name` of the travel
+            profile.
         geograph_defaults: A dict that holds the defaults of a geograph, such as the
             attributes of a geograph or the header of another network. The header
             keeps the keys of `GEOGRAPH_DEFAULT_KEYS` that the dict has. None keeps
@@ -297,7 +335,7 @@ def build_header_metadata(
 
     Returns:
         The keys that scgraph sets itself (`crs`, `metrics`, `node_modes`, `classes`,
-        `node_order`), then the keys of `build_metadata`, then the defaults of the
+        `travel_profiles`, `node_order`), then the keys of `build_metadata`, then the defaults of the
         geograph.
 
     Raises:
@@ -338,6 +376,11 @@ def build_header_metadata(
             else {}
         ),
         **({"classes": class_table} if class_table is not None else {}),
+        **(
+            {"travel_profiles": travel_profile_table}
+            if travel_profile_table is not None
+            else {}
+        ),
         "node_order": NODE_ORDER,
         **build_metadata,
         **get_geograph_defaults(geograph_defaults or {}),
@@ -352,11 +395,19 @@ def get_geograph_defaults(header_or_attributes: dict) -> dict:
         header_or_attributes: A header, the attributes of a geograph, or the content
             of a graphjson file.
     """
-    return {
+    defaults = {
         key: header_or_attributes[key]
         for key in GEOGRAPH_DEFAULT_KEYS
         if key in header_or_attributes
     }
+    # The conversions of the built-in networks in the cache of a user, written before
+    # the rename of this key, name `default_snap_circuity` by its name of 3.6.0.
+    if "default_node_addition_circuity" in header_or_attributes:
+        defaults.setdefault(
+            "default_snap_circuity",
+            header_or_attributes["default_node_addition_circuity"],
+        )
+    return defaults
 
 
 def read_node_mode_table_and_ids(
@@ -437,12 +488,12 @@ def write(
     arrays = {
         name: arrays[name]
         for name in _sort_names(arrays)
-        if getattr(_get_array_format(name), "is_in_file", True)
+        if getattr(get_array_format(name), "is_in_file", True)
     }
     dtype_of_array = {}
     for name, values in arrays.items():
         size = memoryview(values).itemsize
-        array_format = _get_array_format(name)
+        array_format = get_array_format(name)
         if array_format is None:
             raise ValueError(f"A network file holds no array named '{name}'")
         dtypes = array_format.dtypes
@@ -518,6 +569,33 @@ def write(
     return content.hexdigest()
 
 
+def check_filename_is_not_none(filename: object) -> None:
+    """Refuse a `filename` of None, with a message that tells where None comes from.
+
+    A geograph that was not loaded from a `.scgraph` file has no file, so its
+    attribute `scgraph_file` is None. A caller who passes this attribute to a
+    function that reads a file gets this error, not an error about the header.
+    `read` and `check_content` call this function, so every function that opens
+    a network file gives the same message.
+
+    Example: `GeoGraph.get_scgraph_info(part.scgraph_file)`, where `part` is the
+    result of `select`, raises this TypeError.
+
+    Args:
+        filename: The value that the caller gave as the path of the file.
+
+    Raises:
+        TypeError: `filename` is None.
+    """
+    if filename is None:
+        raise TypeError(
+            "filename must be the path of a .scgraph file, not None. A geograph "
+            "that was not loaded from a .scgraph file has no file: its "
+            "scgraph_file is None. Call save_as_scgraph, then pass the path of "
+            "the file that it wrote."
+        )
+
+
 def read(
     filename: str | os.PathLike,
     mapped: bool = False,
@@ -542,7 +620,9 @@ def read(
         ValueError: The header or the layout of the arrays is not valid. `read`
             does not check the digest (see `check_content`).
         FileNotFoundError: The file does not exist.
+        TypeError: `filename` is None.
     """
+    check_filename_is_not_none(filename)
     mapped = mapped and sys.byteorder == "little"
     try:
         with open(filename, "rb") as file:
@@ -567,6 +647,7 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
 
     Raises:
         ValueError: The header of the file is not valid.
+        TypeError: `filename` is None.
     """
     arrays, metadata = read(filename, mapped=True)
     info = {
@@ -575,7 +656,7 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
         "nodes": len(arrays["node_points"]) // 2,
         "edges": len(arrays["edge_destination_node_ids"]),
         "coordinate_dtype": get_coordinate_dtype(arrays),
-        "has_intermediate_nodes": "shape_points" in arrays,
+        "has_shapes": "shape_points" in arrays,
         "has_elevations": ELEVATION_ARRAYS[0] in arrays,
         "has_external_node_ids": "external_node_ids" in arrays,
     }
@@ -620,7 +701,9 @@ def check_content(filename: str | os.PathLike) -> str:
     Raises:
         ValueError: The content does not have the recorded digest. A file that is
             not a network file raises it too.
+        TypeError: `filename` is None.
     """
+    check_filename_is_not_none(filename)
     with open(filename, "rb") as file:
         file.seek(len(MAGIC))
         recorded = file.read(32)
@@ -653,7 +736,7 @@ def _read(filename, file, mapped):
         view = memoryview(mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ))
     arrays = {}
     for name, entry in header["arrays"].items():
-        array_format = _get_array_format(name)
+        array_format = get_array_format(name)
         if array_format is None:
             continue  # added by a later version, not needed to read the graph
         dtypes = array_format.dtypes
@@ -848,12 +931,38 @@ def _check(filename, arrays, metadata, should_check_values=True):
         "classes" not in metadata or "edge_class_ids" in arrays,
         "the header has classes, and the file has no array `edge_class_ids`",
     )
+    # Each value of `edge_travel_profile_access` names rows of the list
+    # `metadata["travel_profiles"]`
+    has_travel_profiles = "edge_travel_profile_access" in arrays
+    require(
+        has_travel_profiles == ("travel_profiles" in metadata),
+        "the header has travel_profiles exactly when the file has the array "
+        "`edge_travel_profile_access`",
+    )
+    require(
+        not has_travel_profiles
+        or len(arrays["edge_travel_profile_access"]) == m,
+        "one travel profile access per edge expected",
+    )
     try:
         check_node_mode_count(len(node_mode_table))
         if "edge_class_ids" in arrays:
             check_class_count(len(metadata["classes"]))
+        if has_travel_profiles:
+            check_travel_profile_table(metadata["travel_profiles"])
     except ValueError as error:
         raise ValueError(f"{filename}: {error}") from None
+    # A mapped read does not check the values: it does not read the arrays
+    require(
+        not should_check_values
+        or not has_travel_profiles
+        or has_valid_travel_profile_access(
+            arrays["edge_travel_profile_access"],
+            len(metadata["travel_profiles"]),
+        ),
+        "invalid travel profile access: an access of 0, or a bit of a travel "
+        "profile that the header does not have",
+    )
 
 
 def _has_valid_class_ids(edge_class_ids, class_count):
@@ -885,9 +994,10 @@ def _sort_names(arrays):
     return [name for name in names if name in arrays]
 
 
-def _get_array_format(name):
-    # The format of the array `name`. None for an array that this version of
-    # scgraph does not know. The weights of every metric have the same format.
+def get_array_format(name: str) -> ArrayFormat | None:
+    """Return the format of the array `name`, or None for an array that this
+    version of scgraph does not know. The weights of every metric have the format
+    of `metric_length`."""
     return ARRAYS.get("metric_length" if _is_weights_array(name) else name)
 
 

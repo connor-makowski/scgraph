@@ -71,7 +71,7 @@ from typing import TYPE_CHECKING
 from scgraph.network_model.edge_classes import find_edge_id
 from scgraph.network_model.network_file import NO_CLASS_ID
 from scgraph.network_model.node_modes import list_node_mode_names
-from scgraph.geometry.distances import distance_converter
+from scgraph.geometry.distances import check_units, distance_converter
 
 try:
     from scgraph.cpp import check_edge_weights, compute_weighted_sum
@@ -143,6 +143,10 @@ class Metric:
     # True when the `edge_weight_fn` of the metric read a value of the elevations
     # of an edge (`ELEVATION_KEYS`) at its last computation
     reads_elevations: bool = False
+    # The id of a travel profile in `travel_profile_table` when the record holds
+    # the weights of the metric for this travel profile: infinity on each edge
+    # that the profile may not take. None for the record of the metric itself.
+    travel_profile_id: int | None = None
 
     def get_info(self) -> dict:
         """Return the info of the metric: what describes it, without its weights."""
@@ -154,27 +158,39 @@ class Metric:
         }
         return {key: value for key, value in info.items() if value is not None}
 
-    def convert_total(self, total: float, output_units: str) -> int | float:
-        """Return a total of this metric in `output_units`. Release 3.6.0 converts a
-        length only, from `geograph_units`: a total of another metric stays in the
-        unit of the metric.
+    def convert_weight(
+        self, weight: float, output_length_units: str
+    ) -> int | float:
+        """Convert a weight of the metric `length` to `output_length_units`.
+        Return a weight of another metric unchanged: it stays in the unit of its
+        metric.
+
+        Example: in the metric `length` of a geograph in km, the weight 100 and
+        the unit `mi` give 62.137. In the metric `hours`, the weight 2.5 and the
+        unit `mi` give 2.5.
 
         Args:
-            total: The total of a route by this metric, in the unit of the metric.
-            output_units: The unit of the result for a length: `km`, `m`, `mi` or
-                `ft`.
+            weight: The weight of a route in this metric, in the unit of the
+                metric.
+            output_length_units: The unit of the result for a length: `km`, `m`,
+                `mi` or `ft`.
 
         Returns:
-            The length in `output_units`, or `total` unchanged for another metric.
+            The length in `output_length_units`, or `weight` unchanged for
+            another metric.
 
         Raises:
-            ValueError: The metric is `length` and `output_units` is not a unit of
-                length.
+            ValueError: `output_length_units` is not a unit of length, in any
+                metric.
         """
+        # The check is here, not in `distance_converter`, so that the message
+        # names the argument that the caller wrote, and a wrong unit raises in
+        # every metric.
+        check_units(output_length_units, "output_length_units")
         if self.name != "length":
-            return total
+            return weight
         return distance_converter(
-            total, input_units=self.units, output_units=output_units
+            weight, input_units=self.units, output_units=output_length_units
         )
 
     def get_min_weight_per_length_unit(
@@ -182,7 +198,7 @@ class Metric:
     ) -> float:
         """Return the smallest weight of one unit of length: the weight of an edge
         divided by its length, over the open edges longer than zero. Return 0.0
-        without such an edge. The total of a route of length `d` is at least `d`
+        without such an edge. The weight of a route of length `d` is at least `d`
         times this value, so an A* search by the metric multiplies its bound by it.
         `read_lengths` returns the lengths; it is called at the first call only.
         """

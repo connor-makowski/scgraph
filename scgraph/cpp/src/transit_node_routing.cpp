@@ -555,7 +555,7 @@ void TNRGraph::ensure_tnr_maps_built() const {
 std::pair<double, int> TNRGraph::local_search_meeting(const std::vector<std::pair<int, double>>& origin_entries,
                                                       const std::vector<std::pair<int, double>>& dest_entries,
                                                       double upper_bound,
-                                                      bool length_only) const {
+                                                      bool weight_only) const {
     const uint16_t st = next_query_stamp();
     auto& fq = query_fwd_queue_;
     auto& bq = query_bwd_queue_;
@@ -596,7 +596,7 @@ std::pair<double, int> TNRGraph::local_search_meeting(const std::vector<std::pai
         if (fst[s] != st) {
             fst[s] = st;
             fd[s] = odist;
-            if (!length_only) {
+            if (!weight_only) {
                 fp[s] = {-1, -1};
             }
             fq.push(s, odist);
@@ -618,7 +618,7 @@ std::pair<double, int> TNRGraph::local_search_meeting(const std::vector<std::pai
         if (bst[t] != st) {
             bst[t] = st;
             bd[t] = ddist;
-            if (!length_only) {
+            if (!weight_only) {
                 bp[t] = {-1, -1};
             }
             bq.push(t, ddist);
@@ -639,7 +639,7 @@ std::pair<double, int> TNRGraph::local_search_meeting(const std::vector<std::pai
         }
     }
 
-    return length_only
+    return weight_only
                ? finish_bidirectional_search<false, true>(
                      st, best_dist, meeting_int, min_orig_d, min_dest_d, int_transit_to_local_.data())
                : finish_bidirectional_search<true, true>(
@@ -862,12 +862,12 @@ uint32_t TNRGraph::next_node_query_stamp() const {
     return node_query_stamp_;
 }
 
-GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
+GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) const {
     if (nodes_count > 0 && (node_to_int_.size() != static_cast<size_t>(nodes_count) ||
                             fwd_access_offsets_.size() != static_cast<size_t>(nodes_count) + 1)) {
         throw std::runtime_error("The hierarchy is not built yet.");
     }
-    // Fast path for plain single-node queries. A length-only query that the transit table
+    // Fast path for plain single-node queries. A weight-only query that the transit table
     // answers allocates no heap memory.
     if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
         const int s = std::get<int>(origin_id);
@@ -879,7 +879,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             check_node_id(t, nodes_count, "Destination node");
         }
         if (s == t) {
-            return length_only ? GraphResult{{}, 0.0} : GraphResult{{s}, 0.0};
+            return weight_only ? GraphResult{{}, 0.0} : GraphResult{{s}, 0.0};
         }
 
         double best_dist = kInf;
@@ -950,7 +950,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                         if (cone_stamp[x] == nstamp) {
                             const double cand = cone_min_fwd[x] + db;
                             if (cand < best_dist) {
-                                if (length_only) {
+                                if (weight_only) {
                                     best_dist = cand;
                                 } else {
                                     need_local_search = true;
@@ -967,9 +967,9 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             const std::vector<std::pair<int, double>> orig_vec = {{s, 0.0}};
             const std::vector<std::pair<int, double>> dest_vec = {{t, 0.0}};
             const auto [local_dist, meeting_int] =
-                local_search_meeting(orig_vec, dest_vec, best_dist, length_only);
+                local_search_meeting(orig_vec, dest_vec, best_dist, weight_only);
             if (meeting_int != -1) {
-                if (length_only) {
+                if (weight_only) {
                     return {{}, local_dist};
                 }
                 return {reconstruct_ch_path_from_state(meeting_int), local_dist};
@@ -979,7 +979,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
         if (!std::isfinite(best_dist)) {
             throw PathNotFoundException("No path found between origin and destination");
         }
-        if (length_only) {
+        if (weight_only) {
             return {{}, best_dist};
         }
         if (best_tf != -1 && best_tb != -1) {
@@ -993,12 +993,12 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
 
     auto origin_entries = check_node_input(origin_id, nodes_count, "Origin");
     auto dest_entries = check_node_input(destination_id, nodes_count, "Destination");
-    return search_entries(origin_entries, dest_entries, length_only);
+    return search_entries(origin_entries, dest_entries, weight_only);
 }
 
 double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& origin_entries,
                                      const std::vector<std::pair<int, double>>& dest_entries,
-                                     bool length_only,
+                                     bool weight_only,
                                      bool want_edges,
                                      int& out_first,
                                      int& out_last,
@@ -1228,7 +1228,7 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
                     if (cone_stamp[x] == nstamp) {
                         const double cand = cone_min_fwd[x] + tot_b;
                         if (cand < best_dist) {
-                            if (length_only) {
+                            if (weight_only) {
                                 best_dist = cand;
                             } else {
                                 need_local_search = true;
@@ -1245,9 +1245,9 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
     }
 
     if (need_local_search) {
-        const auto [local_dist, meeting_int] = local_search_meeting(origin_entries, dest_entries, best_dist, length_only);
+        const auto [local_dist, meeting_int] = local_search_meeting(origin_entries, dest_entries, best_dist, weight_only);
         if (meeting_int != -1) {
-            if (!length_only) {
+            if (!weight_only) {
                 if (want_edges) {
                     reconstruct_ch_edges_from_state(meeting_int, out_first, out_last, out_edges, out_nodes);
                 } else {
@@ -1261,7 +1261,7 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
     if (!std::isfinite(best_dist)) {
         throw PathNotFoundException("No path found between origin and destination");
     }
-    if (length_only) {
+    if (weight_only) {
         return best_dist;
     }
     if (direct_node != -1) {
@@ -1298,30 +1298,30 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
     }
     GraphResult res = CHGraph::search_entries(origin_entries, dest_entries, false);
     out_nodes = std::move(res.path);
-    return res.length;
+    return res.weight;
 }
 
 GraphResult TNRGraph::search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                      const std::vector<std::pair<int, double>>& dest_entries,
-                                     bool length_only) const {
+                                     bool weight_only) const {
     if (origin_entries.size() == 1 && dest_entries.size() == 1 &&
         origin_entries[0].second == 0.0 && dest_entries[0].second == 0.0) {
-        return search(NodeIdVariant(origin_entries[0].first), NodeIdVariant(dest_entries[0].first), length_only);
+        return search(NodeIdVariant(origin_entries[0].first), NodeIdVariant(dest_entries[0].first), weight_only);
     }
     int first = -1;
     int last = -1;
     std::vector<int32_t> edges;
     std::vector<int> nodes;
-    const double dist = search_entries_core(origin_entries, dest_entries, length_only, false, first, last, edges, nodes);
+    const double dist = search_entries_core(origin_entries, dest_entries, weight_only, false, first, last, edges, nodes);
     return {std::move(nodes), dist};
 }
 
 double TNRGraph::search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
                                       const std::vector<std::pair<int, double>>& dest_entries,
-                                      bool length_only,
+                                      bool weight_only,
                                       int& out_first,
                                       int& out_last,
                                       std::vector<int32_t>& out_edges,
                                       std::vector<int>& out_nodes) const {
-    return search_entries_core(origin_entries, dest_entries, length_only, true, out_first, out_last, out_edges, out_nodes);
+    return search_entries_core(origin_entries, dest_entries, weight_only, true, out_first, out_last, out_edges, out_nodes);
 }

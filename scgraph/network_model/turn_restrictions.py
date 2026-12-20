@@ -88,6 +88,19 @@ at least. `[A, J, K, B]` has the arrivals `[A, J]` and `[A, J, K]`.
 Aho and Corasick (1975) find words in a text this way. Villeneuve and Desaulniers
 (2005) apply their method to the paths that a route may not follow.
 
+THE TURNS OF SEVERAL TRAVEL PROFILES
+
+A network may keep the edges of several travel profiles, such as car and foot
+(`scgraph.network_model.travel_profile_access`). A forbidden turn then holds the
+access that it closes: the bits of the travel profiles that may not make it. The
+build adds the nodes of every forbidden turn, whatever its travel profiles. Rule 3
+changes: an edge that completes a forbidden turn loses the bits of its closed
+access, and it is left out when no bit stays.
+
+Example: with the rows car and foot, `[W, J, S]` closes the access 0b01. The edge
+from J' to S keeps the access 0b10: a person on foot who arrives from W may go on
+to S. A route on foot follows the same edges as before, through J' or J.
+
 WHY THE RESULT IS RIGHT
 
 - Each edge of the new graph has the two ends and the length of one edge of the
@@ -115,41 +128,44 @@ with several nodes.
 """
 
 from array import array
-from collections.abc import Iterable, Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
-
-from scgraph.search.errors import PathNotFoundError
 
 if TYPE_CHECKING:  # annotations only
     from scgraph.geographs.geograph import GeoGraph
-    from scgraph.search.graph import Graph
 
 
 def add_junction_nodes(
     node_first_edge_ids: Sequence[int],
     edge_destination_node_ids: Sequence[int],
-    forbidden_turns: Iterable[Sequence[int]],
-) -> tuple[array, array, array, array]:
+    forbidden_turns: Mapping[tuple[int, ...], int],
+    edge_travel_profile_access: Sequence[int] | None = None,
+) -> tuple[array, array, array, array, array | None]:
     """Add the nodes that make a graph follow forbidden turns (module docstring,
-    *How the nodes are added*).
+    *How the nodes are added* and *The turns of several travel profiles*).
 
     Args:
         node_first_edge_ids: For each node, the id of its first edge, and one more
             value at the end: the count of the edges.
         edge_destination_node_ids: The destination id of each edge.
-        forbidden_turns: The forbidden turns. Each one is a list of three node ids
-            or more. A forbidden turn with an edge that the graph does not have is
-            ignored: no route can follow it.
+        forbidden_turns: The forbidden turns, each as a tuple of three node ids or
+            more, with the access that it closes. A forbidden turn with an edge
+            that the graph does not have is ignored: no route can follow it.
+        edge_travel_profile_access: The travel profile access of each edge, or None
+            for a graph without access. In such a graph, an edge that completes a
+            forbidden turn is left out.
 
     Returns:
         `(node_first_edge_ids, edge_destination_node_ids, given_node_ids,
-        given_edge_ids)` for the new graph, as int32 arrays. The first two store
+        given_edge_ids, edge_travel_profile_access)` for the new graph. The first
+        four are int32 arrays. The first two store
         its edges by origin, and the edges of a node are sorted by destination id.
         `given_node_ids[i]` is the id that the node `i` has in the given graph. An
         added node comes right after the first node of its junction, so `given_node_ids`
         never decreases. `given_edge_ids[e]` is the id of the edge of the given
         graph with the same ends as the edge `e`. The caller reads the length, the
-        class and the shape of an edge with it.
+        class and the shape of an edge with it. The last one gives the access of
+        each edge (uint8), or is None without `edge_travel_profile_access`.
 
     Raises:
         ValueError: A forbidden turn has fewer than three nodes, or a node id that
@@ -167,9 +183,8 @@ def add_junction_nodes(
             ]
         )
 
-    turns = set()
-    for turn in forbidden_turns:
-        turn = tuple(turn)
+    turns = {}  # the closed access of each forbidden turn of the graph
+    for turn, closed_access in forbidden_turns.items():
         if len(turn) < 3:
             raise ValueError(
                 f"A forbidden turn has three nodes or more: got {list(turn)}"
@@ -180,7 +195,7 @@ def add_junction_nodes(
                 f"forbidden turn {list(turn)}"
             )
         if all(map(has_edge, turn, turn[1:])):
-            turns.add(turn)
+            turns[turn] = closed_access
 
     # 1. One added node for each arrival. `arrival_of_new_node` lists the new
     # nodes in order: each node as `(node,)`, then the arrivals that end at it.
@@ -203,45 +218,55 @@ def add_junction_nodes(
     first_nodes_of_arrivals = {arrival[0] for arrival in new_id_of_arrival}
 
     def follow(route):
-        # The new id of the node that `route` reaches, or None when its last edge
-        # completes a forbidden turn. `route` is an arrival and one more node.
+        # The new id of the node that `route` reaches, and the access that the
+        # forbidden turns completed by its last edge close. `route` is an
+        # arrival and one more node.
+        closed_access = 0
         for first in range(len(route) - 2):
-            if route[first:] in turns:
-                return None  # 3. This edge is left out
+            closed_access |= turns.get(route[first:], 0)
         # 2. The longest arrival that the route has made, or the node itself
         for first in range(len(route) - 1):
             if route[first:] in new_id_of_arrival:
-                return new_id_of_arrival[route[first:]]
-        return new_node_ids[route[-1]]
+                return new_id_of_arrival[route[first:]], closed_access
+        return new_node_ids[route[-1]], closed_access
 
     new_first_edge_ids, new_destination_node_ids = array("i", [0]), array("i")
-    given_edge_ids = array("i")
+    given_edge_ids, new_access = array("i"), array("B")
     for arrival in arrival_of_new_node:
         node_id = arrival[-1]
         makes_no_arrival = (
             len(arrival) == 1 and node_id not in first_nodes_of_arrivals
         )
-        edges = []  # (new destination id, id of the edge of the given graph)
+        # (new destination id, id of the edge of the given graph, access)
+        edges = []
         for edge_id in range(
             node_first_edge_ids[node_id], node_first_edge_ids[node_id + 1]
         ):
             destination_id = edge_destination_node_ids[edge_id]
-            new_destination_id = (
-                new_node_ids[destination_id]
+            new_destination_id, closed_access = (
+                (new_node_ids[destination_id], 0)
                 if makes_no_arrival
                 else follow(arrival + (destination_id,))
             )
-            if new_destination_id is not None:
-                edges.append((new_destination_id, edge_id))
-        for new_destination_id, edge_id in sorted(edges):
+            # 3. The edge loses the closed access, and is left out without access
+            access = (
+                int(not closed_access)
+                if edge_travel_profile_access is None
+                else edge_travel_profile_access[edge_id] & ~closed_access
+            )
+            if access:
+                edges.append((new_destination_id, edge_id, access))
+        for new_destination_id, edge_id, access in sorted(edges):
             new_destination_node_ids.append(new_destination_id)
             given_edge_ids.append(edge_id)
+            new_access.append(access)
         new_first_edge_ids.append(len(new_destination_node_ids))
     return (
         new_first_edge_ids,
         new_destination_node_ids,
         array("i", (arrival[-1] for arrival in arrival_of_new_node)),
         given_edge_ids,
+        None if edge_travel_profile_access is None else new_access,
     )
 
 
@@ -359,40 +384,3 @@ def connect_to_nodes_of_junctions(
             connected_node_id,
         )
     }
-
-
-def find_route_end_at_junction(
-    geograph: "GeoGraph", graph_object: "Graph", origin_id: int, node_id: int
-) -> int:
-    """Return the node where the shortest route from a node to a junction ends.
-
-    Args:
-        graph_object: The graph that is searched, with `cached_shortest_path`.
-        origin_id: The node where the route starts.
-        node_id: A node of the junction where the route ends.
-
-    Returns:
-        The id of this node, which is one of the nodes of the junction. When no
-        route reaches the junction, the first node of the junction.
-    """
-    node_ids = find_nodes_of_junction(
-        geograph.node_mode_table,
-        geograph._read_node_mode_ids(),
-        geograph.external_node_ids,
-        node_id,
-    )
-    closest_id, closest_length = node_ids[0], float("inf")
-    if len(node_ids) == 1:
-        return closest_id
-    for candidate_id in node_ids:
-        try:
-            length = graph_object.cached_shortest_path(
-                origin_id=origin_id,
-                destination_id=candidate_id,
-                length_only=True,
-            )["length"]
-        except PathNotFoundError:
-            continue
-        if length < closest_length:
-            closest_id, closest_length = candidate_id, length
-    return closest_id

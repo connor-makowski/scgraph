@@ -34,9 +34,9 @@ def test_node_validation(marnet):
 
 def test_dijkstra(marnet):
     assert_result(
-        marnet.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        marnet.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="dijkstra",
         ),
         _EXPECTED,
@@ -45,9 +45,9 @@ def test_dijkstra(marnet):
 
 def test_a_star_haversine(marnet):
     assert_result(
-        marnet.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        marnet.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": marnet.haversine},
         ),
@@ -57,9 +57,9 @@ def test_a_star_haversine(marnet):
 
 def test_a_star_cheap_ruler(marnet):
     assert_result(
-        marnet.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        marnet.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": marnet.cheap_ruler},
         ),
@@ -69,9 +69,9 @@ def test_a_star_cheap_ruler(marnet):
 
 def test_cached_shortest_path_first_call(marnet):
     assert_result(
-        marnet.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        marnet.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="cached_shortest_path",
         ),
         _EXPECTED,
@@ -80,9 +80,9 @@ def test_cached_shortest_path_first_call(marnet):
 
 def test_cached_shortest_path_second_call(marnet):
     assert_result(
-        marnet.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        marnet.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="cached_shortest_path",
         ),
         _EXPECTED,
@@ -91,9 +91,9 @@ def test_cached_shortest_path_second_call(marnet):
 
 def test_bmssp(marnet):
     assert_result(
-        marnet.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        marnet.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="bmssp",
         ),
         _EXPECTED,
@@ -102,9 +102,9 @@ def test_bmssp(marnet):
 
 def test_bidirectional_dijkstra(marnet):
     assert_result(
-        marnet.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        marnet.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="bidirectional_dijkstra",
         ),
         _EXPECTED,

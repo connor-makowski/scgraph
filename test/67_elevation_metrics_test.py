@@ -110,7 +110,7 @@ def test_a_metric_of_the_caller_reads_the_elevations_of_an_edge(tmp_path):
 
     # The shortest route climbs 200 m over the ridge, and the route that climbs
     # the least goes by node 2
-    route = roads.get_shortest_path(
+    route = roads.get_route(
         {"latitude": 0.5, "longitude": 0.1},
         {"latitude": 0.5, "longitude": 0.3},
         metric="climb",
@@ -138,11 +138,11 @@ def test_a_metric_created_before_add_elevations_reads_them_after(tmp_path):
     )
     origin = {"latitude": 0.5, "longitude": 0.1}
     destination = {"latitude": 0.5, "longitude": 0.3}
-    roads.get_shortest_path(origin, destination, metric="climb")
+    roads.get_route(origin, destination, metric="climb")
 
     roads.add_elevations(cache_dir=tmp_path)
 
-    route = roads.get_shortest_path(
+    route = roads.get_route(
         origin, destination, metric="climb", output_path=True
     )
     assert route["path"] == [0, 2, 1]

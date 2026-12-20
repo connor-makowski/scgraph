@@ -4,15 +4,21 @@ This module is internal. `GeoGraphModifiers` is the mixin of `GeoGraph` that add
 nodes and edges, by id or by coordinates.
 """
 
-from scgraph.geometry.coordinates import check_query_point
+from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
-from scgraph.infrastructure.deprecations import warn_deprecated_parameter
+from scgraph.infrastructure.deprecations import (
+    warn_deprecated,
+    warn_deprecated_parameter,
+)
 from scgraph.snapping.node_snapping import (
     LazyEveryNodeSnapIndex,
     get_connected_node_distances,
 )
-from scgraph.search.graph_utils import check_node_id
-from scgraph.network_model.node_modes import check_node_mode_count
+from scgraph.search.graph_utils import check_node_id, check_number
+from scgraph.network_model.node_modes import (
+    check_node_mode_count,
+    check_node_mode_name,
+)
 
 
 class GeoGraphModifiers:
@@ -20,7 +26,7 @@ class GeoGraphModifiers:
         self,
         origin_id: int,
         destination_id: int,
-        distance: float,
+        length: float,
         symmetric: bool = False,
         *,
         edge_class: str | None = None,
@@ -38,7 +44,7 @@ class GeoGraphModifiers:
         Required Arguments:
 
         - `origin_id`, `destination_id`: The ids of the two nodes of the edge
-        - `distance`: The length of the edge, in `geograph_units`
+        - `length`: The length of the edge, in `geograph_units`
 
         Optional Arguments:
 
@@ -47,15 +53,17 @@ class GeoGraphModifiers:
 
         Raises:
 
-        - `TypeError`: A node id is not an integer, or the distance is not a number
-        - `ValueError`: The origin id or the destination id is not in the geograph, the distance is NaN, or `edge_class` is not a name of `classes`
+        - `TypeError`: A node id is not an integer, or the length is not a number
+        - `ValueError`: The origin id or the destination id is not in the geograph, the length is NaN, or `edge_class` is not a name of `classes`
         """
+        # The graph would name this argument `weight` in its error.
+        check_number(length, "length")
         self._edge_classes.check_class(edge_class)
         edit_count_before = self.graph_object._edit_count
         self.graph_object.add_edge(
             origin_id=origin_id,
             destination_id=destination_id,
-            distance=distance,
+            weight=length,
             symmetric=symmetric,
         )
         if self.graph_object._edit_count != edit_count_before:
@@ -141,7 +149,7 @@ class GeoGraphModifiers:
         origin_coord_dict: dict[str, float],
         destination_coord_dict: dict[str, float],
         symmetric: bool = True,
-        distance: float | None = None,
+        length: float | None = None,
         circuity: float = 1,
         *,
         edge_class: str | None = None,
@@ -157,11 +165,11 @@ class GeoGraphModifiers:
 
         - `origin_coord_dict`
             - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude' for the origin node
+            - What: A dictionary with the keys 'latitude' and 'longitude' for the origin node. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - Note: The function will find the closest node in the graph to these coordinates and use that as the origin node for the edge
         - `destination_coord_dict`
             - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude' for the destination node
+            - What: A dictionary with the keys 'latitude' and 'longitude' for the destination node. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - Note: The function will find the closest node in the graph to these coordinates and use that as the destination node for the edge
 
         Optional Arguments:
@@ -170,35 +178,29 @@ class GeoGraphModifiers:
             - Type: bool
             - What: Whether to add the edge in both directions
             - Default: True
-        - `distance`
+        - `length`
             - Type: int | float | None
-            - What: The distance to use for the edge. If None, the haversine distance between the origin and destination nodes (the closest nodes to the provided ones) will be used (with circuity applied)
+            - What: The length to use for the edge. If None, the haversine distance between the origin and destination nodes (the closest nodes to the provided ones) will be used (with circuity applied)
             - Default: None
         - `circuity`
             - Type: int | float
-            - What: The circuity to apply to the distance calculation if distance is None
+            - What: The circuity to apply to the distance calculation if length is None
             - Default: 1
         - `edge_class`
             - Type: str | None
             - What: The name of the class of the new edge (see `add_edge`)
             - Default: None (no class: a metric made from weights per km gives the new edge the weight per km of the edge mode None, see `create_metric`)
         """
-        check_query_point(origin_coord_dict, "origin node")
-        check_query_point(destination_coord_dict, "destination node")
-        origin_node = [
-            origin_coord_dict["latitude"],
-            origin_coord_dict["longitude"],
-        ]
-        destination_node = [
-            destination_coord_dict["latitude"],
-            destination_coord_dict["longitude"],
-        ]
+        origin_node = read_query_point(origin_coord_dict, "origin_coord_dict")
+        destination_node = read_query_point(
+            destination_coord_dict, "destination_coord_dict"
+        )
         closest_origin_idx = self.snap_index.closest_idx(point=origin_node)
         closest_destination_idx = self.snap_index.closest_idx(
             point=destination_node
         )
-        if distance is None:
-            distance = (
+        if length is None:
+            length = (
                 haversine(
                     self.nodes[closest_origin_idx],
                     self.nodes[closest_destination_idx],
@@ -208,7 +210,7 @@ class GeoGraphModifiers:
         self.add_edge(
             origin_id=closest_origin_idx,
             destination_id=closest_destination_idx,
-            distance=distance,
+            length=length,
             symmetric=symmetric,
             edge_class=edge_class,
         )
@@ -218,9 +220,9 @@ class GeoGraphModifiers:
         coord_dict: dict[str, float],
         auto_edge: bool = True,
         circuity: float = 1,
-        node_addition_type: str = "quadrant",
-        node_addition_math: str = "euclidean",
-        lat_lon_bound: float = 5,
+        snap_type: str = "quadrant",
+        node_addition_math: str | None = None,
+        snap_lat_lon_bound: float = 5,
         silent: bool | None = None,
         temp_node: bool = False,
         *,
@@ -232,6 +234,7 @@ class GeoGraphModifiers:
 
         - Add a node to the network
         - Returns the id of the new node
+        - With `auto_edge=True`, scgraph connects the new node to one or more nearby nodes, with straight edges: this step is snapping. `snap_type` and `snap_lat_lon_bound` set it
         - Automatically updates the distance matrix to include distances to/from the new node (symmetric)
         - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
 
@@ -239,7 +242,7 @@ class GeoGraphModifiers:
 
         - `coord_dict`
             - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude'
+            - What: A dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 
@@ -251,22 +254,21 @@ class GeoGraphModifiers:
             - Type: int | float
             - What: The circuity to apply to any auto edge distance calculations
             - Default: 1
-        - `node_addition_type`
+        - `snap_type`
             - Type: str
-            - What: The type of edge creation to use
+            - What: The nodes that snapping connects the new node to, with an edge to each
             - Default: 'quadrant'
             - Options:
-                - 'quadrant' / 'kdquadrant': Add the closest node in each quadrant with the snapping index (`snap_index`)
-                - 'closest' / 'kdclosest': Add only the closest node with the snapping index (`snap_index`)
-                - 'all': Add all nodes to the distance matrix for this node
+                - 'quadrant' (deprecated alias: 'kdquadrant'): the closest node in each quadrant around the point (north-east, north-west, south-east, south-west), so up to 4 nodes
+                - 'closest' (deprecated alias: 'kdclosest'): the closest node
+                - 'all': every node within `snap_lat_lon_bound` degrees of the point, or the closest node if there is none
         - `node_addition_math`
-            - Type: str
-            - What: Retained for compatibility; ignored by the snapping index
-            - Default: 'euclidean'
-        - `lat_lon_bound`
+            - Deprecated and without effect.
+        - `snap_lat_lon_bound`
             - Type: int | float
-            - What: Forms a bounding box around the node that is to be added to graph. Only selects graph nodes to consider joining that are within this bounding box.
+            - What: The half side of the box around the point, in degrees of latitude and of longitude, in which snapping of the type 'all' takes the nodes
             - Default: 5
+            - Note: Only `snap_type='all'` reads it. It must be a number above 0
         - `silent`
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `temp_node`
@@ -288,27 +290,30 @@ class GeoGraphModifiers:
 
         """
         warn_deprecated_parameter("silent", silent)
+        if node_addition_math is not None:
+            warn_deprecated(
+                "The parameter `node_addition_math`",
+                instead="It has no effect.",
+            )
         # Validate the inputs
-        check_query_point(coord_dict, "node")
+        node = read_query_point(coord_dict, "coord_dict")
+        check_node_mode_name(node_mode)
         self._edge_classes.check_class(edge_class)
-        node = [coord_dict["latitude"], coord_dict["longitude"]]
         if auto_edge:
             if not (circuity >= 1):
                 raise ValueError("Circuity must be greater than or equal to 1")
-            node_addition_type = self._get_node_addition_type(
-                node_addition_type
-            )
-            if not (isinstance(lat_lon_bound, (int, float))):
-                raise ValueError("Lat_lon_bound must be a number")
-            if not (lat_lon_bound > 0):
-                raise ValueError("Lat_lon_bound must be greater than 0")
+            snap_type = self._get_snap_type(snap_type)
+            if not (isinstance(snap_lat_lon_bound, (int, float))):
+                raise ValueError("snap_lat_lon_bound must be a number")
+            if not (snap_lat_lon_bound > 0):
+                raise ValueError("snap_lat_lon_bound must be greater than 0")
             # Get the distances to all relevant nodes
             node_dict = get_connected_node_distances(
                 self,
                 node,
-                node_addition_type=node_addition_type,
+                snap_type=snap_type,
                 circuity=circuity,
-                lat_lon_bound=lat_lon_bound,
+                snap_lat_lon_bound=snap_lat_lon_bound,
                 snap_index=LazyEveryNodeSnapIndex(self),
             )
         else:
@@ -369,8 +374,8 @@ class GeoGraphModifiers:
 
     def add_haversine_edge(
         self,
-        origin_idx: int,
-        destination_idx: int,
+        origin_id: int,
+        destination_id: int,
         symmetric: bool = True,
         *,
         edge_class: str | None = None,
@@ -383,12 +388,12 @@ class GeoGraphModifiers:
 
         Required Arguments:
 
-        - `origin_idx`
+        - `origin_id`
             - Type: int
-            - What: The index of the origin node
-        - `destination_idx`
+            - What: The id of the origin node
+        - `destination_id`
             - Type: int
-            - What: The index of the destination node
+            - What: The id of the destination node
 
         Optional Arguments:
 
@@ -401,14 +406,12 @@ class GeoGraphModifiers:
             - What: The name of the class of the new edge (see `add_edge`)
             - Default: None (no class: a metric made from weights per km gives the new edge the weight per km of the edge mode None, see `create_metric`)
         """
-        check_node_id(origin_idx, len(self.nodes), "Origin node")
-        check_node_id(destination_idx, len(self.nodes), "Destination node")
+        check_node_id(origin_id, len(self.nodes), "Origin node")
+        check_node_id(destination_id, len(self.nodes), "Destination node")
         self.add_edge(
-            origin_id=origin_idx,
-            destination_id=destination_idx,
-            distance=haversine(
-                self.nodes[origin_idx], self.nodes[destination_idx]
-            ),
+            origin_id=origin_id,
+            destination_id=destination_id,
+            length=haversine(self.nodes[origin_id], self.nodes[destination_id]),
             symmetric=symmetric,
             edge_class=edge_class,
         )

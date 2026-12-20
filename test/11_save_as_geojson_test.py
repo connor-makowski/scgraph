@@ -75,6 +75,29 @@ def test_save_load_graphjson(tmp_graph, reduce):
     assert loaded.nodes == _NODES
 
 
+def test_a_graphjson_file_of_release_3_6_keeps_its_snap_circuity(tmp_path):
+    # Release 3.6.0 writes the snap circuity under its old name
+    path = tmp_path / "release_3_6.graphjson"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "GeoGraph",
+                "graph": [{"1": 5}, {"0": 5}],
+                "nodes": [[0, 0], [0, 1]],
+                "default_off_graph_circuity": 1,
+                "default_node_addition_circuity": 7,
+                "geograph_units": "km",
+            }
+        )
+    )
+
+    loaded = GeoGraph.load_from_graphjson(str(path))
+    loaded.save_as_graphjson(str(path))
+
+    assert loaded.default_snap_circuity == 7
+    assert json.loads(path.read_text())["default_node_addition_circuity"] == 7
+
+
 def test_load_from_graphjson_reads_a_shape_with_or_without_its_end_nodes(
     tmp_path,
 ):
@@ -100,9 +123,9 @@ def test_load_from_graphjson_reads_a_shape_with_or_without_its_end_nodes(
 
     loaded = GeoGraph.load_from_graphjson(filename)
 
-    route = loaded.get_shortest_path(
-        origin_node={"latitude": 0.001, "longitude": 0.0},
-        destination_node={"latitude": 0.001, "longitude": 0.02},
+    route = loaded.get_route(
+        origin={"latitude": 0.001, "longitude": 0.0},
+        destination={"latitude": 0.001, "longitude": 0.02},
         output_coordinate_path="list_of_lists",
     )
     assert route["coordinate_path"] == [

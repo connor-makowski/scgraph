@@ -18,7 +18,7 @@
   `remove_reduction()`, and builds, keeps and drops the reduction that the graph of each
   metric reads.
 - `GeoGraphRouting`, `GeoGraphUtils` and `GeoGraphDistanceCalculations`, in
-  `scgraph/geographs/geograph_routing.py`, answer `get_shortest_path` and `distance_matrix`, connect a
+  `scgraph/geographs/geograph_routing.py`, answer `get_route` and `get_weight_matrix`, connect a
   point to nearby nodes, build the coordinates of a path, and give the haversine and
   cheap-ruler distances.
 - `GeoGraph` joins these classes.
@@ -32,6 +32,7 @@ import os
 
 from scgraph.network_model.edge_classes import EdgeClasses
 from scgraph.snapping.node_snapping import SnapIndexes
+from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.coordinates import (
     COORDINATE_DTYPES,
 )
@@ -106,7 +107,7 @@ class GeoGraph(
         validate: bool = False,
         shapes: list[dict[int, list[list[float]]]] | None = None,
         default_off_graph_circuity: float = 1,
-        default_node_addition_circuity: float = 4,
+        default_snap_circuity: float = 4,
         geograph_units: Literal["km", "m", "mi", "ft"] = "km",
         *,
         external_node_ids: list[int] | None = None,
@@ -123,9 +124,9 @@ class GeoGraph(
         - The geograph records the default reduction of `create_reduction`, which its first query builds. `remove_reduction()` drops it
         - The attribute `graph_object` is the `Graph` object that holds the edges of the geograph
         - Change the edges only with the methods `add_edge`, `remove_edge`, `add_node` and `remove_node` of the geograph or of `graph_object`
-        - If the count of the edges changes in another way, `create_metric` and `save_as_scgraph` raise a ValueError
+        - In pure Python, a write into `graph_object.graph` changes the edges. `create_metric` and `save_as_scgraph` then raise a ValueError only when the geograph read its edges before the write, and the write changed their count. With the C++ extension, such a write changes a copy and has no effect
         - Read `graph_object.graph` and `graph`, and do not write into them. ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does with the C++ extension and in pure Python
-        - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_shortest_path`, `distance_matrix`, `get_path_weight` and `get_graph_object` use it
+        - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_route`, `get_weight_matrix`, `get_path_weight` and `get_graph_object` use it
         - `default_metric` is 'length', until a loader or the caller sets it to another name in `metrics`
         - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have. This happens, for example, after an edit removes a raw metric
         - A raw metric has weights and no definition, such as a metric loaded from a file or from OSMnx
@@ -215,13 +216,14 @@ class GeoGraph(
                 - EG: For travel time in seconds with an assumed off-graph speed of 30 km/h, set circuity to 3600 / 30 = 120
                 - EG: Set to 0 if off-graph travel should not contribute to the reported route length/time
             - Default: 1
-        - `default_node_addition_circuity`
+        - `default_snap_circuity`
             - Type: float | int
-            - What: The algorithmic search penalty applied to candidate off-graph connection legs *during* shortest path finding
-            - Purpose: Prevents the pathfinding algorithm from "flying" off-network across impassable geographic barriers (e.g. crossing land in a maritime graph or crossing water without bridges)
-                - When connecting origins/destinations with multiple candidate entry points (`node_addition_type="quadrant"` or `"all"`), this factor artificially inflates the cost of traveling off-graph during the search
-                - A higher penalty (default: 4) forces the search to enter the graph at a nearby node rather than shortcutting off-graph towards the destination
-                - Once the optimal route sequence is determined, the actual reported path length uses `default_off_graph_circuity` instead of this penalty factor
+            - What: The value of `snap_circuity` in a query that does not give it (see `get_route`)
+            - Notes:
+                - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping
+                - `snap_circuity` is the factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point
+                - EG: With 4, a straight leg of 10 km weighs 40 km in the search. In a sea network, the route then enters the sea lanes near the point, not at a far node
+                - The factor changes only the choice of the nodes, when a point has several candidate nodes (`origin_snap_type` or `destination_snap_type` is 'quadrant' or 'all'). The reported length of an off-graph leg uses `default_off_graph_circuity`
             - Default: 4
         - `geograph_units`
             - Type: str
@@ -266,6 +268,10 @@ class GeoGraph(
         # method reads them with `_read_metrics`: an edit of `graph_object`
         # invalidates recomputable metrics and removes raw metrics.
         self._metrics = {}
+        # The record of each metric for each travel profile, `length` included,
+        # by (name of the metric, id of the travel profile), as `_read_metric`
+        # built it. Only a geograph of two travel profiles or more fills it.
+        self._metrics_for_travel_profiles = {}
         # Saved CH and TNR hierarchy settings per metric name
         # (`scgraph/geographs/geograph_hierarchies.py`).
         self._ch_settings_of_metrics = {}
@@ -289,9 +295,9 @@ class GeoGraph(
         # `_read_edge_class_ids` computed it. None before the first call and
         # after an edit.
         self._edge_class_ids = None
-        # 1 for each edge on a bridge or in a tunnel, by edge id, or None
-        # (`_set_edge_arrays`)
-        self._edge_is_bridge_or_tunnel = None
+        # The arrays of the loaded edges that the geograph passes on, by name, or
+        # None (`_set_edge_arrays`)
+        self._arrays_of_loaded_edges = None
         if class_table is not None or edge_classes is not None:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
@@ -302,6 +308,10 @@ class GeoGraph(
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
+        # The travel profiles of the network
+        # (`scgraph/network_model/travel_profile_access.py`). Only a network file
+        # gives them, so `_from_network_arrays` sets them.
+        self.travel_profile_table = []
         self.node_mode_table = (
             [dict(mode) for mode in node_mode_table]
             if node_mode_table
@@ -320,7 +330,7 @@ class GeoGraph(
             )
         self.intermediate_nodes = shapes
         self.default_off_graph_circuity = default_off_graph_circuity
-        self.default_node_addition_circuity = default_node_addition_circuity
+        self.default_snap_circuity = default_snap_circuity
         self.default_get_intermediate_nodes = (
             True if shapes is not None else False
         )
@@ -387,10 +397,10 @@ class GeoGraph(
         for node_id, (point, node_mode_id) in enumerate(
             zip(self.nodes, self._read_node_mode_ids())
         ):
-            if (
-                node_mode in (None, node_mode_names[node_mode_id])
-                and network_selection.is_inside_bbox(point[0], point[1], bbox)
-            ):
+            if node_mode in (
+                None,
+                node_mode_names[node_mode_id],
+            ) and network_selection.is_inside_bbox(point[0], point[1], bbox):
                 nodes.append(
                     {
                         "node_id": node_id,
@@ -411,6 +421,7 @@ class GeoGraph(
         min_node_count_of_component: int | None = (
             MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART
         ),
+        travel_profiles: list[str] | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -445,6 +456,11 @@ class GeoGraph(
             - Type: int | None
             - What: The smallest number of nodes of a kept strongly connected component, a part where every node can reach every other node. None keeps the largest component only, and 0 keeps every node and every edge, as in the loaders of a source
             - Default: 10. A bbox leaves small fragments of roads at its border. With the default of 10, `select` drops each component of fewer than 10 nodes, so it drops these fragments. The roads of an island are a separate component of more than 10 nodes, so `select` keeps them
+        - `travel_profiles`
+            - Type: list[str] | None
+            - What: The names of the travel profiles to keep (see `travel_profiles`). An edge that none of them may take is dropped. The part lists these travel profiles only, in the order of `travel_profile_table`
+            - Example: `select(travel_profiles=["foot"])` keeps the edges that a person on foot may take
+            - Default: None (every travel profile)
 
         Returns:
 
@@ -452,8 +468,8 @@ class GeoGraph(
 
         Raises:
 
-        - `TypeError` if `node_modes`, `classes` or `node_modes_cut_by_bbox` is a string (give a list of names)
-        - `ValueError` if a name is not a node mode or a class of this geograph
+        - `TypeError` if `node_modes`, `classes`, `node_modes_cut_by_bbox` or `travel_profiles` is a string (give a list of names)
+        - `ValueError` if a name is not a node mode, a class or a travel profile of this geograph, or `travel_profiles` is empty
         - `ValueError` if the south of the bbox is above its north, or its west is beyond its east
         - `ValueError` if `node_modes_cut_by_bbox` is given without `bbox`
         - `ValueError` if the part holds no node
@@ -465,6 +481,7 @@ class GeoGraph(
             bbox=bbox,
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
+            travel_profiles=travel_profiles,
         )
         if self.scgraph_file is not None:
             # The name of the file that the geograph was opened from stays true after
@@ -497,6 +514,7 @@ class GeoGraph(
         | External ids | Kept, except where two geographs give one id to two nodes of a node mode name: one of them then gets a new id below zero (`network_joining`, *External ids*) |
         | Node modes | The rows of every geograph, joined by name. A row has `has_turn_restrictions` when one of its rows has it, and cites the sources of all of them |
         | Classes | The rows of every geograph, joined by name, then `road_connector` and `rail_connector` if a connector needs them |
+        | Travel profiles | The rows of every geograph, joined by name. Each edge keeps the travel profiles that may take it. Every travel profile may take a connector, and each edge of a geograph without travel profiles |
         | Shapes, elevations | Kept. The edges of a geograph without shapes have no shape points. The elevations are kept when every geograph has them, else dropped with a warning. A connector climbs from the elevation of one end to the other |
         | Metrics | `length` only. The other metrics are dropped with a warning: create them on the joined geograph |
         | `metadata` | The sources of every geograph, in order. A repeated name gets a suffix, such as `osm_2`. The other records of each geograph are under `joined_from` |
@@ -521,7 +539,7 @@ class GeoGraph(
 
         Returns:
 
-        - A new `GeoGraph` with the default reduction, built at its first query (see `create_reduction`). A warning says when the join adds no connector
+        - A new `GeoGraph` with the default reduction, built at its first query (see `create_reduction`). A warning says when the join adds no connector. Another warning gives the position of each geograph whose node modes all lack a name, such as `geographs[1]`: without a connection point, such a geograph gets no connector. The argument `node_mode` of the loaders gives the name
 
         Raises:
 
@@ -530,7 +548,7 @@ class GeoGraph(
         - `ValueError` if a name of `hub_node_modes` is not a node mode of hubs
         - `ValueError` if `connection_points` is given with more than two geographs
         - `ValueError` if the geographs have different `geograph_units`
-        - `ValueError` if the joined geograph has more than 256 node modes or more than 255 classes
+        - `ValueError` if the joined geograph has more than 256 node modes, more than 255 classes or more than 8 travel profiles
         - `ValueError` if a class name has two edge modes
         """
         arrays, metadata = network_joining.join_network_arrays(
@@ -553,6 +571,7 @@ class GeoGraph(
         The index that snaps coordinates to their closest nodes (`closest_idx(point)`,
         `closest_idx_per_quadrant(point)`), built when a network file is loaded or else at
         the first snap, and again after nodes were added or removed.
+        Its points are the nodes, so the position of a point that it returns is the id of the node.
 
         - Nodes too scattered for the index (a graph built from a list, or many nodes added
           to a network file) are indexed in Hilbert order, sorted in Python at each build:
@@ -592,6 +611,74 @@ class GeoGraph(
         self._geokdtree = geokdtree
         self.snap_index = geokdtree
 
+    def get_closest_node_id(
+        self,
+        point: dict[str, float],
+        node_modes: list[str] | None = None,
+        travel_profile: str | None = None,
+    ) -> int:
+        """
+        Function:
+
+        - Return the id of the node closest to a point, among the nodes of some node modes
+        - `node_modes` has the default of `snap_to_node_modes` of `get_route`, not the default of `select(node_modes=None)`, which means every node
+        - The closest node is the node at the smallest great-circle distance from the point
+        - Of several nodes at the same point, the call returns the lowest id. At a junction with turn restrictions, several nodes share one point: the call then returns the first node of the junction, which is the right start for a search
+        - Of several nodes at the same distance at other points, the call returns the lowest id when the nodes are in Hilbert order, as in a network file. Otherwise it returns the first of them along the Hilbert curve
+        - `get_route` snaps a point to this node by default, with the same node modes and the same travel profile
+        - Use it to read the data of the node near a place, such as its elevation with `get_node_elevations([node_id])`. Use it also to search the graph of `get_graph_object(travel_profile=...)` from this node, with the same travel profile
+        - `snap_index.closest_idx` answers among every node, without the rule of the node modes: it can give a sea node for a point in a town
+        - Example: a geograph has the road nodes 0 at `[0, 0]` and 1 at `[0, 1]`, and the rail nodes 2 at `[0, 0.4]` and 3 at `[0, 3]`. The point `{"latitude": 0, "longitude": 0.45}` is 50.0 km from the node 0 and 5.6 km from the node 2:
+            - `geograph.get_closest_node_id(point)` gives 0, the closest road node
+            - `geograph.get_closest_node_id(point, node_modes=["rail"])` gives 2
+
+        Required Arguments:
+
+        - `point`
+            - Type: dict of int | float
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+
+        Optional Arguments:
+
+        - `node_modes`
+            - Type: list of str | None
+            - What: The names of the node modes (see `node_modes`) that the node may have, as `snap_to_node_modes` of `get_route`
+            - Default: None. With road nodes, the road nodes and the nodes that `add_coord_node` added without `node_mode`. Without road nodes, every node
+        - `travel_profile`
+            - Type: str | None
+            - What: The name of a travel profile of `travel_profiles`. The node is then a node with an edge that leaves it and is open to the travel profile, as the node where a query of this travel profile starts
+            - Default: None, for a node with or without such an edge
+
+        Returns:
+
+        - The id of the node. `nodes[node_id]` is its point. The id is valid in `nodes` and in `get_graph_object(travel_profile=...)`, also when the geograph is reduced or lazy
+
+        Raises:
+
+        - `TypeError` if `point` is not a dictionary
+        - `ValueError` if `point` has no 'latitude' or no 'longitude' key
+        - `TypeError` if the latitude or the longitude of `point` is not a number
+        - `ValueError` if the latitude of `point` is not from -90 to 90
+        - `ValueError` if the longitude of `point` is not from -180 to 180
+        - `TypeError` if `node_modes` is a string (give a list of names)
+        - `ValueError` if a name of `node_modes` is not a node mode of this geograph
+        - `ValueError` if no node has a node mode of `node_modes`, as for an empty list
+        - `ValueError` if the geograph has no node
+        - `ValueError` if `travel_profile` is not a travel profile of this geograph, or no node of `node_modes` has an edge that leaves it and is open to the travel profile
+        """
+        coordinates = read_query_point(point, "point")
+        snap_index = self._snap_indexes.get_index(
+            self,
+            node_modes,
+            "node_modes",
+            (
+                None
+                if travel_profile is None
+                else self._find_travel_profile_id_of_query(travel_profile)
+            ),
+        )
+        return snap_index.closest_idx(coordinates)
+
     def prepare(self, targets: Iterable[str] | None = None) -> None:
         """
         Function:
@@ -599,6 +686,7 @@ class GeoGraph(
         - Build configured derived structures that are not yet built.
         - Builds only structures configured on this geograph and not yet up to date; already built structures stay unchanged.
         - Respects dependencies automatically: `"reduction"` prepares `"metrics"` first, and `"hierarchy"` prepares `"metrics"` and `"reduction"` first.
+        - On a geograph of two travel profiles or more, `"reduction"` and `"hierarchy"` prepare the graph of each metric for each travel profile.
 
         Optional Arguments:
 
@@ -624,8 +712,13 @@ class GeoGraph(
         if selected & {"reduction", "hierarchy"}:
             self._read_reduction()
             if self._reduction is not None:
-                for metric in self._read_metrics(compute_weights=False):
-                    self.get_graph_object(metric)
+                # A metric has one graph for each travel profile that a search
+                # names. The graph of `length` without a travel profile is
+                # `graph_object`, which the reduction built.
+                for travel_profile in self._list_travel_profiles_of_searches():
+                    for metric in self.metrics:
+                        if metric != "length" or travel_profile is not None:
+                            self.get_graph_object(metric, travel_profile)
         if "hierarchy" in selected:
             self._prepare_hierarchies()
         if "snap_index" in selected and len(self.nodes):
@@ -663,10 +756,11 @@ class GeoGraph(
         if targets is None:
             self.graph_object.reset_cache()
             # Drop cached edge arrays and class id array while preserving
-            # `_elevations` and `_edge_is_bridge_or_tunnel`.
+            # `_elevations` and `_arrays_of_loaded_edges`.
             self._edge_arrays = None
             self._edge_class_ids = None
         if "metrics" in selected:
+            self._metrics_for_travel_profiles.clear()
             for metric_record in self._metrics.values():
                 metric_record.min_weight_per_length_unit = None
                 if metric_record.definition is not None:
@@ -679,7 +773,10 @@ class GeoGraph(
             graph_targets = selected & {"hierarchy", "shortest_path_trees"}
             if graph_targets:
                 self.graph_object.reset_cache(graph_targets)
-                for metric_record in self._metrics.values():
+                for metric_record in [
+                    *self._metrics.values(),
+                    *self._metrics_for_travel_profiles.values(),
+                ]:
                     if metric_record.graph_object is not None:
                         metric_record.graph_object.reset_cache(graph_targets)
         if "snap_index" in selected:
@@ -741,23 +838,33 @@ class GeoGraph(
                 "Your nodes must be a list of lists where each sub list has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
             )
 
-    def _get_node_addition_type(self, node_addition_type):
-        if node_addition_type in ("kdclosest", "kdquadrant"):
-            current = node_addition_type.removeprefix("kd")
+    def _get_snap_type(self, snap_type, argument_name="snap_type"):
+        if snap_type in ("kdclosest", "kdquadrant"):
+            current = snap_type.removeprefix("kd")
             warn_deprecated(
-                f"The node addition type '{node_addition_type}'",
+                f"The snap type '{snap_type}'",
                 stacklevel=4,
                 instead=f"Use '{current}', which gives the same result.",
             )
             return current
-        if node_addition_type not in ["closest", "quadrant", "all"]:
+        if snap_type not in ["closest", "quadrant", "all"]:
             raise ValueError(
-                "node_addition_type must be one of 'kdclosest', 'kdquadrant', 'closest', 'quadrant', or 'all'"
+                f"{argument_name} must be one of 'kdclosest', 'kdquadrant', 'closest', 'quadrant', or 'all'"
             )
-        return node_addition_type
+        return snap_type
 
+    # Release 3.6.0 named `default_snap_circuity` `default_node_addition_circuity`.
+    # A write of the old name would add an attribute that no query reads, so a read
+    # and a write both raise.
+    def _raise_renamed_snap_circuity(self, value: object = None):
+        raise AttributeError(
+            "GeoGraph has no attribute 'default_node_addition_circuity': release "
+            "4.0 renamed it 'default_snap_circuity' (MIGRATING.md)"
+        )
 
-
+    default_node_addition_circuity = property(
+        _raise_renamed_snap_circuity, _raise_renamed_snap_circuity
+    )
 
 
 class LazyGeoGraph(GeoGraph):

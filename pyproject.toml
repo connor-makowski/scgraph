@@ -1,7 +1,7 @@
 [tool.black]
 line-length = 80
 target-version = ['py311']
-exclude = '/.*(migrations|__pycache__|geographs).*/'
+exclude = '/.*(migrations|__pycache__).*/'
 
 [tool.ruff]
 line-length = 80
@@ -40,6 +40,9 @@ build-backend = "scikit_build_core.build"
 [tool.scikit-build]
 build.verbose = false
 build-dir = "build/{wheel_tag}"
+# A wheel holds what installed code reads. The C++ source files are compiled into the
+# extension, so only the source distribution holds them.
+wheel.exclude = ["scgraph/cpp/**"]
 
 [[tool.scikit-build.overrides]]
 if.env.SCGRAPH_NO_BUILD = true
@@ -51,16 +54,18 @@ if.not.env.SCGRAPH_REQUIRE_CPP = true
 wheel.cmake = false
 
 [tool.scikit-build.sdist]
+# scikit-build-core also puts in the wheel the files of `scgraph/` that this list
+# names. A line that starts with `/` names a file at the root only. Without the `/`,
+# the line `README.md` also matches the guide `scgraph/pipelines/README.md`.
 exclude = ["*"]
 include = [
     "scgraph/**/*.py",
-    "scgraph/pipelines/data/*.csv",
     "scgraph/pipelines/steps/step4_validation_cases/cases/*.csv",
     "scgraph/cpp/*",
     "pyproject.toml",
     "CMakeLists.txt",
-    "README.md",
-    "LICENSE",
+    "/README.md",
+    "/LICENSE",
 ]
 
 
@@ -110,9 +115,8 @@ python_files = ["*_test.py"]
 # check that these still give the results of 3.6.0. Their warnings are expected.
 filterwarnings = [
     "ignore:The network .* of scgraph 3.6.0 is deprecated:DeprecationWarning",
-    "ignore:The node addition type .* is deprecated:DeprecationWarning",
+    "ignore:The snap type .* is deprecated:DeprecationWarning",
     "ignore:`geograph_url` is deprecated:DeprecationWarning",
-    "ignore:The parameter `length_only` is deprecated:DeprecationWarning",
 ]
 
 [tool.uv]

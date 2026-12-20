@@ -8,7 +8,7 @@ Each test builds its geographs on the equator, where 0.1 degree of longitude is
 import copy
 
 import pytest
-from helpers import write_elevation_tile
+from helpers import write_elevation_tile, write_network_of_two_nodes
 
 from scgraph import GeoGraph
 from scgraph.utils import haversine
@@ -54,11 +54,11 @@ def test_a_port_joins_the_road_of_another_geograph_within_20_km():
 
     joined = GeoGraph.join([roads, port_and_sea])
 
-    route = joined.get_shortest_path(
+    route = joined.get_route(
         {"latitude": 0, "longitude": 0},
         {"latitude": 0, "longitude": 1},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        origin_snap_type="closest",
+        destination_snap_type="closest",
         snap_to_node_modes=["road", "sea"],
     )
     connector_km = 1.2 * haversine([0, 0.1], [0, 0.15])
@@ -74,6 +74,24 @@ def test_a_port_beyond_20_km_joins_no_road_and_the_join_warns():
         joined = GeoGraph.join([roads, port_and_sea])
 
     assert _get_edge_classes_of_node_mode(joined, "port") == [None]
+
+
+# A hub joins only a node of the node mode `road` or `rail`. So lines whose
+# node mode has no name get no connector, even when the hub joins a road. A
+# warning gives the position of these lines, and says how to give the name.
+def test_a_join_warns_which_geograph_has_no_name_for_its_node_mode():
+    terminal = GeoGraph(
+        graph=[{}],
+        nodes=[[0.005, 0.1]],
+        node_mode_table=[{"name": "rail_terminal"}],
+    )
+    # A road and lines, both 0.6 km from the terminal. The node mode of the
+    # lines has no name.
+    roads = _two_way_line([(0, 0), (0, 0.1)], "road")
+    lines = _two_way_line([(0.01, 0), (0.01, 0.1)])
+
+    with pytest.warns(UserWarning, match=r"geographs\[2\], .* node_mode"):
+        GeoGraph.join([terminal, roads, lines])
 
 
 def test_a_rail_terminal_joins_the_roads_and_the_railways_and_a_port_the_roads():
@@ -138,6 +156,31 @@ def test_a_rail_terminal_joins_the_way_of_an_openstreetmap_file(
 
     assert _get_edge_classes_of_node_mode(joined, "rail_terminal") == [
         connector_class
+    ]
+
+
+def test_a_rail_terminal_joins_geojson_lines_loaded_with_the_node_mode_rail(
+    tmp_path,
+):
+    # One railway line on the equator, from longitude 0 to longitude 0.1.
+    # GeoJSON gives a point as [longitude, latitude].
+    railway_file = tmp_path / "railway.geojson"
+    railway_file.write_text(
+        '{"type": "GeometryCollection", "geometries": [{"type": "LineString", '
+        '"coordinates": [[0, 0], [0.1, 0]]}]}'
+    )
+    railway = GeoGraph.load_from_geojson(railway_file, node_mode="rail")
+    # The terminal is 0.6 km from the end of the line at longitude 0.1
+    terminal = GeoGraph(
+        graph=[{}],
+        nodes=[[0.005, 0.1]],
+        node_mode_table=[{"name": "rail_terminal"}],
+    )
+
+    joined = GeoGraph.join([railway, terminal])
+
+    assert _get_edge_classes_of_node_mode(joined, "rail_terminal") == [
+        "rail_connector"
     ]
 
 
@@ -334,11 +377,11 @@ def test_connection_points_join_two_geographs():
     )
 
     # By road to Chicago, through the point of Chicago, then by rail
-    route = joined.get_shortest_path(
+    route = joined.get_route(
         {"latitude": 40.71, "longitude": -74.01},
         {"latitude": 39.75, "longitude": -105.00},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        origin_snap_type="closest",
+        destination_snap_type="closest",
     )
     chicago_km = 1.2 * haversine([41.88, -87.63], [41.88, -87.64])
     assert route["length"] == pytest.approx(1270 + chicago_km + 1670)
@@ -500,4 +543,43 @@ def test_a_connector_enters_the_first_node_of_a_junction_and_leaves_from_each():
     ] == [
         *junction,
         joined.nodes.index([0, 1]),
+    ]
+
+
+def test_a_join_gives_the_travel_profiles_of_each_edge_by_the_rows_of_the_joined_table(
+    tmp_path,
+):
+    # In the first geograph, car (bit 0) may take the edges of 1 km from node 0
+    # to node 1, and foot (bit 1) the edge back. In the second, foot is row 0,
+    # and may take its two edges of 2 km. The third has no travel profiles:
+    # every travel profile may take its edges of 3 km.
+    car_and_foot = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "car_and_foot.scgraph",
+            [{"name": "car"}, {"name": "foot"}],
+            [0b01, 0b10],
+            km=1.0,
+        )
+    )
+    foot = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "foot.scgraph", [{"name": "foot"}], [0b1, 0b1], km=2.0
+        )
+    )
+    without_travel_profiles = GeoGraph(
+        graph=[{1: 3.0}, {0: 3.0}], nodes=[[0, 0], [0, 0.01]]
+    )
+
+    with pytest.warns(UserWarning, match="adds no connector"):
+        joined = GeoGraph.join([car_and_foot, foot, without_travel_profiles])
+
+    assert sorted(
+        (edge["length"], edge["travel_profiles"]) for edge in joined.get_edges()
+    ) == [
+        (1.0, ["car"]),
+        (1.0, ["foot"]),
+        (2.0, ["foot"]),
+        (2.0, ["foot"]),
+        (3.0, ["car", "foot"]),
+        (3.0, ["car", "foot"]),
     ]

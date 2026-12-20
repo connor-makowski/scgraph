@@ -10,7 +10,7 @@ from scgraph.sources.osm.reader import (
     list_forbidden_turns,
     read_turn_restrictions,
 )
-from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import build_way_filter
 from scgraph.network_model.turn_restrictions import add_junction_nodes
 from scgraph.network_assembly import assembly
@@ -116,7 +116,7 @@ def _load(
 
 def _km(geograph, origin, destination):
     """The length of the route between two of the six places."""
-    return geograph.get_shortest_path(
+    return geograph.get_route(
         dict(zip(("latitude", "longitude"), _POINTS[origin])),
         dict(zip(("latitude", "longitude"), _POINTS[destination])),
     )["length"]
@@ -190,7 +190,7 @@ def test_a_route_from_a_point_at_an_added_node_starts_at_its_junction():
         external_node_ids=[10, 11, 11, 12],
         node_mode_table=[{"name": None, "has_turn_restrictions": True}],
     )
-    route = junction.get_shortest_path(
+    route = junction.get_route(
         dict(zip(("latitude", "longitude"), added_node_point)),
         {"latitude": 0.01, "longitude": 0},
     )
@@ -227,7 +227,7 @@ def test_a_route_through_an_added_node_follows_the_drawing_of_its_street(
     streets = _load(
         tmp_path, NO_LEFT_TURN_AT_B, ways=_WAYS | {MIDDLE_STREET: [A, BEND, B]}
     )
-    route = streets.get_shortest_path(
+    route = streets.get_route(
         dict(zip(("latitude", "longitude"), _POINTS[WEST])),
         dict(zip(("latitude", "longitude"), _POINTS[B])),
     )
@@ -251,7 +251,7 @@ def test_nodes_with_one_external_id_are_one_junction_only_with_turn_restrictions
         ],
         node_mode_ids=[0, 1, 1],
     )
-    route = line.get_shortest_path(
+    route = line.get_route(
         {"latitude": 0, "longitude": 0.02},
         {"latitude": 0, "longitude": 0},
         output_path=True,
@@ -284,7 +284,7 @@ def test_a_turn_restriction_that_excepts_cars_is_not_applied(
 def test_a_person_on_foot_makes_a_turn_that_a_turn_restriction_forbids_to_cars(
     tmp_path,
 ):
-    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, travel_profile="foot")
+    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, travel_profiles=["foot"])
     # The person on foot turns left at B: the west, middle and north streets
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
@@ -298,7 +298,7 @@ def test_a_person_on_foot_follows_a_turn_restriction_for_persons_on_foot(
         "via": [("node", B)],
         "to": NORTH_STREET,
     }
-    streets = _load(tmp_path, no_left_turn_on_foot, travel_profile="foot")
+    streets = _load(tmp_path, no_left_turn_on_foot, travel_profiles=["foot"])
     # The route goes on to EAST, turns back there, and turns right at B
     assert _km(streets, WEST, NORTH) == pytest.approx(5 * STREET_KM)
 
@@ -307,9 +307,29 @@ def test_a_bike_makes_a_turn_whose_restriction_excepts_bicycles(tmp_path):
     streets = _load(
         tmp_path,
         NO_LEFT_TURN_AT_B | {"except": "bicycle"},
-        travel_profile="bike",
+        travel_profiles=["bike"],
     )
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
+
+
+# One load reads the turn restrictions of car and foot. The turn closes the left
+# turn at B to car only.
+@pytest.mark.parametrize(
+    "travel_profile, expected_km",
+    [("car", 5 * STREET_KM), ("foot", 3 * STREET_KM)],
+)
+def test_a_turn_restriction_closes_a_turn_to_its_travel_profile_only(
+    tmp_path, travel_profile, expected_km
+):
+    streets = _load(
+        tmp_path, NO_LEFT_TURN_AT_B, travel_profiles=["car", "foot"]
+    )
+
+    one_profile = streets.select(
+        travel_profiles=[travel_profile], min_node_count_of_component=None
+    )
+
+    assert _km(one_profile, WEST, NORTH) == pytest.approx(expected_km)
 
 
 NO_LEFT_TURN_FOR_TRUCKS = {
@@ -321,7 +341,9 @@ NO_LEFT_TURN_FOR_TRUCKS = {
 
 
 def test_a_truck_follows_a_turn_restriction_for_trucks(tmp_path):
-    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profile="truck")
+    streets = _load(
+        tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profiles=["truck"]
+    )
     # The route goes on to EAST, turns back there, and turns right at B
     assert _km(streets, WEST, NORTH) == pytest.approx(5 * STREET_KM)
 
@@ -329,7 +351,7 @@ def test_a_truck_follows_a_turn_restriction_for_trucks(tmp_path):
 def test_a_car_makes_a_turn_that_a_turn_restriction_forbids_to_trucks(
     tmp_path,
 ):
-    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profile="car")
+    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profiles=["car"])
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
 
@@ -397,9 +419,21 @@ def test_a_profile_that_follows_no_turn_restriction_makes_every_turn(tmp_path):
     streets = _load(
         tmp_path,
         NO_LEFT_TURN_AT_B,
-        travel_profile_rules={"follows_turn_restrictions": False},
+        travel_profile_rules={"car": {"follows_turn_restrictions": False}},
     )
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
+
+
+# `node_mode` gives the name of the node mode in place of the name that the
+# classes give. The row of the node mode keeps `has_turn_restrictions`.
+def test_node_mode_names_the_node_mode_of_streets_with_turn_restrictions(
+    tmp_path,
+):
+    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, node_mode="rail")
+
+    assert streets.node_mode_table == [
+        {"name": "rail", "has_turn_restrictions": True}
+    ]
 
 
 def test_distance_matrix_follows_the_turn_restrictions(tmp_path):
@@ -410,7 +444,7 @@ def test_distance_matrix_follows_the_turn_restrictions(tmp_path):
     ]
     # In streets: WEST to NORTH makes the detour by EAST. The other routes are
     # direct, and a route that starts or ends at B makes no turn there.
-    assert streets.distance_matrix(places) == [
+    assert streets.get_weight_matrix(places) == [
         pytest.approx([0, 5 * STREET_KM, 2 * STREET_KM]),
         pytest.approx([3 * STREET_KM, 0, STREET_KM]),
         pytest.approx([2 * STREET_KM, STREET_KM, 0]),
@@ -436,10 +470,10 @@ def test_an_added_node_is_reached_from_each_street_of_a_junction(tmp_path):
     streets = _load(tmp_path, NO_LEFT_TURN_AT_B)
     # A depot 0.001 degree north of B, joined to the closest junction
     depot = {"latitude": 0.001, "longitude": 0.01}
-    streets.add_coord_node(depot, node_addition_type="closest")
+    streets.add_coord_node(depot, snap_type="closest")
     depot_km = great_circle_km(_POINTS[B], (0.001, 0.01))
     lengths = {
-        origin: streets.get_shortest_path(
+        origin: streets.get_route(
             dict(zip(("latitude", "longitude"), _POINTS[origin])), depot
         )["length"]
         for origin in (WEST, EAST)
@@ -468,7 +502,7 @@ def test_a_built_network_keeps_the_junction_of_a_turn_restriction(tmp_path):
             back_street: {"oneway": "yes"},
         },
     )
-    car = read_travel_profile("car")
+    car = read_travel_profile_table(["car"])
     select_roads, _, tag_keys = build_way_filter(["primary"], car)
     pieces = osm.build_way_pieces(
         streets, {"road": select_direction_only(select_roads)}, tag_keys, 2
@@ -552,9 +586,11 @@ def _add_junction_nodes(graph, forbidden_turns):
         edge_destination_node_ids += edges
         weights += edges.values()
         node_first_edge_ids.append(len(weights))
-    first_edge_ids, destination_node_ids, given_node_ids, given_edge_ids = (
+    first_edge_ids, destination_node_ids, given_node_ids, given_edge_ids, _ = (
         add_junction_nodes(
-            node_first_edge_ids, edge_destination_node_ids, forbidden_turns
+            node_first_edge_ids,
+            edge_destination_node_ids,
+            dict.fromkeys(map(tuple, forbidden_turns), 1),
         )
     )
     new_graph = [
@@ -591,7 +627,7 @@ def test_the_added_nodes_keep_the_shortest_routes_without_a_forbidden_turn(
             tree = searched.get_shortest_path_tree(
                 given_node_ids.index(origin_id)
             )
-            for node_id, length in enumerate(tree["distance_matrix"]):
+            for node_id, length in enumerate(tree["weights"]):
                 if length != float("inf"):
                     given_id = given_node_ids[node_id]
                     lengths[given_id] = min(

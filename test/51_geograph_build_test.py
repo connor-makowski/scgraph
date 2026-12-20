@@ -36,7 +36,7 @@ from scgraph.network_assembly import assembly
 from scgraph.network_model import network_file
 from scgraph.sources.osm import FERRIES, MAIN_ROADS
 from scgraph.sources.osm import reader as osm
-from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import (
     build_way_filter,
     select_rail_with_class,
@@ -819,7 +819,7 @@ def test_the_file_of_a_pipeline_with_its_own_classes_table_names_those_classes(
         arrays["edge_class_ids"] = array(
             "B", bytes(len(arrays["edge_destination_node_ids"]))
         )
-        return arrays, [{"name": None}], [canal]
+        return arrays, [{"name": None}], [canal], None
 
     canal = {"name": "canal", "edge_mode": "inland_water"}
     pipeline = _lines_pipeline(source, build=build_canals)
@@ -1256,7 +1256,7 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     strait_file = tmp_path / "strait.osm"
     strait_file.write_bytes(_FILES["/strait.osm"])
     select_roads, select_ferries, tag_keys = build_way_filter(
-        MAIN_ROADS + FERRIES, read_travel_profile("car")
+        MAIN_ROADS + FERRIES, read_travel_profile_table(["car"])
     )
     pieces = osm.build_way_pieces(
         str(strait_file),
@@ -1342,8 +1342,8 @@ def test_osm_extract_ways_logs_the_classes_that_have_no_edge(
 @pytest.mark.parametrize(
     "options_written_another_way",
     [
-        # `travel_profile` is "car" by default
-        {"classes": ["primary", "trunk"], "travel_profile": "car"},
+        # `travel_profiles` is ["car"] by default
+        {"classes": ["primary", "trunk"], "travel_profiles": ["car"]},
         # The same classes in another order, in a tuple
         {"classes": ("trunk", "primary")},
     ],
@@ -1389,7 +1389,7 @@ def test_the_same_options_written_another_way_find_the_same_build(
         ),
         # A misspelt travel profile: the message gives the closest name
         pytest.param(
-            {"travel_profile": "trucks"},
+            {"travel_profiles": ["trucks"]},
             "did you mean 'truck'",
             id="misspelt travel profile",
         ),
@@ -1564,7 +1564,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
     assert row["required_options"] == ["url"]
     # The defaults of `GeoGraph.load_from_osm`, and no elevation
     assert row["option_defaults"] == {
-        "travel_profile": "car",
+        "travel_profiles": ["car"],
         "travel_profile_rules": None,
         "classes": None,
         "max_km_between_nodes": 2,
@@ -1574,7 +1574,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
     }
     # `osm_region_multimodal` reads the main roads and the ferries by default
     assert rows["osm_region_multimodal"]["option_defaults"] == {
-        "travel_profile": "car",
+        "travel_profiles": ["car"],
         "travel_profile_rules": None,
         "classes": sorted(MAIN_ROADS + FERRIES),
         "max_km_between_nodes": 2,
@@ -1755,12 +1755,12 @@ def test_a_build_of_two_regions_records_each_extract_and_its_regions(
 
 
 def test_a_road_across_the_border_of_two_regions_stays_joined(border_network):
-    route = border_network.get_shortest_path(
-        origin_node={
+    route = border_network.get_route(
+        origin={
             "latitude": 0.01,
             "longitude": -0.02,
         },  # node 1, in the west
-        destination_node={"latitude": -0.01, "longitude": 0.02},  # node 4
+        destination={"latitude": -0.01, "longitude": 0.02},  # node 4
     )
 
     assert route["length"] == pytest.approx(
@@ -1874,9 +1874,9 @@ def test_a_route_from_the_road_to_the_sea_lane_passes_through_a_port(
 ):
     # The destination is at sea. Without the modes, a point of a query snaps to
     # a road node, because the network has roads.
-    route = coast_network.get_shortest_path(
-        origin_node={"latitude": -0.01, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 0.3},
+    route = coast_network.get_route(
+        origin={"latitude": -0.01, "longitude": 0},
+        destination={"latitude": 0, "longitude": 0.3},
         output_coordinate_path="list_of_lists",
         snap_to_node_modes=["road", "sea"],
     )
@@ -1991,9 +1991,9 @@ _FILES["/t-junction.osm"] = b"""<osm version="0.6">
 def test_a_route_makes_no_turn_that_a_turn_restriction_forbids(tmp_path):
     network = _build_coast_network(tmp_path, "t-junction")
 
-    route = network.get_shortest_path(
-        origin_node={"latitude": -0.01, "longitude": 0},  # node 2
-        destination_node={"latitude": 0, "longitude": -0.01},  # node 7
+    route = network.get_route(
+        origin={"latitude": -0.01, "longitude": 0},  # node 2
+        destination={"latitude": 0, "longitude": -0.01},  # node 7
     )
 
     # The route goes on to node 4, turns back there and passes node 1 again:
@@ -2015,12 +2015,33 @@ def test_each_source_is_recorded_with_the_version_of_its_data(coast_network):
         "lakes": "5.1.2",
         "rivers": "5.1.2",
         "sea": None,
-        # A table kept with scgraph says which copy of its source made it
+        # The version of a hub table names the copy of its source that the script read
         "ports": "UpdatedPub150.csv, SHA-256 315644f1e7796629",
         "airports": "airports.csv at commit 1cdbf9cbed1e47bed8f115ec173b91aeb999e44f",
         "flights": "flights of 2021: OpenSky v21.12; T-100 and Eurostat read on 2026-11-17",
         "rail_terminals": "query of 2026-11-16",
     }
+
+
+def test_the_url_of_each_hub_table_gives_the_table_of_the_repository():
+    # A changed table needs a new HUB_TABLES_COMMIT. The docstring of
+    # `utils/build_hub_tables.py` gives the procedure. A checkout may change the
+    # line ends of a table, so the test compares lines.
+    folder = Path(__file__).parents[1] / "hub_tables"
+    names = ("ports", "airports", "flights", "rail_terminals")
+    in_repository = {
+        name: (folder / f"{name}.csv").read_bytes().splitlines()
+        for name in names
+    }
+
+    downloaded = {
+        name: requests.get(
+            find_source(osm_region_multimodal, name)["url"], timeout=60
+        ).content.splitlines()
+        for name in names
+    }
+
+    assert downloaded == in_repository
 
 
 def _get_node_mode_names(network):
@@ -2165,9 +2186,9 @@ def test_a_query_point_at_sea_snaps_to_a_road_node_of_a_multimodal_network(
     coast_network,
 ):
     # The destination is on the sea lane, 0.3 degree east of the road.
-    route = coast_network.get_shortest_path(
-        origin_node={"latitude": -0.01, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 0.3},
+    route = coast_network.get_route(
+        origin={"latitude": -0.01, "longitude": 0},
+        destination={"latitude": 0, "longitude": 0.3},
         output_path=True,
     )
 
@@ -2254,9 +2275,9 @@ def test_eurostat_sea_lanes_joins_a_lane_cut_at_the_antimeridian(
 
     geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
 
-    route = geo.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 179},
-        destination_node={"latitude": 0, "longitude": -179},
+    route = geo.get_route(
+        origin={"latitude": 0, "longitude": 179},
+        destination={"latitude": 0, "longitude": -179},
     )
     # Two degrees of the equator
     assert route["length"] == pytest.approx(
@@ -2280,9 +2301,9 @@ def test_eurostat_sea_lanes_leaves_out_the_lanes_of_the_arctic_passages(
 
     geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
 
-    route = geo.get_shortest_path(
-        origin_node={"latitude": 75, "longitude": 100},
-        destination_node={"latitude": 75, "longitude": 110},
+    route = geo.get_route(
+        origin={"latitude": 75, "longitude": 100},
+        destination={"latitude": 75, "longitude": 110},
     )
     assert route["length"] == pytest.approx(
         great_circle_km([75, 100], [70, 105])

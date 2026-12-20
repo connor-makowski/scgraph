@@ -235,7 +235,7 @@ struct OwnedArrays {
 // Throws NegativeCycleException when the route of `node_id` in the current search goes through
 // `improved_node_id`. The search calls it when the edge from `node_id` gives a smaller distance
 // to a node that it has already taken: the route from the improved node to `node_id`, and this
-// edge, are then a cycle, and the smaller distance says that its length is negative.
+// edge, are then a cycle, and the smaller distance says that its weight is negative.
 // Example: the edges 1 -> 2 of weight 1, 2 -> 3 of weight 1 and 3 -> 2 of weight -2, on the
 // search from the kept node 1. The search takes node 2 at 1, then node 3 at 2. The edge from
 // node 3 gives node 2 the distance 0. The route of node 3 is 1, 2, 3: it goes through node 2.
@@ -243,7 +243,7 @@ void check_route_has_no_negative_cycle(const NodeSearchState* nodes, int32_t nod
                                        int32_t improved_node_id, int32_t kept_node_id) {
     while (true) {
         if (node_id == improved_node_id) {
-            throw NegativeCycleException("create_reduction() found a cycle of negative length at node " +
+            throw NegativeCycleException("create_reduction() found a cycle of negative weight at node " +
                                          std::to_string(improved_node_id));
         }
         if (node_id == kept_node_id) {
@@ -1150,8 +1150,8 @@ std::shared_ptr<GraphReduction> build_reduction(const GraphEdgeArrays& edges, co
         build_reduction_with_routes_to_the_boundary(edges, inverse_edges, node_is_reduced,
                                                     free_inverse_edges, *arrays);
     }
-    // The removal of the beaten edges keeps every shortest length only with one metric and no
-    // negative weight (graph_reduction.hpp, BEATEN EDGES).
+    // The removal of the beaten edges keeps the weight of every shortest route only with one
+    // metric and no negative weight (graph_reduction.hpp, BEATEN EDGES).
     const std::vector<std::vector<double>>& reduced_weights = arrays->reduced_graph.weights_of_metrics;
     if (max_edge_count_of_node_to_remove_beaten_edges != 0 && reduced_weights.size() == 1 &&
         std::none_of(reduced_weights[0].begin(), reduced_weights[0].end(), [](double weight) { return weight < 0.0; })) {

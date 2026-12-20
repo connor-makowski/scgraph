@@ -39,7 +39,7 @@ def test_all_algorithms_with_origin_dict(sample_graph, graph_class):
         fn = getattr(g, name)
         res = fn(origin_id=origin_dict, destination_id=destination_dict)
         assert res["path"] == [4, 1, 2, 3], f"{name} failed path check"
-        assert abs(res["length"] - 13.0) < 1e-6, f"{name} failed length check"
+        assert abs(res["weight"] - 13.0) < 1e-6, f"{name} failed length check"
 
 
 def test_all_algorithms_with_destination_dict(sample_graph, graph_class):
@@ -64,7 +64,7 @@ def test_all_algorithms_with_destination_dict(sample_graph, graph_class):
         fn = getattr(g, name)
         res = fn(origin_id=origin_dict, destination_id=destination_dict)
         assert res["path"] == [0, 1, 2, 5], f"{name} failed path check"
-        assert abs(res["length"] - 8.0) < 1e-6, f"{name} failed length check"
+        assert abs(res["weight"] - 8.0) < 1e-6, f"{name} failed length check"
 
 
 def test_tree_algorithms_with_dicts(sample_graph, graph_class):
@@ -76,7 +76,7 @@ def test_tree_algorithms_with_dicts(sample_graph, graph_class):
         tree_data=tree,
     )
     assert res["path"] == [4, 1, 2, 5]
-    assert abs(res["length"] - 12.0) < 1e-6
+    assert abs(res["weight"] - 12.0) < 1e-6
 
 
 def test_graph_reducer_with_origin_destination_dicts(graph_class):
@@ -95,7 +95,7 @@ def test_graph_reducer_with_origin_destination_dicts(graph_class):
     # Route through reduced graph with dict
     res = g.dijkstra(origin_id={1: 5.0}, destination_id={3: 2.0})
     assert res["path"] == [1, 2, 3]
-    assert abs(res["length"] - 14.0) < 1e-6  # 5 + 3 + 4 + 2 = 14
+    assert abs(res["weight"] - 14.0) < 1e-6  # 5 + 3 + 4 + 2 = 14
 
 
 def test_contraction_hierarchies_with_dicts(sample_graph, ch_class):
@@ -104,15 +104,15 @@ def test_contraction_hierarchies_with_dicts(sample_graph, ch_class):
         origin_id={0: 10.0, 4: 5.0}, destination_id={3: 10.0, 5: 1.0}
     )
     assert res["path"] == [4, 1, 2, 5]
-    assert abs(res["length"] - 12.0) < 1e-6
+    assert abs(res["weight"] - 12.0) < 1e-6
 
     res_len = ch.search(
         origin_id={0: 10.0, 4: 5.0},
         destination_id={3: 10.0, 5: 1.0},
-        length_only=True,
+        weight_only=True,
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 12.0) < 1e-6
+    assert abs(res_len["weight"] - 12.0) < 1e-6
 
 
 def test_transit_node_routing_with_dicts(sample_graph, tnr_class):
@@ -121,15 +121,15 @@ def test_transit_node_routing_with_dicts(sample_graph, tnr_class):
         origin_id={0: 10.0, 4: 5.0}, destination_id={3: 10.0, 5: 1.0}
     )
     assert res["path"] == [4, 1, 2, 5]
-    assert abs(res["length"] - 12.0) < 1e-6
+    assert abs(res["weight"] - 12.0) < 1e-6
 
     res_len = tnr.search(
         origin_id={0: 10.0, 4: 5.0},
         destination_id={3: 10.0, 5: 1.0},
-        length_only=True,
+        weight_only=True,
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 12.0) < 1e-6
+    assert abs(res_len["weight"] - 12.0) < 1e-6
 
 
 def test_geograph_static_graph_immutability(marnet):
@@ -139,11 +139,11 @@ def test_geograph_static_graph_immutability(marnet):
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     for add_type in ["kdquadrant", "quadrant", "kdclosest", "closest"]:
-        res = marnet.get_shortest_path(
+        res = marnet.get_route(
             origin,
             dest,
-            node_addition_type=add_type,
-            destination_node_addition_type=add_type,
+            origin_snap_type=add_type,
+            destination_snap_type=add_type,
             output_path=True,
         )
         assert (
@@ -159,32 +159,32 @@ def test_geograph_quadrant_aliases(marnet):
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
-    res_kdclosest = marnet.get_shortest_path(
+    res_kdclosest = marnet.get_route(
         origin,
         dest,
-        node_addition_type="kdclosest",
-        destination_node_addition_type="kdclosest",
+        origin_snap_type="kdclosest",
+        destination_snap_type="kdclosest",
     )
-    res_closest = marnet.get_shortest_path(
+    res_closest = marnet.get_route(
         origin,
         dest,
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        origin_snap_type="closest",
+        destination_snap_type="closest",
     )
     assert abs(res_kdclosest["length"] - res_closest["length"]) < 1e-5
     assert res_kdclosest["coordinate_path"] == res_closest["coordinate_path"]
 
-    res_kdquadrant = marnet.get_shortest_path(
+    res_kdquadrant = marnet.get_route(
         origin,
         dest,
-        node_addition_type="kdquadrant",
-        destination_node_addition_type="kdquadrant",
+        origin_snap_type="kdquadrant",
+        destination_snap_type="kdquadrant",
     )
-    res_quadrant = marnet.get_shortest_path(
+    res_quadrant = marnet.get_route(
         origin,
         dest,
-        node_addition_type="quadrant",
-        destination_node_addition_type="quadrant",
+        origin_snap_type="quadrant",
+        destination_snap_type="quadrant",
     )
     assert abs(res_kdquadrant["length"] - res_quadrant["length"]) < 1e-5
     assert res_kdquadrant["coordinate_path"] == res_quadrant["coordinate_path"]
@@ -198,33 +198,33 @@ def test_geograph_quadrant_all_algorithms(us_freeway):
     us_freeway.graph_object.create_contraction_hierarchy()
     us_freeway.graph_object.create_tnr_hierarchy(num_transit_nodes=100)
 
-    dijkstra_res = us_freeway.get_shortest_path(
+    dijkstra_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
-        node_addition_type="kdquadrant",
-        destination_node_addition_type="kdquadrant",
+        origin_snap_type="kdquadrant",
+        destination_snap_type="kdquadrant",
     )
-    bidir_res = us_freeway.get_shortest_path(
+    bidir_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="bidirectional_dijkstra",
-        node_addition_type="kdquadrant",
-        destination_node_addition_type="kdquadrant",
+        origin_snap_type="kdquadrant",
+        destination_snap_type="kdquadrant",
     )
-    ch_res = us_freeway.get_shortest_path(
+    ch_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="contraction_hierarchy",
-        node_addition_type="kdquadrant",
-        destination_node_addition_type="kdquadrant",
+        origin_snap_type="kdquadrant",
+        destination_snap_type="kdquadrant",
     )
-    tnr_res = us_freeway.get_shortest_path(
+    tnr_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="tnr",
-        node_addition_type="kdquadrant",
-        destination_node_addition_type="kdquadrant",
+        origin_snap_type="kdquadrant",
+        destination_snap_type="kdquadrant",
     )
 
     assert abs(dijkstra_res["length"] - bidir_res["length"]) < 1e-3
@@ -237,20 +237,20 @@ def test_geograph_quadrant_circuity_adjustment(marnet):
     origin = {"latitude": 30.5, "longitude": 160.5}
     dest = {"latitude": 30.5, "longitude": -160.5}
 
-    res_c1 = marnet.get_shortest_path(
+    res_c1 = marnet.get_route(
         origin,
         dest,
-        node_addition_type="kdquadrant",
-        destination_node_addition_type="kdquadrant",
-        node_addition_circuity=4.0,
+        origin_snap_type="kdquadrant",
+        destination_snap_type="kdquadrant",
+        snap_circuity=4.0,
         off_graph_circuity=1.0,
     )
-    res_c2 = marnet.get_shortest_path(
+    res_c2 = marnet.get_route(
         origin,
         dest,
-        node_addition_type="kdquadrant",
-        destination_node_addition_type="kdquadrant",
-        node_addition_circuity=4.0,
+        origin_snap_type="kdquadrant",
+        destination_snap_type="kdquadrant",
+        snap_circuity=4.0,
         off_graph_circuity=2.0,
     )
     # Higher off_graph_circuity should yield greater total length

@@ -40,6 +40,7 @@ nanobind_add_module(
     scgraph/cpp/bindings/geograph_bindings.cpp
     scgraph/cpp/bindings/pipelines_bindings.cpp
     scgraph/cpp/src/graph.cpp
+    scgraph/cpp/src/route_weights.cpp
     scgraph/cpp/src/graph_utils.cpp
     scgraph/cpp/src/graph_reducer.cpp
     scgraph/cpp/src/graph_reduction.cpp
@@ -65,6 +66,5 @@ install(TARGETS cpp DESTINATION scgraph)
 # -----------------------------
 # Install Python package files
 # -----------------------------
-# The data files that the code reads at run time go with it: the validation
-# cases and the hub tables
+# The pattern *.csv installs the files of the validation cases, which the code reads at run time
 install(DIRECTORY scgraph DESTINATION . FILES_MATCHING PATTERN "*.py" PATTERN "*.csv")

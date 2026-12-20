@@ -13,14 +13,14 @@ _SMALL_GRAPH = [
 def test_tnr_basic(tnr_class):
     tnr = tnr_class(graph=_SMALL_GRAPH, num_transit_nodes=2)
     res = tnr.get_shortest_path(0, 5)
-    assert res["length"] == 10
+    assert res["weight"] == 10
     assert res["path"] == [0, 2, 1, 3, 5]
     # A ring with edges both ways: 0-1: 7, 0-3: 4, 1-2: 2, 2-3: 7. With one
     # transit node, the shortest route from 2 to 0 is 2, 1, 0, of length 9.
     ring = [{1: 7, 3: 4}, {0: 7, 2: 2}, {1: 2, 3: 7}, {0: 4, 2: 7}]
     ring_tnr = tnr_class(graph=ring, num_transit_nodes=1)
-    assert ring_tnr.search(2, 0, length_only=True)["length"] == 9
-    assert ring_tnr.search(0, 2, length_only=True)["length"] == 9
+    assert ring_tnr.search(2, 0, weight_only=True)["weight"] == 9
+    assert ring_tnr.search(0, 2, weight_only=True)["weight"] == 9
 
 
 def test_tnr_geograph(graph_class):
@@ -31,19 +31,17 @@ def test_tnr_geograph(graph_class):
     # Boston to NYC
     origin = {"latitude": 42.36, "longitude": -71.06}
     destination = {"latitude": 40.71, "longitude": -74.01}
-    dijkstra = geo.get_shortest_path(
-        origin, destination, algorithm_fn="dijkstra"
-    )
-    ch = geo.get_shortest_path(
+    dijkstra = geo.get_route(origin, destination, algorithm_fn="dijkstra")
+    ch = geo.get_route(
         origin, destination, algorithm_fn="contraction_hierarchy"
     )
-    tnr = geo.get_shortest_path(origin, destination, algorithm_fn="tnr")
-    tnr_len = geo.get_shortest_path(
-        origin, destination, algorithm_fn="tnr", length_only=True
+    tnr = geo.get_route(origin, destination, algorithm_fn="tnr")
+    tnr_len = geo.get_route(
+        origin, destination, algorithm_fn="tnr", weight_only=True
     )
     assert abs(dijkstra["length"] - tnr["length"]) < 1e-3
     assert abs(dijkstra["length"] - ch["length"]) < 1e-3
-    assert abs(dijkstra["length"] - tnr_len["length"]) < 1e-3
+    assert abs(dijkstra["length"] - tnr_len["metric_weights"]["length"]) < 1e-3
 
 
 def _test_save_load(tnr_class, tmp_path):
@@ -51,7 +49,7 @@ def _test_save_load(tnr_class, tmp_path):
     path = str(tmp_path / "test.tnrjson")
     tnr.save_as_tnrjson(path)
     loaded = tnr_class.load_from_tnrjson(path)
-    assert loaded.get_shortest_path(0, 5)["length"] == 10
+    assert loaded.get_shortest_path(0, 5)["weight"] == 10
 
 
 def test_tnr_save_load(tnr_class, tmp_path):
@@ -62,7 +60,7 @@ def test_a_tnr_file_is_saved_and_loaded_with_a_path_object(tnr_class, tmp_path):
     tnr = tnr_class(graph=_SMALL_GRAPH, num_transit_nodes=2)
     tnr.save_as_tnrjson(tmp_path / "test.tnrjson")
     loaded = tnr_class.load_from_tnrjson(tmp_path / "test.tnrjson")
-    assert loaded.get_shortest_path(0, 5)["length"] == 10
+    assert loaded.get_shortest_path(0, 5)["weight"] == 10
 
 
 def test_a_loaded_tnr_graph_is_read_only(tnr_class, tmp_path):

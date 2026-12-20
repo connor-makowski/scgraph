@@ -32,6 +32,7 @@ class GeoGraphHierarchies:
         self,
         *,
         metric: str | None = None,
+        travel_profile: str | None = None,
         heuristic_fn: Callable[["CHGraph", int], int | float] | None = None,
         settled_limit: int = DEFAULT_SETTLED_LIMIT,
         lazy: bool = False,
@@ -42,13 +43,18 @@ class GeoGraphHierarchies:
         - Configure and optionally build a Contraction Hierarchies (CH) hierarchy for one metric.
         - The geograph keeps these settings across edits, `reset_cache()`, and reduction rebuilds.
         - Call `remove_contraction_hierarchy(metric=...)` to drop the hierarchy and forget its settings.
-        - On a reduced geograph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `get_shortest_path(..., algorithm_fn="contraction_hierarchy")`, which takes points.
+        - On a reduced geograph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `get_route(..., algorithm_fn="contraction_hierarchy")`, which takes points.
+        - On a geograph of two travel profiles or more, the metric has one graph for each travel profile (see `get_graph_object`), and each graph has its own hierarchy. The settings serve the graph of every travel profile: each graph builds its hierarchy at its first query by the hierarchy, or at `prepare()`.
 
         Optional Arguments:
 
         - `metric`:
             - Type: str | None
             - What: Name of a metric in `metrics`, or None for `default_metric`
+            - Default: None
+        - `travel_profile`:
+            - Type: str | None
+            - What: The name of a travel profile of `travel_profiles`, as in `get_route`. The call builds the hierarchy of the graph of this travel profile. A call with `lazy=True` also takes None
             - Default: None
         - `heuristic_fn`:
             - Type: Callable | None
@@ -70,43 +76,46 @@ class GeoGraphHierarchies:
         Raises:
 
         - `TypeError`: `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
-        - `ValueError`: `metric` is unknown, `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
+        - `ValueError`: `metric` is unknown, `travel_profile` breaks a rule of `get_route`, `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
         """
+        travel_profile_id = (
+            None
+            if lazy and travel_profile is None
+            else self._find_travel_profile_id_of_query(travel_profile)
+        )
         settled_limit, _ = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             lazy=lazy,
         )
         metric_name = self.default_metric if metric is None else metric
-        metric_record = self._read_metric(metric_name, compute_weights=False)
+        self._read_metric(metric_name, compute_weights=False)
         settings = CHSettings(
             heuristic_fn=heuristic_fn,
             settled_limit=settled_limit,
         )
+        # The settings serve the graph of the metric for every travel profile:
+        # a graph built later reads them in `_apply_hierarchy_settings`
+        self._ch_settings_of_metrics[metric_name] = settings
+        for graph in self._list_graphs_of_metric(metric_name):
+            graph.create_contraction_hierarchy(
+                heuristic_fn=heuristic_fn,
+                settled_limit=settled_limit,
+                lazy=True,
+            )
         if lazy:
-            self._ch_settings_of_metrics[metric_name] = settings
-            if metric_record.graph_object is not None:
-                metric_record.graph_object.create_contraction_hierarchy(
-                    heuristic_fn=heuristic_fn,
-                    settled_limit=settled_limit,
-                    lazy=True,
-                )
             return None
         try:
-            hierarchy = self.get_graph_object(
-                metric_name
+            return self._get_graph_object(
+                metric_name, travel_profile_id
             ).create_contraction_hierarchy(
                 heuristic_fn=heuristic_fn,
                 settled_limit=settled_limit,
                 lazy=False,
             )
         except Exception:
-            self._ch_settings_of_metrics.pop(metric_name, None)
-            if metric_record.graph_object is not None:
-                metric_record.graph_object.remove_contraction_hierarchy()
+            self.remove_contraction_hierarchy(metric=metric_name)
             raise
-        self._ch_settings_of_metrics[metric_name] = settings
-        return hierarchy
 
     def remove_contraction_hierarchy(
         self,
@@ -116,7 +125,7 @@ class GeoGraphHierarchies:
         """
         Function:
 
-        - Drop the CH hierarchy of one metric and forget its settings.
+        - Drop the CH hierarchy of one metric, for every travel profile, and forget its settings.
 
         Optional Arguments:
 
@@ -130,15 +139,15 @@ class GeoGraphHierarchies:
         - `ValueError`: `metric` is unknown
         """
         metric_name = self.default_metric if metric is None else metric
-        metric_record = self._read_metric(metric_name, compute_weights=False)
         self._ch_settings_of_metrics.pop(metric_name, None)
-        if metric_record.graph_object is not None:
-            metric_record.graph_object.remove_contraction_hierarchy()
+        for graph in self._list_graphs_of_metric(metric_name):
+            graph.remove_contraction_hierarchy()
 
     def create_tnr_hierarchy(
         self,
         *,
         metric: str | None = None,
+        travel_profile: str | None = None,
         num_transit_nodes: int = 100,
         settled_limit: int = DEFAULT_SETTLED_LIMIT,
         heuristic_fn: Callable[["CHGraph", int], int | float] | None = None,
@@ -150,7 +159,7 @@ class GeoGraphHierarchies:
         - Configure and optionally build a Transit Node Routing (TNR) hierarchy for one metric.
         - The geograph keeps these settings across edits, `reset_cache()`, and reduction rebuilds.
         - Call `remove_tnr_hierarchy(metric=...)` to drop the hierarchy and forget its settings.
-        - On a reduced geograph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `get_shortest_path(..., algorithm_fn="tnr")`, which takes points.
+        - On a reduced geograph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `get_route(..., algorithm_fn="tnr")`, which takes points.
 
         Optional Arguments:
 
@@ -158,8 +167,8 @@ class GeoGraphHierarchies:
             - Type: int
             - What: Number of top-ranked transit nodes (0 or more). On a reduced geograph, capped at the count of kept nodes
             - Default: 100
-        - `metric`, `settled_limit`, `heuristic_fn`, `lazy`:
-            - What: Same as in `create_contraction_hierarchy()`
+        - `metric`, `travel_profile`, `settled_limit`, `heuristic_fn`, `lazy`:
+            - What: Same as in `create_contraction_hierarchy()`. The settings serve the graph of every travel profile, as there
 
         Returns:
 
@@ -168,8 +177,13 @@ class GeoGraphHierarchies:
         Raises:
 
         - `TypeError`: `num_transit_nodes`, `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
-        - `ValueError`: `metric` is unknown, `num_transit_nodes` or `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
+        - `ValueError`: `metric` is unknown, `travel_profile` breaks a rule of `get_route`, `num_transit_nodes` or `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
         """
+        travel_profile_id = (
+            None
+            if lazy and travel_profile is None
+            else self._find_travel_profile_id_of_query(travel_profile)
+        )
         settled_limit, normalized_transit = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
@@ -179,36 +193,36 @@ class GeoGraphHierarchies:
         assert normalized_transit is not None
         num_transit_nodes = normalized_transit
         metric_name = self.default_metric if metric is None else metric
-        metric_record = self._read_metric(metric_name, compute_weights=False)
+        self._read_metric(metric_name, compute_weights=False)
         settings = TNRSettings(
             num_transit_nodes=num_transit_nodes,
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
         )
+        # The settings serve the graph of the metric for every travel profile,
+        # as in `create_contraction_hierarchy`
+        self._tnr_settings_of_metrics[metric_name] = settings
+        for graph in self._list_graphs_of_metric(metric_name):
+            graph.create_tnr_hierarchy(
+                num_transit_nodes=num_transit_nodes,
+                settled_limit=settled_limit,
+                heuristic_fn=heuristic_fn,
+                lazy=True,
+            )
         if lazy:
-            self._tnr_settings_of_metrics[metric_name] = settings
-            if metric_record.graph_object is not None:
-                metric_record.graph_object.create_tnr_hierarchy(
-                    num_transit_nodes=num_transit_nodes,
-                    settled_limit=settled_limit,
-                    heuristic_fn=heuristic_fn,
-                    lazy=True,
-                )
             return None
         try:
-            hierarchy = self.get_graph_object(metric_name).create_tnr_hierarchy(
+            return self._get_graph_object(
+                metric_name, travel_profile_id
+            ).create_tnr_hierarchy(
                 num_transit_nodes=num_transit_nodes,
                 settled_limit=settled_limit,
                 heuristic_fn=heuristic_fn,
                 lazy=False,
             )
         except Exception:
-            self._tnr_settings_of_metrics.pop(metric_name, None)
-            if metric_record.graph_object is not None:
-                metric_record.graph_object.remove_tnr_hierarchy()
+            self.remove_tnr_hierarchy(metric=metric_name)
             raise
-        self._tnr_settings_of_metrics[metric_name] = settings
-        return hierarchy
 
     def remove_tnr_hierarchy(
         self,
@@ -218,7 +232,7 @@ class GeoGraphHierarchies:
         """
         Function:
 
-        - Drop the TNR hierarchy of one metric and forget its settings.
+        - Drop the TNR hierarchy of one metric, for every travel profile, and forget its settings.
 
         Optional Arguments:
 
@@ -232,10 +246,29 @@ class GeoGraphHierarchies:
         - `ValueError`: `metric` is unknown
         """
         metric_name = self.default_metric if metric is None else metric
-        metric_record = self._read_metric(metric_name, compute_weights=False)
         self._tnr_settings_of_metrics.pop(metric_name, None)
-        if metric_record.graph_object is not None:
-            metric_record.graph_object.remove_tnr_hierarchy()
+        for graph in self._list_graphs_of_metric(metric_name):
+            graph.remove_tnr_hierarchy()
+
+    def _list_graphs_of_metric(self, metric_name: str) -> list["Graph"]:
+        # The graphs of a metric that the geograph has built: the graph of the
+        # metric, and its graph for each travel profile. An unknown name raises
+        # the ValueError of `_read_metric`.
+        metric_records = [
+            self._read_metric(metric_name, compute_weights=False),
+            *(
+                metric_record
+                for (name, _), metric_record in (
+                    self._metrics_for_travel_profiles.items()
+                )
+                if name == metric_name
+            ),
+        ]
+        return [
+            metric_record.graph_object
+            for metric_record in metric_records
+            if metric_record.graph_object is not None
+        ]
 
     def _apply_hierarchy_settings(
         self, metric_name: str, graph: "Graph"
@@ -289,24 +322,27 @@ class GeoGraphHierarchies:
         # their settings before hierarchies are built.
         self._sync_graph_edits()
         prepared: set[str] = set()
+        # The metric has one graph for each travel profile that a search names
         for metric_name in sorted(
             set(self._ch_settings_of_metrics)
             | set(self._tnr_settings_of_metrics)
         ):
-            graph = self.get_graph_object(metric_name)
-            try:
-                graph.prepare(["hierarchy"])
-            except Exception:
-                if not graph._has_ch_settings:
-                    self._ch_settings_of_metrics.pop(metric_name, None)
-                if not graph._has_tnr_settings:
-                    self._tnr_settings_of_metrics.pop(metric_name, None)
-                raise
+            for travel_profile in self._list_travel_profiles_of_searches():
+                graph = self.get_graph_object(metric_name, travel_profile)
+                try:
+                    graph.prepare(["hierarchy"])
+                except Exception:
+                    if not graph._has_ch_settings:
+                        self._ch_settings_of_metrics.pop(metric_name, None)
+                    if not graph._has_tnr_settings:
+                        self._tnr_settings_of_metrics.pop(metric_name, None)
+                    raise
             prepared.add(metric_name)
         # Also prepare hierarchies configured directly on `graph_object` or an
         # existing metric graph without calling `GeoGraph.create_*_hierarchy`.
         if "length" not in prepared:
             self.graph_object.prepare(["hierarchy"])
-        for name, record in self._read_metrics(compute_weights=False).items():
-            if name not in prepared and record.graph_object is not None:
-                record.graph_object.prepare(["hierarchy"])
+        for name in self._read_metrics(compute_weights=False):
+            if name not in prepared:
+                for graph in self._list_graphs_of_metric(name):
+                    graph.prepare(["hierarchy"])

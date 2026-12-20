@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <stdexcept>
 #include <limits>
+#include <set>
+#include <tuple>
 #include "graph.hpp"
 #include "bucket_ring.hpp"
 #include "search_buffers.hpp"
@@ -139,6 +141,7 @@ std::unordered_map<int, TreeData> Graph::materialize_cache() const {
     std::unordered_map<int, TreeData> out = cache;
     const int n = this->size();
     const double inf = std::numeric_limits<double>::infinity();
+    // The trees hold the kept ids of level 1 (cached_shortest_path).
     for (const auto& [orig, kt] : kept_cache_) {
         std::vector<double> dists(static_cast<size_t>(n), inf);
         std::vector<int> preds(static_cast<size_t>(n), -1);
@@ -273,7 +276,7 @@ Graph::KeptTreeData Graph::kept_shortest_path_tree(
 }
 
 GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                 const TreeData& tree_data, bool length_only) {
+                                 const TreeData& tree_data, bool weight_only) {
     auto origin_entries = get_node_entries(origin_id);
     auto tree_origin_entries = get_node_entries(tree_data.origin_id);
 
@@ -297,8 +300,8 @@ GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVar
     double best_dist = std::numeric_limits<double>::infinity();
     int best_target = -1;
     for (const auto& [did, ddist] : dest_entries) {
-        if (tree_data.distance_matrix[did] != std::numeric_limits<double>::infinity()) {
-            double tot = start_dist + tree_data.distance_matrix[did] + ddist;
+        if (tree_data.weights[did] != std::numeric_limits<double>::infinity()) {
+            double tot = start_dist + tree_data.weights[did] + ddist;
             if (tot < best_dist) {
                 best_dist = tot;
                 best_target = did;
@@ -310,7 +313,7 @@ GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVar
         throw PathNotFoundException("The origin and destination nodes are not connected.");
     }
 
-    if (length_only) {
+    if (weight_only) {
         return GraphResult{{}, best_dist};
     }
 
@@ -328,7 +331,7 @@ GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVar
 }
 
 // Shortest path algorithms
-GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
+GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) {
     input_check(origin_id, destination_id);
 
     auto run_dijkstra = [](const Graph&, const CsrGraph& g, const int32_t*, bool need_path,
@@ -411,7 +414,7 @@ GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant&
         }
 
         SearchOutput out;
-        out.length = best_dist;
+        out.weight = best_dist;
         if (need_path) {
             out.node_path = build_path_from_states(state, stamp, best_target);
         }
@@ -419,12 +422,12 @@ GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant&
     };
 
     ReducedQueryOptions opts;
-    opts.length_only = length_only;
+    opts.weight_only = weight_only;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_dijkstra);
 }
 
 GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                          bool length_only) {
+                                          bool weight_only) {
     input_check(origin_id, destination_id);
 
     auto run_bidir = [](Graph& level, const CsrGraph& fwd_g, const int32_t*, bool need_path,
@@ -562,7 +565,7 @@ GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const 
         }
 
         SearchOutput out;
-        out.length = best_dist;
+        out.weight = best_dist;
         if (need_path) {
             out.node_path = build_bidir_path_from_states(state, stamp, meeting_node);
         }
@@ -570,7 +573,7 @@ GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const 
     };
 
     ReducedQueryOptions opts;
-    opts.length_only = length_only;
+    opts.weight_only = weight_only;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_bidir);
 }
 
@@ -579,7 +582,7 @@ GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const 
 GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                     std::optional<double> max_edge_weight,
                                     std::optional<double> bucket_width,
-                                    bool length_only) {
+                                    bool weight_only) {
     input_check(origin_id, destination_id);
 
     auto run_buckets = [max_edge_weight, bucket_width](
@@ -689,7 +692,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         }
 
         SearchOutput out;
-        out.length = best_dist;
+        out.weight = best_dist;
         if (need_path) {
             out.node_path = build_path_from_states(state, stamp, best_target);
         }
@@ -697,14 +700,14 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
     };
 
     ReducedQueryOptions opts;
-    opts.length_only = length_only;
+    opts.weight_only = weight_only;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_buckets);
 }
 
 GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                          std::optional<double> max_edge_weight,
                                          std::optional<double> bucket_width,
-                                         bool length_only) {
+                                         bool weight_only) {
     input_check(origin_id, destination_id);
 
     auto run_bidir_buckets = [max_edge_weight, bucket_width](
@@ -886,7 +889,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         }
 
         SearchOutput out;
-        out.length = best_dist;
+        out.weight = best_dist;
         if (need_path) {
             out.node_path = build_bidir_path_from_states(state, stamp, meeting_node);
         }
@@ -894,13 +897,13 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
     };
 
     ReducedQueryOptions opts;
-    opts.length_only = length_only;
+    opts.weight_only = weight_only;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_bidir_buckets);
 }
 
 GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                      std::optional<int> cycle_check_iterations,
-                                     bool length_only) {
+                                     bool weight_only) {
     input_check(origin_id, destination_id);
 
     auto run_negative = [cycle_check_iterations](
@@ -967,7 +970,7 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
         }
 
         SearchOutput out;
-        out.length = best_dist;
+        out.weight = best_dist;
         if (need_path) {
             out.node_path = level.reconstruct_path(best_target, predecessor);
         }
@@ -976,7 +979,7 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
 
     ReducedQueryOptions opts;
     opts.allow_negative_weights = true;
-    opts.length_only = length_only;
+    opts.weight_only = weight_only;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_negative);
 }
 
@@ -988,7 +991,7 @@ constexpr size_t MAX_DESTINATION_NODES_WITH_HEURISTIC = 4;
 template <typename EstimateFn>
 GraphResult Graph::run_a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                               size_t destination_node_count, EstimateFn&& estimate_to_destination,
-                              bool length_only) {
+                              bool weight_only) {
     const bool calls_heuristic = destination_node_count <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
     auto run_astar = [calls_heuristic, &estimate_to_destination](
         const Graph&, const CsrGraph& g, const int32_t* to_orig, bool need_path,
@@ -1101,7 +1104,7 @@ GraphResult Graph::run_a_star(const NodeIdVariant& origin_id, const NodeIdVarian
         }
 
         SearchOutput out;
-        out.length = best_dist;
+        out.weight = best_dist;
         if (need_path) {
             out.node_path = build_path_from_states(state, stamp, best_target);
         }
@@ -1109,14 +1112,14 @@ GraphResult Graph::run_a_star(const NodeIdVariant& origin_id, const NodeIdVarian
     };
 
     ReducedQueryOptions opts;
-    opts.length_only = length_only;
+    opts.weight_only = weight_only;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_astar);
 }
 
 GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                          std::function<double(int, int)> heuristic_fn, bool length_only) {
+                          std::function<double(int, int)> heuristic_fn, bool weight_only) {
     if (!heuristic_fn) {
-        return dijkstra(origin_id, destination_id, length_only);
+        return dijkstra(origin_id, destination_id, weight_only);
     }
 
     input_check(origin_id, destination_id);
@@ -1128,12 +1131,12 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
         }
         return smallest_estimate;
     };
-    return run_a_star(origin_id, destination_id, destination_entries.size(), estimate_to_destination, length_only);
+    return run_a_star(origin_id, destination_id, destination_entries.size(), estimate_to_destination, weight_only);
 }
 
 GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                        const double* latitudes, const double* longitudes, double radius,
-                                       bool length_only) {
+                                       bool weight_only) {
     input_check(origin_id, destination_id);
 
     struct DestinationPoint {
@@ -1162,10 +1165,10 @@ GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const Nod
         }
         return smallest_estimate;
     };
-    return run_a_star(origin_id, destination_id, destinations.size(), estimate_to_destination, length_only);
+    return run_a_star(origin_id, destination_id, destinations.size(), estimate_to_destination, weight_only);
 }
 
-GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
+GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) {
     input_check(origin_id, destination_id);
 
     auto run_bf = [](const Graph& level, const CsrGraph& g, const int32_t*, bool need_path,
@@ -1227,7 +1230,7 @@ GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVari
         }
 
         SearchOutput out;
-        out.length = best_dist;
+        out.weight = best_dist;
         if (need_path) {
             out.node_path = level.reconstruct_path(best_target, predecessor);
         }
@@ -1236,11 +1239,21 @@ GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVari
 
     ReducedQueryOptions opts;
     opts.allow_negative_weights = true;
-    opts.length_only = length_only;
+    opts.weight_only = weight_only;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_bf);
 }
 
-GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
+GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) {
+    // A tree of the cache is on the kept graph of level 1, so a later query replaces its two
+    // ends on one level only. A tree on a higher level is smaller, but a later query then
+    // replaces its ends on every level, and this step takes longer than the read of the tree.
+    return find_route_with_trees(origin_id, destination_id, weight_only, 0, kept_cache_, cache);
+}
+
+GraphResult Graph::find_route_with_trees(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                         bool weight_only, int max_descent_levels,
+                                         std::unordered_map<int, KeptTreeData>& kept_trees,
+                                         std::unordered_map<int, TreeData>& trees) {
     input_check(origin_id, destination_id);
     ensure_reduction();
 
@@ -1266,23 +1279,23 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     }
 
     if (!is_single_origin) {
-        return dijkstra(origin_id, destination_id, length_only);
+        return dijkstra(origin_id, destination_id, weight_only);
     }
 
     if (!reduction_) {
-        if (cache[orig].predecessors.empty()) {
-            cache[orig] = shortest_path_tree(this->graph(), orig);
+        if (trees[orig].predecessors.empty()) {
+            trees[orig] = shortest_path_tree(this->graph(), orig);
         }
-        return get_tree_path(origin_id, destination_id, cache[orig], length_only);
+        return get_tree_path(origin_id, destination_id, trees[orig], weight_only);
     }
 
-    auto run_cached = [this, orig, orig_offset, length_only](
+    auto run_cached = [&kept_trees, orig, orig_offset, weight_only](
         const Graph&, const CsrGraph& g, const int32_t*, bool want_edges,
         const std::vector<std::pair<int, double>>& kept_orig,
         const std::vector<std::pair<int, double>>& kept_dest) -> SearchOutput {
-        auto it = kept_cache_.find(orig);
-        if (it == kept_cache_.end()) {
-            it = kept_cache_.emplace(orig, kept_shortest_path_tree(g, kept_orig, orig_offset)).first;
+        auto it = kept_trees.find(orig);
+        if (it == kept_trees.end()) {
+            it = kept_trees.emplace(orig, kept_shortest_path_tree(g, kept_orig, orig_offset)).first;
         }
         const KeptTreeData& tree = it->second;
         double best_dist = std::numeric_limits<double>::infinity();
@@ -1301,8 +1314,8 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
             throw PathNotFoundException("The origin and destination nodes are not connected.");
         }
         SearchOutput out;
-        out.length = best_dist;
-        if (!length_only) {
+        out.weight = best_dist;
+        if (!weight_only) {
             out.last_node = best_target;
             int cur = best_target;
             while (tree.predecessors[cur] != -1) {
@@ -1316,9 +1329,36 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     };
 
     ReducedQueryOptions opts;
-    opts.length_only = length_only;
-    opts.max_descent_levels = 0;
+    opts.weight_only = weight_only;
+    opts.max_descent_levels = max_descent_levels;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_cached);
+}
+
+std::vector<std::vector<int>> Graph::find_paths_from_origin(
+    int origin_id, const std::vector<std::vector<int>>& node_ids_of_each_destination) {
+    ensure_reduction();
+    input_check(origin_id, origin_id);
+    for (const auto& node_ids : node_ids_of_each_destination) {
+        for (const int node_id : node_ids) {
+            input_check(node_id, node_id);
+        }
+    }
+    // The trees of this call live in these two maps, so the call reads no tree of the cache
+    // and adds none. The call frees its tree when it returns, so the tree is on the kept graph
+    // of the last level, where its build takes the least time.
+    std::unordered_map<int, KeptTreeData> kept_trees;
+    std::unordered_map<int, TreeData> trees;
+    std::vector<std::vector<int>> paths;
+    for (const auto& node_ids : node_ids_of_each_destination) {
+        try {
+            paths.push_back(find_route_with_trees(origin_id, std::set<int>(node_ids.begin(), node_ids.end()), false,
+                                                  -1, kept_trees, trees)
+                                .path);
+        } catch (const PathNotFoundException&) {
+            paths.emplace_back();
+        }
+    }
+    return paths;
 }
 
 std::pair<const Graph*, int> Graph::select_hierarchy_owner() {
@@ -1438,7 +1478,7 @@ void Graph::remove_contraction_hierarchy() {
     ch_hierarchy_level_ = 0;
 }
 
-GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
+GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) {
     input_check(origin_id, destination_id);
     ensure_reduction();
     if (ch_graph_ == nullptr) {
@@ -1449,24 +1489,24 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
     }
     if (ch_hierarchy_level_ > 0) {
         ReducedQueryOptions opts;
-        opts.length_only = length_only;
+        opts.weight_only = weight_only;
         opts.max_descent_levels = ch_hierarchy_level_ - 1;
-        auto run_ch = [ch = ch_graph_.get(), length_only](
+        auto run_ch = [ch = ch_graph_.get(), weight_only](
             const Graph&, const CsrGraph&, const int32_t*, bool,
             const std::vector<std::pair<int, double>>& orig,
             const std::vector<std::pair<int, double>>& dest) -> SearchOutput {
             SearchOutput out;
-            out.length = ch->search_entries_edges(
-                orig, dest, length_only, out.first_node, out.last_node, out.edge_ids, out.node_path);
+            out.weight = ch->search_entries_edges(
+                orig, dest, weight_only, out.first_node, out.last_node, out.edge_ids, out.node_path);
             return out;
         };
         return run_on_reduced_graph(origin_id, destination_id, opts, run_ch);
     }
     if (is_same_chain(origin_id, destination_id)) {
-        return dijkstra(origin_id, destination_id, length_only);
+        return dijkstra(origin_id, destination_id, weight_only);
     }
-    auto res = ch_graph_->search(origin_id, destination_id, length_only);
-    if (reduction_ && !length_only) {
+    auto res = ch_graph_->search(origin_id, destination_id, weight_only);
+    if (reduction_ && !weight_only) {
         res.path = expand_path(res.path, get_or_build_reduction_with_routes_to_the_boundary());
     }
     return res;
@@ -1504,7 +1544,7 @@ void Graph::remove_tnr_hierarchy() {
     tnr_hierarchy_level_ = 0;
 }
 
-GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
+GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) {
     input_check(origin_id, destination_id);
     ensure_reduction();
     if (tnr_graph_ == nullptr) {
@@ -1515,24 +1555,24 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
     }
     if (tnr_hierarchy_level_ > 0) {
         ReducedQueryOptions opts;
-        opts.length_only = length_only;
+        opts.weight_only = weight_only;
         opts.max_descent_levels = tnr_hierarchy_level_ - 1;
-        auto run_tnr = [tnr = tnr_graph_.get(), length_only](
+        auto run_tnr = [tnr = tnr_graph_.get(), weight_only](
             const Graph&, const CsrGraph&, const int32_t*, bool,
             const std::vector<std::pair<int, double>>& orig,
             const std::vector<std::pair<int, double>>& dest) -> SearchOutput {
             SearchOutput out;
-            out.length = tnr->search_entries_edges(
-                orig, dest, length_only, out.first_node, out.last_node, out.edge_ids, out.node_path);
+            out.weight = tnr->search_entries_edges(
+                orig, dest, weight_only, out.first_node, out.last_node, out.edge_ids, out.node_path);
             return out;
         };
         return run_on_reduced_graph(origin_id, destination_id, opts, run_tnr);
     }
     if (is_same_chain(origin_id, destination_id)) {
-        return dijkstra(origin_id, destination_id, length_only);
+        return dijkstra(origin_id, destination_id, weight_only);
     }
-    auto res = tnr_graph_->search(origin_id, destination_id, length_only);
-    if (reduction_ && !length_only) {
+    auto res = tnr_graph_->search(origin_id, destination_id, weight_only);
+    if (reduction_ && !weight_only) {
         res.path = expand_path(res.path, get_or_build_reduction_with_routes_to_the_boundary());
     }
     return res;

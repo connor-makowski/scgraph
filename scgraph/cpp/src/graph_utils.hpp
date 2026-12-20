@@ -27,13 +27,14 @@ inline constexpr int DEFAULT_SETTLED_LIMIT = 500;
 
 struct GraphResult {
     std::vector<int> path;
-    double length;
+    double weight;
 };
 
 struct TreeData {
     NodeIdVariant origin_id;
     std::vector<int> predecessors;
-    std::vector<double> distance_matrix;
+    // The weight of the shortest path from the origin to each node
+    std::vector<double> weights;
 };
 
 // Custom hash for std::pair<int, int> to use in unordered_map
@@ -150,7 +151,7 @@ public:
     // The edges of the new node keep the order of the two vectors
     int add_node(const std::vector<int32_t>& edge_destination_node_ids, const std::vector<double>& weights,
                  bool symmetric = false);
-    void add_edge(int origin_id, int destination_id, double distance, bool symmetric = false);
+    void add_edge(int origin_id, int destination_id, double weight, bool symmetric = false);
     std::unordered_map<int, double> remove_node(bool symmetric_node = false);
     std::optional<double> remove_edge(int origin_id, int destination_id, bool symmetric = false);
 };

@@ -26,10 +26,13 @@ WHAT IT HOLDS
 
 - The index of every node: the `OrderedSnapIndex` of `GeoGraph.nodes`. `GeoGraph.snap_index`
   reads it.
-- The index of each node mode, by the name of the node mode.
+- The index of each node mode, by the name of the node mode and the travel profile of
+  the query.
 
 Each index is built at its first use. When the nodes change, the geograph sets
-`snap_index` to None: a new, empty `SnapIndexes` replaces this one.
+`snap_index` to None: a new, empty `SnapIndexes` replaces this one. When the edges
+change, the geograph drops the indexes of the queries of a travel profile
+(`drop_indexes_of_travel_profiles`).
 
 THE DEFAULT RULE
 
@@ -40,6 +43,12 @@ mode None: a default query can start at a node that the caller added.
 
 A query can also name the node modes that its points may snap to
 (`snap_to_node_modes`). A point then snaps to its closest node of these node modes.
+
+A query on a geograph of two travel profiles or more names one travel profile. Each
+of its points snaps to a node with an edge that leaves it and is open to the travel
+profile. Each node mode then has one index for each travel profile. Example: a
+footway runs beside a road, closer to the point of a query. The query of a car snaps
+to the road, and the query of a person on foot snaps to the footway.
 
 THE IDEA: ONE INDEX FOR EACH NODE MODE
 
@@ -84,8 +93,8 @@ to each: the closest node, the closest node of each quadrant, or every node in a
 With turn restrictions, a junction has several nodes at one point, and the point joins
 each of them. The distance is in the units of the geograph, times a circuity.
 
-In the geograph above, the point `[0, 0.45]` joins the node 0 when the rule is
-'closest'. Its distance is 50.04 km with a circuity of 1, and 200.15 km with a circuity
+In the geograph above, the point `[0, 0.45]` joins the node 0 when the snap type
+is 'closest'. Its distance is 50.04 km with a circuity of 1, and 200.15 km with a circuity
 of 4 (two decimals shown):
 
     get_connected_node_distances(geograph, [0, 0.45], "closest", 4, 5, index)
@@ -161,26 +170,27 @@ class NodeIdSnapIndex:
 class SnapIndex:
     """
     The snapping index of a list of points. It finds the point closest to a query
-    point, by great-circle distance. The id of a point is its position in the list.
+    point, by great-circle distance, and answers with the position of this point in
+    the list.
 
     The index is made for points in an order that keeps nearby points together, as
     the order along a Hilbert curve does. It reads such points in the order given.
 
     The index also takes points in a scattered order. For such points, it warns, and
     it indexes a copy of the points that it sorts along a Hilbert curve. It still
-    answers with the ids of the order given. The sort takes most of the build time.
-    Each query also reads the id of its answer in a table. To avoid both, sort the
-    points once before the call, and keep them in this order:
+    answers with the positions of the order given. The sort takes most of the build
+    time. Each query also reads the position of its answer in a table. To avoid
+    both, sort the points once before the call, and keep them in this order:
 
         order = scgraph.geometry.hilbert.get_hilbert_order(points)
         points = [points[i] for i in order]
 
-    The ids are then the positions in the sorted list.
+    The answers are then the positions in the sorted list.
 
-    When two points have the same coordinates, a query answers with the lowest id.
-    When two places are at the same distance, it answers with the lowest id for
-    points in the order given. For points that the index sorted, it answers with the
-    first point along the Hilbert curve.
+    When two points have the same coordinates, a query answers with the lowest
+    position. When two places are at the same distance, it answers with the lowest
+    position for points in the order given. For points that the index sorted, it
+    answers with the first point along the Hilbert curve.
 
     Args:
         points: The points, as a sequence of `[latitude, longitude]` in degrees.
@@ -224,14 +234,14 @@ class SnapIndex:
         return index
 
     def closest_idx(self, point: Sequence[float]) -> int:
-        """Return the id of the point closest to `point`, a `[latitude, longitude]`
-        pair in degrees."""
+        """Return the position of the point closest to `point`, a
+        `[latitude, longitude]` pair in degrees."""
         return self._index.closest_idx(point)
 
     def closest_idx_per_quadrant(
         self, point: Sequence[float]
     ) -> dict[str, int | None]:
-        """Return the id of the closest point in each quadrant around `point`.
+        """Return the position of the closest point in each quadrant around `point`.
 
         A point is north of `point` if its latitude is the same or higher, and south
         if it is the same or lower. It is east if it lies within 180 degrees of
@@ -250,11 +260,11 @@ def _warn_of_scattered_points():
     warnings.warn(
         "The points are scattered in the order given. SnapIndex indexed "
         "a copy that it sorted along a Hilbert curve, and it answers with the "
-        "ids of the order given. Sort the points once before the call to avoid "
+        "positions of the order given. Sort the points once before the call to avoid "
         "the sort and the copy at each build: "
         "order = scgraph.geometry.hilbert.get_hilbert_order(points); "
         "points = [points[i] for i in order]. "
-        "The ids are then the positions in the sorted list.",
+        "The answers are then the positions in the sorted list.",
         # The warning names the line that called `SnapIndex` or `from_array`
         stacklevel=3,
     )
@@ -339,11 +349,33 @@ class SnapIndexes:
     def __init__(self, index_of_every_node=None):
         # An `OrderedSnapIndex`, a `NodeIdSnapIndex`, or the `GeoKDTree` that the caller set
         self._index_of_every_node = index_of_every_node
-        # {name of a node mode: its index, or None for a node mode without a node}
+        # {(name of a node mode, id of a travel profile or None): its index, or
+        # None when no node of the node mode is open to the travel profile}
         self._index_of_each_node_mode = {}
-        # Cached result of `get_index(geograph, None)`, or `_USE_EVERY_NODE` to
-        # avoid keeping a reference to `geograph` via `LazyEveryNodeSnapIndex`.
-        self._default_index = None
+        # Cached result of `get_index(geograph, None)`, by the id of the travel
+        # profile or None, or `_USE_EVERY_NODE` to avoid keeping a reference to
+        # `geograph` via `LazyEveryNodeSnapIndex`.
+        self._default_index_of_each_travel_profile = {}
+
+    def drop_indexes_of_travel_profiles(self) -> None:
+        """Forget the indexes of the queries of a travel profile. Such an index
+        keeps each node with an edge that leaves it and is open to the travel
+        profile, so an edit of the edges changes it. The other indexes read the
+        nodes only."""
+        self._index_of_each_node_mode = {
+            (node_mode, travel_profile_id): index
+            for (node_mode, travel_profile_id), index in (
+                self._index_of_each_node_mode.items()
+            )
+            if travel_profile_id is None
+        }
+        self._default_index_of_each_travel_profile = {
+            travel_profile_id: index
+            for travel_profile_id, index in (
+                self._default_index_of_each_travel_profile.items()
+            )
+            if travel_profile_id is None
+        }
 
     def get_index_of_every_node(self, geograph: "GeoGraph"):
         """Return the snapping index of every node, built at the first call."""
@@ -360,7 +392,11 @@ class SnapIndexes:
         return self._index_of_every_node
 
     def get_index(
-        self, geograph: "GeoGraph", snap_to_node_modes: list[str] | None
+        self,
+        geograph: "GeoGraph",
+        snap_to_node_modes: list[str] | None,
+        argument: str = "snap_to_node_modes",
+        travel_profile_id: int | None = None,
     ) -> QuerySnapIndex:
         """
         Return the snapping index of the nodes that a query point may snap to.
@@ -370,30 +406,60 @@ class SnapIndexes:
             snap_to_node_modes: The argument of the query: names of
                 `geograph.node_modes`, or None for the default rule (see the
                 module docstring).
+            argument: The name of this argument in the public method, for the
+                messages of the errors.
+            travel_profile_id: The id of the travel profile of the query in
+                `travel_profile_table`, or None for every node. A query of a
+                travel profile snaps to a node with an edge that leaves it and is
+                open to the travel profile.
 
         Raises:
             ValueError: A name of the list is not in `node_modes`, or no node has a
-                node mode of the list. An empty list is such a list.
+                node mode of the list. An empty list is such a list. Or no node
+                has an edge that leaves it and is open to the travel profile.
         """
         if snap_to_node_modes is None:
-            cached = self._default_index
+            cached = self._default_index_of_each_travel_profile.get(
+                travel_profile_id
+            )
             if cached is not None:
                 return (
                     LazyEveryNodeSnapIndex(geograph)
                     if cached is _USE_EVERY_NODE
                     else cached
                 )
-            indexes = self._list_indexes(geograph, [ROAD_NODE_MODE])
-            if not indexes:
-                self._default_index = _USE_EVERY_NODE
+            indexes = self._list_indexes(
+                geograph, [ROAD_NODE_MODE], travel_profile_id
+            )
+            if not indexes and travel_profile_id is None:
+                self._default_index_of_each_travel_profile[None] = (
+                    _USE_EVERY_NODE
+                )
                 return LazyEveryNodeSnapIndex(geograph)
-            indexes += self._list_indexes(geograph, [None])
+            # Without a road node open to the travel profile, a point snaps to
+            # its closest node open to it
+            indexes += self._list_indexes(
+                geograph,
+                (
+                    [None]
+                    if indexes
+                    else [row.get("name") for row in geograph.node_mode_table]
+                ),
+                travel_profile_id,
+            )
+            if not indexes:
+                raise ValueError(
+                    "No node of this geograph has an edge open to the travel "
+                    f"profile {geograph.travel_profiles[travel_profile_id]!r}"
+                )
             result = (
                 indexes[0]
                 if len(indexes) == 1
                 else _CombinedSnapIndex(indexes, geograph.nodes)
             )
-            self._default_index = result
+            self._default_index_of_each_travel_profile[travel_profile_id] = (
+                result
+            )
             return result
         else:
             # A query cannot name the node mode without a name
@@ -404,40 +470,77 @@ class SnapIndexes:
                     if row.get("name") is not None
                 ],
                 snap_to_node_modes,
-                "snap_to_node_modes",
+                argument,
             )
-            indexes = self._list_indexes(geograph, snap_to_node_modes)
+            indexes = self._list_indexes(
+                geograph, snap_to_node_modes, travel_profile_id
+            )
             if not indexes:
                 raise ValueError(
-                    "snap_to_node_modes names no node mode that a node of this geograph "
-                    f"has: got {snap_to_node_modes!r}"
+                    f"{argument} names no node mode that a node of this geograph "
+                    "has"
+                    + (
+                        ""
+                        if travel_profile_id is None
+                        else ", among the nodes with an edge open to the "
+                        "travel profile "
+                        f"{geograph.travel_profiles[travel_profile_id]!r}"
+                    )
+                    + f": got {snap_to_node_modes!r}"
                 )
         if len(indexes) == 1:
             return indexes[0]
         return _CombinedSnapIndex(indexes, geograph.nodes)
 
     def _list_indexes(
-        self, geograph: "GeoGraph", node_modes: Iterable[str | None]
+        self,
+        geograph: "GeoGraph",
+        node_modes: Iterable[str | None],
+        travel_profile_id: int | None,
     ) -> list[NodeIdSnapIndex]:
-        # The index of each of these node modes that has a node, built at its first
-        # use. A name given twice counts once.
+        # The index of each of these node modes that has a node open to the
+        # travel profile, built at its first use. A name given twice counts once.
         indexes = []
         for node_mode in dict.fromkeys(node_modes):
-            if node_mode not in self._index_of_each_node_mode:
-                self._index_of_each_node_mode[node_mode] = (
-                    _build_index_of_node_mode(geograph, node_mode)
+            key = (node_mode, travel_profile_id)
+            if key not in self._index_of_each_node_mode:
+                self._index_of_each_node_mode[key] = _build_index_of_node_mode(
+                    geograph, node_mode, travel_profile_id
                 )
-            index = self._index_of_each_node_mode[node_mode]
+            index = self._index_of_each_node_mode[key]
             if index is not None:
                 indexes.append(index)
         return indexes
 
 
 def _build_index_of_node_mode(
-    geograph: "GeoGraph", node_mode: str | None
+    geograph: "GeoGraph", node_mode: str | None, travel_profile_id: int | None
 ) -> NodeIdSnapIndex | None:
-    # The snapping index of the nodes of one node mode, or None when no node has it
+    # The snapping index of the nodes of one node mode, or None when no node has
+    # it. With a travel profile, the index keeps each node with an edge that
+    # leaves it and is open to the travel profile. A build with
+    # `min_node_count_of_component` above 0 keeps the strongly connected
+    # components of each travel profile, so a route of this profile can then
+    # leave such a node and reach it.
     node_ids = _find_node_ids(geograph, node_mode)
+    if travel_profile_id is not None:
+        edge_is_open = geograph._read_edge_is_open_to_travel_profile(
+            travel_profile_id
+        )
+        node_first_edge_ids = geograph._read_edge_arrays()[0]
+        node_ids = array(
+            "q",
+            [
+                node_id
+                for node_id in node_ids
+                if edge_is_open.find(
+                    1,
+                    node_first_edge_ids[node_id],
+                    node_first_edge_ids[node_id + 1],
+                )
+                != -1
+            ],
+        )
     if not node_ids:
         return None
     with log_step(
@@ -564,8 +667,8 @@ def get_node_distances(
     geograph: "GeoGraph",
     point: Sequence[float],
     circuity: float,
-    node_addition_type: str,
-    lat_lon_bound: float,
+    snap_type: str,
+    snap_lat_lon_bound: float,
     snap_index: "QuerySnapIndex",
 ) -> dict[int, float]:
     """Return the distance from a query point to each node that it may join, by node
@@ -576,18 +679,18 @@ def get_node_distances(
         point: The [latitude, longitude] of the query point.
         circuity: The multiplier of each distance. A high value keeps a search from
             leaving the network on a straight line over land, in a maritime network.
-        node_addition_type: 'closest' or 'kdclosest' joins the closest node.
+        snap_type: 'closest' or 'kdclosest' joins the closest node.
             'quadrant' or 'kdquadrant' joins the closest node of each quadrant.
-            'all' joins every node inside the box of `lat_lon_bound`, or the closest
-            node if the box holds none.
-        lat_lon_bound: The half side of the box around `point`, in degrees. Only
+            'all' joins every node inside the box of `snap_lat_lon_bound`, or the
+            closest node if the box holds none.
+        snap_lat_lon_bound: The half side of the box around `point`, in degrees. Only
             'all' reads it: the snapping index searches the whole network.
         snap_index: The snapping index of the nodes that may be selected.
 
     Raises:
-        ValueError: `node_addition_type` is not one of the five names.
+        ValueError: `snap_type` is not one of the five names.
     """
-    if node_addition_type in ("kdclosest", "closest"):
+    if snap_type in ("kdclosest", "closest"):
         closest_id = snap_index.closest_idx(point=point)
         return {
             closest_id: haversine(
@@ -597,7 +700,7 @@ def get_node_distances(
                 units=geograph.geograph_units,
             )
         }
-    if node_addition_type in ("kdquadrant", "quadrant"):
+    if snap_type in ("kdquadrant", "quadrant"):
         nodes = geograph.nodes
         units = geograph.geograph_units
         return {
@@ -609,14 +712,12 @@ def get_node_distances(
             )
             for node_id in get_quadrant_node_ids(snap_index, point)
         }
-    if not (node_addition_type == "all"):
-        raise ValueError(
-            f"Invalid node addition type provided ({node_addition_type})"
-        )
-    top_lat = point[0] + lat_lon_bound
-    bottom_lat = point[0] - lat_lon_bound
-    top_lon = point[1] + lat_lon_bound
-    bottom_lon = point[1] - lat_lon_bound
+    if not (snap_type == "all"):
+        raise ValueError(f"Invalid snap type provided ({snap_type})")
+    top_lat = point[0] + snap_lat_lon_bound
+    bottom_lat = point[0] - snap_lat_lon_bound
+    top_lon = point[1] + snap_lat_lon_bound
+    bottom_lon = point[1] - snap_lat_lon_bound
     nodes = {
         node_id: node
         for node_id, node in snap_index.list_nodes()
@@ -625,7 +726,7 @@ def get_node_distances(
     if not nodes:
         logger.debug(
             "No node within %s degrees of %s; the closest node is used",
-            lat_lon_bound,
+            snap_lat_lon_bound,
             point,
         )
         closest_id = snap_index.closest_idx(point=point)
@@ -644,9 +745,9 @@ def get_node_distances(
 def get_connected_node_distances(
     geograph: "GeoGraph",
     point: Sequence[float],
-    node_addition_type: str,
+    snap_type: str,
     circuity: float,
-    lat_lon_bound: float,
+    snap_lat_lon_bound: float,
     snap_index: "QuerySnapIndex",
 ) -> dict[int, float]:
     """Return the distance from a query point to each node that it joins, by node id,
@@ -658,8 +759,8 @@ def get_connected_node_distances(
             geograph,
             point,
             circuity,
-            node_addition_type,
-            lat_lon_bound,
+            snap_type,
+            snap_lat_lon_bound,
             snap_index,
         ),
     )

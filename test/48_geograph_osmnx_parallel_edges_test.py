@@ -258,13 +258,11 @@ def test_the_travel_times_of_an_osmnx_graph_are_the_metric_travel_time(
 def test_a_route_by_travel_time_is_the_fastest_and_has_its_km_as_length():
     town = GeoGraph.load_from_osmnx_graph(TOWN)
 
-    route = town.get_shortest_path(
-        POINT_OF_WEST, POINT_OF_EAST, metric="travel_time"
-    )
+    route = town.get_route(POINT_OF_WEST, POINT_OF_EAST, metric="travel_time")
 
     # The bypass: 3 km in 100 s. The avenue takes 60 s + 60 s.
     assert route["length"] == pytest.approx(3.0)
-    assert route["metric_totals"]["travel_time"] == 100.0
+    assert route["metric_weights"]["travel_time"] == 100.0
 
 
 def test_an_osmnx_edge_has_the_class_of_its_highway_value():
@@ -289,6 +287,17 @@ def test_the_streets_of_an_osmnx_graph_have_the_node_mode_road():
     town = GeoGraph.load_from_osmnx_graph(TOWN)
 
     assert town.node_modes == ["road"]
+
+
+# The edges of a graph of railway lines have no `highway` value, so the graph
+# has no class. `node_mode` gives the name of its node mode.
+def test_node_mode_names_the_node_mode_of_an_osmnx_graph_of_railway_lines():
+    track = {"length": 1112}
+    railway = _OSMnxGraph(PLACES, [(WEST, EAST, track), (EAST, WEST, track)])
+
+    network = GeoGraph.load_from_osmnx_graph(railway, node_mode="rail")
+
+    assert network.node_modes == ["rail"]
 
 
 # A custom filter of OSMnx may keep a way whose `highway` value is not a road,
@@ -370,11 +379,11 @@ def town_by_travel_time():
 def test_a_load_by_travel_time_gives_the_fastest_route_with_its_km_as_length(
     town_by_travel_time,
 ):
-    route = town_by_travel_time.get_shortest_path(POINT_OF_WEST, POINT_OF_EAST)
+    route = town_by_travel_time.get_route(POINT_OF_WEST, POINT_OF_EAST)
 
     # The bypass takes 100 s, and the avenue 60 s + 60 s.
     assert route["length"] == pytest.approx(3.0)
-    assert route["metric_totals"]["travel_time"] == 100.0
+    assert route["metric_weights"]["travel_time"] == 100.0
 
 
 def test_a_file_keeps_the_metrics_and_not_the_default_metric(
@@ -387,7 +396,5 @@ def test_a_file_keeps_the_metrics_and_not_the_default_metric(
     loaded = GeoGraph.load_from_scgraph(path)
 
     assert loaded.default_metric == "length"
-    route = loaded.get_shortest_path(
-        POINT_OF_WEST, POINT_OF_EAST, metric="travel_time"
-    )
-    assert route["metric_totals"]["travel_time"] == 100.0
+    route = loaded.get_route(POINT_OF_WEST, POINT_OF_EAST, metric="travel_time")
+    assert route["metric_weights"]["travel_time"] == 100.0

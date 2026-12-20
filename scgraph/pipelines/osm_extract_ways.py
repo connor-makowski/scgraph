@@ -1,5 +1,5 @@
 """The ways of some classes of one OpenStreetMap extract: roads with their ferries, or
-railway lines. The caller gives the extract, the classes and the travel profile as
+railway lines. The caller gives the extract, the classes and the travel profiles as
 options.
 
     GeoGraph.build_geograph(
@@ -7,7 +7,7 @@ options.
         pipeline_options={
             "url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
             "classes": ["primary", "secondary", "residential"],
-            "travel_profile": "bike",
+            "travel_profiles": ["bike"],
         },
     )
 
@@ -20,11 +20,12 @@ THE OPTIONS
   `.osm.pbf`, `.osm` or `.osm.bz2`. Any server works: Geofabrik
   (https://download.geofabrik.de) publishes an extract for each country and for many
   regions, and BBBike (https://download.bbbike.org/osm/bbbike/) for many cities.
-- `travel_profile`, `travel_profile_rules`, `classes`, `max_km_between_nodes`,
+- `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`,
   `min_node_count_of_component` and `load_shapes`: the arguments of
   `GeoGraph.load_from_osm`, with the same meanings and the same defaults. The
-  classes may come in any order. On the command line a value is JSON, so a rule is
-  `--option 'travel_profile_rules={"follows_turn_restrictions": false}'`.
+  classes and the travel profiles may come in any order. On the command line a
+  value is JSON, so a rule is
+  `--option 'travel_profile_rules={"car": {"follows_turn_restrictions": false}}'`.
 - `add_elevations`: whether the build adds the elevation of each node, and the gain,
   the loss and the steepest grade of each edge, as `GeoGraph.add_elevations` does.
   False by default. With true, the build reads the elevation tiles of the area. The
@@ -34,7 +35,7 @@ WHAT THE NETWORK HOLDS
 
 - The network is the one that `GeoGraph.load_from_osm` loads from the same file with
   the same arguments. The docstring of that method describes it: the classes, the
-  travel profile, the ferries, the turn restrictions and the nodes.
+  travel profiles, the ferries, the turn restrictions and the nodes.
 - The pipeline adds what `build_geograph` gives to every network: the download, the
   cache, and the record of the source in the header of the network file.
 - The network has no port, no airport and no rail terminal:
@@ -56,17 +57,18 @@ SOURCES AND LIMITS
   before any download.
 """
 
+from collections.abc import Sequence
 from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
 from scgraph.sources.osm.reader import read_network_arrays
 from scgraph.sources.osm.travel_profiles import (
-    DEFAULT_TRAVEL_PROFILE,
-    read_travel_profile,
+    DEFAULT_TRAVEL_PROFILES,
+    read_travel_profile_table,
 )
 from scgraph.sources.osm.way_filter import resolve_classes
 from scgraph.pipelines.steps import step1_osm_sources, step3_elevation
 
-PIPELINE_VERSION = 4
+PIPELINE_VERSION = 5
 
 # The credit and the licence are those of every OpenStreetMap extract
 SOURCE_TABLE = [
@@ -76,7 +78,7 @@ download = step1_osm_sources.download
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = (
-    "travel_profile",
+    "travel_profiles",
     "travel_profile_rules",
     "classes",
     "max_km_between_nodes",
@@ -97,7 +99,9 @@ def resolve_options(options: dict) -> dict:
     - The classes are those of `GeoGraph.load_from_osm`. Their names come back
       sorted, each one once. So the same classes in another order are the same
       options, and the cache keeps one network for them.
-    - The travel profile and its rules are those of `GeoGraph.load_from_osm`.
+    - The travel profiles and their rules are those of `GeoGraph.load_from_osm`.
+      Their names come back in the order of `TRAVEL_PROFILE_TABLE`, as the rows of
+      the network.
 
     Example: `{"url": "https://example.org/monaco.osm.pbf", "classes": ("trunk",
     "primary")}` gives the same dict with `"classes": ["primary", "trunk"]`.
@@ -106,13 +110,13 @@ def resolve_options(options: dict) -> dict:
         options: The options that the caller gave, with `url` among them.
 
     Raises:
-        TypeError: `classes` is a string: a list of names is expected. A rule of
-            the travel profile has the wrong type. `load_shapes` or `add_elevations`
-            is not true or false.
+        TypeError: `classes` or `travel_profiles` is a string: a list of names is
+            expected. A rule of a travel profile has the wrong type. `load_shapes`
+            or `add_elevations` is not true or false.
         ValueError: The address has another ending. `classes` holds a name that is
             not a class, or names that `GeoGraph.load_from_osm` does not load
-            together, such as roads with railway lines. The travel profile or a
-            rule is unknown.
+            together, such as roads with railway lines. A travel profile or a
+            rule is unknown, or a travel profile is named twice.
     """
     if not options["url"].endswith(_EXTRACT_SUFFIXES):
         raise ValueError(
@@ -122,10 +126,15 @@ def resolve_options(options: dict) -> dict:
     for flag in ("load_shapes", "add_elevations"):
         if flag in options:
             check_is_bool(options[flag], flag)
-    read_travel_profile(
-        options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
+    travel_profile_table = read_travel_profile_table(
+        options.get("travel_profiles", DEFAULT_TRAVEL_PROFILES),
         options.get("travel_profile_rules"),
     )
+    if "travel_profiles" in options:
+        options = {
+            **options,
+            "travel_profiles": [row["name"] for row in travel_profile_table],
+        }
     if options.get("classes") is None:
         return options
     class_names, _ = resolve_classes(options["classes"])
@@ -135,7 +144,7 @@ def resolve_options(options: dict) -> dict:
 def build(
     files: dict[str, str],
     *,
-    travel_profile: str = DEFAULT_TRAVEL_PROFILE,
+    travel_profiles: Sequence[str] = DEFAULT_TRAVEL_PROFILES,
     travel_profile_rules: dict | None = None,
     classes: list[str] | None = None,
     max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
@@ -144,13 +153,13 @@ def build(
     add_elevations: bool = False,
     cache_dir: str | None = None,
     offline: bool | None = None,
-) -> tuple[dict, list[dict], list[dict]]:
+) -> tuple[dict, list[dict], list[dict] | None, list[dict] | None]:
     """Read the ways of the extract with `read_network_arrays`, as
     `GeoGraph.load_from_osm` reads them.
 
     Args:
         files: The path of the downloaded extract, under the name `extract`.
-        travel_profile, travel_profile_rules, classes, max_km_between_nodes,
+        travel_profiles, travel_profile_rules, classes, max_km_between_nodes,
             min_node_count_of_component, load_shapes: The arguments of
             `GeoGraph.load_from_osm`, with its defaults. `resolve_options` sorts the
             classes.
@@ -162,15 +171,18 @@ def build(
             is True when the environment variable `SCGRAPH_OFFLINE` is `1`.
 
     Returns:
-        `(arrays, node_mode_table, class_table)`: the arrays of the network file,
-        its node modes and its classes.
+        `(arrays, node_mode_table, class_table, travel_profile_table)`: the arrays
+        of the network file, its node modes, its classes and its travel profiles,
+        as `read_network_arrays` returns them.
     """
-    arrays, node_mode_table, class_table = read_network_arrays(
-        files["extract"],
-        read_travel_profile(travel_profile, travel_profile_rules),
-        classes=classes,
-        max_km_between_nodes=max_km_between_nodes,
-        min_node_count_of_component=min_node_count_of_component,
+    arrays, node_mode_table, class_table, travel_profile_table = (
+        read_network_arrays(
+            files["extract"],
+            read_travel_profile_table(travel_profiles, travel_profile_rules),
+            classes=classes,
+            max_km_between_nodes=max_km_between_nodes,
+            min_node_count_of_component=min_node_count_of_component,
+        )
     )
     edge_is_bridge_or_tunnel = arrays.pop("edge_is_bridge_or_tunnel", None)
     if add_elevations:
@@ -186,4 +198,4 @@ def build(
     # The elevation of an edge is read along its shape, so the shapes go after
     if not load_shapes:
         del arrays["edge_first_shape_point_ids"], arrays["shape_points"]
-    return arrays, node_mode_table, class_table
+    return arrays, node_mode_table, class_table, travel_profile_table

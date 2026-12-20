@@ -250,11 +250,11 @@ int GraphUtils::add_node(const std::vector<int32_t>& edge_destination_node_ids, 
     return new_node_id;
 }
 
-void GraphUtils::add_edge(int origin_id, int destination_id, double distance, bool symmetric) {
+void GraphUtils::add_edge(int origin_id, int destination_id, double weight, bool symmetric) {
     check_node_id(origin_id, size(), "Origin node");
     check_node_id(destination_id, size(), "Destination node");
-    if (std::isnan(distance)) {
-        throw std::invalid_argument("distance must not be NaN");
+    if (std::isnan(weight)) {
+        throw std::invalid_argument("weight must not be NaN");
     }
     if (origin_id == destination_id) {
         return;
@@ -264,26 +264,26 @@ void GraphUtils::add_edge(int origin_id, int destination_id, double distance, bo
     bool found = false;
     for (auto& [dest, dist] : graph[origin_id]) {
         if (dest == destination_id) {
-            dist = distance;
+            dist = weight;
             found = true;
             break;
         }
     }
     if (!found) {
-        graph[origin_id].emplace_back(destination_id, distance);
+        graph[origin_id].emplace_back(destination_id, weight);
     }
 
     if (symmetric) {
         found = false;
         for (auto& [dest, dist] : graph[destination_id]) {
             if (dest == origin_id) {
-                dist = distance;
+                dist = weight;
                 found = true;
                 break;
             }
         }
         if (!found) {
-            graph[destination_id].emplace_back(origin_id, distance);
+            graph[destination_id].emplace_back(origin_id, weight);
         }
     }
 

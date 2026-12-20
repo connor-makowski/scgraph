@@ -3,14 +3,14 @@
 WHAT IT ANSWERS
 
 `TNRGraph.search` returns the shortest route between an origin and a destination, as
-`{"path": [...], "length": ...}`, with the same inputs as `CHGraph.search`. `TNRGraph`
+`{"path": [...], "weight": ...}`, with the same inputs as `CHGraph.search`. `TNRGraph`
 extends `CHGraph`. Its preprocessing first builds the hierarchy of
 `contraction_hierarchies.py`, then adds the data of this module. `Graph.tnr` builds a
 `TNRGraph` at its first query (`create_tnr_hierarchy`) and keeps it.
 
 Example: take the ring of `contraction_hierarchies.py`, with edges both ways: 0-1: 2,
 0-3: 3, 1-2: 6, 2-3: 7. The ranks of nodes 0 to 3 are 2, 3, 0 and 1. With
-`num_transit_nodes=2`, the route from node 0 to node 2 is `[0, 1, 2]`, of length 8.
+`num_transit_nodes=2`, the route from node 0 to node 2 is `[0, 1, 2]`, of weight 8.
 
 HOW THE DATA IS STORED
 
@@ -34,39 +34,39 @@ HOW A RUN GOES
    forward access nodes. It adds the exit distance of each destination node to the
    distances of its backward access nodes.
 2. Each pair of a forward access node s and a backward access node t gives a candidate
-   length, the distance to s, plus `distance_table[(s, t)]`, plus the distance from t.
-   The smallest candidate is the table length.
+   weight, the distance to s, plus `distance_table[(s, t)]`, plus the distance from t.
+   The smallest candidate is the table weight.
 3. If the forward and backward search-space cones intersect, the local search runs the
-   bidirectional upward search of `CHGraph`, with the table length as its first best
-   length. It does not scan the edges of a transit node. It gives a path only when it
-   finds a route shorter than the table length. When the cones are disjoint, no local
+   bidirectional upward search of `CHGraph`, with the table weight as its first best
+   weight. It does not scan the edges of a transit node. It gives a path only when it
+   finds a route shorter than the table weight. When the cones are disjoint, no local
    route can exist and the local search is skipped.
 4. The search returns the path of the local search if there is one. Otherwise the
-   table length is the answer. If this length is infinite, no route exists, and the
-   search raises `PathNotFoundError`. With `length_only=True`, the search returns the
-   length. Otherwise it reconstructs the global path through the winning transit pair
+   table weight is the answer. If this weight is infinite, no route exists, and the
+   search raises `PathNotFoundError`. With `weight_only=True`, the search returns the
+   weight. Otherwise it reconstructs the global path through the winning transit pair
    (using `CHGraph.search` when needed).
 
 Example: from 0 to 2, the forward access node is node 0, at 0. The backward access node
 is node 1, at 6. The only candidate is 0 + `distance_table[(0, 1)]` + 6 = 0 + 2 + 6 = 8.
 The forward cone of node 0 is empty, because node 0 is a transit node. So the cones are
-disjoint, and the local search is skipped. The length is 8, and path reconstruction
+disjoint, and the local search is skipped. The weight is 8, and path reconstruction
 gives `[0, 1, 2]`.
 
 WHY THE RESULT IS RIGHT
 
-Every candidate is the length of a real route, so the answer is never too short. The
+Every candidate is the weight of a real route, so the answer is never too short. The
 hierarchy has a shortest route that goes up in rank, then down. The transit nodes have
 the highest ranks, so two cases cover every such route. If its highest node is not a
 transit node, every node of the route ranks below the transit nodes and belongs to both
 search-space cones. The cones then intersect, and the local search finds the route,
 because it never needs to scan the edges of a transit node. If its highest node is a
 transit node, its upward part meets a first transit node s. Its downward part meets a
-last transit node t. The access nodes give at most the length of the route up to s, and
-of the route from t. The table gives the exact distance from s to t. So the table length
-is not above the shortest length. Example: the shortest route 0, 1, 2 goes up from node
+last transit node t. The access nodes give at most the weight of the route up to s, and
+of the route from t. The table gives the exact distance from s to t. So the table weight
+is not above the smallest weight. Example: the shortest route 0, 1, 2 goes up from node
 0 to node 1, then down to node 2. Here s is node 0 and t is node 1, and the candidate
-0 + 2 + 6 is the shortest length.
+0 + 2 + 6 is the smallest weight.
 """
 
 import json
@@ -396,7 +396,7 @@ class TNRGraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         upper_bound: float,
-        length_only: bool,
+        weight_only: bool,
     ) -> dict | None:
         origin_dict = normalize_node_input(origin_id)
         destination_dict = normalize_node_input(destination_id)
@@ -474,7 +474,7 @@ class TNRGraphAlgorithms:
                     new_dist = current_distance + weight
                     if new_dist < forward_distances.get(neighbor_id, inf):
                         forward_distances[neighbor_id] = new_dist
-                        if not length_only:
+                        if not weight_only:
                             forward_parent[neighbor_id] = current_id
                         b_dist = backward_distances.get(neighbor_id)
                         if b_dist is not None and new_dist + b_dist < best_dist:
@@ -507,7 +507,7 @@ class TNRGraphAlgorithms:
                     new_dist = current_distance + weight
                     if new_dist < backward_distances.get(neighbor_id, inf):
                         backward_distances[neighbor_id] = new_dist
-                        if not length_only:
+                        if not weight_only:
                             backward_parent[neighbor_id] = current_id
                         f_dist = forward_distances.get(neighbor_id)
                         if f_dist is not None and new_dist + f_dist < best_dist:
@@ -521,8 +521,8 @@ class TNRGraphAlgorithms:
 
         if meeting_node == -1:
             return None
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
         path = self._reconstruct_ch_path(
             origin_id,
             destination_id,
@@ -530,7 +530,7 @@ class TNRGraphAlgorithms:
             forward_parent,
             backward_parent,
         )
-        return {"path": path, "length": best_dist}
+        return {"path": path, "weight": best_dist}
 
     def _reconstruct_access_leg(
         self,
@@ -639,7 +639,7 @@ class TNRGraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -657,22 +657,22 @@ class TNRGraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - What: If True, the search builds no path. The result holds the weight and an empty path.
             - Default: False
 
         Returns:
 
         - A dictionary with the following keys:
-            - `path`: A list of node ids representing the shortest path (empty if `length_only=True`)
-            - `length`: The total length of the shortest path
+            - `path`: A list of node ids representing the shortest path (empty if `weight_only=True`)
+            - `weight`: The weight of the shortest path: the sum of the weights of its edges
 
         Raises:
 
         - `TypeError`: An origin or a destination, a node id or a distance has a wrong type
         - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
-        - `PathNotFoundError`: No path joins the origin to the destination, also with `length_only=True`
+        - `PathNotFoundError`: No path joins the origin to the destination, also with `weight_only=True`
         """
         origin_dict = check_node_input(origin_id, self.nodes_count, "Origin")
         destination_dict = check_node_input(
@@ -747,7 +747,7 @@ class TNRGraphAlgorithms:
 
         if local_overlap:
             local_res = self._local_search(
-                origin_dict, destination_dict, best_dist, length_only
+                origin_dict, destination_dict, best_dist, weight_only
             )
             if local_res is not None:
                 return local_res
@@ -756,10 +756,10 @@ class TNRGraphAlgorithms:
             raise PathNotFoundError(
                 "No path found between origin and destination"
             )
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
         if direct_node != -1:
-            return {"path": [direct_node], "length": best_dist}
+            return {"path": [direct_node], "weight": best_dist}
         if best_tf != -1 and best_tb != -1:
             _, orig_node, leg_df = f_access[best_tf]
             _, dest_node, leg_db = b_access[best_tb]
@@ -767,7 +767,7 @@ class TNRGraphAlgorithms:
                 orig_node, best_tf, leg_df, best_tb, leg_db, dest_node
             )
             if path is not None:
-                return {"path": path, "length": best_dist}
+                return {"path": path, "weight": best_dist}
 
         return CHGraph.search(self, origin_dict, destination_dict)
 
@@ -794,7 +794,7 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
         - `num_transit_nodes`: Number of top-ranked nodes to use as transit nodes (0 or more)
         - `settled_limit`: Maximum settled nodes per witness search (0 or more)
         - `heuristic_fn`: A function that takes (graph, node_id) and returns a heuristic value for node ordering. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, `forward_access_nodes`, `backward_access_nodes` or `distance_table`, or call `search()`. Default: None (uses `default_heuristic`)
-        - `inverse_graph`: The transpose of `graph`: for each node, its incoming edges with their weights. Another graph gives wrong lengths. When None, the build computes it from `graph`
+        - `inverse_graph`: The transpose of `graph`: for each node, its incoming edges with their weights. Another graph gives wrong weights. When None, the build computes it from `graph`
         - `kwargs`: Used when loading from saved state
 
         Raises:

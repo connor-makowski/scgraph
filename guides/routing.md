@@ -6,17 +6,17 @@ The guide [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides
 
 ## Routing Options and Result Keys
 
-A **geograph** is a `GeoGraph` object: a graph with a point for each node. `get_shortest_path` takes two points and returns the shortest route between them:
+A **geograph** is a `GeoGraph` object: a graph with a point for each node. `get_route` takes two points and returns the shortest route between them:
 
 ```py
 from scgraph import GeoGraph
 
 world_sea = GeoGraph.load_geograph("world_sea")
 
-route = world_sea.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},       # Shanghai
-    destination_node={"latitude": 32.08, "longitude": -81.09},  # Savannah, GA
-    output_units="mi",  # km (the default), m, mi or ft
+route = world_sea.get_route(
+    origin={"latitude": 31.23, "longitude": 121.47},       # Shanghai
+    destination={"latitude": 32.08, "longitude": -81.09},  # Savannah, GA
+    output_length_units="mi",  # km (the default), m, mi or ft
     output_path=True,
 )
 route["length"]           # the miles of the route
@@ -26,11 +26,11 @@ route["path"]             # the node ids of the route
 
 The result is a dictionary. It always has three keys:
 
-- `length`: the length of the route, in `output_units`.
+- `length`: the length of the route, in `output_length_units`.
 - `coordinate_path`: the points of the route, as `[latitude, longitude]` pairs. `output_coordinate_path` chooses another form.
-- `metric_totals`: the **total** of each metric, `length` among them. A **metric** gives each edge a weight under a name, such as its hours. Its total is the sum of these weights along the route.
+- `metric_weights`: the **weight** of the route in each metric, `length` among them. A **metric** gives each edge a weight under a name, such as its hours. The weight of the route is the sum of these weights along the route.
 
-`totals_only=True` returns only `{"metric_totals": {metric: total}}`. It replaces the deprecated `length_only` of `get_shortest_path`. The searches of `Graph` have a `length_only` of their own, which builds no path and returns the length ([Choosing an Algorithm](#choosing-an-algorithm)).
+`weight_only=True` returns only `{"metric_weights": {metric: weight}}`. The searches of `Graph` have a `weight_only` too ([Choosing an Algorithm](#choosing-an-algorithm)).
 
 A query can add these keys:
 
@@ -56,22 +56,49 @@ The **node mode** of a node is the kind of place where the node is: `road`, `rai
 oceania = GeoGraph.load_geograph("oceania")
 
 # Two points at sea: each one snaps to its closest sea node or port
-route = oceania.get_shortest_path(
-    origin_node={"latitude": -34.0, "longitude": 152.0},       # off Sydney
-    destination_node={"latitude": -41.5, "longitude": 174.5},  # in Cook Strait
+route = oceania.get_route(
+    origin={"latitude": -34.0, "longitude": 152.0},       # off Sydney
+    destination={"latitude": -41.5, "longitude": 174.5},  # in Cook Strait
     snap_to_node_modes=["sea", "port"],
 )
 ```
 
 `snap_to_node_modes` chooses only the two nodes where the route starts and ends. Between them, the route can take any edge: here it takes a flight.
 
-`node_addition_type` chooses the candidate nodes of the origin, among the nodes of these node modes. The search links the origin to each candidate by an off-graph leg, and the route starts at one of them. `destination_node_addition_type` does the same for the destination:
+`origin_snap_type` chooses the candidate nodes of the origin, among the nodes of these node modes. The search links the origin to each candidate by an off-graph leg, and the route starts at one of them. `destination_snap_type` does the same for the destination:
 
 - `'closest'`, the default: the closest node.
 - `'quadrant'`: the closest node in each of the four quadrants around the point (NE, NW, SE, SW).
-- `'all'`: every node within `node_addition_lat_lon_bound` degrees of the point. The default, `'auto'`, is about the distance between the two query points in degrees, and at most `auto_lat_lon_bound_max` (2).
+- `'all'`: every node within `snap_lat_lon_bound` degrees of the point. The default, `'auto'`, is about the distance between the two query points in degrees, and at most `max_auto_snap_lat_lon_bound` (2).
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#3-answering-a-geographic-query) explains the weight of the off-graph legs in a search, when a point has several nodes.
+
+`get_closest_node_id` gives the id of the node that a point snaps to with the default `origin_snap_type`, `'closest'`. It takes the same node modes as `snap_to_node_modes`. With this id, you can read the data of the node, or search `get_graph_object()` from it.
+
+```py
+# The road node closest to the port of Wellington, and its elevation in metres
+node_id = oceania.get_closest_node_id({"latitude": -41.28, "longitude": 174.78}, node_modes=["road"])
+elevation_m = oceania.get_node_elevations([node_id])[0]
+```
+
+On a network of two travel profiles or more, give the same `travel_profile` to both calls.
+
+## The Travel Profile of a Query
+
+[Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles) defines a travel profile. A network of several travel profiles holds the ways of each one. A query on such a network names one travel profile:
+
+```py
+streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "foot"])
+by_car = streets.get_route(origin=origin, destination=destination, travel_profile="car")
+on_foot = streets.get_route(origin=origin, destination=destination, travel_profile="foot")
+```
+
+- The route takes only the edges that its travel profile may take, in their direction.
+- Each query point snaps to a node with an edge that leaves it and is open to the travel profile. So a query of a car snaps to a road, also when a footway is closer to the point.
+- `get_route`, `get_weight_matrix`, `get_pareto_routes`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
+- A network of two travel profiles or more has no default travel profile. A query without `travel_profile`, or with an unknown name, raises a `ValueError` that lists the travel profiles.
+- An edge keeps its weight in each metric for each travel profile that may take it. So the route has the weight of the route on `select(travel_profiles=[name])`, when the two networks have the same components.
+- On a geograph of two travel profiles or more, the geograph keeps the weights of each metric for each travel profile. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md) (section 2) gives their memory.
 
 ## Choosing an Algorithm
 
@@ -89,24 +116,24 @@ A **bucket** holds the nodes whose distance from the origin is in one range. A b
 | `'dijkstra_negative'` | A graph with negative weights. Dijkstra with cycle detection | O(n·m) |
 | `'bellman_ford'` | A graph with negative weights. Slower than Dijkstra | O(n·m) |
 | `'bmssp'` | The [BMSSP algorithm](https://arxiv.org/pdf/2504.17033) of the library [bmsspy](https://github.com/connor-makowski/bmsspy). It needs `pip install "scgraph[bmssp]"` | O(m log^(2/3)(n)) with `use_constant_degree_graph=True` |
-| `'cached_shortest_path'` | Many queries from one origin. It keeps the **shortest path tree** of the origin: the shortest path from the origin to every node | O((n+m) log n) first, O(1) after |
+| `'cached_shortest_path'` | Many queries from one origin. It keeps the **shortest path tree** of the origin: the shortest path from the origin to every node | O((n+m) log n) first, O(path length) after |
 | `'contraction_hierarchy'` | Many queries between any points of a fixed graph with weights of zero or more, after a preprocessing | O(k log k) per query |
 | `'tnr'` | The same need, for long routes: [Transit Node Routing](https://en.wikipedia.org/wiki/Transit_node_routing) | O(1) per long query |
 
-Each algorithm minimises one metric. `get_pareto_paths` finds every best trade-off between two metrics or more, such as hours and CO2: [Every Best Trade-Off: Pareto Paths](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#every-best-trade-off-pareto-paths).
+Each algorithm minimises one metric. `get_pareto_routes` finds every best trade-off between two metrics or more, such as hours and CO2: [Every Best Trade-Off: Pareto Routes](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#every-best-trade-off-pareto-routes).
 
 `algorithm_fn` also takes an algorithm of your own, in one of two forms:
 
 | Form | What the function gets |
 |---|---|
-| A function of `@Graph.algorithm`, passed by its name or by itself | The graph of the metric as `self`. It searches the reduced graph, as the algorithms of scgraph do |
+| A function of `@Graph.algorithm`, passed by itself, or by the name that `name=` gives it | The graph of the metric as `self`. It searches the reduced graph, as the algorithms of scgraph do |
 | Another function, with the keyword arguments `origin_id`, `destination_id` and `graph` | The edges of the graph as `graph`: `graph[u]` is a dict {v: weight}. This graph is not reduced |
 
 `algorithm_kwargs` passes keyword arguments to the algorithm. [Your Own Graphs and Grids](https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#custom-graph) shows how to write an algorithm of `@Graph.algorithm`.
 
-With `length_only=True`, each search of `Graph` builds no path, and returns the length with an empty `path`. Use it when you need the length alone, as in `world_sea.graph_object.dijkstra(origin_id=0, destination_id=5, length_only=True)`. `graph_object` is the `Graph` of a geograph.
+A search of `Graph` returns `{"path": [...], "weight": ...}`. The weight is the sum of the weights of the edges of the route. With `weight_only=True`, each search of `Graph` builds no path, and returns the weight with an empty `path`. Use it when you need the weight alone, as in `world_sea.graph_object.dijkstra(origin_id=0, destination_id=5, weight_only=True)`. `graph_object` is the `Graph` of a geograph.
 
-In every algorithm, a weight of infinity (`float("inf")`) closes its edge: no path takes this edge. When every path between two nodes needs a closed edge, the query raises `PathNotFoundError`.
+In every algorithm, a weight of infinity (`float("inf")`) closes its edge: no route takes this edge. When every route between two nodes needs a closed edge, the query raises `PathNotFoundError`.
 
 ## Making Many Queries Fast
 
@@ -115,8 +142,8 @@ One query needs no preparation. For many queries, choose a way by the form of yo
 | Your queries | Way | The work that it needs |
 |---|---|---|
 | Many destinations from one origin | `algorithm_fn='cached_shortest_path'` | The first query from an origin computes the tree of this origin |
-| Every pair of a list of places | `distance_matrix` | One tree for each place |
-| Any queries on a sparse network: roads, railways, sea lanes | The reduction of the network | Nothing for a loaded network: its loader reduces it. Call `create_reduction()` once on a geograph that you create. An edit rebuilds it lazily. The lengths stay exact |
+| Every pair of a list of places | `get_weight_matrix` | One tree for each origin |
+| Any queries on a sparse network: roads, railways, sea lanes | The reduction of the network | Nothing: the first query builds it, for a loaded network and for a geograph that you create. An edit rebuilds it lazily. The lengths stay exact |
 | Very many queries between any points of a large network | A hierarchy: `'contraction_hierarchy'` or `'tnr'` | A preprocessing of seconds to minutes. An edit drops the built hierarchy and rebuilds it lazily with the same settings |
 | A program that names several networks and uses only some of them | `lazy=True` at the load | Nothing before the first use |
 
@@ -128,22 +155,24 @@ Use `cached_shortest_path` for many queries from the same origin. The first call
 shanghai = {"latitude": 31.23, "longitude": 121.47}
 
 # The first call computes the tree: about the cost of one Dijkstra search that visits every node
-to_savannah = world_sea.get_shortest_path(
-    origin_node=shanghai,
-    destination_node={"latitude": 32.08, "longitude": -81.09},
+to_savannah = world_sea.get_route(
+    origin=shanghai,
+    destination={"latitude": 32.08, "longitude": -81.09},
     algorithm_fn="cached_shortest_path",
 )
 # A later call from the same origin reads the tree
-to_london = world_sea.get_shortest_path(
-    origin_node=shanghai,
-    destination_node={"latitude": 51.50, "longitude": -0.13},
+to_london = world_sea.get_route(
+    origin=shanghai,
+    destination={"latitude": 51.50, "longitude": -0.13},
     algorithm_fn="cached_shortest_path",
 )
 ```
 
-### Distance Matrix
+The first call from an origin takes longer than a query of `dijkstra`. So `cached_shortest_path` saves time only when an origin has many destinations. The geograph keeps one tree for each origin, each metric and each travel profile, and no limit bounds this memory. An edit of the network or `reset_cache(["shortest_path_trees"])` frees the trees. On a reduced network, a tree holds one weight for each node that the first level of the reduction keeps.
 
-Use `distance_matrix` for the distances between every pair of a list of places. It computes one shortest path tree for each place:
+### Weight Matrix
+
+Use `get_weight_matrix` for the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names a metric. The call computes one shortest path tree for each origin, and keeps no tree when it returns:
 
 ```py
 north_america = GeoGraph.load_geograph("north_america").select(node_modes=["road"])
@@ -155,18 +184,26 @@ cities = [
     {"latitude": 29.7604, "longitude": -95.3698},   # Houston
 ]
 
-matrix = north_america.distance_matrix(cities, output_units="km")
+matrix = north_america.get_weight_matrix(cities, output_length_units="km")
 matrix[0][1]  # the km from Los Angeles to New York City
 ```
 
-The two directions of a pair can differ a little: a one-way road is followed in its direction. A pair without a route has the distance `None`.
+The two directions of a pair can differ a little: a one-way road is followed in its direction. A pair without a route has the weight `None`.
 
-With a metric, the matrix holds the totals of this metric. `output_metric` names another metric, and the matrix holds its totals on the same routes:
+Give `destinations` when the routes start and end at different places. The matrix then has one row for each origin and one value for each destination:
+
+```py
+warehouses = cities[:1]
+km_from_each_warehouse = north_america.get_weight_matrix(warehouses, destinations=cities[1:])
+km_from_each_warehouse[0][2]  # the km from Los Angeles to Houston
+```
+
+With a metric, the matrix holds the weights in this metric. `output_metric` names another metric, and the matrix holds the weights in it on the same routes:
 
 ```py
 north_america.create_metric("hours", weight_per_km={"road": 1 / 80}, off_graph_weight_per_km=1 / 30)
-hours = north_america.distance_matrix(cities, metric="hours")
-km_of_the_fastest_routes = north_america.distance_matrix(cities, metric="hours", output_metric="length")
+hours = north_america.get_weight_matrix(cities, metric="hours")
+km_of_the_fastest_routes = north_america.get_weight_matrix(cities, metric="hours", output_metric="length")
 ```
 
 ### Graph Reduction
@@ -176,27 +213,27 @@ A loaded network is already reduced: every loader reduces the network that it lo
 ```py
 # north_america was loaded above, so it is reduced. Every algorithm searches
 # the reduced graph, and returns the path on the original nodes
-route = north_america.get_shortest_path(
-    origin_node={"latitude": 34.05, "longitude": -118.24},      # Los Angeles
-    destination_node={"latitude": 40.71, "longitude": -74.01},  # New York City
+route = north_america.get_route(
+    origin={"latitude": 34.05, "longitude": -118.24},      # Los Angeles
+    destination={"latitude": 40.71, "longitude": -74.01},  # New York City
     algorithm_fn="bidirectional_dijkstra",
 )
 ```
 
-Pass `reduce_iterations=0` to a loader to load the network with no reduction. Use it when the reduction costs more time than it saves: for a few queries on a network, or for a large network when time or memory is short, above all with the pure-Python build.
+Call `remove_reduction()` after a load to use the network with no reduction. A load only records the settings of the reduction, and the first query builds it. So this call costs no time. Use it when the reduction costs more time than it saves: for a few queries on a network, or for a large network when time or memory is short, above all with the pure-Python build.
 
-A loader takes `reduce_iterations` only. Call `create_reduction()` after the load to set the other settings of the reduction.
+A loader takes no setting of the reduction. Call `create_reduction()` after the load to choose the settings. This call builds the reduction at once.
 
-Call `create_reduction()` yourself on a geograph that you create with `GeoGraph(...)`: it is not reduced. An edit of a geograph, such as `add_edge`, drops its built reduction in O(1) while keeping its reduction settings, and the next query or `prepare()` builds it again lazily. Before a loop that alternates edits and queries on a large network, call `remove_reduction()`, and call `create_reduction()` after the loop.
+A geograph that you create with `GeoGraph(...)` records the same default settings as a loader, and its first query builds the reduction. An edit of a geograph, such as `add_edge`, drops its built reduction in O(1) while keeping its reduction settings, and the next query or `prepare()` builds it again lazily. Before a loop that alternates edits and queries on a large network, call `remove_reduction()`, and call `create_reduction()` after the loop.
 
 Most users need no option. This table gives the calls to add for each use:
 
 | What you do | What to call |
 |---|---|
-| You load a released network and ask a few routes, or one distance matrix | Nothing. The first query builds a reduction with one level |
+| You load a released network and ask a few routes, or one weight matrix | Nothing. The first query builds a reduction with one level |
 | You ask thousands of routes on one network in one process | `geograph.create_reduction(level_count="auto")` after the load, then `geograph.prepare()` before the first route. Or a hierarchy ([Hierarchies: CH and TNR](#hierarchies-ch-and-tnr)) |
 | You run a server for days with a memory limit | The calls of the line above. When the memory is short, add `routes_to_the_boundary="searched"` for the least memory, and free a structure with `reset_cache(targets)` ([Preparing Upfront and Clearing Caches](#preparing-upfront-and-clearing-caches)) |
-| You create several metrics and ask for Pareto paths | Nothing. One reduction serves every metric |
+| You create several metrics and ask for Pareto routes | Nothing. One reduction serves every metric |
 | You add and remove nodes and edges between queries | Nothing: the next query builds the reduction again. Before a long loop of edits and queries, call `remove_reduction()` |
 | You use the pure-Python build | Nothing. The results are the same. The routes to the boundary are always stored |
 
@@ -212,7 +249,7 @@ Each option of `create_reduction()` exchanges build time, memory and search time
 | `max_edge_count_of_node_to_remove_beaten_edges` | `"auto"`: `0` at the first level, `256` at every higher level. One value, or a list with one value for each level | A beaten edge joins two kept nodes, and a route of two edges through another kept node is shorter. A larger limit, or `None` for no limit, removes more beaten edges and makes `create_reduction()` take more time | A smaller limit, or `0`, keeps more beaten edges, so each search reads more edges |
 | `lazy` | `False`: builds the reduction at the call, for example at the start of a server | `lazy=True` records the settings and builds nothing, as the loaders do | The first query or `prepare()` that needs the reduction builds it |
 
-One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After `create_reduction()`, a metric that you create makes the next query or `prepare()` build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
+One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After `create_reduction()`, a metric that you create makes the next query or `prepare()` build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` and without `edge_weights` needs no new reduction.
 
 A **reduction rule** marks the nodes that `create_reduction()` hides. `reduction_rule` chooses it:
 
@@ -220,7 +257,7 @@ A **reduction rule** marks the nodes that `create_reduction()` hides. `reduction
 |---|---|
 | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge |
 | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
-| `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. Release 3.6 hid these nodes, in another order |
+| `"pass_through"` | A node that a route can only pass through. On a two-way network, it is a node with one or two neighbors. Release 3.6 hid these nodes, in another order |
 
 Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, each reduction rule runs on several threads ([Threads](#threads)).
 
@@ -233,7 +270,7 @@ Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass
 
 A higher level needs a chain limit, so `max_node_count_of_chain=None` raises a `ValueError` for any level after the first. At a higher level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
 
-Choose more levels when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so the levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count="auto")`. Give an integer in place of `"auto"` to limit the build time and the memory of the reduction. `cached_shortest_path`, `distance_matrix` and `get_pareto_paths` search the first level, so their times do not change. `contraction_hierarchy` and `tnr` build their hierarchy on the deepest level that keeps 32 nodes or more. When the first level keeps about `max_node_count_of_chain` nodes, more levels make no search faster.
+Choose more levels when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so the levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count="auto")`. Give an integer in place of `"auto"` to limit the build time and the memory of the reduction. `get_weight_matrix` builds its trees on the last level, so each tree takes less time. `cached_shortest_path` builds its trees on the first level, so more levels do not change its time. `get_pareto_routes` searches the first level, so its time does not change. `contraction_hierarchy` and `tnr` build their hierarchy on the deepest level that keeps 32 nodes or more. When the first level keeps about `max_node_count_of_chain` nodes, more levels make no search faster.
 
 `max_node_count_of_chain="auto"` gives each level a chain limit from the count of levels:
 
@@ -286,9 +323,9 @@ oceania_roads = GeoGraph.load_geograph("oceania").select(node_modes=["road"])
 # The preprocessing: once for each metric. Options are passed by keyword (metric, settled_limit, heuristic_fn, lazy)
 oceania_roads.create_contraction_hierarchy()
 
-route = oceania_roads.get_shortest_path(
-    origin_node={"latitude": -33.87, "longitude": 151.21},       # Sydney
-    destination_node={"latitude": -31.95, "longitude": 115.86},  # Perth
+route = oceania_roads.get_route(
+    origin={"latitude": -33.87, "longitude": 151.21},       # Sydney
+    destination={"latitude": -31.95, "longitude": 115.86},  # Perth
     algorithm_fn="contraction_hierarchy",
 )
 ```
@@ -314,7 +351,7 @@ tnr.save_as_tnrjson("oceania_roads.tnrjson")
 tnr = TNRGraph.load_from_tnrjson("oceania_roads.tnrjson")
 ```
 
-On a reduced graph, such as a loaded network, the returned hierarchy holds the kept nodes only, numbered from 0 in the order of their node ids. To query with the node ids of the graph, use `get_shortest_path` with `algorithm_fn`, or call `remove_reduction()` before you create the hierarchy.
+On a reduced graph, such as a loaded network, the returned hierarchy holds the kept nodes only, numbered from 0 in the order of their node ids. To query between two points, use `get_route(..., algorithm_fn="contraction_hierarchy")`. To query the hierarchy with the node ids of the graph, call `remove_reduction()` before you create the hierarchy.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#trees-and-hierarchies) explains how a tree and a hierarchy answer a query.
 
@@ -351,7 +388,7 @@ Clearing an upstream target also clears caches built on top of it. Clearing `"me
 
 ### Threads
 
-With the C++ extension, `create_reduction()` and the build of a `TNRGraph` use one thread for each processor that the process may use. The result does not depend on the count of threads.
+With the C++ extension, `create_reduction()`, `get_weight_matrix` and the build of a `TNRGraph` use one thread for each processor that the process may use. `get_weight_matrix` uses one thread only when `output_metric` names another metric than `metric`. The result does not depend on the count of threads.
 
 Set the environment variable `SCGRAPH_MAX_THREADS` to a smaller count on a machine that you share, or in a container that limits the processor time. A value that is not a whole number of 1 or more raises a `ValueError`. The pure-Python build runs on one thread and does not read this variable.
 
@@ -360,9 +397,9 @@ Set the environment variable `SCGRAPH_MAX_THREADS` to a smaller count on a machi
 A* needs a heuristic: a function that gives a lower bound of the distance left to the destination. A geograph has two of them, in its own units (`geograph_units`):
 
 ```py
-route = world_sea.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},
-    destination_node={"latitude": 32.08, "longitude": -81.09},
+route = world_sea.get_route(
+    origin={"latitude": 31.23, "longitude": 121.47},
+    destination={"latitude": 32.08, "longitude": -81.09},
     algorithm_fn="a_star",
     algorithm_kwargs={"heuristic_fn": world_sea.haversine},
 )
@@ -371,7 +408,7 @@ route = world_sea.get_shortest_path(
 - `geograph.haversine`: the great-circle distance. It is exact, and the C++ build computes it inside the search.
 - `geograph.cheap_ruler`: a fast approximate distance (the method of Mapbox).
 
-With any metric, scgraph scales its two heuristics to the weights of the metric. It does not scale a function of your own. Such a function must never exceed the total of the metric left to the destination.
+With any metric, scgraph scales its two heuristics to the weights of the metric. It does not scale a function of your own. Such a function must never exceed the weight in the metric that is left to the destination.
 
 A function of your own receives two node ids: a node that the search reaches, and one of the destination nodes of the query, also on a reduced graph. The search calls it once for each such pair.
 
@@ -403,7 +440,7 @@ import logging
 logging.basicConfig()  # send log messages to the console
 logging.getLogger("scgraph").setLevel(logging.INFO)
 world_sea = GeoGraph.load_geograph("world_sea")
-world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
+world_sea.get_route({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # INFO:scgraph.geographs.geograph_reduction:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'metrics': 1, 'nodes': ..., 'levels': [...], 'duration_ms': ...}
 ```
 
@@ -412,7 +449,7 @@ Show the DEBUG messages to see how much work a load or a query did. Each step th
 ```py
 logging.getLogger("scgraph").setLevel(logging.DEBUG)
 world_sea = GeoGraph.load_geograph("world_sea")
-world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
+world_sea.get_route({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # DEBUG:scgraph.geographs.geograph_io:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
 # DEBUG:scgraph.snapping.node_snapping:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
 # INFO:scgraph.geographs.geograph_reduction:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'metrics': 1, ...}
@@ -422,7 +459,7 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 - `node_scans` is the size of the search: the number of times that the search read the edges of a node. Dijkstra, bidirectional Dijkstra, A* and the bucket searches report it.
 - `origin_snap_distance` and `destination_snap_distance` are the distances from each query point to the closest node that it snaps to, in `distance_units`.
 - `metrics` is the number of metrics that the reduction holds, and `levels` gives the rows of `reduction_level_statistics` for each level built. `edges` is the number of edges read from a network file.
-- `get_pareto_paths` on a reduced geograph searches the graph of the kept nodes of the reduction. `kept_nodes` is its count of kept nodes, and `kept_node_graph_edges` is the number of its edges.
+- `get_pareto_routes` on a reduced geograph searches the graph of the kept nodes of the reduction. `kept_nodes` is its count of kept nodes, and `kept_node_graph_edges` is the number of its edges.
 - `mapped` is true when the load maps the file and reads it in place. `sorted_for_the_index` is true when scgraph had to sort a copy of the nodes.
 
 | Step | Values |
@@ -432,7 +469,7 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
 | `reduce the graph` (at INFO, at `create_reduction()`, at `prepare()`, or at the first query after a load, after `create_reduction(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `level_count`, `max_node_count_of_chain`, `metrics`, `nodes`, `levels`, `duration_ms`. `levels` holds the rows of `reduction_level_statistics`: one row for each level that the build made |
 | `build the reduction again` (at INFO, at `prepare()` or at the first query after a change of the metrics) | `metrics`, `nodes`, `levels`, `duration_ms` |
-| `build the graph of the kept nodes` (at the first `get_pareto_paths` after a build of the reduction) | `nodes`, `kept_nodes`, `kept_node_graph_edges`, `duration_ms` |
+| `build the graph of the kept nodes` (at the first `get_pareto_routes` after a build of the reduction) | `nodes`, `kept_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |
 
 `build_geograph` also logs one line for each step of the OSM pipelines, with its counts and `duration_ms`. A step that removes nodes logs the counts that it received and the counts that it kept (`kept_nodes`, `kept_edges`).

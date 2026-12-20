@@ -22,7 +22,7 @@ def test_graph_reduction():
     for algo in ["dijkstra", "dijkstra_buckets", "a_star", "bellman_ford"]:
         fn = getattr(g, algo)
         res = fn(0, 3)
-        assert abs(res["length"] - p_orig) < 1e-5
+        assert abs(res["weight"] - p_orig) < 1e-5
         assert res["path"] == [0, 1, 2, 3]
 
 
@@ -38,12 +38,12 @@ def test_graph_reduction_endpoints():
 
     # 1 is reduced origin node
     res1 = g.dijkstra(1, 3)
-    assert res1["length"] == 13.0
+    assert res1["weight"] == 13.0
     assert res1["path"] == [1, 2, 3]
 
     # 2 is reduced destination node
     res2 = g.dijkstra(0, 2)
-    assert res2["length"] == 15.0
+    assert res2["weight"] == 15.0
     assert res2["path"] == [0, 1, 2]
 
 
@@ -62,12 +62,12 @@ def test_split_rejoin_path():
 
     # If origin is 0 and destination is 5, it should use the shorter path via 2
     res_0_5 = g.dijkstra(0, 5)
-    assert res_0_5["length"] == 4.0
+    assert res_0_5["weight"] == 4.0
     assert res_0_5["path"] == [0, 1, 2, 4, 5]
 
     # If origin is 0 and destination is 3, it should go 0, 1, 3
     res_0_3 = g.dijkstra(0, 3)
-    assert res_0_3["length"] == 3.0
+    assert res_0_3["weight"] == 3.0
     assert res_0_3["path"] == [0, 1, 3]
 
 
@@ -95,7 +95,7 @@ def test_a_reduced_graph_returns_the_paths_of_the_graph(us_freeway):
 
     for idx, org in enumerate(origins):
         tree = graph.get_shortest_path_tree(org)
-        dists = tree["distance_matrix"]
+        dists = tree["weights"]
         valid = [i for i, d in enumerate(dists) if 0 < d < float("inf")]
         # Use different fractions to ensure unique destinations
         fraction = [4, 3, 2, 5, 8][idx]
@@ -107,7 +107,7 @@ def test_a_reduced_graph_returns_the_paths_of_the_graph(us_freeway):
 
     for (org, dest), p_orig in zip(pairs, orig_results):
         p_red = graph.dijkstra(org, dest)
-        assert abs(p_orig["length"] - p_red["length"]) < 1e-5
+        assert abs(p_orig["weight"] - p_red["weight"]) < 1e-5
         assert p_orig["path"] == p_red["path"]
 
 

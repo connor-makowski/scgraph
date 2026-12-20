@@ -4,7 +4,8 @@ of its step in a build.
 - Step 1, read the sources. `step1_osm_sources` downloads an OpenStreetMap file, or reads
   it on its server. `step1_osm_range_streamer` downloads the byte ranges of the planet
   file for it. `scgraph.sources.osm.reader` reads the ways of the file and cuts them into
-  pieces.
+  pieces. `step1_hub_tables` reads the ports, the airports, the rail terminals and the
+  flights from the hub tables.
 - Step 2, join the networks. `step2_hub_connectors` joins the road, rail and sea
   networks at hubs, with the land and the water of `step2_land_mask`.
 - Step 3, assemble the network. `scgraph.network_assembly.assembly` keeps the connected

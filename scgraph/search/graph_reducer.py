@@ -2,7 +2,7 @@
 
 WHAT IT ANSWERS
 
-`create_reduction()` builds a smaller graph that gives the same shortest lengths. A reduction rule
+`create_reduction()` builds a smaller graph whose shortest routes have the same weights. A reduction rule
 marks the nodes to hide. Each reduction rule gives one or more tests of one node.
 `scgraph/search/reduction_rules.py` holds the tests:
 
@@ -81,7 +81,7 @@ destination. But these routes are most of the edges of a reduction. So the C++ e
 can omit them. The setting `routes_to_the_boundary` of `create_reduction()` chooses for
 each level, and the docstring of `create_reduction()` gives the rule of `"auto"`. A query
 on a level without these routes finds them with a search in the chain. Its results have
-the same lengths. `reduced_graph` and `reduced_inverse_graph` always give the routes. On
+the same weights. `reduced_graph` and `reduced_inverse_graph` always give the routes. On
 a level without them, the C++ extension finds the routes of a reduced node at the read of
 its row. A hierarchy builds on the kept graph of the level chosen by the rule in the
 docstring of `create_reduction()`. It needs no stored routes, except on a reduction that
@@ -123,7 +123,7 @@ When the destination is reduced, the nodes from the last boundary node to the
 destination are added.
 
 Example: `dijkstra(origin_id=4, destination_id=1)` reads `reduced_graph[4]` and finds
-the path `[4, 1]`, a route of length 7. The nearest hidden node of the edge from 4 to 1
+the path `[4, 1]`, a route of weight 7. The nearest hidden node of the edge from 4 to 1
 is 5, so the result is `[4, 5, 1]`. From node 2 to node 5, the destination becomes
 `{0: 5, 1: 4}`. The search reaches node 1 at 6, for a total of 10, and the result is
 `[2, 1, 5]`.
@@ -132,12 +132,12 @@ WHY THE RESULT IS RIGHT
 
 A route between two kept nodes splits at its kept nodes into pieces whose inner nodes
 are reduced. For the metric of the graph, the reduced graph holds a shortest such piece
-between each pair of nodes. So a search on it finds the shortest length. One search of
+between each pair of nodes. So a search on it finds the smallest weight. One search of
 the kernel gives an edge its weight and its hidden nodes together, so the expanded path
-describes a route of this length. A start or an end inside a chain adds the exact length
+describes a route of this weight. A start or an end inside a chain adds the exact weight
 of a piece to a boundary node. Two nodes of one chain may be joined by a route that
 never leaves the chain, so this case searches the original graph. Example: the edge from 0 to 1 has the
-length 9 = 4 + 3 + 2 of the route 0, 4, 5, 1, added from node 1.
+weight 9 = 4 + 3 + 2 of the route 0, 4, 5, 1, added from node 1.
 
 A search by one metric can read a reduction of several metrics. The reason is that no
 other piece dominates the shortest piece of a metric. So the kernel keeps this piece, or
@@ -200,9 +200,7 @@ the second level, and calls itself on the graph of the second level, with the sa
 algorithm. This call handles the same four cases on the reduction of the second level,
 and it goes down to the next level in the same way. Each level then gives the path the
 ids of the level below, and expands it with its own hidden nodes. The algorithm gets the
-graph of the deepest level as its argument `self`. `cached_shortest_path` reads the
-trees that the graph of the caller keeps. So it sets `uses_caller_graph=True`, and it
-searches the reduced graph of the first level. `contraction_hierarchy` and `tnr` stop
+graph of the deepest level as its argument `self`. `contraction_hierarchy` and `tnr` stop
 at the level of their hierarchy: the deepest level that keeps 32 nodes or more.
 
 Example: `dijkstra(0, 15)` on the grid. Node 0 is reduced at the first level, so the
@@ -213,14 +211,14 @@ second level returns the path `[4, 13, 15]`. The first level adds node 0, the hi
 result is `[0, 4, 8, 12, 13, 14, 15]`.
 
 Why the result is right. Between two kept nodes of the first level, the graph of the
-second level gives the shortest lengths of the graph. The section WHY THE RESULT IS RIGHT
+second level gives the weights of the shortest routes of the graph. The section WHY THE RESULT IS RIGHT
 shows it.
 The second level is a reduction of this graph, so the same reasons hold once more. The
-kernel also removes the beaten edges of the second level, and keeps every shortest length
+kernel also removes the beaten edges of the second level, and keeps the weight of every shortest route
 (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). The distances of the replaced
-origin and destination are the exact lengths of the routes to the boundary. Example: the path `[4, 13, 15]` has the length 3 + 2 = 5 in the graph of
-the second level. With the distance 1 from node 0 to node 4, the result has the length 6,
-the shortest length from node 0 to node 15 in the grid.
+origin and destination are the exact weights of the routes to the boundary. Example: the path `[4, 13, 15]` has the weight 3 + 2 = 5 in the graph of
+the second level. With the distance 1 from node 0 to node 4, the result has the weight 6,
+the smallest weight from node 0 to node 15 in the grid.
 """
 
 import gc
@@ -297,7 +295,7 @@ def algorithm(
     - After `create_reduction()` with two levels or more, a decorated algorithm can get another `Graph` as `self`: the graph of a higher level.
       This graph numbers its nodes from 0 to K-1, where K is the count of the nodes that the level below keeps.
       The decorator gives the origin and the destination in these ids, and returns the path in the node ids of the graph of the user.
-    - An algorithm that reads data of the graph on which the user called it, such as cached trees, sets `uses_caller_graph=True`.
+    - An algorithm that reads data of the graph on which the user called it, such as a custom attribute, sets `uses_caller_graph=True`.
       It then always gets this graph as `self`, and searches the first level.
     - An algorithm that reads node ids from another argument sets `uses_caller_graph=True`. An example is a list of distances to the destination, indexed by node id.
     - An algorithm that needs extra state takes it as keyword arguments, or keeps it on a subclass of `Graph` and sets `uses_caller_graph=True`.
@@ -305,6 +303,8 @@ def algorithm(
     """
 
     def decorator(fn):
+        signature = inspect.signature(fn)
+
         @wraps(fn)
         def wrapper(self, *args, **kwargs):
             ensure_reduction = getattr(self, "_ensure_reduction", None)
@@ -322,6 +322,7 @@ def algorithm(
                 uses_caller_graph=uses_caller_graph,
                 _use_kept_graph=_use_kept_graph,
                 _accepts_negative_weights=_accepts_negative_weights,
+                _signature_of_func=signature,
                 **kwargs,
             )
 
@@ -841,9 +842,9 @@ class GraphReducer:
         - A level is one reduction. Each level after the first reduces the graph of the kept nodes of the level below.
         - The graph keeps the settings across edits and `reset_cache()`, and builds the reduction again at the next search or `prepare()`. `remove_reduction()` removes the settings.
         - `reduced_graph`, `reduced_inverse_graph`, their connections, `reduced_node_chain_ids` and `is_reduced` describe the first level. `reduction_level_statistics` describes each level.
-        - Every setting gives the same route lengths. With another value of a setting, a search can return another route of the same length.
-        - `bellman_ford` and `dijkstra_negative` accept a negative weight. In pure Python, a reduction with two levels or more does not accept it: a search can then raise a `ValueError` or return a wrong length.
-        - The build raises `NegativeCycleError` when it finds a cycle of negative length through reduced nodes. A failed build removes the settings.
+        - Every setting gives the same route weights. With another value of a setting, a search can return another route of the same weight.
+        - `bellman_ford` and `dijkstra_negative` accept a negative weight. In pure Python, a reduction with two levels or more does not accept it: a search can then raise a `ValueError` or return a wrong weight.
+        - The build raises `NegativeCycleError` when it finds a cycle of negative weight through reduced nodes. A failed build removes the settings.
 
         Optional Arguments:
 
@@ -883,7 +884,7 @@ class GraphReducer:
             - What: The form of the routes to the boundary of a level. A route to the boundary joins a reduced node to a kept node next to its chain.
               - Give one value for every level, or a list with one value for each level, such as `["searched", "stored"]`.
               - `"stored"`: The level stores the routes. Choose it when the time of a search matters more than the memory.
-              - Choose `"stored"` also for `distance_matrix` and for many calls of `cached_shortest_path` from the same origins. Such a query reads a tree and runs no search of the graph. With `"searched"`, the searches inside the chains take most of its time.
+              - Choose `"stored"` also for `get_weight_matrix` and for many calls of `cached_shortest_path` from the same origins. Such a query reads a tree, and it searches only inside the chains that hold both ends. With `"searched"`, the searches inside the chains take most of its time.
               - `"searched"`: A search finds the routes inside the chain. The level uses less memory and builds faster, and each search takes more time.
               - `"auto"`: scgraph chooses, by the rule of `"auto"` below.
               - The rule of `"auto"`. Level 1 stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain, and searches them otherwise. The count includes only the kept nodes with an edge.
@@ -922,7 +923,7 @@ class GraphReducer:
         - `TypeError`: An argument has the wrong type. The message names the argument and the value.
         - `ValueError`: An argument has a value that it does not accept. The message gives the values accepted.
         - `ValueError`: With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more, or `"searched"` is used on a graph with a negative weight.
-        - `NegativeCycleError`: The build found a cycle of negative length through reduced nodes (when `lazy=False`).
+        - `NegativeCycleError`: The build found a cycle of negative weight through reduced nodes (when `lazy=False`).
         """
         # Check the arguments before any change of the graph.
         new_settings = read_reduction_settings(
@@ -1021,7 +1022,7 @@ class GraphReducer:
         Raises:
             ValueError: `node_is_reduced` does not have one mark per node.
             NegativeCycleError: A search of the reduction of the second level
-                found a cycle of negative length.
+                found a cycle of negative weight.
         """
         if len(node_is_reduced) != len(self._graph):
             raise ValueError("expected one mark per node")
@@ -1211,6 +1212,7 @@ class GraphReducer:
         _accepts_negative_weights: bool = False,
         _max_descent_levels: int = -1,
         _parent_to_orig: list[int] | None = None,
+        _signature_of_func: inspect.Signature | None = None,
         **kwargs,
     ) -> object:
         """
@@ -1230,7 +1232,7 @@ class GraphReducer:
 
         Returns:
 
-        - The return value of the wrapped routing algorithm (typically a dict with 'path' and 'length')
+        - The return value of the wrapped routing algorithm (typically a dict with 'path' and 'weight')
         """
         origin_id = kwargs.get("origin_id")
         if origin_id is None and len(args) > 0:
@@ -1260,7 +1262,7 @@ class GraphReducer:
             and self.is_same_chain(origin_id, destination_id)
         ):
             if _accepts_negative_weights:
-                # Dijkstra's algorithm can miss a route of negative length. As
+                # Dijkstra's algorithm can miss a route of negative weight. As
                 # in the C++ build, the search itself runs on the graph without
                 # reduction. `scgraph.search.graph` imports this module.
                 import scgraph.search.graph
@@ -1268,17 +1270,19 @@ class GraphReducer:
                 return func(
                     scgraph.search.graph.Graph(self.graph), *args, **kwargs
                 )
-            length_only = kwargs.get("length_only", False)
-            if len(args) > 2:  # length_only may also be passed by position
-                length_only = (
-                    inspect.signature(func)
-                    .bind(self, *args, **kwargs)
-                    .arguments.get("length_only", length_only)
-                )
+            # The binding raises a TypeError for an argument that the algorithm
+            # does not take, as the search itself would. The decorator computes
+            # the signature once. For the function of `contraction_hierarchy`
+            # and of `tnr`, this line computes it. A function with `**kwargs`
+            # holds `weight_only` in `kwargs`, not in the bound arguments.
+            signature = _signature_of_func or inspect.signature(func)
+            weight_only = signature.bind(self, *args, **kwargs).arguments.get(
+                "weight_only", kwargs.get("weight_only", False)
+            )
             # A decorated algorithm may get a C++ Graph as `self`: call this
             # method from its class.
             return GraphReducer._dijkstra_on_same_chain(
-                self, origin_id, destination_id, length_only
+                self, origin_id, destination_id, weight_only
             )
 
         effective_max_descent = 0 if uses_caller_graph else _max_descent_levels
@@ -1361,6 +1365,7 @@ class GraphReducer:
                     _use_kept_graph=_use_kept_graph,
                     _max_descent_levels=next_descent,
                     _parent_to_orig=to_orig,
+                    _signature_of_func=_signature_of_func,
                     **call_kwargs,
                 )
             else:
@@ -1407,7 +1412,7 @@ class GraphReducer:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool,
+        weight_only: bool,
     ) -> dict:
         """Route between nodes of one chain on the unreduced graph. The reduced
         graph has no route inside a chain. `contraction_hierarchy`, `tnr` and
@@ -1415,7 +1420,7 @@ class GraphReducer:
         res = GraphReducer.dijkstra_on_graph(
             self.graph, origin_id, destination_id
         )
-        if length_only:
+        if weight_only:
             res["path"] = []
         return res
 
@@ -1508,7 +1513,7 @@ class GraphReducer:
 
         return {
             "path": path,
-            "length": best_dist,
+            "weight": best_dist,
         }
 
     def expand_path(self, path: list[int]) -> list[int]:

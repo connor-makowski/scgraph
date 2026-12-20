@@ -13,7 +13,11 @@ from scgraph import GeoGraph, GridGraph
 from scgraph.search.graph import Graph as PyGraph
 from scgraph.sources.geojson import simplify_geojson
 
-from helpers import CppGraph, needs_the_cpp_extension
+from helpers import (
+    CppGraph,
+    needs_the_cpp_extension,
+    write_network_of_two_nodes,
+)
 
 # Three nodes on a line, linked both ways.
 _GRAPH = [{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}]
@@ -56,6 +60,15 @@ def test_a_geograph_file_with_another_suffix_raises(
         getattr(geograph, method)(str(tmp_path / filename))
 
 
+# A geograph built in memory has no file: its scgraph_file is None.
+@pytest.mark.parametrize(
+    "read", [GeoGraph.get_scgraph_info, GeoGraph.load_from_scgraph]
+)
+def test_reading_the_file_of_a_geograph_without_a_file_raises(geograph, read):
+    with pytest.raises(TypeError, match="has no file"):
+        read(geograph.scgraph_file)
+
+
 def test_a_ch_file_with_another_suffix_raises(ch_class, tmp_path):
     hierarchy = ch_class(_GRAPH)
 
@@ -77,17 +90,17 @@ def test_a_tnr_file_with_another_suffix_raises(tnr_class, tmp_path):
 @pytest.mark.parametrize(
     "option",
     [
-        {"node_addition_type": "nearest"},
+        {"origin_snap_type": "nearest"},
         {"algorithm_fn": "no_such_algorithm"},
         {"algorithm_fn": 5},
         {"output_coordinate_path": "no_such_format"},
     ],
 )
-def test_an_unknown_option_of_get_shortest_path_raises(geograph, option):
+def test_an_unknown_option_of_get_route_raises(geograph, option):
     with pytest.raises(ValueError):
-        geograph.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 0, "longitude": 2},
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
             **option,
         )
 
@@ -120,7 +133,7 @@ def test_tnr_class_takes_the_same_options_in_both_builds(tnr_class):
         heuristic_fn=lambda hierarchy, node_id: node_id,
     )
 
-    assert hierarchy.get_shortest_path(0, 2)["length"] == 2.0
+    assert hierarchy.get_shortest_path(0, 2)["weight"] == 2.0
 
 
 @pytest.mark.parametrize(
@@ -139,41 +152,67 @@ def test_the_dict_of_extra_hierarchy_arguments_is_deprecated(
         getattr(graph, method)(**{extra_arguments: {}})
 
 
-def test_get_shortest_path_refuses_an_option_passed_by_position(geograph):
+def test_get_route_refuses_an_option_passed_by_position(geograph):
     with pytest.raises(TypeError):
-        geograph.get_shortest_path(
+        geograph.get_route(
             {"latitude": 0, "longitude": 0},
             {"latitude": 0, "longitude": 2},
             "km",
         )
 
 
-def test_get_shortest_path_warns_for_a_keyword_that_it_does_not_take(geograph):
-    # `metrics` is a parameter of get_pareto_paths, not of get_shortest_path
+def test_get_route_warns_for_a_keyword_that_it_does_not_take(geograph):
+    # `metrics` is a parameter of get_pareto_routes, not of get_route
     with pytest.warns(DeprecationWarning, match="`metrics`"):
-        geograph.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 0, "longitude": 2},
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
             metrics=["length"],
         )
 
 
 def test_the_warning_of_a_misspelled_keyword_names_the_parameter(geograph):
-    with pytest.warns(DeprecationWarning, match="Did you mean 'output_units'"):
-        geograph.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 0, "longitude": 2},
+    with pytest.warns(
+        DeprecationWarning, match="Did you mean 'output_length_units'"
+    ):
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
             output_unit="mi",
         )
 
 
-def test_length_only_is_deprecated(geograph):
-    with pytest.warns(DeprecationWarning, match="totals_only"):
-        geograph.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 0, "longitude": 2},
-            length_only=True,
+# Each case is a keyword of release 3.6.0, and the name that release 4.0 gave it.
+@pytest.mark.parametrize(
+    "keyword_of_3_6, parameter",
+    [
+        ("origin_node", "origin"),
+        ("destination_node", "destination"),
+        ("output_units", "output_length_units"),
+        ("length_only", "weight_only"),
+        ("node_addition_type", "origin_snap_type"),
+        ("destination_node_addition_type", "destination_snap_type"),
+        ("node_addition_circuity", "snap_circuity"),
+        ("node_addition_lat_lon_bound", "snap_lat_lon_bound"),
+        ("auto_lat_lon_bound_max", "max_auto_snap_lat_lon_bound"),
+    ],
+)
+def test_a_keyword_that_release_4_renamed_raises_and_names_the_parameter(
+    geograph, keyword_of_3_6, parameter
+):
+    with pytest.raises(TypeError, match=f"write {parameter}"):
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
+            **{keyword_of_3_6: True},
         )
+
+
+def test_a_write_of_the_snap_circuity_of_release_3_6_raises(geograph):
+    with pytest.raises(
+        AttributeError, match="renamed it 'default_snap_circuity'"
+    ):
+        geograph.default_node_addition_circuity = 10
 
 
 def test_unreduced_graph_is_deprecated(graph_class):
@@ -183,12 +222,12 @@ def test_unreduced_graph_is_deprecated(graph_class):
         assert graph.unreduced_graph == graph.graph
 
 
-def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
+def test_an_alias_of_a_snap_type_is_deprecated(geograph):
     with pytest.warns(DeprecationWarning, match="Use 'closest'"):
-        geograph.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 0, "longitude": 2},
-            node_addition_type="kdclosest",
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
+            origin_snap_type="kdclosest",
         )
 
 
@@ -198,7 +237,7 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 91}),
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 0}),
         lambda geograph: geograph.add_haversine_edge(
-            origin_idx=0, destination_idx=9
+            origin_id=0, destination_id=9
         ),
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
@@ -209,6 +248,18 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         # The node modes that a bbox cuts, without a bbox
         lambda geograph: geograph.select(
             node_modes_cut_by_bbox=[None], min_node_count_of_component=0
+        ),
+        # A geograph without travel profiles has no travel profile `foot`
+        lambda geograph: geograph.select(
+            travel_profiles=["foot"], min_node_count_of_component=0
+        ),
+        lambda geograph: geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
+            travel_profile="foot",
+        ),
+        lambda geograph: geograph.create_contraction_hierarchy(
+            travel_profile="foot", lazy=True
         ),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
         lambda geograph: geograph.create_reduction(level_count=0),
@@ -221,6 +272,25 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         # Two values for a reduction of one level
         lambda geograph: geograph.create_reduction(
             routes_to_the_boundary=["searched", "stored"]
+        ),
+        # An empty string names no node mode. The loader checks node_mode
+        # before it reads the file, so the file "missing" need not exist.
+        lambda geograph: GeoGraph.load_from_geojson("missing", node_mode=""),
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing", travel_profiles=["car", "car"]
+        ),
+        # Rules for a travel profile that the load does not read
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing",
+            travel_profiles=["car"],
+            travel_profile_rules={"foot": {"follows_one_way": False}},
+        ),
+        # A way filter gives one direction for every travel profile
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing",
+            travel_profiles=["car", "foot"],
+            way_filter_fn=lambda tags: 0,
+            way_filter_tag_keys=("highway",),
         ),
     ],
 )
@@ -260,29 +330,47 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             "network.scgraph", metadata=5
         ),
         # A list of names is not a string
-        lambda geograph: geograph.get_shortest_path(
+        lambda geograph: geograph.get_route(
             {"latitude": 0, "longitude": 0},
             {"latitude": 0, "longitude": 2},
             snap_to_node_modes="road",
+        ),
+        # A search algorithm returns the weight of the route, not its length
+        lambda geograph: geograph.get_route(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            algorithm_fn=lambda origin_id, destination_id, graph: {
+                "path": [0, 1, 2],
+                "length": 2.0,
+            },
         ),
         lambda geograph: geograph.save_as_geojson(
             "a.geojson", metrics="length"
         ),
         lambda geograph: geograph.select(node_modes="road"),
         lambda geograph: geograph.select(classes="motorway"),
-        lambda geograph: geograph.get_pareto_paths(
+        lambda geograph: geograph.get_pareto_routes(
             {"latitude": 0, "longitude": 0},
             {"latitude": 0, "longitude": 2},
             "length",
         ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
+        # The name of a node mode is a string, in a loader and in an edit
+        lambda geograph: GeoGraph.load_from_osmnx_graph(None, node_mode=1),
+        lambda geograph: geograph.add_coord_node(
+            coord_dict={"latitude": 0, "longitude": 0}, node_mode=1
+        ),
         lambda geograph: GeoGraph.build_geograph(
             "osm_region_multimodal", regions="europe/monaco"
         ),
         # A rule of a travel profile has the type of its field in
         # TRAVEL_PROFILE_TABLE
         lambda geograph: GeoGraph.load_from_osm(
-            "a.osm.pbf", travel_profile_rules={"follows_one_way": "yes"}
+            "a.osm.pbf",
+            travel_profile_rules={"car": {"follows_one_way": "yes"}},
+        ),
+        lambda geograph: GeoGraph.load_from_osm(
+            "a.osm.pbf", travel_profiles="car"
         ),
         # math.inf is the value for no cut by length
         lambda geograph: GeoGraph.load_from_osm(
@@ -299,13 +387,34 @@ def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
         call(geograph)
 
 
+# A route needs one of the travel profiles, by its name
+@pytest.mark.parametrize("travel_profile", [None, "bike"])
+def test_a_route_on_a_geograph_of_two_travel_profiles_needs_one_of_them_and_lists_them(
+    tmp_path, travel_profile
+):
+    geograph = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "street.scgraph",
+            [{"name": "car"}, {"name": "foot"}],
+            [0b11, 0b11],
+        )
+    )
+
+    with pytest.raises(ValueError, match=re.escape("['car', 'foot']")):
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 0.01},
+            travel_profile=travel_profile,
+        )
+
+
 def test_a_reduction_rule_is_passed_by_keyword(graph_class):
     with pytest.raises(TypeError):
         graph_class(_GRAPH).create_reduction(-1, "pass_through")
 
 
 def test_add_coord_edge_names_the_wrong_point(geograph):
-    with pytest.raises(ValueError, match="destination node latitude"):
+    with pytest.raises(ValueError, match="destination_coord_dict latitude"):
         geograph.add_coord_edge(
             {"latitude": 0, "longitude": 0}, {"latitude": 91, "longitude": 0}
         )
@@ -315,6 +424,17 @@ def test_a_geograph_refuses_an_unknown_unit():
     # "yd" (yard) is not one of the units km, m, mi and ft
     with pytest.raises(ValueError, match="geograph_units"):
         GeoGraph(graph=_GRAPH, nodes=_NODES, geograph_units="yd")
+
+
+def test_a_unit_that_is_not_a_unit_of_length_names_output_length_units(
+    geograph,
+):
+    with pytest.raises(ValueError, match="output_length_units must be one of"):
+        geograph.get_route(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            output_length_units="yd",
+        )
 
 
 # A path may be any sequence of integer node ids, such as a range or a numpy array.
@@ -357,6 +477,17 @@ def test_a_tnr_search_refuses_a_keyword_that_it_does_not_take(tnr_class):
 def test_graph_tnr_refuses_a_keyword_that_it_does_not_take(graph_class):
     with pytest.raises(TypeError):
         graph_class(_GRAPH).tnr(0, 2, lenght_only=True)
+
+
+def test_a_search_in_one_chain_refuses_a_keyword_that_it_does_not_take(
+    graph_class,
+):
+    graph = graph_class(_GRAPH)
+    # The reduction hides nodes 0 and 1 of the line, in one chain
+    graph.create_reduction()
+
+    with pytest.raises(TypeError):
+        graph.dijkstra(origin_id=0, destination_id=1, unknown=1)
 
 
 # An origin is a node id, a set of node ids, or a dict of node ids and start
@@ -685,15 +816,15 @@ def test_create_reduction_refuses_scgraph_max_threads_below_one(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "origin_id, distance", [("a", 1.0), (None, 1.0), (0, "x"), (0, None)]
+    "origin_id, weight", [("a", 1.0), (None, 1.0), (0, "x"), (0, None)]
 )
 def test_add_edge_refuses_a_value_of_the_wrong_type(
-    graph_class, origin_id, distance
+    graph_class, origin_id, weight
 ):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(TypeError):
-        graph.add_edge(origin_id, 2, distance)
+        graph.add_edge(origin_id, 2, weight)
 
 
 def test_add_edge_takes_a_node_id_from_a_numpy_array(graph_class):
@@ -702,7 +833,7 @@ def test_add_edge_takes_a_node_id_from_a_numpy_array(graph_class):
 
     graph.add_edge(_NodeId(0), _NodeId(2), 1.0)
 
-    assert graph.dijkstra(0, 2) == {"path": [0, 2], "length": 1.0}
+    assert graph.dijkstra(0, 2) == {"path": [0, 2], "weight": 1.0}
 
 
 def test_a_search_takes_a_node_id_from_a_numpy_array(graph_class):
@@ -721,11 +852,11 @@ def test_add_node_refuses_a_key_that_is_not_an_integer(graph_class):
     assert graph.graph == _GRAPH
 
 
-def test_add_edge_refuses_a_nan_distance(graph_class):
+def test_add_edge_refuses_a_nan_weight(graph_class):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(ValueError):
-        graph.add_edge(0, 2, float("nan"))
+        graph.add_edge(0, 2, weight=float("nan"))
 
 
 def test_ch_hierarchy_refuses_settled_limit_above_int32_max(ch_class):
@@ -744,8 +875,8 @@ def test_hierarchy_options_accept_index_integers(ch_class, tnr_class):
         _GRAPH, settled_limit=_NodeId(10), num_transit_nodes=_NodeId(2)
     )
 
-    assert ch.get_shortest_path(0, 2)["length"] == 2.0
-    assert tnr.get_shortest_path(0, 2)["length"] == 2.0
+    assert ch.get_shortest_path(0, 2)["weight"] == 2.0
+    assert tnr.get_shortest_path(0, 2)["weight"] == 2.0
 
 
 @pytest.mark.parametrize(
@@ -788,9 +919,9 @@ def test_graph_hierarchy_methods_refuse_wrong_option_types(
 
 def test_unknown_algorithm_fn_lists_valid_names(geograph):
     with pytest.raises(ValueError, match="dijkstra"):
-        geograph.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 0, "longitude": 2},
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
             algorithm_fn="no_such_algo",
         )
 
@@ -799,9 +930,9 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
     grid = GridGraph(x_size=4, y_size=4, blocks=[])
 
     with pytest.raises(ValueError, match="dijkstra"):
-        grid.get_shortest_path(
-            origin_node=(1, 1),
-            destination_node=(2, 2),
+        grid.get_route(
+            origin=(1, 1),
+            destination=(2, 2),
             algorithm_fn="no_such_algo",
         )
 
@@ -811,19 +942,40 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
     [
         ((0, 0), TypeError),
         ({"lat": 0, "lon": 0}, ValueError),
-        ({"latitude": "0", "longitude": 0}, ValueError),
+        ({"latitude": "0", "longitude": 0}, TypeError),
         ({"latitude": float("nan"), "longitude": 0}, ValueError),
+        ({"latitude": 91, "longitude": 0}, ValueError),
     ],
 )
-def test_get_shortest_path_refuses_bad_origin_node(geograph, point, error_type):
-    with pytest.raises(error_type, match="origin_node"):
-        geograph.get_shortest_path(
-            origin_node=point,
-            destination_node={"latitude": 0, "longitude": 2},
+def test_get_route_refuses_bad_origin(geograph, point, error_type):
+    with pytest.raises(error_type, match="origin"):
+        geograph.get_route(
+            origin=point,
+            destination={"latitude": 0, "longitude": 2},
         )
 
 
-def test_get_shortest_path_accepts_custom_mapping_with_get(geograph):
+def test_distance_matrix_names_the_wrong_point(geograph):
+    points = [
+        {"latitude": 0, "longitude": 0},
+        {"latitude": 0, "longitude": 2},
+        {"latitude": 91, "longitude": 0},
+    ]
+
+    with pytest.raises(ValueError, match=r"origins\[2\]"):
+        geograph.get_weight_matrix(points)
+
+
+def test_get_route_refuses_a_snap_circuity_of_0(geograph):
+    with pytest.raises(ValueError, match="snap_circuity must be above 0"):
+        geograph.get_route(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            snap_circuity=0,
+        )
+
+
+def test_get_route_accepts_custom_mapping_with_get(geograph):
     class _Point:
         def __init__(self, lat, lon):
             self._data = {"latitude": lat, "longitude": lon}
@@ -831,19 +983,17 @@ def test_get_shortest_path_accepts_custom_mapping_with_get(geograph):
         def get(self, key):
             return self._data.get(key)
 
-    result = geograph.get_shortest_path(
-        origin_node=_Point(0, 0), destination_node=_Point(0, 2)
-    )
+    result = geograph.get_route(origin=_Point(0, 0), destination=_Point(0, 2))
     assert result["length"] == pytest.approx(2.0)
 
 
-def test_get_pareto_paths_refuses_bad_origin_node(geograph):
+def test_get_pareto_routes_refuses_bad_origin(geograph):
     geograph.create_metric("cost", weight_per_km=2.0)
 
-    with pytest.raises(TypeError, match="origin_node"):
-        geograph.get_pareto_paths(
-            origin_node=(0, 0),
-            destination_node={"latitude": 0, "longitude": 2},
+    with pytest.raises(TypeError, match="origin"):
+        geograph.get_pareto_routes(
+            origin=(0, 0),
+            destination={"latitude": 0, "longitude": 2},
             metrics=["length", "cost"],
         )
 
@@ -872,33 +1022,33 @@ def test_create_metric_refuses_wrong_weight_and_mapping_arguments(
 @pytest.mark.parametrize(
     "kwargs, match",
     [
-        ({"max_paths": "3"}, "max_paths"),
-        ({"max_paths": True}, "max_paths"),
+        ({"max_routes": "3"}, "max_routes"),
+        ({"max_routes": True}, "max_routes"),
         ({"max_search_labels": "10"}, "max_search_labels"),
         ({"dominance_tolerance": "0.1"}, "dominance_tolerance"),
         ({"dominance_tolerance": True}, "dominance_tolerance"),
     ],
 )
-def test_get_pareto_paths_refuses_non_numeric_limits(geograph, kwargs, match):
+def test_get_pareto_routes_refuses_non_numeric_limits(geograph, kwargs, match):
     geograph.create_metric("cost", weight_per_km=2.0)
 
     with pytest.raises(TypeError, match=match):
-        geograph.get_pareto_paths(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 0, "longitude": 2},
+        geograph.get_pareto_routes(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
             metrics=["length", "cost"],
             **kwargs,
         )
 
 
-def test_get_pareto_paths_accepts_index_integer_limits(geograph):
+def test_get_pareto_routes_accepts_index_integer_limits(geograph):
     geograph.create_metric("cost", weight_per_km=2.0)
 
-    paths = geograph.get_pareto_paths(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 2},
+    paths = geograph.get_pareto_routes(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 0, "longitude": 2},
         metrics=["length", "cost"],
-        max_paths=_NodeId(2),
+        max_routes=_NodeId(2),
         max_search_labels=_NodeId(100),
     )
     assert len(paths) >= 1
@@ -941,4 +1091,4 @@ def test_tnr_hierarchy_refuses_non_numeric_heuristic_return(tnr_class):
 def test_ch_hierarchy_accepts_decimal_heuristic_return(ch_class):
     ch = ch_class(_GRAPH, heuristic_fn=lambda g, n: Decimal(1))
 
-    assert ch.get_shortest_path(0, 2)["length"] == 2.0
+    assert ch.get_shortest_path(0, 2)["weight"] == 2.0

@@ -26,7 +26,7 @@ from scgraph.sources.osm import (
     ROADS_BETWEEN_TOWNS,
 )
 from scgraph.sources.osm.reader import TurnRestriction, read_turn_restrictions
-from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.utils import has_cpp
 
 osmium = pytest.importorskip("osmium")
@@ -159,9 +159,9 @@ def test_an_edge_has_the_length_of_its_drawing(edges):
 
 def test_a_route_passes_each_shape_point_of_its_ways(whole_network):
     # Node 42 is 11 m away from the straight line between the nodes 40 and 41.
-    route = whole_network.get_shortest_path(
-        origin_node={"latitude": 4.0, "longitude": 0.0},
-        destination_node={"latitude": 4.0, "longitude": 0.01},
+    route = whole_network.get_route(
+        origin={"latitude": 4.0, "longitude": 0.0},
+        destination={"latitude": 4.0, "longitude": 0.01},
     )
 
     assert [4.0001, 0.005] in route["coordinate_path"]
@@ -271,14 +271,14 @@ def test_class_weight_per_km_may_name_a_class_that_the_loaded_roads_do_not_have(
     )
 
     # From the point of node 1 to the point of node 4, without an off-graph leg
-    route = network.get_shortest_path(
+    route = network.get_route(
         dict(zip(("latitude", "longitude"), _NODES[1])),
         dict(zip(("latitude", "longitude"), _NODES[4])),
         metric="minutes",
     )
 
     # The route goes through node 2.
-    assert route["metric_totals"]["minutes"] == pytest.approx(
+    assert route["metric_weights"]["minutes"] == pytest.approx(
         2.0 * (_km(1, 2) + _km(2, 4))
     )
 
@@ -546,8 +546,132 @@ def _edges_of_streets(tmp_path, street_tags, **load_arguments):
 
 def test_a_person_on_foot_goes_both_ways_on_a_one_way_street(tmp_path):
     one_way_street = {"highway": "primary", "oneway": "yes"}
-    edges = _edges_of_streets(tmp_path, [one_way_street], travel_profile="foot")
+    edges = _edges_of_streets(
+        tmp_path, [one_way_street], travel_profiles=["foot"]
+    )
     assert edges == {(1, 2), (2, 1)}
+
+
+def test_one_load_gives_each_edge_the_travel_profiles_that_may_take_it(
+    tmp_path,
+):
+    street_file = tmp_path / "one_way_street.osm"
+    _write_osm(
+        street_file,
+        {1: (0.0, 0.0), 2: (0.0, 0.01)},
+        [(1, [1, 2], {"highway": "residential", "oneway": "yes"})],
+    )
+
+    network = GeoGraph.load_from_osm(
+        street_file,
+        travel_profiles=["foot", "car"],
+        min_node_count_of_component=0,
+    )
+
+    # The rows follow the order of TRAVEL_PROFILE_TABLE: car, then foot
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): edge[
+            "travel_profiles"
+        ]
+        for edge in network.get_edges()
+    } == {(1, 2): ["car", "foot"], (2, 1): ["foot"]}
+
+
+# A loop of residential streets 1-2-3, and a spur from 3 to 4 that is one way for
+# a car. The spur is a dead end for a car, so only foot keeps it.
+def test_a_travel_profile_loses_a_way_outside_its_largest_component(tmp_path):
+    street_file = tmp_path / "loop_and_spur.osm"
+    _write_osm(
+        street_file,
+        {1: (0.0, 0.0), 2: (0.0, 0.01), 3: (0.01, 0.005), 4: (0.02, 0.005)},
+        [
+            (1, [1, 2, 3, 1], {"highway": "residential"}),
+            (2, [3, 4], {"highway": "residential", "oneway": "yes"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        street_file, travel_profiles=["car", "foot"]
+    )
+
+    osm_id = list(network.external_node_ids)
+    travel_profiles_of_spur = {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): edge[
+            "travel_profiles"
+        ]
+        for edge in network.get_edges()
+        if 4 in (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+    }
+    assert travel_profiles_of_spur == {(3, 4): ["foot"], (4, 3): ["foot"]}
+
+
+# A loop of motorways for a car, and a loop of footways for foot, with no node in
+# common. The largest component of each travel profile stays.
+def test_the_largest_components_of_two_travel_profiles_stay_apart(tmp_path):
+    loops_file = tmp_path / "two_loops.osm"
+    _write_osm(
+        loops_file,
+        {
+            **{node: (0.0, 0.01 * node) for node in (1, 2)},
+            3: (0.01, 0.015),
+            **{node: (0.1, 0.01 * node) for node in (4, 5)},
+            6: (0.11, 0.05),
+        },
+        [
+            (1, [1, 2, 3, 1], {"highway": "motorway"}),
+            (2, [4, 5, 6, 4], {"highway": "footway"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        loops_file,
+        classes=["motorway", "footway"],
+        travel_profiles=["car", "foot"],
+    )
+
+    assert {
+        (edge["edge_class"], tuple(edge["travel_profiles"]))
+        for edge in network.get_edges()
+    } == {("motorway", ("car",)), ("footway", ("foot",))}
+
+
+# Streets 1 and 2 are residential streets, open to car and foot. Street 3 is a
+# footway, open to foot only.
+def test_the_network_of_one_travel_profile_is_the_network_that_its_own_load_gives(
+    tmp_path,
+):
+    street_file = tmp_path / "streets.osm"
+    _write_osm(
+        street_file,
+        {node: (0.0, 0.01 * node) for node in range(1, 5)},
+        [
+            (1, [1, 2], {"highway": "residential"}),
+            (2, [2, 3], {"highway": "residential"}),
+            (3, [3, 4], {"highway": "footway"}),
+        ],
+    )
+
+    def edges(network):
+        osm_id = list(network.external_node_ids)
+        return sorted(
+            (
+                osm_id[edge["origin_id"]],
+                osm_id[edge["destination_id"]],
+                edge["length"],
+                edge["edge_class"],
+            )
+            for edge in network.get_edges()
+        )
+
+    both = GeoGraph.load_from_osm(street_file, travel_profiles=["car", "foot"])
+    car = GeoGraph.load_from_osm(street_file, travel_profiles=["car"])
+
+    # As the load, the selection keeps the largest component
+    car_of_both = both.select(
+        travel_profiles=["car"], min_node_count_of_component=None
+    )
+    assert edges(car_of_both) == edges(car)
 
 
 def test_a_person_on_foot_follows_a_one_way_footway_for_persons_on_foot(
@@ -555,7 +679,7 @@ def test_a_person_on_foot_follows_a_one_way_footway_for_persons_on_foot(
 ):
     one_way_footway = {"highway": "footway", "oneway:foot": "yes"}
     edges = _edges_of_streets(
-        tmp_path, [one_way_footway], travel_profile="foot"
+        tmp_path, [one_way_footway], travel_profiles=["foot"]
     )
     assert edges == {(1, 2)}
 
@@ -575,7 +699,7 @@ def test_a_bike_goes_both_ways_where_a_one_way_street_is_open_to_bikes(
         **two_way_tag_for_bikes,
     }
     edges = _edges_of_streets(
-        tmp_path, [one_way_street_open_to_bikes], travel_profile="bike"
+        tmp_path, [one_way_street_open_to_bikes], travel_profiles=["bike"]
     )
     assert edges == {(1, 2), (2, 1)}
 
@@ -597,7 +721,7 @@ def test_a_way_closed_to_the_travel_profile_is_left_out(
     closed_street = {"highway": "primary", **closing_tag}
     open_street = {"highway": "primary"}
     edges = _edges_of_streets(
-        tmp_path, [closed_street, open_street], travel_profile=travel_profile
+        tmp_path, [closed_street, open_street], travel_profiles=[travel_profile]
     )
     assert edges == {(2, 3), (3, 2)}
 
@@ -612,7 +736,7 @@ def test_the_most_specific_access_tag_key_decides(tmp_path):
     edges = _edges_of_streets(
         tmp_path,
         [private_street_open_to_persons_on_foot],
-        travel_profile="foot",
+        travel_profiles=["foot"],
     )
     assert edges == {(1, 2), (2, 1)}
 
@@ -646,7 +770,7 @@ def test_a_bike_takes_a_way_closed_by_default_only_where_a_tag_opens_it(
     way_open_to_bikes = {"highway": class_name, "bicycle": "yes"}
     way = {"highway": class_name}
     edges = _edges_of_streets(
-        tmp_path, [way_open_to_bikes, way], travel_profile="bike"
+        tmp_path, [way_open_to_bikes, way], travel_profiles=["bike"]
     )
     assert edges == {(1, 2), (2, 1)}
 
@@ -654,7 +778,7 @@ def test_a_bike_takes_a_way_closed_by_default_only_where_a_tag_opens_it(
 def test_a_person_on_foot_without_classes_keeps_a_footway(tmp_path):
     # A car takes no footway without an access tag
     edges = _edges_of_streets(
-        tmp_path, [{"highway": "footway"}], travel_profile="foot"
+        tmp_path, [{"highway": "footway"}], travel_profiles=["foot"]
     )
     assert edges == {(1, 2), (2, 1)}
 
@@ -670,7 +794,7 @@ def test_a_way_lower_than_the_vehicle_is_left_out(tmp_path, max_height):
     edges = _edges_of_streets(
         tmp_path,
         [low_bridge, open_street],
-        travel_profile_rules={"vehicle": {"height_in_meters": 4.2}},
+        travel_profile_rules={"car": {"vehicle": {"height_in_meters": 4.2}}},
     )
     assert edges == {(2, 3), (3, 2)}
 
@@ -683,7 +807,7 @@ def test_a_way_as_high_as_the_vehicle_or_higher_is_kept(tmp_path, max_height):
     edges = _edges_of_streets(
         tmp_path,
         [bridge],
-        travel_profile_rules={"vehicle": {"height_in_meters": 4.0}},
+        travel_profile_rules={"car": {"vehicle": {"height_in_meters": 4.0}}},
     )
     assert edges == {(1, 2), (2, 1)}
 
@@ -707,8 +831,8 @@ def test_a_way_too_weak_for_the_truck_is_left_out(tmp_path, weight_tag):
     edges = _edges_of_streets(
         tmp_path,
         [weak_bridge, open_street],
-        travel_profile="truck",
-        travel_profile_rules={"vehicle": {"weight_in_tonnes": 19}},
+        travel_profiles=["truck"],
+        travel_profile_rules={"truck": {"vehicle": {"weight_in_tonnes": 19}}},
     )
     assert edges == {(2, 3), (3, 2)}
 
@@ -723,8 +847,8 @@ def test_a_way_as_strong_as_the_truck_stays_open(tmp_path, weight_tag):
     edges = _edges_of_streets(
         tmp_path,
         [strong_bridge],
-        travel_profile="truck",
-        travel_profile_rules={"vehicle": {"weight_in_tonnes": 19}},
+        travel_profiles=["truck"],
+        travel_profile_rules={"truck": {"vehicle": {"weight_in_tonnes": 19}}},
     )
     assert edges == {(1, 2), (2, 1)}
 
@@ -735,8 +859,8 @@ def test_a_way_narrower_than_the_truck_is_left_out(tmp_path):
     edges = _edges_of_streets(
         tmp_path,
         [narrow_street, open_street],
-        travel_profile="truck",
-        travel_profile_rules={"vehicle": {"width_in_meters": 2.5}},
+        travel_profiles=["truck"],
+        travel_profile_rules={"truck": {"vehicle": {"width_in_meters": 2.5}}},
     )
     assert edges == {(2, 3), (3, 2)}
 
@@ -759,7 +883,7 @@ def test_a_ferry_closed_to_motor_vehicles_carries_a_person_on_foot(tmp_path):
         ],
     )
 
-    network = GeoGraph.load_from_osm(crossing_file, travel_profile="foot")
+    network = GeoGraph.load_from_osm(crossing_file, travel_profiles=["foot"])
 
     osm_id = list(network.external_node_ids)
     assert {
@@ -773,9 +897,9 @@ def test_a_ferry_closed_to_motor_vehicles_carries_a_person_on_foot(tmp_path):
 @pytest.mark.parametrize(
     "arguments, message",
     [
-        ({"travel_profile": "trucks"}, "did you mean 'truck'"),
+        ({"travel_profiles": ["trucks"]}, "did you mean 'truck'"),
         (
-            {"travel_profile_rules": {"follows_oneway": False}},
+            {"travel_profile_rules": {"car": {"follows_oneway": False}}},
             "did you mean 'follows_one_way'",
         ),
     ],
@@ -789,7 +913,7 @@ def test_an_unknown_travel_profile_or_rule_is_refused_with_the_closest_name(
 
 
 # A car takes a cycleway only where a tag opens it. So the cycleways, loaded
-# without `travel_profile="bike"`, would lose most of their ways without a word.
+# without `travel_profiles=["bike"]`, would lose most of their ways without a word.
 def test_classes_closed_to_the_travel_profile_warn(tmp_path):
     cycleway_open_to_cars = {"highway": "cycleway", "motorcar": "yes"}
     with pytest.warns(
@@ -804,8 +928,8 @@ def test_a_height_given_for_a_person_on_foot_warns_that_it_has_no_effect(
     with pytest.warns(UserWarning, match="no effect"):
         GeoGraph.load_from_osm(
             osm_file,
-            travel_profile="foot",
-            travel_profile_rules={"vehicle": {"height_in_meters": 4}},
+            travel_profiles=["foot"],
+            travel_profile_rules={"foot": {"vehicle": {"height_in_meters": 4}}},
             lazy=True,
         )
 
@@ -838,7 +962,9 @@ def test_a_height_given_for_a_person_on_foot_warns_that_it_has_no_effect(
         (
             {
                 "way_filter_fn": _select_main_roads,
-                "travel_profile_rules": {"vehicle": {"height_in_meters": 4}},
+                "travel_profile_rules": {
+                    "car": {"vehicle": {"height_in_meters": 4}}
+                },
             },
             "vehicle",
         ),
@@ -929,7 +1055,7 @@ def test_a_way_goes_to_the_first_select_that_keeps_it(osm_file):
 
     _, polylines = osm.locate_ways(osm_file, selects, ("highway",))
 
-    assert {kind for _, kind, _, _, _, _, _ in polylines} == {"ways"}
+    assert {kind for _, kind, *_ in polylines} == {"ways"}
 
 
 def test_a_way_that_two_modes_keep_goes_to_each_of_them(osm_file):
@@ -945,9 +1071,7 @@ def test_a_way_that_two_modes_keep_goes_to_each_of_them(osm_file):
 
     # Way 3 is the primary road from node 5 to node 6. Both modes keep it.
     modes_of_way_3 = {
-        mode
-        for mode, _, _, _, vertices, _, _ in polylines
-        if vertices[0][0] == 5
+        mode for mode, _, _, vertices, *_ in polylines if vertices[0][0] == 5
     }
     assert modes_of_way_3 == {"road", "primary_road"}
 
@@ -1200,7 +1324,7 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
     step1_osm_sources.PLANET["download"](planet_url, layout)
 
     restrictions = read_turn_restrictions(
-        step1_osm_sources.get_source(layout), read_travel_profile("car")
+        step1_osm_sources.get_source(layout), read_travel_profile_table(["car"])
     )
 
     assert restrictions == [
@@ -1210,6 +1334,7 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
             via_node_id=2,
             via_way_ids=[],
             to_way_id=2,
+            closed_access=1,
         )
     ]
 

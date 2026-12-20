@@ -260,7 +260,12 @@ def find_pipeline_options(
             f"`OPTIONS` names {without_default}: each name must be a parameter "
             "of `build` with a default"
         )
-    return required, {option: parameters[option].default for option in declared}
+    # The JSON form gives each caller its own copy of a default, in the form that
+    # `_resolve_options` compares
+    return required, {
+        option: json.loads(json.dumps(parameters[option].default))
+        for option in declared
+    }
 
 
 def _resolve_options(
@@ -492,7 +497,7 @@ def _download_sources(
 
 
 def _write_network(
-    network: tuple[dict, list[dict], list[dict] | None],
+    network: tuple[dict, list[dict], list[dict] | None, list[dict] | None],
     filename: Path,
     metadata: dict,
 ) -> str:
@@ -500,15 +505,15 @@ def _write_network(
     the build in its header. Return the digest of the file.
 
     Args:
-        network: `(arrays, node_mode_table, class_table)`, as the docstring of
-            `scgraph.pipelines` gives them. The nodes of `arrays` are already in the
+        network: `(arrays, node_mode_table, class_table, travel_profile_table)`, as
+            the docstring of `scgraph.pipelines` gives them. The nodes of `arrays` are already in the
             order of a network file.
         filename: The path of the network file.
         metadata: The metadata of the build (`pipelines.build_metadata`). The
             sources of a network with elevations also get the record of the
             elevation tiles.
     """
-    arrays, node_mode_table, class_table = network
+    arrays, node_mode_table, class_table, travel_profile_table = network
     if network_file.ELEVATION_ARRAYS[0] in arrays:
         # A network with elevations credits the tiles in its sources
         metadata = elevation_tiles.add_credit_of_elevation_tiles(metadata)
@@ -524,6 +529,7 @@ def _write_network(
                 "node_mode_ids", bytes(len(arrays["node_first_edge_ids"]) - 1)
             ),
             class_table=class_table if "edge_class_ids" in arrays else None,
+            travel_profile_table=travel_profile_table,
         ),
     )
 
