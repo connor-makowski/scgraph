@@ -124,7 +124,7 @@ class GeoGraph(
         - The geograph records the default reduction of `create_reduction`, which its first query builds. `remove_reduction()` drops it
         - The attribute `graph_object` is the `Graph` object that holds the edges of the geograph
         - Change the edges only with the methods `add_edge`, `remove_edge`, `add_node` and `remove_node` of the geograph or of `graph_object`
-        - If the count of the edges changes in another way, `create_metric` and `save_as_scgraph` raise a ValueError
+        - In pure Python, a write into `graph_object.graph` changes the edges. `create_metric` and `save_as_scgraph` then raise a ValueError only when the geograph read its edges before the write, and the write changed their count. With the C++ extension, such a write changes a copy and has no effect
         - Read `graph_object.graph` and `graph`, and do not write into them. ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does with the C++ extension and in pure Python
         - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_route`, `get_weight_matrix`, `get_path_weight` and `get_graph_object` use it
         - `default_metric` is 'length', until a loader or the caller sets it to another name in `metrics`

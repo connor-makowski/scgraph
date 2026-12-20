@@ -475,7 +475,7 @@ class GeoGraphMetrics:
 
         Raises:
 
-        - `TypeError`: `lazy` is not a bool, or `edge_weight_fn` is not callable
+        - `TypeError`: `lazy` is not a bool, `edge_weight_fn` is not callable, or an argument that takes a dict gets a value of another type
         - `ValueError`: An argument breaks a rule above. The message names the argument, or the two nodes of the first edge with a weight below zero or not a number
         """
         self._sync_graph_edits()
