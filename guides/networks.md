@@ -312,7 +312,7 @@ door_to_door = GeoGraph.join([paris, boston, world])
 - A road node is a node of the node mode `road`, and a rail node is a node of the node mode `rail`. A geograph whose node mode has no name gets no connector, and a warning gives its position, such as `geographs[1]`. The argument `node_mode` of `load_from_geojson`, `load_from_osm` and `load_from_osmnx_graph` gives the name.
 - `connection_points` joins two geographs at points that you give. [Joining GeoGraphs](https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#joining-geographs) shows it on two graphs of your own.
 - A join adds edges at the hubs and at the connection points only. Two geographs of neighbouring regions are not joined at their border: build them together with `build_geograph(..., regions=[...])`.
-- The node ids change. The joined geograph keeps the metric `length` only. Create the other metrics on it. It keeps the elevations when every geograph has them.
+- The node ids change. The joined geograph keeps the metric `length`, and a [metric by travel profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-by-travel-profile) that is the same in every geograph. Create the other metrics on it. It keeps the elevations when every geograph has them.
 - The geographs that the call joins do not change.
 
 The docstring of `GeoGraph.join` gives what the joined geograph holds, in a table.

@@ -276,7 +276,7 @@ Two docstrings explain this code with an example:
   * A search on the graph of a metric returns `{"path", "weight"}`, and `weight` holds the weight of the route in the metric.
   * On a reduced geograph, the graph of each metric reads the one reduction of the geograph (section 4).
   * On a geograph of two travel profiles or more, the graph of a query holds the weights of the metric for its travel profile: the weights of the metric, with infinity on each edge that the profile may not take. Every search reads an infinite weight as a closed edge, so no kernel knows the travel profiles. An open edge keeps its weight, bit for bit.
-  * A `TravelProfileNetwork` holds what the queries of one travel profile read: one record of weights for each metric, `length` included, the reduction, and the snapping indexes. Each record holds 8 bytes for each edge, beside the weights of the metric itself. The first query of a travel profile builds these records for every metric, and builds nothing for the other travel profiles. So a route does not depend on the order of the queries. An edit, `create_metric`, `remove_metric`, `add_elevations` and `reset_cache()` drop the records that they change.
+  * A `TravelProfileNetwork` holds what the queries of one travel profile read: one record of weights for each metric, `length` included, the reduction, and the snapping indexes. Each record holds 8 bytes for each edge, beside the weights of the metric itself. The first query of a travel profile builds these records for every metric, and builds nothing for the other travel profiles. So a route does not depend on the order of the queries. The geograph keeps only the definition of a metric by travel profile (docstring of [`metric.py`](scgraph/metrics/metric.py)): the weights of each travel profile are in its records. An edit, `create_metric`, `remove_metric`, `add_elevations` and `reset_cache()` drop the records that they change.
   * Each travel profile has its own reduction, which holds the edges that are open to it (step 9 of the docstring of `scgraph/geographs/geograph_reduction.py`). `graph_object` holds the edges of every travel profile, and the queries do not read it. So the geograph gives it no reduction, and a search on it can give a route that no travel profile may take.
 
 **After an edit.** An edit of the graph changes the ids of the edges, so an array by edge id is out of date. This table gives what scgraph does with each part:
@@ -638,7 +638,7 @@ scgraph keeps the networks that it builds or downloads in a cache directory (def
 
 ## 7. Network File Format
 
-A `.scgraph` file stores the edges, the node points, the metrics and the metadata of one network, in one file that loads fast. For a metric, it stores the weights, not the weights per km or the function that made them. It does not store the default metric. scgraph reads and writes it with the Python standard library only.
+A `.scgraph` file stores the edges, the node points, the metrics and the metadata of one network, in one file that loads fast. For a metric, it stores the weights, not the weights per km or the function that made them. For a metric by travel profile, it stores the weights per km. It does not store the default metric. scgraph reads and writes it with the Python standard library only.
 
 This section specifies `format_version` 1. A file of `build_geograph` records its scgraph version in `metadata.software.scgraph`. For a version of scgraph on PyPI, this section at the git tag of that version specifies the file.
 
@@ -746,6 +746,15 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 
 **A row of `metadata.metrics`.** It has the `name` of the metric (small letters, digits and `_`, starting with a letter), and may have a free-text `units` and `description`. The row of `length` has its `units`: `km`, `m`, `mi` or `ft`. Each other row has `off_graph_weight_per_km`, zero or more: the weight of 1 km of an off-graph leg.
 
+The row of a metric by travel profile has a `definition` in place of `off_graph_weight_per_km`, and the file has no array for this metric. The definition holds the arguments of `create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub` and `off_graph_weight_per_km`, or `weighted_sum_of`. JSON has no infinity and no key `None`. So `null` is an infinite weight, and the key `"null"` is the edge mode `None`. For example, the hours of a car and of a bike, with the motorways closed to the bike:
+
+```json
+{"name": "hours", "units": "h", "definition": {
+    "weight_per_km": {"road": {"car": 0.0167, "bike": 0.0667}},
+    "class_weight_per_km": {"motorway": {"car": 0.0091, "bike": null}},
+    "off_graph_weight_per_km": {"car": 0.0333, "bike": 0.0667}}}
+```
+
 **The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve.
 
 **One node mode.** The file has no `node_modes` only if its one node mode is the row with `name: None` and no other key.
@@ -768,7 +777,7 @@ The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitud
 | `node_first_edge_ids` | `int32` | $N + 1$ | node, and one more | The id of its first edge: the edges of node $u$ are `node_first_edge_ids[u]` to `node_first_edge_ids[u+1] - 1`. |
 | `edge_destination_node_ids` | `int32` | $M$ | edge | Its end node. |
 | `metric_length` | `float64` | $M$ | edge | Its length, in the `units` of `length`. |
-| `metric_<name>` *(opt)* | `float64` | $M$ | edge | Its weight in the metric `<name>`, infinity if closed, never below zero or NaN. |
+| `metric_<name>` *(opt)* | `float64` | $M$ | edge | Its weight in the metric `<name>`, infinity if closed, never below zero or NaN. A metric with a `definition` in its row has no array. |
 | `edge_class_ids` *(opt)* | `uint8` | $M$ | edge | Its class id: a row of `metadata.classes`, or 255 for no class. |
 | `edge_travel_profile_access` *(opt)* | `uint8` | $M$ | edge | Its travel profile access: bit $i$ is set when the travel profile of row $i$ of `metadata.travel_profiles` may take the edge, in its direction. 255 opens it to every travel profile. With the rows `car` and `foot`, 2 is an edge open to `foot` only. |
 | `edge_elevation_gains_dm` *(opt)* | `uint16` | $M$ | edge | The height that it climbs along its line, in decimetres (`add_elevations`). |

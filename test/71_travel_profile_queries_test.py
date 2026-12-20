@@ -245,3 +245,104 @@ def test_the_closest_node_is_the_node_where_a_query_by_car_starts(
 ):
     # The start of the footway, the node 2, is closer to the point
     assert road_and_footway.get_closest_node_id(_point(0.0015, 0.0)) == 0
+
+
+_CLASSES = [{"name": name, "edge_mode": "road"} for name in ("street", "ferry")]
+_HOURS = {
+    "weight_per_km": {"road": {"car": 1 / 60, "foot": 1 / 5}, None: 1},
+    "class_weight_per_km": {"ferry": 1 / 35},
+    "off_graph_weight_per_km": {"car": 1 / 30, "foot": 1 / 4},
+}
+_WEST_OF_CORNER_0 = _point(0.0, -0.001)
+_OFF_GRAPH_KM = great_circle_km((0.0, -0.001), _CORNERS[0])
+
+
+@pytest.fixture
+def square_with_hours(tmp_path):
+    """The square of streets, with one class and a metric by travel profile."""
+    square = GeoGraph.load_from_scgraph(
+        write_network_of_points_and_edges(
+            tmp_path / "classes.scgraph",
+            CAR_AND_FOOT_TABLE,
+            _CORNERS,
+            _STREETS,
+            header={"classes": _CLASSES},
+        )
+    )
+    square.create_metric("hours", **_HOURS)
+    square.create_metric("euros", weighted_sum_of={"hours": 20})
+    return square
+
+
+def _keep(geograph, path):
+    return geograph
+
+
+def _save_and_load(geograph, path):
+    geograph.save_as_scgraph(str(path))
+    return GeoGraph.load_from_scgraph(str(path))
+
+
+def _select(geograph, path):
+    return geograph.select(min_node_count_of_component=0)
+
+
+def _join_to_itself(geograph, path):
+    return GeoGraph.join([geograph, geograph], connection_points=[_CORNERS[2]])
+
+
+@pytest.mark.parametrize(
+    "change", [_keep, _save_and_load, _select, _join_to_itself]
+)
+def test_a_route_has_the_hours_and_the_euros_of_its_travel_profile(
+    square_with_hours, tmp_path, change
+):
+    route = change(square_with_hours, tmp_path / "hours.scgraph").get_route(
+        _WEST_OF_CORNER_0, _CORNER_1, metric="hours", travel_profile="foot"
+    )
+
+    hours = _OFF_GRAPH_KM / 4 + _STRAIGHT_KM / 5
+    assert route["metric_weights"]["hours"] == pytest.approx(hours)
+    assert route["metric_weights"]["euros"] == pytest.approx(20 * hours)
+
+
+@pytest.mark.parametrize(
+    "argument, weights",
+    [
+        ("weight_per_km", {"road": {"car": 1}}),
+        ("class_weight_per_km", {"ferry": {"car": 1}}),
+        ("off_graph_weight_per_km", {"car": 1}),
+    ],
+)
+def test_a_metric_without_a_weight_for_a_travel_profile_is_refused(
+    square_with_hours, argument, weights
+):
+    with pytest.raises(ValueError, match=f"profile 'foot' in {argument}"):
+        square_with_hours.create_metric("x", **_HOURS | {argument: weights})
+
+
+def test_a_metric_that_a_sum_by_travel_profile_names_cannot_be_removed(
+    square_with_hours,
+):
+    with pytest.raises(
+        ValueError, match=r"Call remove_metric\('euros'\) first"
+    ):
+        square_with_hours.remove_metric("hours")
+
+
+def test_a_file_with_a_wrong_definition_of_a_metric_is_refused(tmp_path):
+    wrong = {"weight_per_km": {"road": {"car": -1, "foot": 1}}}
+    metrics = [
+        {"name": "length", "units": "km"},
+        {"name": "hours", "definition": wrong},
+    ]
+    path = write_network_of_points_and_edges(
+        tmp_path / "wrong.scgraph",
+        CAR_AND_FOOT_TABLE,
+        _CORNERS,
+        _STREETS,
+        header={"classes": _CLASSES, "metrics": metrics},
+    )
+
+    with pytest.raises(ValueError, match="definition of the metric 'hours'"):
+        GeoGraph.load_from_scgraph(path)

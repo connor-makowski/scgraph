@@ -103,6 +103,29 @@ on_foot = streets.get_route(origin=origin, destination=destination, travel_profi
 - The first query of a travel profile builds its weights, its reduction and its snapping index. `prepare()` builds them for the default travel profile, and `prepare(travel_profiles=["car", "foot"])` builds them for these two. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md) (section 2) gives their memory.
 - `graph_object` holds the edges of every travel profile. A search on it can give a route that no travel profile may take. Search `get_graph_object(travel_profile="car")` instead.
 
+### A Metric by Travel Profile
+
+A car and a bike do not have the same speed on a street. In `create_metric`, a weight per km may be a dictionary that gives the weight of each travel profile:
+
+```py
+streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "bike"])
+streets.create_metric(
+    "hours",
+    weight_per_km={"road": {"car": 1 / 60, "bike": 1 / 15}},
+    class_weight_per_km={"motorway": {"car": 1 / 110, "bike": float("inf")}, "ferry": 1 / 35},
+    off_graph_weight_per_km={"car": 1 / 30, "bike": 1 / 15},
+    units="h",
+)
+hours_by_bike = streets.get_route(
+    origin=origin, destination=destination, metric="hours", travel_profile="bike"
+)["metric_weights"]["hours"]
+```
+
+- The edge mode of a ferry that carries cars or bikes is `road`. Without a weight for the class `ferry`, a bike on board has a speed of 15 km/h. One number gives the ferry the same speed for every travel profile.
+- Each dictionary has a weight for every travel profile of the network. Infinity closes the edges to a travel profile.
+- A `weighted_sum_of` that names `hours`, such as a cost, is also by travel profile.
+- `get_edges` and `get_path_edges` leave these metrics out, because an edge has one weight for each travel profile.
+
 ## Choosing an Algorithm
 
 `algorithm_fn` names the algorithm of a query. The default, `'bidirectional_buckets'`, is adapted to a single query on a geographic network.

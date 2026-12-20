@@ -218,7 +218,7 @@ class GeoGraphEdges:
 
         - A list with one dictionary for each edge, in the order of the origins: `{"origin_id", "destination_id", "length", "edge_class", "edge_mode", "metric_weights"}`
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
-        - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric
+        - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric. A metric by travel profile (see `create_metric`) is left out: `get_graph_object(metric, travel_profile)` gives its weights for one travel profile
         - A geograph with travel profiles (see `travel_profile_table`) also gives `travel_profiles`, the names of the travel profiles that may take the edge in its direction
         - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
@@ -270,10 +270,12 @@ class GeoGraphEdges:
         *,
         include_metrics: Iterable[str] | None = None,
         computing: frozenset[str] = frozenset(),
+        travel_profile_id: int | None = None,
     ) -> Iterator[dict]:
         """Yield the dictionary of each edge, as `get_edges` returns it. `edges`
         gives each edge as (origin id, edge id). When `include_metrics` is given,
-        only those metrics (excluding any in `computing`) are populated."""
+        only those metrics (excluding any in `computing`) are populated. A metric by
+        travel profile needs `travel_profile_id`: without it, it is left out."""
         _, edge_destination_node_ids, lengths = self._read_edge_arrays()
         find_class = self._edge_classes.find_class
         find_value = self._edge_classes.find_value
@@ -286,11 +288,15 @@ class GeoGraphEdges:
                     continue
                 metric_record = metrics[name]
                 self._ensure_metric_weights(metric_record, computing)
-                weights_of_metrics.append((name, metric_record.weights))
+                if metric_record.weights is not None:
+                    weights_of_metrics.append((name, metric_record.weights))
         else:
             weights_of_metrics = [
                 (name, metric_record.weights)
-                for name, metric_record in self._read_metrics().items()
+                for name, metric_record in self._read_metrics_for_travel_profile(
+                    travel_profile_id
+                ).items()
+                if name != "length" and metric_record.weights is not None
             ]
         # The arrays of the elevations, by the key of the dictionary of an edge.
         # A value is in tenths of the unit of its key: decimetres for metres,

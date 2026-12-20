@@ -352,15 +352,14 @@ class GeoGraphUtils:
         off_graph_km = off_graph_circuity * self._get_off_graph_km(
             path, origin, destination
         )
+        record = self._read_metric(metric, travel_profile_id=travel_profile_id)
         weight = (
             self._get_graph_object(metric, travel_profile_id).get_path_weight(
                 path
             )
-            + off_graph_km * self._read_metric(metric).off_graph_weight_per_km
+            + off_graph_km * record.off_graph_weight_per_km
         )
-        return self._read_metric(metric).convert_weight(
-            weight, output_length_units
-        )
+        return record.convert_weight(weight, output_length_units)
 
     def validate(
         self,
@@ -459,10 +458,13 @@ class GeoGraphRouting:
             )
         return self._node_radians
 
-    def _get_path_weight_in_metric(self, path: list[int], metric: str) -> float:
+    def _get_path_weight_in_metric(
+        self, path: list[int], metric: str, travel_profile_id: int | None
+    ) -> float:
         # The weight of a path in a metric: the sum of the weights of its edges
         return _add_path_weights(
-            self._read_metric_weights(metric), self._find_edge_ids_of_path(path)
+            self._read_metric_weights(metric, travel_profile_id),
+            self._find_edge_ids_of_path(path),
         )
 
     def _get_metric_weights_of_route(
@@ -472,6 +474,7 @@ class GeoGraphRouting:
         origin: Sequence[float],
         destination: Sequence[float],
         off_graph_circuity: float,
+        travel_profile_id: int | None,
     ) -> dict[str, float]:
         """Return the weight of a route in each metric other than `length`: the
         weight of each edge of `path`, plus the off-graph legs from the points
@@ -484,7 +487,10 @@ class GeoGraphRouting:
         return {
             name: _add_path_weights(metric_record.weights, edge_ids)
             + off_graph_km * metric_record.off_graph_weight_per_km
-            for name, metric_record in self._read_metrics().items()
+            for name, metric_record in self._read_metrics_for_travel_profile(
+                travel_profile_id
+            ).items()
+            if name != "length"
         }
 
     def _get_off_graph_km(
@@ -541,6 +547,7 @@ class GeoGraphRouting:
         destination: Sequence[float],
         off_graph_circuity: float,
         get_intermediate_nodes: bool,
+        travel_profile_id: int | None,
     ) -> tuple[list[dict], list[dict]]:
         """Return the legs and the transfers of a route, as `get_route`
         describes them. `_cut_legs` makes the legs on the network from the edges of
@@ -549,14 +556,17 @@ class GeoGraphRouting:
         the geograph, and each coordinate path is a list of [latitude, longitude].
         `_format_leg` then gives a leg the units and the format that the query asks
         for."""
-        legs = _cut_legs(list(self._iter_edge_dicts(zip(path, edge_ids))))
+        edges = self._iter_edge_dicts(
+            zip(path, edge_ids), travel_profile_id=travel_profile_id
+        )
+        legs = _cut_legs(list(edges))
         transfers = self._get_transfers(legs)
         for leg in legs:
             leg["coordinate_path"] = self._get_coordinate_path(
                 leg.pop("path"), get_intermediate_nodes=get_intermediate_nodes
             )
         off_graph_legs = self._get_off_graph_legs(
-            path, origin, destination, off_graph_circuity
+            path, origin, destination, off_graph_circuity, travel_profile_id
         )
         return [off_graph_legs[0], *legs, *off_graph_legs[1:]], transfers
 
@@ -580,12 +590,14 @@ class GeoGraphRouting:
         origin: Sequence[float],
         destination: Sequence[float],
         off_graph_circuity: float,
+        travel_profile_id: int | None,
     ) -> list[dict]:
         """Return the off-graph legs of a route (`_list_off_graph_legs`), with
         the keys of a leg of `_cut_legs` and a `coordinate_path` in place of
         `path`. An off-graph leg has the weight that
         `_get_metric_weights_of_route` gives it in the weights of the route."""
         units_per_km = get_units_per_km(self.geograph_units)
+        records = self._read_metrics_for_travel_profile(travel_profile_id)
         off_graph_legs = []
         for points, km in self._list_off_graph_legs(path, origin, destination):
             off_graph_km = off_graph_circuity * km
@@ -596,7 +608,8 @@ class GeoGraphRouting:
                     "metric_weights": {
                         name: off_graph_km
                         * metric_record.off_graph_weight_per_km
-                        for name, metric_record in self._read_metrics().items()
+                        for name, metric_record in records.items()
+                        if name != "length"
                     },
                     "class_lengths": {},
                     "coordinate_path": points,
@@ -961,7 +974,7 @@ class GeoGraphRouting:
             )
             if metric != "length":
                 off_graph_weight_per_unit = self._read_metric(
-                    metric
+                    metric, travel_profile_id=travel_profile_id
                 ).off_graph_weight_per_km / get_units_per_km(units)
                 if off_graph_weight_per_unit != 1.0:
                     direct_length *= off_graph_weight_per_unit
@@ -1041,7 +1054,11 @@ class GeoGraphRouting:
             if metric != "length":
                 direct_length, origin_id, destination_id = (
                     self._convert_to_metric(
-                        metric, direct_length, origin_id, destination_id
+                        metric,
+                        direct_length,
+                        origin_id,
+                        destination_id,
+                        travel_profile_id,
                     )
                 )
             if debug_enabled:
@@ -1186,7 +1203,12 @@ class GeoGraphRouting:
         if has_metrics:
             route["metric_weights"].update(
                 self._get_metric_weights_of_route(
-                    path, edge_ids, origin, destination, off_graph_circuity
+                    path,
+                    edge_ids,
+                    origin,
+                    destination,
+                    off_graph_circuity,
+                    travel_profile_id,
                 )
             )
         if search_metric is not None:
@@ -1213,6 +1235,7 @@ class GeoGraphRouting:
                 destination,
                 off_graph_circuity,
                 get_intermediate_nodes,
+                travel_profile_id,
             )
             for leg in route["legs"]:
                 self._format_leg(
@@ -1428,7 +1451,9 @@ class GeoGraphRouting:
                 # two off-graph legs. The nodes of one junction share one point,
                 # so every pair of an origin node and a destination node gives
                 # the same legs.
-                first_metric = self._read_metric(metrics[0])
+                first_metric = self._read_metric(
+                    metrics[0], travel_profile_id=travel_profile_id
+                )
                 off_graph_km = off_graph_circuity * self._get_off_graph_km(
                     [origin_node_ids[0], destination_node_ids[0]],
                     origin_coordinates,
@@ -1734,6 +1759,7 @@ class GeoGraphRouting:
         direct_length: float,
         origin_id: dict[int, float],
         destination_id: dict[int, float],
+        travel_profile_id: int | None,
     ) -> tuple[float, dict[int, float], dict[int, float]]:
         """Return the length of the direct line and the lengths from each query
         point to its nodes as weights of `metric`: in the search, the weight of
@@ -1741,7 +1767,7 @@ class GeoGraphRouting:
         off-graph leg in the metric. A weight of 1 per length unit, as for
         `length`, returns the arguments without a copy."""
         off_graph_weight_per_unit = self._read_metric(
-            metric
+            metric, travel_profile_id=travel_profile_id
         ).off_graph_weight_per_km / get_units_per_km(self.geograph_units)
         if off_graph_weight_per_unit == 1.0:
             return direct_length, origin_id, destination_id
@@ -1973,7 +1999,9 @@ class GeoGraphRouting:
         graph_object = self._get_graph_object(metric, travel_profile_id)
         if output_metric is None:
             output_metric = metric
-        output_metric_record = self._read_metric(output_metric)
+        output_metric_record = self._read_metric(
+            output_metric, travel_profile_id=travel_profile_id
+        )
         # A length is converted to `output_length_units`. A weight in another
         # metric stays in the unit of its metric, and the factor is 1.
         length_unit_factor = output_metric_record.convert_weight(
@@ -2019,7 +2047,9 @@ class GeoGraphRouting:
             weights_from_each_origin = [
                 [
                     (
-                        self._get_path_weight_in_metric(path, output_metric)
+                        self._get_path_weight_in_metric(
+                            path, output_metric, travel_profile_id
+                        )
                         if path
                         else float("inf")
                     )

@@ -160,8 +160,8 @@ class GeoGraphIO:
         - `metrics`
             - Type: list[str] | None
             - What: The names of the metrics whose weights the file holds; `length` is always written as `distance`
-            - Default: None, which writes every metric of the geograph
-            - Note: An unknown name raises a ValueError, as in `get_route`, and a string raises a TypeError
+            - Default: None, which writes every metric of the geograph, except a metric by travel profile (see `create_metric`)
+            - Note: An unknown name or a metric by travel profile raises a ValueError, and a string raises a TypeError
             - Note: With `compact=True`, the file holds the lines only, so `metrics` has no effect
 
         """
@@ -170,10 +170,18 @@ class GeoGraphIO:
         check_is_not_string(metrics, "metrics")
         check_save_path(filename)
         if metrics is None:
-            metrics = list(self._read_metrics())
+            metrics = [
+                name
+                for name, record in self._read_metrics().items()
+                if not record.is_by_travel_profile
+            ]
         # An unknown name raises the ValueError of a query by this metric
         for metric in metrics:
-            self._read_metric(metric)
+            if self._read_metric(metric).is_by_travel_profile:
+                raise ValueError(
+                    f"A GeoJSON file cannot hold {metric!r}, a metric by travel "
+                    "profile: an edge has one weight for each travel profile"
+                )
         metrics = [metric for metric in metrics if metric != "length"]
         has_classes = bool(self.class_table)
         has_travel_profiles = bool(self.travel_profile_table)
@@ -318,7 +326,7 @@ class GeoGraphIO:
 
         - Save the current geograph as a binary network file, much faster to load than graphjson
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
-        - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics with their weights and the GeoGraph defaults are saved; `default_metric` is not saved
+        - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics and the GeoGraph defaults are saved; `default_metric` is not saved. A metric has its weights in the file, and a metric by travel profile has its definition (see `create_metric`)
         - The elevations of the nodes and of the edges are saved, if the geograph has them (see `add_elevations`)
         - The nodes are written node mode by node mode, in the order of `node_modes`, and in Hilbert order within each node mode (nodes close on the globe get close ids); the geograph itself is not renumbered, and each node keeps its id in `external_node_ids`
         - A geograph loaded from a network file or from OpenStreetMap already has this order, until an edit adds a node. While its edges and its nodes are not edited, the save writes the arrays that it holds, without a copy

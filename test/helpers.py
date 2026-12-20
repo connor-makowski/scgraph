@@ -44,14 +44,15 @@ def assert_result(realized, expected):
 
 
 def write_network_of_points_and_edges(
-    path, travel_profile_table, points, edges, lengths=None
+    path, travel_profile_table, points, edges, lengths=None, header=None
 ):
     """Write a network file, as a pipeline writes it, and return its path.
     `points` holds the (latitude, longitude) of each node. `edges` holds
     (origin id, destination id, access) by origin id: bit i of the access is set
     when the travel profile of row i of `travel_profile_table` may take the edge.
     The length of an edge is the distance of its ends, or its value in
-    `lengths`."""
+    `lengths`. `header` gives more keys of the header. With its key `classes`, every
+    edge has the first class."""
     from array import array
 
     from scgraph.network_model import network_file
@@ -73,12 +74,18 @@ def write_network_of_points_and_edges(
             ),
             "node_points": array("d", [x for point in points for x in point]),
             "edge_travel_profile_access": array("B", [a for _, _, a in edges]),
+            **(
+                {"edge_class_ids": array("B", bytes(len(edges)))}
+                if header
+                else {}
+            ),
         },
         {
             "crs": "EPSG:4326",
             "node_order": "hilbert",
             "metrics": [{"name": "length", "units": "km"}],
             "travel_profiles": travel_profile_table,
+            **(header or {}),
         },
     )
     return str(path)
