@@ -88,7 +88,8 @@ class GeoGraphMetrics:
                 if name in names:
                     continue
                 if any(
-                    dep in names for dep in self._get_metric_dependencies(record)
+                    dep in names
+                    for dep in self._get_metric_dependencies(record)
                 ):
                     names.add(name)
                     changed = True
@@ -111,9 +112,7 @@ class GeoGraphMetrics:
                 "changed. Call `add_elevations()` to add them again.",
                 stacklevel=3,
             )
-            self.metadata = remove_credit_of_elevation_tiles(
-                self.metadata
-            )
+            self.metadata = remove_credit_of_elevation_tiles(self.metadata)
         self._set_edge_arrays(None)
         if not self._metrics:
             return
@@ -355,7 +354,9 @@ class GeoGraphMetrics:
             self._list_travel_profiles_of_searches()
         ):
             missing_names = [
-                name for name in names if (name, travel_profile_id) not in records
+                name
+                for name in names
+                if (name, travel_profile_id) not in records
             ]
             if travel_profile is None or not missing_names:
                 continue
@@ -366,7 +367,9 @@ class GeoGraphMetrics:
                 "d",
                 map(
                     (inf, 0.0).__getitem__,
-                    self._read_edge_is_open_to_travel_profile(travel_profile_id),
+                    self._read_edge_is_open_to_travel_profile(
+                        travel_profile_id
+                    ),
                 ),
             )
             for name in missing_names:

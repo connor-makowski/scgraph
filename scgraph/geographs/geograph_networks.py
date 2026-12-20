@@ -44,7 +44,9 @@ from scgraph.network_distribution.cache_directory import (
 from scgraph.network_distribution import built_in_geographs
 from scgraph.network_distribution.released_files import fetch_released_file
 from scgraph.pipelines import BUILDABLE_NETWORKS
-from scgraph.network_distribution import network_release as pinned_network_release
+from scgraph.network_distribution import (
+    network_release as pinned_network_release,
+)
 from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.infrastructure.files import resolve_offline
 from scgraph.network_distribution.cache_directory import resolve_cache_dir
@@ -125,9 +127,7 @@ def _load_network(
     }
     try:
         geograph.metadata = {"sources": [source]}
-        with log_step(
-            logger, "convert the built-in network", {"name": name}
-        ):
+        with log_step(logger, "convert the built-in network", {"name": name}):
             geograph.save_as_scgraph(str(converted))
     except OSError:
         # A cache that can't be written: the .graphjson is read at every load, its
@@ -373,7 +373,9 @@ class GeoGraphNetworks:
         if regions is not None:
             regions = resolve_regions(regions)
             if name is None:
-                raise ValueError(f"Invalid regions {regions}: no name with them")
+                raise ValueError(
+                    f"Invalid regions {regions}: no name with them"
+                )
         cache_path = resolve_cache_dir(cache_dir)
         root = cache_path.joinpath(NETWORKS_FOLDER)
 
@@ -671,7 +673,9 @@ class GeoGraphNetworks:
             work_dir=work_dir,
             rebuild=rebuild,
             offline=offline,
-            check_built_file_fn=check_built_file_fn if run_validation_cases else None,
+            check_built_file_fn=(
+                check_built_file_fn if run_validation_cases else None
+            ),
         )
         return GeoGraph.load_from_scgraph(network_path)
 

@@ -397,10 +397,10 @@ class GeoGraph(
         for node_id, (point, node_mode_id) in enumerate(
             zip(self.nodes, self._read_node_mode_ids())
         ):
-            if (
-                node_mode in (None, node_mode_names[node_mode_id])
-                and network_selection.is_inside_bbox(point[0], point[1], bbox)
-            ):
+            if node_mode in (
+                None,
+                node_mode_names[node_mode_id],
+            ) and network_selection.is_inside_bbox(point[0], point[1], bbox):
                 nodes.append(
                     {
                         "node_id": node_id,

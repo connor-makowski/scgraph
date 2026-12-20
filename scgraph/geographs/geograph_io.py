@@ -1166,9 +1166,7 @@ class GeoGraphIO:
                     "All routes must have a 'properties' key with a dictionary"
                 )
             for key in ("origin", "destination"):
-                read_query_point(
-                    route.get(key), f"routes[{route_id}][{key!r}]"
-                )
+                read_query_point(route.get(key), f"routes[{route_id}][{key!r}]")
 
         output = {"type": "FeatureCollection", "features": []}
         len_routes = len(routes)
