@@ -42,6 +42,11 @@ from scgraph.search.graph_utils import (
 )
 from scgraph.snapping.node_snapping import get_connected_node_distances
 from scgraph.geometry.coordinates import read_query_point
+from scgraph.network_assembly.network_joining import (
+    HUB_NODE_MODES,
+    MAX_KM_OF_LAND_CONNECTOR,
+)
+from scgraph.network_model.node_modes import ROAD_NODE_MODE
 from scgraph.network_model.turn_restrictions import (
     find_nodes_of_junction,
     has_turn_restrictions,
@@ -827,6 +832,7 @@ class GeoGraphRouting:
                 - EG: `geograph.get_route(origin, destination, snap_to_node_modes=["road"])` starts and ends the route on a road, also when a railway or a sea lane is closer
                 - An empty list, a name that is not in `node_modes`, or node modes that no node has, raise a ValueError
                 - The first query that snaps to a node mode builds the snapping index of its nodes. The geograph keeps it until its nodes change
+                - With None, the call gives a `UserWarning` when a port, an airport or a rail terminal is closer to one of the points than the end of its off-graph leg, by more than 20 km. The warning gives the value to write here. With `weight_only=True`, the call does not check this
         - `output_legs`
             - Type: bool
             - What: Whether to output the legs of the route and its transfers, under the keys `legs` and `transfers` described above
@@ -1107,6 +1113,10 @@ class GeoGraphRouting:
             )
         if weight_only:
             return {"metric_weights": {metric: metric_weight}}
+        if snap_to_node_modes is None:
+            self._warn_of_hubs_closer_than_roads(
+                output["path"], origin_coordinates, destination_coordinates
+            )
         return self._build_route_result(
             output,
             origin_coordinates,
@@ -1120,6 +1130,55 @@ class GeoGraphRouting:
             search_metric=metric,
             search_metric_weight=metric_weight,
         )
+
+    def _warn_of_hubs_closer_than_roads(
+        self,
+        path: list[int],
+        origin: Sequence[float],
+        destination: Sequence[float],
+    ) -> None:
+        """Warn when a hub is closer to a point than the end of its off-graph leg, by
+        more than the longest connector between a hub and a road. The leg ends at the
+        closest road, so no road is within reach of this hub: the point is outside
+        the region whose roads the network holds."""
+        # A route without a path is one straight line between the two points
+        start, end = (
+            (self.nodes[path[0]], self.nodes[path[-1]])
+            if path
+            else (destination, origin)
+        )
+        max_connector_km = MAX_KM_OF_LAND_CONNECTOR[ROAD_NODE_MODE]
+        lines, hub_modes = [], set()
+        for point_name, point, leg_end in (
+            ("origin", origin, start),
+            ("destination", destination, end),
+        ):
+            leg_km = haversine(point, leg_end)
+            if leg_km <= max_connector_km:
+                continue
+            names = [row.get("name") for row in self.node_mode_table]
+            try:
+                hub_index = self._snap_indexes.get_index(
+                    self, [name for name in HUB_NODE_MODES if name in names]
+                )
+            except ValueError:  # No node is a hub
+                return
+            hub_id = hub_index.closest_idx(point)
+            hub_km = haversine(point, self.nodes[hub_id])
+            if leg_km > hub_km + max_connector_km:
+                hub_mode = names[self._read_node_mode_ids()[hub_id]]
+                hub_modes.add(hub_mode)
+                lines.append(
+                    f"a straight line of {leg_km:,.0f} km at the {point_name}, where "
+                    f"a node {hub_mode!r} is {hub_km:,.0f} km away"
+                )
+        if lines:
+            warnings.warn(
+                f"The route has {', and '.join(lines)}. Try "
+                f"snap_to_node_modes={[ROAD_NODE_MODE, *sorted(hub_modes)]} in this "
+                "call",
+                stacklevel=3,
+            )
 
     def _build_route_result(
         self,
