@@ -530,7 +530,7 @@ class GeoGraph(
         | Classes | The rows of every geograph, joined by name, then `road_connector` and `rail_connector` if a connector needs them |
         | Travel profiles | The rows of every geograph, joined by name. Each edge keeps the travel profiles that may take it. Every travel profile may take a connector, and each edge of a geograph without travel profiles |
         | Shapes, elevations | Kept. The edges of a geograph without shapes have no shape points. The elevations are kept when every geograph has them, else dropped with a warning. A connector climbs from the elevation of one end to the other |
-        | Metrics | `length`, and each metric by travel profile (see `create_metric`) that has the same definition, units and description in every geograph, and a weight for the connectors. A connector of `connection_points` has no class: its weight has the key None in `weight_per_km`. The other metrics are dropped with a warning: create them on the joined geograph |
+        | Metrics | `length`, and each metric by travel profile (see `create_metric`) that has the same definition, units and description in every geograph, and a weight for the connectors. A connector to a node of the node mode `road` or `rail` has the edge mode `road` or `rail`. Another connector of `connection_points` has no class: its weight has the key None in `weight_per_km`. The other metrics are dropped with a warning: create them on the joined geograph |
         | `metadata` | The sources of every geograph, in order. A repeated name gets a suffix, such as `osm_2`. The other records of each geograph are under `joined_from` |
         | Coordinates | `coordinate_dtype` is 'int32', or 'float64' when one geograph has it |
 

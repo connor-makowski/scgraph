@@ -325,10 +325,11 @@ def join_network_arrays(
         class_name
         for edges in connectors.values()
         for _, class_name in edges.values()
-        if class_name is not None
     )
     class_rows_of_connectors = [
-        CLASS_TABLE[CLASS_IDS[name]] for name in class_names_of_connectors
+        CLASS_TABLE[CLASS_IDS[name]]
+        for name in class_names_of_connectors
+        if name is not None
     ]
     class_table, joined_class_ids = join_class_tables(
         [
@@ -337,7 +338,7 @@ def join_network_arrays(
         ]
     )
     edge_modes = {row["edge_mode"] for row in class_rows_of_connectors}
-    if connection_points:
+    if None in class_names_of_connectors:
         edge_modes.add("null")  # the header writes the edge mode None so
     metric_table = _join_metric_tables(networks, edge_modes)
     travel_profile_table, access_translations = join_travel_profile_tables(

@@ -263,10 +263,12 @@ def test_the_closest_node_is_the_node_where_a_query_by_car_starts(
     assert road_and_footway.get_closest_node_id(_point(0.0015, 0.0)) == 0
 
 
-_CLASSES = [{"name": name, "edge_mode": "road"} for name in ("street", "ferry")]
+_CLASSES = [
+    {"name": n, "edge_mode": "road"} for n in ("street", "ferry", "null")
+]
 _HOURS = {
     "weight_per_km": {"road": {"car": 1 / 60, "foot": 1 / 5}, None: 1},
-    "class_weight_per_km": {"ferry": 1 / 35},
+    "class_weight_per_km": {"ferry": 1 / 35, "null": 1},
     "off_graph_weight_per_km": {"car": 1 / 30, "foot": 1 / 4},
 }
 _WEST_OF_CORNER_0 = _point(0.0, -0.001)
@@ -282,7 +284,10 @@ def square_with_hours(tmp_path):
             CAR_AND_FOOT_TABLE,
             _CORNERS,
             _STREETS,
-            header={"classes": _CLASSES},
+            header={
+                "classes": _CLASSES,
+                "node_modes": [{"name": "road", "node_count": 4}],
+            },
         )
     )
     square.create_metric("hours", **_HOURS)
@@ -313,13 +318,24 @@ def _join_to_itself(geograph, path):
 def test_a_route_has_the_hours_and_the_euros_of_its_travel_profile(
     square_with_hours, tmp_path, change
 ):
-    route = change(square_with_hours, tmp_path / "hours.scgraph").get_route(
+    changed = change(square_with_hours, tmp_path / "hours.scgraph")
+    route = changed.get_route(
         _WEST_OF_CORNER_0, _CORNER_1, metric="hours", travel_profile="foot"
     )
 
     hours = _OFF_GRAPH_KM / 4 + _STRAIGHT_KM / 5
     assert route["metric_weights"]["hours"] == pytest.approx(hours)
     assert route["metric_weights"]["euros"] == pytest.approx(20 * hours)
+    assert changed.metric_table[1]["definition"] == _HOURS
+
+
+def test_a_join_at_a_road_needs_no_weight_for_an_edge_without_a_class(
+    square_with_hours,
+):
+    weights = _HOURS | {"weight_per_km": {"road": 1}}
+    square_with_hours.create_metric("x", **weights)
+
+    assert "x" in _join_to_itself(square_with_hours, None).metrics
 
 
 @pytest.mark.parametrize(
@@ -328,6 +344,7 @@ def test_a_route_has_the_hours_and_the_euros_of_its_travel_profile(
         ("weight_per_km", {"road": {"car": 1}}),
         ("class_weight_per_km", {"ferry": {"car": 1}}),
         ("off_graph_weight_per_km", {"car": 1}),
+        ("off_graph_weight_per_km", {"car": 1, "foot": None}),
     ],
 )
 def test_a_metric_without_a_weight_for_a_travel_profile_is_refused(

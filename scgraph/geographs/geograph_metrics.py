@@ -420,7 +420,7 @@ class GeoGraphMetrics:
         its `name`, its `units` and `description` if it has them, and
         `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg. A metric by
         travel profile has its `definition` in place of this weight. The list is new at
-        each call and read only: `create_metric` makes the metrics.
+        each call and read only: `create_metric` takes the arguments of a `definition`.
         """
         length = {"name": "length", "units": self.geograph_units}
         if self._length_description is not None:
@@ -464,9 +464,10 @@ class GeoGraphMetrics:
         - By default (`lazy=False`), the call computes the weights at once. With `lazy=True`, the call checks argument types, metric names, class and mode keys, and `off_graph_weight_per_km`, and defers edge checks and weight computation until `prepare()` or the next read. A metric of the same name is replaced, and no other metric changes
         - The geograph keeps the definition of the metric across edits and `reset_cache()`. After an edit, the geograph drops the weights in O(1) and computes them again lazily at `prepare()` or the next read. If an edge named in `edge_weights` was removed, recomputation raises `ValueError`.
         - A metric made with `weighted_sum_of` or `edge_weight_fn` keeps its previous weights and drops its definition when a metric that it reads is replaced or removed. An edit removes it if it depends on a raw metric without a definition
-        - A weight per km may be a dictionary by travel profile, in `weight_per_km`, `class_weight_per_km` and `off_graph_weight_per_km`: `weight_per_km={"road": {"car": 1 / 60, "bike": 1 / 15}}`. The dictionary has a weight for each travel profile of `travel_profiles`, and `math.inf` closes the edges to a travel profile. A query then reads the weights of its travel profile
+        - A weight per km may be a dictionary by travel profile, in `weight_per_km`, `class_weight_per_km` and `off_graph_weight_per_km`: `weight_per_km={"road": {"car": 1 / 60, "bike": 1 / 15}}`. The dictionary has a weight for each travel profile of `travel_profiles`, and `math.inf` closes the edges to a travel profile. A name that is no travel profile of the geograph is ignored: a part made by `select` can have fewer travel profiles than the definition. A query then reads the weights of its travel profile
             - On a geograph of two travel profiles or more, such a metric is **by travel profile**, and so is a `weighted_sum_of` that names it. The first query by a travel profile computes its weights. A network file keeps the definition of the metric
-            - A metric by travel profile takes no `edge_weight_fn` and no `edge_weights`. A metric that a sum by travel profile names cannot be created again or removed before the sum is removed
+            - A metric by travel profile takes no `edge_weight_fn` and no `edge_weights`. The `edge_weight_fn` of another metric does not receive its weights
+            - A metric that a sum by travel profile names cannot be created again or removed before the sum is removed. The geograph keeps no weights for this sum, so the sum could not keep its previous weights
         - On a reduced geograph, the next query or `prepare()` builds the reduction again for the new metric, unless it is a weighted sum of metrics (see `create_reduction`)
         - Example: `geograph.create_metric("hours", weight_per_km={"road": 1 / 60, "rail": 1 / 40}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 90}, weight_at_hub={"rail_terminal": {"rail": 4}}, units="h")`
 
@@ -556,10 +557,10 @@ class GeoGraphMetrics:
         )
         definitions = [
             resolve_definition_for_travel_profile(name, definition, profile)
-            for profile in self.travel_profiles
+            for profile in self.travel_profiles or [None]
         ]
         if len(definitions) == 1:
-            # The only travel profile takes every edge: the metric is as any other
+            # One travel profile or none takes every edge: the metric is as any other
             definition = definitions[0]
         summed_names = self._metrics.keys() & (weighted_sum_of or {}).keys()
         is_by_travel_profile = len(definitions) > 1 and (
@@ -578,6 +579,10 @@ class GeoGraphMetrics:
                     f"The metric {name!r} has weights by travel profile: it takes "
                     "no edge_weight_fn and no edge_weights, and it cannot sum "
                     "the metric that it replaces"
+                )
+            if isinstance(weight_per_km, Mapping) and "null" in weight_per_km:
+                raise ValueError(
+                    "weight_per_km has the key 'null', the name of None in a file"
                 )
             edge_class_ids = None if lazy else self._read_edge_class_ids()
             for resolved in definitions:

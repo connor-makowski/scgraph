@@ -746,7 +746,7 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 
 **A row of `metadata.metrics`.** It has the `name` of the metric (small letters, digits and `_`, starting with a letter), and may have a free-text `units` and `description`. The row of `length` has its `units`: `km`, `m`, `mi` or `ft`. Each other row has `off_graph_weight_per_km`, zero or more: the weight of 1 km of an off-graph leg.
 
-The row of a metric by travel profile has a `definition` in place of `off_graph_weight_per_km`, and the file has no array for this metric. The definition holds the arguments of `create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub` and `off_graph_weight_per_km`, or `weighted_sum_of`. JSON has no infinity and no key `None`. So `null` is an infinite weight, and the key `"null"` is the edge mode `None`. For example, the hours of a car and of a bike, with the motorways closed to the bike:
+The row of a metric by travel profile has a `definition` in place of `off_graph_weight_per_km`, and the file has no array for this metric. The definition holds the arguments of `create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub` and `off_graph_weight_per_km`, or `weighted_sum_of`. JSON has no infinity and no key `None`. So `null` is an infinite weight, and the key `"null"` of `weight_per_km` is the edge mode `None`. An earlier version refuses a file whose definition has a new argument or a new form of weight, so such a change raises `format_version`. For example, the hours of a car and of a bike, with the motorways closed to the bike:
 
 ```json
 {"name": "hours", "units": "h", "definition": {

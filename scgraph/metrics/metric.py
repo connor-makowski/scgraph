@@ -158,8 +158,9 @@ class Metric:
     # True for a metric by travel profile (module docstring)
     is_by_travel_profile: bool = False
 
-    def get_info(self) -> dict:
-        """Return the info of the metric: what describes it, without its weights."""
+    def get_info(self, for_header: bool = False) -> dict:
+        """Return the info of the metric: what describes it, without its weights. The
+        header of a network file holds its `definition` encoded."""
         info = {
             "name": self.name,
             "units": self.units,
@@ -170,6 +171,8 @@ class Metric:
             # The definition also gives the weight of an off-graph leg
             info["off_graph_weight_per_km"] = None
             info["definition"] = encode_definition(self.definition)
+            if not for_header:
+                info["definition"] = decode_definition(info["definition"])
         return {key: value for key, value in info.items() if value is not None}
 
     def convert_weight(
@@ -231,24 +234,34 @@ class Metric:
 
 
 def resolve_definition_for_travel_profile(
-    name: str, definition: MetricDefinition, travel_profile: str
+    name: str, definition: MetricDefinition, travel_profile: str | None
 ) -> MetricDefinition:
     """Return the definition of the metric `name` with the weights of `travel_profile`.
 
     Raises:
-        ValueError: A dictionary does not name `travel_profile`.
+        ValueError: A dictionary does not name `travel_profile`, or the network has none.
     """
 
     def resolve(argument, weight):
         if not isinstance(weight, Mapping):
             return weight
-        if travel_profile not in weight:
+        if travel_profile is None:
+            raise ValueError(
+                f"{argument}={dict(weight)}: this network has no travel profiles"
+            )
+        if travel_profile not in weight or (
+            weight[travel_profile] is None
+            and argument == "off_graph_weight_per_km"
+        ):
             raise ValueError(
                 f"The metric {name!r} has no weight for the travel profile "
                 f"{travel_profile!r} in {argument}={dict(weight)}. Give a weight for "
                 f"each travel profile, such as {{{travel_profile!r}: 1 / 60, ...}}: "
                 "math.inf closes the edges to a travel profile"
             )
+        _check_weight_per_km_value(
+            f"{argument}[{travel_profile!r}]", weight[travel_profile]
+        )
         return weight[travel_profile]
 
     resolved = {}
@@ -297,11 +310,14 @@ def encode_definition(definition: MetricDefinition) -> dict:
 
 def decode_definition(encoded_definition: dict) -> dict:
     """Return the arguments of `create_metric` that `encode_definition` encoded."""
-    return copy_weights(
+    definition = copy_weights(
         encoded_definition,
-        lambda key: None if key == "null" else key,
-        lambda weight: inf if weight is None else weight,
+        convert_weight=lambda weight: inf if weight is None else weight,
     )
+    weight_per_km = definition.get("weight_per_km")
+    if isinstance(weight_per_km, dict) and "null" in weight_per_km:
+        weight_per_km[None] = weight_per_km.pop("null")
+    return definition
 
 
 def resolve_weights_per_km(
@@ -394,7 +410,8 @@ def resolve_weights_per_km(
     )
     class_weights_per_km = array("d", [nan] * class_id_count)
     if None in weight_per_km_of_edge_mode:
-        class_weights_per_km[NO_CLASS_ID] = weight_per_km_of_edge_mode[None]
+        weight = weight_per_km_of_edge_mode[None]
+        class_weights_per_km[NO_CLASS_ID] = parse_weight(weight)
     elif count_edges_of_class_id(NO_CLASS_ID):
         raise ValueError(
             "weight_per_km gives no weight for the edge mode None of the edges "

@@ -248,7 +248,7 @@ class GeoGraphArrays:
             node_mode_table=self.node_mode_table,
             node_mode_ids=node_mode_ids,
             metric_table=self.metric_table[:1]
-            + [record.get_info() for record in metrics.values()],
+            + [record.get_info(for_header=True) for record in metrics.values()],
             class_table=(
                 self.class_table if "edge_class_ids" in arrays else None
             ),

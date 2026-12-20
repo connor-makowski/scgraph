@@ -323,7 +323,8 @@ def build_header_metadata(
             other than `length` also has `off_graph_weight_per_km`: the weight of
             1 km of an off-graph leg, the straight line between a query point and
             its node. A metric by travel profile has a `definition` in its place.
-            The default, None, is the info of lengths in km, without a description, as every reader and `save_as_scgraph` write it.
+            The default, None, is the info of lengths in km, without a description,
+            as every reader and `save_as_scgraph` write it.
         class_table: One row for each class, for a network with `edge_class_ids`. A row
             gives the `name` of the class and the `edge_mode` of its edges.
         travel_profile_table: One row for each travel profile, for a network with
@@ -832,7 +833,7 @@ def _check(filename, arrays, metadata, should_check_values=True):
             {"off_graph_weight_per_km", "definition"} & row.keys()
             for row in metric_table[1:]
         ),
-        "a metric other than length must give off_graph_weight_per_km",
+        "a metric after length must give off_graph_weight_per_km or definition",
     )
     if should_check_values:
         # The loops over the edges run in C (map, min, max), not in Python
