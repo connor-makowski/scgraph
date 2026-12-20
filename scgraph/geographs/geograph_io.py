@@ -560,8 +560,8 @@ class GeoGraphIO:
                 - Directions: a car, a truck and a bike follow the one-way streets, and leave out a way with `oneway=reversible` or `oneway=alternating`. The tag `oneway:bicycle=no` applies to a bike, and the tag `oneway:foot=yes` applies to a person on foot
                 - Turn restrictions: a car, a truck and a bike follow them. A person on foot follows only a tag such as `restriction:foot`
             - Default: `["car"]` (`scgraph.sources.osm.travel_profiles.DEFAULT_TRAVEL_PROFILES`)
-            - Example: `["car", "foot"]` keeps the streets of a car and the footways. A one-way street gives an edge for car and foot in its direction, and an edge for foot only against it. A query names its travel profile: `get_route(..., travel_profile="foot")`
-            - Note: The rows of `travel_profile_table` follow the order of `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`, whatever the order of the names. A query on a network of two travel profiles or more names one of them (see `get_route`)
+            - Example: `["car", "foot"]` keeps the streets of a car and the footways. A one-way street gives an edge for car and foot in its direction, and an edge for foot only against it. A query takes "car" by default, or names its travel profile: `get_route(..., travel_profile="foot")`
+            - Note: The rows of `travel_profile_table` follow the order of `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`, whatever the order of the names.
             - Note: The travel profiles have no effect on railway lines: a read of railway lines has no `travel_profile_table`
             - Note: With `way_filter_fn`, the caller decides the open ways and their directions. `travel_profiles` then names one profile, which chooses the turn restrictions only. The network has no `travel_profile_table`
         - `travel_profile_rules`
@@ -905,7 +905,7 @@ class GeoGraphIO:
         - `metadata` holds what the file says about how the network was built (`sources`, `pipeline`, ...), which `save_as_scgraph` writes back by default
         - `scgraph_file` is the path of the file that was read: `GeoGraph.get_scgraph_info(geograph.scgraph_file)` gives its `content_sha256` and the credit line to cite (`attribution`). A later change of the geograph, such as an edit, does not change `scgraph_file`.
         - The geograph records the default reduction of `create_reduction`, which the first query builds. Call `remove_reduction()` after the load to drop it
-        - The snapping index (`snap_index`) is built while loading, so that the first query is as fast as the next ones. On a file with road nodes and other nodes, the first query also builds the index of the road nodes
+        - The snapping index that a query reads by default is built while loading. On a file of two travel profiles or more, the first query of each travel profile builds its own index
 
         Required Arguments:
 
@@ -953,10 +953,11 @@ class GeoGraphIO:
             raise ValueError(f"{filename}: {error}") from error
         geograph.scgraph_file = filename
         # Every route snaps its points (node ids depend on how the file was sorted): the
-        # index is built now, not at the first query (an empty network has none)
-        if len(geograph.nodes):
+        # index is built now, not at the first query (an empty network has none,
+        # and a network of two travel profiles or more at the first query of each)
+        if len(geograph.nodes) and not geograph.travel_profiles[1:]:
             try:
-                geograph.snap_index  # noqa: B018 (reading it builds the index)
+                geograph.prepare(["snap_index"])
             except ValueError as error:  # e.g. coordinates that are not finite
                 raise ValueError(f"{filename}: {error}") from error
         return geograph

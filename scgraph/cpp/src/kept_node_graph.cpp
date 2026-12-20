@@ -102,12 +102,13 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
             return reduction.node_is_reduced[node_id] && reduction.node_chain_ids[node_id] == chain_id;
         };
         // A route from a reduced origin leaves the chain at a kept node. A route to a reduced
-        // destination enters the chain from a kept node.
+        // destination enters the chain from a kept node. An edge to a reduced node of another
+        // chain is closed to the travel profile of the reduction: the query leaves it out.
         const auto add_edges_from = [&](int32_t from_node_id) {
             for (int32_t edge_id = network_edges.node_first_edge_ids[from_node_id];
                  edge_id < network_edges.node_first_edge_ids[from_node_id + 1]; ++edge_id) {
                 const int32_t to_node_id = network_edges.edge_destination_node_ids[edge_id];
-                if (is_in_the_chain(to_node_id) || !is_destination) {
+                if (is_in_the_chain(to_node_id) || (!is_destination && !reduction.node_is_reduced[to_node_id])) {
                     added_edges.push_back(
                         {find_query_id(from_node_id), find_query_id(to_node_id), -1, false, edge_id});
                 }

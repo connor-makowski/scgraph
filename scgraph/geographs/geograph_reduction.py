@@ -18,28 +18,30 @@ that it had when the sum was created. The record of a metric is its `Metric` obj
 (`scgraph/metrics/metric.py`). The record of a plain sum holds its coefficients in `plain_sum_of`. The
 other metrics are the "metrics of the reduction": the kernel gets their weights.
 
-How the data is stored. The geograph owns four attributes:
+How the data is stored. The geograph owns the settings, and each `TravelProfileNetwork`
+(`scgraph/geographs/travel_profile_network.py`) owns the three other attributes. A geograph
+of one travel profile or none has one such object, and steps 1 to 8 describe it.
 - `_reduction_settings`: the `ReductionSettings` of the last `create_reduction()`. They hold
   the iterations, the reduction rule, the count of levels, the chain limit, the routes to
   the boundary of each level, and the limit for removing beaten edges of each level. The next
   build follows these settings.
   It is None before the first `create_reduction()`, and after `remove_reduction()` or
   `create_reduction(iterations=0)`.
-- `_reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,
+- `reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,
   then the metrics of the reduction, in the order of `metrics`. The id of a metric in the
   reduction is its position in this list. A mark is one byte for each node, 1 for a node that
   the reduction rule reduces. Its array `node_is_reduced` holds the marks of the
   reduction rule: a build after a change of the metrics reads them, so the reduction rule
   runs once.
-- `_reduction_metrics`: the records of the metrics of `_reduction` after `length`. The record
-  `_reduction_metrics[k]` has the metric id k + 1.
-- `_kept_node_graph`: the graph of the kept nodes of `_reduction`, or None. The search for
+- `reduction_metrics`: the records of the metrics of `reduction` after `length`. The record
+  `reduction_metrics[k]` has the metric id k + 1.
+- `kept_node_graph`: the graph of the kept nodes of `reduction`, or None. The search for
   several metrics (`get_pareto_routes`) reads it, and `scgraph/cpp/src/kept_node_graph.hpp`
   explains it. The first search after a build of the reduction builds it, and
   `_drop_reduction` drops it with the reduction. Its arrays hold node ids and edge ids only.
-`graph_object` reads `_reduction` with the metric id 0. The graph of a metric of the reduction
+`graph_object` reads `reduction` with the metric id 0. The graph of a metric of the reduction
 reads it with the id of its metric. The graph of a plain sum reads a reduction of its own.
-This reduction reads the arrays of `_reduction` in place, and adds one array of weights for
+This reduction reads the arrays of `reduction` in place, and adds one array of weights for
 each reduced graph. The weight of an edge in it is the same sum of the weights of the edge
 in the metrics that the sum names.
 
@@ -57,8 +59,8 @@ How a run goes.
    build. With the default `lazy=False`, `create_reduction()` builds the reduction and prepares
    the graph of each metric at once, which runs the steps below.
 2. Every query gets its graph from `get_graph_object`, which first calls `_read_reduction`.
-   The reduction fits while `graph_object` reads `_reduction` and the metrics of the
-   reduction are the records of `_reduction_metrics`. Otherwise `_read_reduction` builds it.
+   The reduction fits while `graph_object` reads `reduction` and the metrics of the
+   reduction are the records of `reduction_metrics`. Otherwise `_read_reduction` builds it.
    The reduction rule runs first when the geograph has no marks. The kernel then runs once,
    with the weights of `length` and of each metric of the reduction. With `length` alone, it
    runs with one metric, as in `Graph.create_reduction`. It then reads the edges and the
@@ -66,20 +68,20 @@ How a run goes.
    result with the metric id 0.
 3. A metric that is created, created again or removed changes the list of the metrics of the
    reduction. The next query then builds the reduction again, with the marks of
-   `_reduction`: no reduction rule runs. The routes of a query then depend on the
+   `reduction`: no reduction rule runs. The routes of a query then depend on the
    metrics that the geograph has, not on the order of the calls that made them.
 4. A build drops the graph of each metric, so that no graph keeps the replaced reduction
    alive. `get_graph_object` builds the graph of a metric again at its next query, and this
    graph reads the new reduction. A build also empties the caches of `graph_object`
    (`reset_cache`): its trees and its hierarchies were built on the replaced reduction.
 5. A plain sum changes nothing in this list. Creating one replaces its record, and the graph
-   of the new record reads the arrays of `_reduction` with the weights of the sum. No search
+   of the new record reads the arrays of `reduction` with the weights of the sum. No search
    runs: the weights of the sum take one pass over the arrays of the reduction.
 6. An edit of the network, or `reset_cache()`, drops the reduction of
-   `graph_object`. The geograph then drops `_reduction` and its marks, because the edges may
+   `graph_object`. The geograph then drops `reduction` and its marks, because the edges may
    have changed, and keeps `_reduction_settings`. The next query or `prepare()` that needs the
    reduction runs the reduction rule again, then the kernel. When `graph_object` reads a
-   reduction that is not `_reduction` (after `graph_object.create_reduction()`), the geograph
+   reduction that is not `reduction` (after `graph_object.create_reduction()`), the geograph
    takes the marks of that reduction, and builds its own reduction from them.
 7. A build that fails leaves the geograph not reduced, because the replaced reduction was
    released before the kernel ran: the two reductions are never in memory together. The
@@ -89,23 +91,23 @@ How a run goes.
    adds higher levels to `graph_object` (`scgraph/search/graph_reducer.py`, HIGHER LEVELS). A
    build that runs the reduction rule runs the tests of the second level too. These tests
    read the edges and not the weights, so they run once. A build with the marks of
-   `_reduction`, or with the marks of `graph_object.create_reduction()`, reads the
+   `reduction`, or with the marks of `graph_object.create_reduction()`, reads the
    second-level marks of `graph_object`. It gives `graph_object` the same second level
    again. Each other metric reuses those second-level marks to build its own second level
    with its weights. Each metric builds its own levels above the second, because
    beaten-edge removal at the second level depends on the weights. Each level follows the setting
    `routes_to_the_boundary` of the geograph. A level that the settings do not describe
    stores its routes to the boundary.
-9. A query on a geograph of two travel profiles or more names one travel profile. It reads
-   the record of its metric for this travel profile (`_read_metric`). This record holds the
-   weights of the metric, with infinity on each edge that the travel profile may not take.
-   The first query builds the record of every metric for every travel profile
-   (`_read_metrics_for_travel_profiles`). So the routes of a query do not depend on the
-   travel profiles of the queries before it. The metrics of the reduction are `length`,
-   which `graph_object` reads, then `length` and each other metric of the reduction for
-   each travel profile, in the order of `travel_profile_table`. Example: with the travel
-   profiles car and foot and the metric `hours`, the metric ids 0 to 4 are `length`,
-   `length` for car, `hours` for car, `length` for foot and `hours` for foot.
+9. On a geograph of two travel profiles or more, each travel profile has its own reduction.
+   The first query of a travel profile builds it, with the records of the metrics for this
+   travel profile. The graph of `length` for this travel profile then has the role of
+   `graph_object` in the steps above. `graph_object` holds the edges of every travel
+   profile, and the geograph gives it no reduction, because no query reads it.
+   The reduction rule and the kernel read the open edges alone (`_select_open_edges`), and
+   the graphs keep every edge, with infinity on the closed ones. The nodes keep their ids,
+   so the graphs read this reduction as any other. Example: a footway joins the middles of
+   two streets. With the footway, the two middles have three edges, and the reduction rule
+   would keep more nodes than in the network of the car alone.
 
 Example. `load_geograph("europe")` calls `create_reduction(lazy=True)`, which records -1,
 "star_mesh" and 256.
@@ -128,9 +130,8 @@ gets its weights, as for any other metric.
 import logging
 import warnings
 from array import array
-from collections.abc import Sequence
-from operator import is_
-from typing import TYPE_CHECKING
+from itertools import compress
+from operator import is_, ne
 
 from scgraph.search.graph_utils import (
     SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON,
@@ -144,9 +145,10 @@ from scgraph.search.reduction_rules import (
     MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL,
     should_add_auto_level,
 )
+from scgraph.geographs.travel_profile_network import TravelProfileNetwork
 from scgraph.metrics.metric import Metric
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.search.graph_backend import has_cpp
+from scgraph.search.graph_backend import Graph, has_cpp
 
 try:
     from scgraph.cpp import (
@@ -154,6 +156,7 @@ try:
         build_graph_reduction,
         build_kept_node_graph,
         compute_weighted_sum,
+        select_edges,
     )
 except ImportError:
     from scgraph.search.graph_reduction import (
@@ -162,9 +165,7 @@ except ImportError:
     )
     from scgraph.search.kept_node_graph import build_kept_node_graph
     from scgraph.metrics.metric_weights import compute_weighted_sum
-
-if TYPE_CHECKING:  # annotations only
-    from scgraph.search.graph_backend import Graph
+    from scgraph.network_assembly.edge_selection import select_edges
 
 logger = logging.getLogger(__name__)
 
@@ -172,12 +173,9 @@ logger = logging.getLogger(__name__)
 class GeoGraphReduction:
     """The reduction of a `GeoGraph`."""
 
-    # The four attributes that the module docstring describes, with their
-    # values before the first `create_reduction()`
+    # The settings that the module docstring describes, before the first
+    # `create_reduction()`
     _reduction_settings: ReductionSettings | None = None
-    _reduction: "GraphReduction | None" = None
-    _reduction_metrics: Sequence[Metric] = ()
-    _kept_node_graph: tuple | None = None
 
     def create_reduction(
         self,
@@ -202,6 +200,7 @@ class GeoGraphReduction:
         Function:
 
         - Configure the reduction of this geograph, and build it unless `lazy` is True. One reduction serves `length` and every other metric.
+        - On a geograph of two travel profiles or more, each travel profile has its own reduction, with the same settings. The call builds the one of `default_travel_profile`. `prepare(["reduction"], travel_profiles=[...])` or the first query of another travel profile builds the others.
         - `Graph.create_reduction` defines the words of a reduction, and describes each setting.
         - With `lazy=True`, the reduction is built at `prepare()` or at the first query that needs it. Every loader and the constructor of `GeoGraph` call `create_reduction(lazy=True)`.
         - A call with the same settings keeps the built reduction.
@@ -255,7 +254,7 @@ class GeoGraphReduction:
         Raises:
 
         - `TypeError`: An argument has the wrong type. The message names the argument and the value.
-        - `ValueError`: An argument has a value that it does not accept, or a length is negative with other metrics (when `lazy=False`).
+        - `ValueError`: An argument has a value that it does not accept, or a length is negative with other metrics (when `lazy=False`). Or `lazy` is False, and the geograph has two travel profiles or more and no `default_travel_profile`.
         - `NegativeCycleError`: A search of the reduction met a cycle of negative weight (when `lazy=False`).
         """
         # Check the arguments before any change of the geograph.
@@ -278,16 +277,21 @@ class GeoGraphReduction:
         if new_settings.iterations == 0:
             self.remove_reduction()
             return
+        if not lazy:
+            # Without a default travel profile, the build raises. This call
+            # raises the same error before any change of the geograph.
+            self._find_travel_profile_id_of_query(None)
         # GeoGraph owns the reduction policy of `graph_object`.
         self.graph_object._clear_reduction_settings()
         if (
             new_settings != self._reduction_settings
-            or self.graph_object._reduction is not self._reduction
+            or self.graph_object._reduction
+            is not self._travel_profile_networks[None].reduction
         ):
             # The reduction no longer matches the settings, so release it now.
             # The next query or `prepare()` builds it.
             self._reduction_settings = new_settings
-            self._drop_reduction()
+            self._drop_reductions()
             self.graph_object.reset_cache()
         if not lazy:
             self.prepare(["reduction"])
@@ -300,14 +304,14 @@ class GeoGraphReduction:
         - Later queries run on the unreduced graph until `create_reduction()` is called again.
         - Saved metric definitions and hierarchy settings stay intact.
         """
-        had_reduction = (
-            self._reduction is not None
-            or self.graph_object._reduction is not None
+        had_reduction = self.graph_object._reduction is not None or any(
+            network.reduction is not None
+            for network in self._travel_profile_networks.values()
         )
         self._reduction_settings = None
         self.graph_object._clear_reduction_settings()
         if had_reduction:
-            self._drop_reduction()
+            self._drop_reductions()
             self.graph_object.reset_cache()
 
     @property
@@ -316,7 +320,8 @@ class GeoGraphReduction:
         Function:
 
         - Gives one row for each level that the reduction of this geograph has built, in the order of the levels.
-        - The rows describe the levels that `graph_object` reads, with the weights of `length`. The first level serves every metric.
+        - The rows describe the levels that the graph of `length` reads: `get_graph_object("length")`. The first level serves every metric.
+        - On a geograph of two travel profiles or more, they are the levels of `default_travel_profile`.
         - The graph of each other metric builds its own second level with the same kept nodes, and builds any higher levels from its own weights.
         - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`. A read builds nothing.
         - `Graph.reduction_level_statistics` describes the rows.
@@ -325,38 +330,39 @@ class GeoGraphReduction:
 
         - A new list of rows, each a dict that starts with `name`
         """
-        return self.graph_object.reduction_level_statistics
+        travel_profile_id = self._find_travel_profile_id_of_query(None)
+        if travel_profile_id is None:
+            return self.graph_object.reduction_level_statistics
+        length = self._get_or_create_travel_profile_network(
+            travel_profile_id
+        ).metrics.get("length")
+        if length is None or length.graph_object is None:
+            return []
+        return length.graph_object.reduction_level_statistics
 
-    def _list_reduction_metrics(self) -> list[Metric]:
+    def _list_reduction_metrics(
+        self, travel_profile_id: int | None
+    ) -> list[Metric]:
         # The records of the metrics of the reduction after `length`: the
-        # metrics that are not plain sums, in the order of `metrics`. On a
-        # geograph of two travel profiles or more, they are the records of
-        # `length` and of these metrics for each travel profile (step 9 of the
-        # module docstring).
-        metric_records = [
-            metric_record
-            for metric_record in self._read_metrics().values()
-            if metric_record.plain_sum_of is None
-        ]
-        records_for_travel_profiles = self._read_metrics_for_travel_profiles()
-        if not records_for_travel_profiles:
-            return metric_records
+        # metrics that are not plain sums, in the order of `metrics`
         return [
-            records_for_travel_profiles[name, travel_profile_id]
-            for travel_profile_id in range(len(self.travel_profiles))
-            for name in ["length", *(record.name for record in metric_records)]
+            metric_record
+            for name, metric_record in self._read_metrics_for_travel_profile(
+                travel_profile_id
+            ).items()
+            if name != "length" and metric_record.plain_sum_of is None
         ]
 
     def _find_reduction_metric_id(self, metric_record: Metric) -> int:
         # The id of a metric of the reduction: 0 for `length`, then 1 for the
-        # first record of `_reduction_metrics`, and so on
-        if (
-            metric_record.name == "length"
-            and metric_record.travel_profile_id is None
-        ):
+        # first record of `reduction_metrics`, and so on
+        if metric_record.name == "length":
             return 0
         for metric_id, reduction_metric in enumerate(
-            self._reduction_metrics, start=1
+            self._get_or_create_travel_profile_network(
+                metric_record.travel_profile_id
+            ).reduction_metrics,
+            start=1,
         ):
             if reduction_metric is metric_record:
                 return metric_id
@@ -364,28 +370,42 @@ class GeoGraphReduction:
             f"{metric_record.name!r} is no metric of the reduction"
         )
 
-    def _drop_reduction(self) -> None:
-        # Drop the reduction of the geograph, its graph of the kept nodes, and the
-        # graph of each metric, which may read it. `get_graph_object` builds a
-        # graph again at its next call.
-        self._reduction = None
-        self._reduction_metrics = ()
-        self._kept_node_graph = None
-        self._drop_metric_graphs()
+    def _drop_reduction(self, network: TravelProfileNetwork) -> None:
+        # Drop the reduction of a travel profile, its graph of the kept nodes,
+        # and the graph of each metric, which may read it. `get_graph_object`
+        # builds a graph again at its next call. `graph_object` stays.
+        network.reduction = None
+        network.reduction_metrics = ()
+        network.kept_node_graph = None
+        for metric_record in (
+            self._metrics
+            if network.travel_profile_id is None
+            else network.metrics
+        ).values():
+            metric_record.graph_object = None
 
-    def _read_reduction(self) -> "GraphReduction | None":
-        # Return the reduction of the geograph, or None when the geograph is
+    def _drop_reductions(self) -> None:
+        # Drop the reduction of every travel profile
+        for network in self._travel_profile_networks.values():
+            self._drop_reduction(network)
+
+    def _read_reduction(
+        self, travel_profile_id: int | None
+    ) -> "GraphReduction | None":
+        # Return the reduction of a travel profile, or None when the geograph is
         # not reduced. The reduction is built when it does not fit the metrics
         # of the geograph (steps 2 to 6 of the module docstring).
-        metric_records = self._list_reduction_metrics()
+        metric_records = self._list_reduction_metrics(travel_profile_id)
+        network = self._get_or_create_travel_profile_network(travel_profile_id)
+        length_graph = self._get_or_build_graph_of_lengths(travel_profile_id)
         if (
-            self.graph_object._reduction is None
-            and self.graph_object._has_reduction_settings
+            length_graph._reduction is None
+            and length_graph._has_reduction_settings
         ):
             # The caller configured a lazy reduction on `graph_object` directly.
-            self.graph_object._ensure_reduction()
-        graph_reduction = self.graph_object._reduction
-        if graph_reduction is not self._reduction:
+            length_graph._ensure_reduction()
+        graph_reduction = length_graph._reduction
+        if graph_reduction is not network.reduction:
             # An edit or `graph_object.reset_cache()` dropped the reduction of
             # `graph_object`, and its marks may not fit the edges now. Or
             # `graph_object.create_reduction()` built a reduction: its marks
@@ -395,32 +415,69 @@ class GeoGraphReduction:
                 if graph_reduction is None
                 else bytes(graph_reduction.node_is_reduced)
             )
-            self._drop_reduction()
-        elif self._reduction is None:
+            self._drop_reduction(network)
+        elif network.reduction is None:
             node_is_reduced = None
-        elif len(metric_records) == len(self._reduction_metrics) and all(
-            map(is_, metric_records, self._reduction_metrics)
+        elif len(metric_records) == len(network.reduction_metrics) and all(
+            map(is_, metric_records, network.reduction_metrics)
         ):
-            return self._reduction
+            return network.reduction
         else:
             # A copy of the marks, so that the replaced reduction is released
             # before the build
-            node_is_reduced = bytes(self._reduction.node_is_reduced)
-        del graph_reduction
+            node_is_reduced = bytes(network.reduction.node_is_reduced)
+        del graph_reduction, length_graph
         if node_is_reduced is None and self._reduction_settings is None:
             return None
-        return self._build_reduction(metric_records, node_is_reduced)
+        return self._build_reduction(network, metric_records, node_is_reduced)
+
+    def _select_open_edges(
+        self, travel_profile_id: int, metric_records: list[Metric]
+    ) -> tuple:
+        # The edges that are open to a travel profile, as `(node_first_edge_ids,
+        # edge_destination_node_ids, the weights of these edges in length and in
+        # each metric)`. The nodes keep their ids. With the closed edges, the
+        # reduction rule would keep more nodes, and a query would take longer.
+        node_first_edge_ids, edge_destination_node_ids, lengths = (
+            self._read_edge_arrays()
+        )
+        edge_is_open = self._read_edge_is_open_to_travel_profile(
+            travel_profile_id
+        )
+        open_node_first_edge_ids, open_edge_destination_node_ids, *_ = (
+            select_edges(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                b"\1" * len(self.nodes),
+                edge_is_open,
+            )
+        )
+        return (
+            open_node_first_edge_ids,
+            open_edge_destination_node_ids,
+            [
+                array("d", compress(weights, edge_is_open))
+                for weights in (
+                    lengths,
+                    *(record.weights for record in metric_records),
+                )
+            ],
+        )
 
     def _build_reduction(
-        self, metric_records: list[Metric], node_is_reduced: bytes | None
+        self,
+        network: TravelProfileNetwork,
+        metric_records: list[Metric],
+        node_is_reduced: bytes | None,
     ) -> GraphReduction:
         # Build the reduction for `length` and the metrics of `metric_records`,
-        # and make `graph_object` read it. The reduction rule runs first when
-        # `node_is_reduced`, the marks of a reduction rule, is None. The
-        # reduction that `graph_object` read is released before the kernel
+        # and make the graph of `length` read it. The reduction rule runs first
+        # when `node_is_reduced`, the marks of a reduction rule, is None. The
+        # reduction that this graph read is released before the kernel
         # runs, so that the two reductions are never in memory together. The
         # step is logged at INFO: every loader reduces its network by default,
         # so the first query after a load pays this build.
+        travel_profile_id = network.travel_profile_id
         settings = self._reduction_settings
         if node_is_reduced is None:
             step = "reduce the graph"
@@ -437,33 +494,56 @@ class GeoGraphReduction:
         else:
             step = "build the reduction again"
             values = {}
+        if travel_profile_id is not None:
+            values["travel_profile"] = self.travel_profiles[travel_profile_id]
         values["metrics"] = 1 + len(metric_records)
         with log_step(logger, step, values, logging.INFO) as values:
             runs_reduction_rule = node_is_reduced is None
+            length_graph = self._get_or_build_graph_of_lengths(
+                travel_profile_id
+            )
+            # The graph that the reduction rule reads. It holds the open edges
+            # only: a closed edge changes no route.
+            open_graph = length_graph
+            if travel_profile_id is not None:
+                open_edges = self._select_open_edges(
+                    travel_profile_id, metric_records
+                )
+                open_graph = Graph._from_edge_arrays(
+                    *open_edges[:2], open_edges[2][0]
+                )
             if runs_reduction_rule:
                 # The reduction rule reads the edges and not the weights, so
                 # its marks serve every metric
-                node_is_reduced = self.graph_object._mark_reduced_nodes(
+                node_is_reduced = open_graph._mark_reduced_nodes(
                     settings.iterations,
                     settings.reduction_rule,
                     settings.max_node_count_of_chain,
                 )
+                if travel_profile_id is not None:
+                    node_is_reduced = _mark_nodes_without_edge(
+                        node_is_reduced, *open_edges[:2]
+                    )
             # With the same marks of the first level, the marks of the second
-            # level of `graph_object` fit the new reduction. They are copied
+            # level of `length_graph` fit the new reduction. They are copied
             # before `reset_cache()` releases the graph of the second level.
             second_level_marks = (
                 None
                 if runs_reduction_rule
-                else self.graph_object._get_second_level_marks()
+                else length_graph._get_second_level_marks()
             )
-            self._drop_reduction()
-            # `reset_cache()` releases the reduction that `graph_object` reads,
+            self._drop_reduction(network)
+            # `reset_cache()` releases the reduction that `length_graph` reads,
             # so that two reductions are never in memory together. It also
             # frees the inverse graph that the reduction rule built. A kernel
             # of one metric reads that inverse graph, so it stays when
-            # `graph_object` reads no reduction.
-            if metric_records or self.graph_object._reduction is not None:
-                self.graph_object.reset_cache()
+            # `length_graph` reads no reduction.
+            if metric_records or length_graph._reduction is not None:
+                length_graph.reset_cache()
+            # `graph_object`, or a new graph of `length` for a travel profile
+            length_graph = self._get_or_build_graph_of_lengths(
+                travel_profile_id
+            )
             routes_of_the_first_level, limit_of_the_first_level = (
                 self._get_settings_of_level(0)
             )
@@ -474,54 +554,52 @@ class GeoGraphReduction:
                 # With one metric, the graph already holds the edges and their
                 # weights in the form that the kernel reads, so no copy is made
                 if not metric_records:
-                    reduction = self.graph_object._build_reduction_from_marks(
+                    reduction = open_graph._build_reduction_from_marks(
                         node_is_reduced,
                         routes_of_the_first_level,
                         False,
                         limit_of_the_first_level,
                     )
                 else:
-                    node_first_edge_ids, edge_destination_node_ids, lengths = (
-                        self._read_edge_arrays()
-                    )
+                    if travel_profile_id is None:
+                        *edges, lengths = self._read_edge_arrays()
+                        open_edges = (
+                            *edges,
+                            [
+                                lengths,
+                                *(record.weights for record in metric_records),
+                            ],
+                        )
                     reduction = build_graph_reduction(
-                        node_first_edge_ids,
-                        edge_destination_node_ids,
-                        [
-                            lengths,
-                            *(
-                                metric_record.weights
-                                for metric_record in metric_records
-                            ),
-                        ],
+                        *open_edges,
                         node_is_reduced,
                         routes_of_the_first_level,
                         False,
                     )
                 if self._reduction_settings is not None:
-                    self.graph_object._clear_reduction_settings()
-                self.graph_object._reduce_with(reduction, 0)
+                    length_graph._clear_reduction_settings()
+                length_graph._reduce_with(reduction, 0)
                 if runs_reduction_rule and has_higher_levels:
-                    self._add_higher_levels(self.graph_object, settings)
+                    self._add_higher_levels(length_graph, settings)
                 elif second_level_marks is not None:
                     has_more = settings is not None and (
                         settings.level_count == -1 or settings.level_count > 2
                     )
-                    self.graph_object._add_second_level_from_marks(
+                    length_graph._add_second_level_from_marks(
                         second_level_marks,
                         *self._get_settings_of_level(1),
                     )
                     if (
                         has_more
-                        and self.graph_object._second_level_graph is not None
+                        and length_graph._second_level_graph is not None
                     ):
                         self._add_higher_levels(
-                            self.graph_object._second_level_graph,
+                            length_graph._second_level_graph,
                             settings,
                             start_level=2,
                         )
             except Exception as error:
-                # The geograph and `graph_object` read no reduction now. The
+                # The travel profile reads no reduction now. The
                 # geograph forgets its reduction rule, so that the next query
                 # runs on the graph that is not reduced.
                 self._reduction_settings = None
@@ -530,15 +608,15 @@ class GeoGraphReduction:
                     "geograph, so the geograph is no longer reduced."
                 )
                 raise
-            self._reduction = reduction
-            self._reduction_metrics = metric_records
+            network.reduction = reduction
+            network.reduction_metrics = metric_records
             values["nodes"] = reduction.node_count
-            values["levels"] = self.graph_object.reduction_level_statistics
+            values["levels"] = length_graph.reduction_level_statistics
         return reduction
 
     def _add_higher_levels(
         self,
-        start_graph: "Graph",
+        start_graph: Graph,
         settings: ReductionSettings,
         start_level: int = 1,
     ) -> None:
@@ -599,15 +677,21 @@ class GeoGraphReduction:
         )
 
     def _reduce_graph_of_metric(
-        self, graph: "Graph", reduction: "GraphReduction", metric_id: int
+        self,
+        graph: Graph,
+        reduction: "GraphReduction",
+        metric_id: int,
+        travel_profile_id: int | None,
     ) -> None:
         # Make the graph of a metric read a reduction with its weights. When
-        # `graph_object` has higher levels, reuse the second-level marks (the
-        # first level shares one GraphReduction across metrics) and build the
-        # third and higher levels per metric, because beaten-edge removal at
+        # the graph of `length` has higher levels, reuse the second-level marks
+        # (the first level shares one GraphReduction across metrics) and build
+        # the third and higher levels per metric, because beaten-edge removal at
         # the second level depends on the weights.
         graph._reduce_with(reduction, metric_id)
-        second_level_marks = self.graph_object._get_second_level_marks()
+        second_level_marks = self._get_or_build_graph_of_lengths(
+            travel_profile_id
+        )._get_second_level_marks()
         if second_level_marks is not None:
             settings = self._reduction_settings
             has_more = settings is not None and (
@@ -685,10 +769,11 @@ class GeoGraphReduction:
             self._read_metric(name, travel_profile_id=travel_profile_id)
             for name in metric_names
         ]
-        reduction = self._read_reduction()
+        reduction = self._read_reduction(travel_profile_id)
         if reduction is None:
             return None
-        if self._kept_node_graph is None:
+        network = self._get_or_create_travel_profile_network(travel_profile_id)
+        if network.kept_node_graph is None:
             with log_step(
                 logger,
                 "build the graph of the kept nodes",
@@ -697,15 +782,36 @@ class GeoGraphReduction:
                     "kept_nodes": reduction.kept_node_count,
                 },
             ) as values:
-                self._kept_node_graph = build_kept_node_graph(reduction)
-                values["kept_node_graph_edges"] = len(self._kept_node_graph[2])
+                network.kept_node_graph = build_kept_node_graph(reduction)
+                values["kept_node_graph_edges"] = len(
+                    network.kept_node_graph[2]
+                )
         weights_of_metrics = [
             self._get_reduction_weights_of_metric(reduction, metric_record)
             for metric_record in metric_records
         ]
         return (
             reduction,
-            self._kept_node_graph,
+            network.kept_node_graph,
             [weights for weights, _ in weights_of_metrics],
             [weights for _, weights in weights_of_metrics],
         )
+
+
+def _mark_nodes_without_edge(
+    node_is_reduced: bytes,
+    node_first_edge_ids: array | memoryview,
+    edge_destination_node_ids: array | memoryview,
+) -> bytes:
+    # The marks, with each node that no edge leaves or enters marked too. No
+    # route goes through such a node. So the kept nodes, which a hierarchy
+    # contracts, are close to those of the network of the travel profile alone.
+    node_has_edge = bytearray(
+        map(ne, node_first_edge_ids, memoryview(node_first_edge_ids)[1:])
+    )
+    for node_id in edge_destination_node_ids:
+        node_has_edge[node_id] = 1
+    return bytes(
+        is_reduced or not has_edge
+        for is_reduced, has_edge in zip(node_is_reduced, node_has_edge)
+    )

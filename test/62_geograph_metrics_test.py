@@ -1778,6 +1778,15 @@ def test_a_query_point_snaps_to_its_closest_road_node_when_the_geograph_has_road
     assert route["path"][-1] == EAST_TOWN
 
 
+def test_prepare_builds_the_snapping_index_that_a_query_reads(network, caplog):
+    network.prepare(["snap_index"])
+
+    with caplog.at_level("DEBUG", logger="scgraph"):
+        network.get_route(WEST_POINT, EAST_POINT)
+
+    assert "build the snapping index" not in caplog.text
+
+
 def test_a_query_point_snaps_to_a_node_that_the_user_added(network):
     # The network has roads. This query builds the snapping index of the road
     # nodes.

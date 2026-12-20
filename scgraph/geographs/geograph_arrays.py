@@ -19,6 +19,9 @@ from scgraph.network_assembly import assembly
 from scgraph.network_model import array_views
 from scgraph.network_model import network_file
 from scgraph.network_model.edge_classes import EdgeClasses
+from scgraph.network_model.travel_profile_access import (
+    get_default_travel_profile,
+)
 from scgraph.search.graph_backend import Graph
 
 if TYPE_CHECKING:  # Only for annotations.
@@ -104,6 +107,9 @@ class GeoGraphArrays:
         geograph.travel_profile_table = [
             dict(row) for row in metadata.get("travel_profiles") or ()
         ]
+        geograph.default_travel_profile = get_default_travel_profile(
+            geograph.travel_profiles
+        )
         elevations = {
             name: arrays[name]
             for name in network_file.ELEVATION_ARRAYS

@@ -8,6 +8,8 @@ import operator
 from array import array
 from collections.abc import Iterable, Iterator
 
+from scgraph.geographs.travel_profile_network import TravelProfileNetwork
+
 try:
     from scgraph.cpp import find_edge_ids_of_path
 except ImportError:
@@ -50,43 +52,50 @@ class GeoGraphEdges:
         """
         return [row["name"] for row in self.travel_profile_table]
 
-    def _list_travel_profiles_of_searches(self) -> list[str | None]:
-        # The travel profiles that a search names. On a geograph of two travel
-        # profiles or more, a search names one of them, and reads the weights
-        # of its metric with infinity on each edge closed to it. On a geograph
-        # of one travel profile or none, every edge is open to a search: it
-        # names none, and reads the weights of its metric.
-        travel_profiles = self.travel_profiles
-        return travel_profiles if len(travel_profiles) > 1 else [None]
-
     def _find_travel_profile_id_of_query(
         self, travel_profile: str | None
     ) -> int | None:
         # The id of the travel profile whose closed edges a search skips. None
         # when every edge is open to the query: the geograph has fewer than two
-        # travel profiles. A geograph of two travel profiles or more has no
-        # default travel profile.
+        # travel profiles. A query that names no travel profile takes
+        # `default_travel_profile`.
         travel_profiles = self.travel_profiles
-        travel_profiles_of_searches = self._list_travel_profiles_of_searches()
-        if travel_profiles_of_searches == [None] and travel_profile in [
-            None,
-            *travel_profiles,
-        ]:
+        name = (
+            self.default_travel_profile
+            if travel_profile is None
+            else travel_profile
+        )
+        if name in travel_profiles:
+            return travel_profiles.index(name) if travel_profiles[1:] else None
+        if name is None and not travel_profiles[1:]:
             return None
-        if (
-            travel_profile is None
-            or travel_profile not in travel_profiles_of_searches
-        ):
+        if not travel_profiles:
             raise ValueError(
-                (
-                    "travel_profile must name one of the travel profiles "
-                    f"{travel_profiles} of this geograph: got {travel_profile!r}"
-                )
-                if travel_profiles
-                else "This geograph has no travel profiles: travel_profile "
-                f"must be None, got {travel_profile!r}"
+                "This geograph has no travel profiles: travel_profile and "
+                f"default_travel_profile must be None, got {name!r}"
             )
-        return travel_profiles_of_searches.index(travel_profile)
+        raise ValueError(
+            (
+                "This geograph has no default travel profile"
+                if name is None
+                else f"Unknown travel profile {name!r}"
+            )
+            + f": the travel profiles of this geograph are {travel_profiles}. "
+            f"Pass travel_profile={travel_profiles[0]!r} to the call, or set "
+            f"geograph.default_travel_profile = {travel_profiles[0]!r}"
+        )
+
+    def _get_or_create_travel_profile_network(
+        self, travel_profile_id: int | None
+    ) -> TravelProfileNetwork:
+        # What the searches of a travel profile read. The object of a new travel
+        # profile is empty: each method that reads it builds what is missing.
+        network = self._travel_profile_networks.get(travel_profile_id)
+        if network is None:
+            network = self._travel_profile_networks[travel_profile_id] = (
+                TravelProfileNetwork(travel_profile_id)
+            )
+        return network
 
     def _read_edge_is_open_to_travel_profile(
         self, travel_profile_id: int

@@ -136,7 +136,7 @@ def _load_network(
             *geograph._get_network_arrays()
         )
         if len(geograph.nodes):  # as load_from_scgraph
-            geograph.snap_index  # noqa: B018 (reading it builds the index)
+            geograph.prepare(["snap_index"])
         return geograph
     del geograph  # one copy of the network in memory at a time
     return GeoGraph.load_from_scgraph(str(converted))

@@ -31,7 +31,10 @@ holds the seven networks of scgraph 3.6.0.
 import os
 
 from scgraph.network_model.edge_classes import EdgeClasses
-from scgraph.snapping.node_snapping import SnapIndexes
+from scgraph.snapping.node_snapping import (
+    SnapIndexes,
+    build_index_of_every_node,
+)
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.coordinates import (
     COORDINATE_DTYPES,
@@ -56,6 +59,7 @@ from scgraph.geographs.geograph_hierarchies import GeoGraphHierarchies
 from scgraph.geographs.geograph_metrics import GeoGraphMetrics
 from scgraph.geographs.geograph_reduction import GeoGraphReduction
 from scgraph.geographs.geograph_networks import GeoGraphNetworks
+from scgraph.geographs.travel_profile_network import TravelProfileNetwork
 from scgraph.geographs.geograph_routing import (
     GeoGraphUtils,
     GeoGraphDistanceCalculations,
@@ -66,6 +70,7 @@ from math import inf
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Sequence
 from scgraph.search.graph_backend import Graph
+from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.search.graph_utils import read_target_names
 from scgraph.geometry.distances import check_units
@@ -129,6 +134,7 @@ class GeoGraph(
         - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_route`, `get_weight_matrix`, `get_path_weight` and `get_graph_object` use it
         - `default_metric` is 'length', until a loader or the caller sets it to another name in `metrics`
         - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have. This happens, for example, after an edit removes a raw metric
+        - The attribute `default_travel_profile` is the name of the travel profile that a call uses when it gets no `travel_profile`. After the load of a network, it is 'car' when the network has this travel profile. Otherwise it is the only travel profile of the network, or None. Set it to another name in `travel_profiles` to change the default
         - A raw metric has weights and no definition, such as a metric loaded from a file or from OSMnx
 
         Required Arguments:
@@ -268,10 +274,10 @@ class GeoGraph(
         # method reads them with `_read_metrics`: an edit of `graph_object`
         # invalidates recomputable metrics and removes raw metrics.
         self._metrics = {}
-        # The record of each metric for each travel profile, `length` included,
-        # by (name of the metric, id of the travel profile), as `_read_metric`
-        # built it. Only a geograph of two travel profiles or more fills it.
-        self._metrics_for_travel_profiles = {}
+        # What the searches of each travel profile read, by travel profile id. The
+        # id None is for the searches on every edge
+        # (`scgraph/geographs/travel_profile_network.py`).
+        self._travel_profile_networks = {None: TravelProfileNetwork(None)}
         # Saved CH and TNR hierarchy settings per metric name
         # (`scgraph/geographs/geograph_hierarchies.py`).
         self._ch_settings_of_metrics = {}
@@ -312,6 +318,8 @@ class GeoGraph(
         # (`scgraph/network_model/travel_profile_access.py`). Only a network file
         # gives them, so `_from_network_arrays` sets them.
         self.travel_profile_table = []
+        # The name of the travel profile that a call without `travel_profile` uses
+        self.default_travel_profile = None
         self.node_mode_table = (
             [dict(mode) for mode in node_mode_table]
             if node_mode_table
@@ -569,15 +577,18 @@ class GeoGraph(
     def snap_index(self) -> "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree":
         """
         The index that snaps coordinates to their closest nodes (`closest_idx(point)`,
-        `closest_idx_per_quadrant(point)`), built when a network file is loaded or else at
-        the first snap, and again after nodes were added or removed.
+        `closest_idx_per_quadrant(point)`), built at the first read, and again after nodes
+        were added or removed. A query reads the index of the nodes that its points may snap
+        to, which `prepare(["snap_index"])` builds.
         Its points are the nodes, so the position of a point that it returns is the id of the node.
 
         - Nodes too scattered for the index (a graph built from a list, or many nodes added
           to a network file) are indexed in Hilbert order, sorted in Python at each build:
           an exact tie between two places then goes to the node earlier on the curve
         """
-        return self._snap_indexes.get_index_of_every_node(self)
+        if self._index_of_every_node is None:
+            self._index_of_every_node = build_index_of_every_node(self.nodes)
+        return self._index_of_every_node
 
     @snap_index.setter
     def snap_index(
@@ -585,9 +596,11 @@ class GeoGraph(
         snap_index: "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree | None",
     ) -> None:
         # Set to None by add_coord_node and remove_coord_node; direct edits of nodes
-        # are not detected. The new `SnapIndexes` has no index of a node mode: they
+        # are not detected. A new `SnapIndexes` has no index of a node mode: they
         # are rebuilt with the index.
-        self._snap_indexes = SnapIndexes(snap_index)
+        self._index_of_every_node = snap_index
+        for network in self._travel_profile_networks.values():
+            network.snap_indexes = SnapIndexes(network.travel_profile_id)
         # Node coordinates in radians for the native A* heuristic, rebuilt with the index
         self._node_radians = None
         if snap_index is None:
@@ -646,8 +659,8 @@ class GeoGraph(
             - Default: None. With road nodes, the road nodes and the nodes that `add_coord_node` added without `node_mode`. Without road nodes, every node
         - `travel_profile`
             - Type: str | None
-            - What: The name of a travel profile of `travel_profiles`. The node is then a node with an edge that leaves it and is open to the travel profile, as the node where a query of this travel profile starts
-            - Default: None, for a node with or without such an edge
+            - What: The name of a travel profile of `travel_profiles`, as in `get_route`. On a geograph of two travel profiles or more, the node has an edge that leaves it and is open to the travel profile, as the node where a query of this travel profile starts
+            - Default: None (the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -664,29 +677,32 @@ class GeoGraph(
         - `ValueError` if a name of `node_modes` is not a node mode of this geograph
         - `ValueError` if no node has a node mode of `node_modes`, as for an empty list
         - `ValueError` if the geograph has no node
-        - `ValueError` if `travel_profile` is not a travel profile of this geograph, or no node of `node_modes` has an edge that leaves it and is open to the travel profile
+        - `ValueError` if `travel_profile` breaks a rule of `get_route`, or no node of `node_modes` has an edge that leaves it and is open to the travel profile
         """
         coordinates = read_query_point(point, "point")
-        snap_index = self._snap_indexes.get_index(
-            self,
-            node_modes,
-            "node_modes",
-            (
-                None
-                if travel_profile is None
-                else self._find_travel_profile_id_of_query(travel_profile)
-            ),
+        travel_profile_id = self._find_travel_profile_id_of_query(
+            travel_profile
         )
+        self._sync_graph_edits()
+        snap_index = self._get_or_create_travel_profile_network(
+            travel_profile_id
+        ).snap_indexes.get_index(self, node_modes, "node_modes")
         return snap_index.closest_idx(coordinates)
 
-    def prepare(self, targets: Iterable[str] | None = None) -> None:
+    def prepare(
+        self,
+        targets: Iterable[str] | None = None,
+        *,
+        travel_profiles: Iterable[str] | None = None,
+    ) -> None:
         """
         Function:
 
         - Build configured derived structures that are not yet built.
         - Builds only structures configured on this geograph and not yet up to date; already built structures stay unchanged.
         - Respects dependencies automatically: `"reduction"` prepares `"metrics"` first, and `"hierarchy"` prepares `"metrics"` and `"reduction"` first.
-        - On a geograph of two travel profiles or more, `"reduction"` and `"hierarchy"` prepare the graph of each metric for each travel profile.
+        - `"snap_index"` builds the snapping index that a query without `snap_to_node_modes` reads.
+        - On a geograph of two travel profiles or more, each target prepares the travel profiles of `travel_profiles`.
 
         Optional Arguments:
 
@@ -694,6 +710,11 @@ class GeoGraph(
             - Type: Iterable[str] | None
             - What: Names of the structures to prepare, from `{"metrics", "reduction", "hierarchy", "snap_index"}`. None prepares all configured structures
             - Default: None
+        - `travel_profiles`:
+            - Type: Iterable[str] | None
+            - What: The names of the travel profiles to prepare. Each one takes its own memory. None prepares the `default_travel_profile`
+            - Default: None
+            - Example: `geograph.prepare(travel_profiles=["car", "foot"])` makes the first query by car and the first query on foot as fast as the next ones
 
         Returns:
 
@@ -701,28 +722,33 @@ class GeoGraph(
 
         Raises:
 
-        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
-        - `ValueError`: `targets` contains an unknown target name, or a metric definition or hierarchy fails to build
+        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item, or `travel_profiles` is a string
+        - `ValueError`: `targets` contains an unknown target name, a travel profile breaks a rule of `get_route`, or a metric definition or hierarchy fails to build
         """
         selected = read_target_names(targets, GEOGRAPH_PREPARE_TARGETS)
-        if not selected:
-            return
+        check_is_not_string(travel_profiles, "travel_profiles")
+        travel_profile_ids = [
+            self._find_travel_profile_id_of_query(travel_profile)
+            for travel_profile in (
+                [None] if travel_profiles is None else travel_profiles
+            )
+        ]
         if selected & {"metrics", "reduction", "hierarchy"}:
-            self._read_metrics()
+            for travel_profile_id in travel_profile_ids:
+                self._read_metrics_for_travel_profile(travel_profile_id)
         if selected & {"reduction", "hierarchy"}:
-            self._read_reduction()
-            if self._reduction is not None:
-                # A metric has one graph for each travel profile that a search
-                # names. The graph of `length` without a travel profile is
-                # `graph_object`, which the reduction built.
-                for travel_profile in self._list_travel_profiles_of_searches():
+            for travel_profile_id in travel_profile_ids:
+                if self._read_reduction(travel_profile_id) is not None:
                     for metric in self.metrics:
-                        if metric != "length" or travel_profile is not None:
-                            self.get_graph_object(metric, travel_profile)
+                        self._get_graph_object(metric, travel_profile_id)
         if "hierarchy" in selected:
-            self._prepare_hierarchies()
+            self._prepare_hierarchies(travel_profile_ids)
         if "snap_index" in selected and len(self.nodes):
-            self.snap_index  # noqa: B018 (reading it builds the index)
+            for travel_profile_id in travel_profile_ids:
+                # The first answer builds the index that a query reads
+                self._get_or_create_travel_profile_network(
+                    travel_profile_id
+                ).snap_indexes.get_index(self, None).closest_idx(self.nodes[0])
 
     def reset_cache(self, targets: Iterable[str] | None = None) -> None:
         """
@@ -760,25 +786,23 @@ class GeoGraph(
             self._edge_arrays = None
             self._edge_class_ids = None
         if "metrics" in selected:
-            self._metrics_for_travel_profiles.clear()
+            self._drop_metrics_for_travel_profiles(self.metrics)
             for metric_record in self._metrics.values():
                 metric_record.min_weight_per_length_unit = None
                 if metric_record.definition is not None:
                     metric_record.weights = None
         if selected & {"metrics", "reduction"}:
-            self._drop_reduction()
+            self._drop_reductions()
             if targets is not None:
                 self.graph_object.reset_cache(["reduction"])
         else:
             graph_targets = selected & {"hierarchy", "shortest_path_trees"}
             if graph_targets:
                 self.graph_object.reset_cache(graph_targets)
-                for metric_record in [
-                    *self._metrics.values(),
-                    *self._metrics_for_travel_profiles.values(),
-                ]:
-                    if metric_record.graph_object is not None:
-                        metric_record.graph_object.reset_cache(graph_targets)
+                for metric in self.metrics:
+                    for graph in self._list_graphs_of_metric(metric):
+                        if graph is not self.graph_object:
+                            graph.reset_cache(graph_targets)
         if "snap_index" in selected:
             self.snap_index = None
 

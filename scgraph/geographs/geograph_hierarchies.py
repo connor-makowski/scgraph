@@ -11,7 +11,7 @@ alive across rebuilds, so `prepare(["hierarchy"])` and the next search rebuild
 each hierarchy with the same parameters.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 from scgraph.search.graph_utils import (
@@ -54,8 +54,8 @@ class GeoGraphHierarchies:
             - Default: None
         - `travel_profile`:
             - Type: str | None
-            - What: The name of a travel profile of `travel_profiles`, as in `get_route`. The call builds the hierarchy of the graph of this travel profile. A call with `lazy=True` also takes None
-            - Default: None
+            - What: The name of a travel profile of `travel_profiles`, as in `get_route`. The call builds the hierarchy of the graph of this travel profile
+            - Default: None (the `default_travel_profile` of the geograph)
         - `heuristic_fn`:
             - Type: Callable | None
             - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced geograph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
@@ -78,6 +78,7 @@ class GeoGraphHierarchies:
         - `TypeError`: `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
         - `ValueError`: `metric` is unknown, `travel_profile` breaks a rule of `get_route`, `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
         """
+        # The settings serve every travel profile: `lazy` needs no default one
         travel_profile_id = (
             None
             if lazy and travel_profile is None
@@ -179,6 +180,7 @@ class GeoGraphHierarchies:
         - `TypeError`: `num_transit_nodes`, `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
         - `ValueError`: `metric` is unknown, `travel_profile` breaks a rule of `get_route`, `num_transit_nodes` or `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
         """
+        # The settings serve every travel profile: `lazy` needs no default one
         travel_profile_id = (
             None
             if lazy and travel_profile is None
@@ -257,11 +259,9 @@ class GeoGraphHierarchies:
         metric_records = [
             self._read_metric(metric_name, compute_weights=False),
             *(
-                metric_record
-                for (name, _), metric_record in (
-                    self._metrics_for_travel_profiles.items()
-                )
-                if name == metric_name
+                network.metrics[metric_name]
+                for network in self._travel_profile_networks.values()
+                if metric_name in network.metrics
             ),
         ]
         return [
@@ -317,18 +317,19 @@ class GeoGraphHierarchies:
         ):
             self._tnr_settings_of_metrics[metric_name] = TNRSettings()
 
-    def _prepare_hierarchies(self) -> None:
+    def _prepare_hierarchies(
+        self, travel_profile_ids: Iterable[int | None]
+    ) -> None:
         # Sync direct edits on `graph_object` first so removed raw metrics drop
         # their settings before hierarchies are built.
         self._sync_graph_edits()
         prepared: set[str] = set()
-        # The metric has one graph for each travel profile that a search names
         for metric_name in sorted(
             set(self._ch_settings_of_metrics)
             | set(self._tnr_settings_of_metrics)
         ):
-            for travel_profile in self._list_travel_profiles_of_searches():
-                graph = self.get_graph_object(metric_name, travel_profile)
+            for travel_profile_id in travel_profile_ids:
+                graph = self._get_graph_object(metric_name, travel_profile_id)
                 try:
                     graph.prepare(["hierarchy"])
                 except Exception:

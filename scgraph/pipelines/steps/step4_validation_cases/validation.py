@@ -411,7 +411,7 @@ def _select_node_modes(geograph: "GeoGraph", node_modes: tuple) -> "GeoGraph":
         node_modes=sorted(node_modes) or None,
         min_node_count_of_component=0,
         travel_profiles=(
-            ["car" if "car" in travel_profiles else travel_profiles[0]]
+            [geograph.default_travel_profile or travel_profiles[0]]
             if has_several_travel_profiles
             else None
         ),

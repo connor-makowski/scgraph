@@ -308,7 +308,7 @@ class GeoGraphUtils:
             - What: The name of a travel profile of `travel_profiles`, as in
               `get_route`. An edge of the route that this profile may not take
               has the weight infinity
-            - Default: None
+            - Default: None (the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -669,6 +669,7 @@ class GeoGraphRouting:
             - `path`: With `output_path=True`, the list of the node ids of the route, in the order that the route visits them
             - `coordinate_path`: The list of the points of the route (latitude then longitude), in the order that the route visits them, in the format of `output_coordinate_path`
             - `length`: The length of the route, in `output_length_units`
+            - `travel_profile`: The name of the travel profile of the route, on a geograph of two travel profiles or more only
             - `metric_weights`: A dictionary `{name: weight}` with the weight of the route in each metric of `metrics`. The weight of a route in a metric is the sum of the weights of its edges and of its two off-graph legs. `metric_weights["length"]` is `length`. The weight in another metric is in the unit of this metric
             - `legs`: With `output_legs=True`, the legs of the route in their order. A leg is a part of the route on one mode, as a dictionary `{"edge_mode", "length", "metric_weights", "class_lengths", "coordinate_path"}`
                 - `edge_mode` is the edge mode of the edges of the leg (see `class_table` in the docstring of the `GeoGraph` constructor). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
@@ -838,12 +839,12 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, such as "car" or "foot". The route takes only the edges that this profile may take in their direction. Each point snaps to a node with an edge that leaves it and is open to the travel profile
-            - Default: None
+            - Default: None (the `default_travel_profile` of the geograph, which is "car" after the load of a network with this travel profile)
             - Notes:
-                - A geograph of two travel profiles or more needs it: None raises a ValueError that lists the travel profiles. An unknown name raises the same error
+                - On a geograph of two travel profiles or more, None raises a ValueError that lists the travel profiles when `default_travel_profile` is None. An unknown name raises the same error
                 - On a geograph of one travel profile, None and the name of this profile give the same route. On a geograph without travel profiles, only None is accepted
                 - An open edge keeps its weight in each metric. So the route has the weight of the route on `select(travel_profiles=[travel_profile])`, when the two networks have the same components
-                - `ARCHITECTURE.md`, section 2, says when the geograph builds the weights of each metric for each travel profile, and gives their memory
+                - The first query of a travel profile builds what its queries read. `prepare(travel_profiles=[...])` builds it before
         - `**kwargs`
             - Additional keyword arguments. A keyword that release 4.0 renamed raises a `TypeError` that gives the new name (`MIGRATING.md` lists them). The call ignores the others, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
             - When a keyword is close to the name of a parameter, the warning also names this parameter.
@@ -911,11 +912,9 @@ class GeoGraphRouting:
             destination_snap_type = self._get_snap_type(
                 destination_snap_type, "destination_snap_type"
             )
-        snap_index = self._snap_indexes.get_index(
-            self,
-            snap_to_node_modes,
-            travel_profile_id=travel_profile_id,
-        )
+        snap_index = self._get_or_create_travel_profile_network(
+            travel_profile_id
+        ).snap_indexes.get_index(self, snap_to_node_modes)
         # Parse origin and destination before any snap or bound calculation
         origin_coordinates = read_query_point(origin, "origin")
         destination_coordinates = read_query_point(destination, "destination")
@@ -1117,6 +1116,7 @@ class GeoGraphRouting:
             output_path=output_path,
             output_legs=output_legs,
             get_intermediate_nodes=get_intermediate_nodes,
+            travel_profile_id=travel_profile_id,
             search_metric=metric,
             search_metric_weight=metric_weight,
         )
@@ -1133,6 +1133,7 @@ class GeoGraphRouting:
         output_path: bool,
         output_legs: bool,
         get_intermediate_nodes: bool,
+        travel_profile_id: int | None,
         search_metric: str | None = None,
         search_metric_weight: float | None = None,
         edge_ids: list[int] | None = None,
@@ -1146,6 +1147,8 @@ class GeoGraphRouting:
             off_graph_circuity, output_length_units, output_coordinate_path,
                 output_path, output_legs, get_intermediate_nodes: The arguments
                 of `get_route`.
+            travel_profile_id: The id that `_find_travel_profile_id_of_query`
+                found for the query.
             search_metric: The metric that a search minimised, or None. Its
                 weight in `metric_weights` is then `search_metric_weight`, not
                 the sum of the weights along the route.
@@ -1155,7 +1158,8 @@ class GeoGraphRouting:
                 finds them when the result needs them.
 
         Returns:
-            `route`, with `length`, `metric_weights`, `coordinate_path`, and
+            `route`, with `length`, `metric_weights`, `coordinate_path`,
+            `travel_profile` when `travel_profile_id` is not None, and
             `long_first`, `legs` and `transfers` on request. `path` stays only with
             `output_path`.
         """
@@ -1165,15 +1169,15 @@ class GeoGraphRouting:
         if search_metric == "length":
             length = search_metric_weight
         else:
-            # The lengths of the edges serve every travel profile: the edges
-            # of the route are open to its travel profile
             length = self._get_path_weight(
                 {"path": path, "coordinate_path": [origin, destination]},
                 off_graph_circuity,
                 output_length_units,
                 "length",
-                None,
+                travel_profile_id,
             )
+        if travel_profile_id is not None:
+            route["travel_profile"] = self.travel_profiles[travel_profile_id]
         route["length"] = length
         route["metric_weights"] = {"length": length}
         has_metrics = bool(self._read_metrics())
@@ -1243,7 +1247,7 @@ class GeoGraphRouting:
         - A route dominates another route when its weight is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto route is a route that no other route dominates. The weights of the Pareto routes form the Pareto front
         - Return a list with one dictionary for each Pareto route.
           The list is sorted by the weight in the first metric of `metrics`, then in the second, and so on.
-          Each dictionary has the keys of a result of `get_route`: `length`, `metric_weights`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
+          Each dictionary has the keys of a result of `get_route`: `length`, `metric_weights`, `coordinate_path`, `travel_profile` as in `get_route`, and `path`, `legs` and `transfers` on request.
           `metric_weights` gives the weight of the route in every metric of the geograph, also in a metric that `metrics` does not name
         - EG: `geograph.get_pareto_routes(origin, destination, ["hours", "euros"])` returns the fastest route, the cheapest route, and every route between them that no other route makes both faster and cheaper
         - Notes:
@@ -1332,7 +1336,7 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`
-            - Default: None
+            - Default: None (the `default_travel_profile` of the geograph)
 
         Raises:
 
@@ -1353,11 +1357,9 @@ class GeoGraphRouting:
             get_intermediate_nodes = self.default_get_intermediate_nodes
         if off_graph_circuity is None:
             off_graph_circuity = self.default_off_graph_circuity
-        snap_index = self._snap_indexes.get_index(
-            self,
-            snap_to_node_modes,
-            travel_profile_id=travel_profile_id,
-        )
+        snap_index = self._get_or_create_travel_profile_network(
+            travel_profile_id
+        ).snap_indexes.get_index(self, snap_to_node_modes)
         # Each point snaps to its closest node. With turn restrictions, a path may
         # start or end at each node of the junction of this node
         origin_node_distances, destination_node_distances = (
@@ -1483,6 +1485,7 @@ class GeoGraphRouting:
                 output_path=output_path,
                 output_legs=output_legs,
                 get_intermediate_nodes=get_intermediate_nodes,
+                travel_profile_id=travel_profile_id,
                 edge_ids=edge_ids,
             )
             for path, edge_ids in paths
@@ -1517,9 +1520,9 @@ class GeoGraphRouting:
         if (
             reduction_with_weights is None
             or len(reduction.weights_of_metrics) == 1
-            or self.graph_object.is_same_chain(
-                set(origin_node_ids), set(destination_node_ids)
-            )
+            or self._get_or_build_graph_of_lengths(
+                travel_profile_id
+            ).is_same_chain(set(origin_node_ids), set(destination_node_ids))
         ):
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
@@ -1942,7 +1945,7 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`
-            - Default: None
+            - Default: None (the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -2081,9 +2084,9 @@ class GeoGraphRouting:
         Returns:
             One snapped point for each point, in the order of `points`.
         """
-        snap_index = self._snap_indexes.get_index(
-            self, snap_to_node_modes, travel_profile_id=travel_profile_id
-        )
+        snap_index = self._get_or_create_travel_profile_network(
+            travel_profile_id
+        ).snap_indexes.get_index(self, snap_to_node_modes)
         follows_turn_restrictions = has_turn_restrictions(self)
         snapped_points = []
         for point_id, point in enumerate(points):

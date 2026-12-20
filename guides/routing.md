@@ -81,24 +81,27 @@ node_id = oceania.get_closest_node_id({"latitude": -41.28, "longitude": 174.78},
 elevation_m = oceania.get_node_elevations([node_id])[0]
 ```
 
-On a network of two travel profiles or more, give the same `travel_profile` to both calls.
+On a network of two travel profiles or more, both calls use the default travel profile. To use another one, give the same `travel_profile` to both calls.
 
 ## The Travel Profile of a Query
 
-[Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles) defines a travel profile. A network of several travel profiles holds the ways of each one. A query on such a network names one travel profile:
+[Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles) defines a travel profile. A network of several travel profiles holds the ways of each one. A query on such a network takes `car` by default, or the travel profile that it names:
 
 ```py
 streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "foot"])
-by_car = streets.get_route(origin=origin, destination=destination, travel_profile="car")
+by_car = streets.get_route(origin=origin, destination=destination)
 on_foot = streets.get_route(origin=origin, destination=destination, travel_profile="foot")
 ```
 
 - The route takes only the edges that its travel profile may take, in their direction.
 - Each query point snaps to a node with an edge that leaves it and is open to the travel profile. So a query of a car snaps to a road, also when a footway is closer to the point.
 - `get_route`, `get_weight_matrix`, `get_pareto_routes`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
-- A network of two travel profiles or more has no default travel profile. A query without `travel_profile`, or with an unknown name, raises a `ValueError` that lists the travel profiles.
+- `geograph.default_travel_profile` is the travel profile of a call without `travel_profile`. After a load, it is `car` when the network has it. Otherwise, it is the only travel profile of the network, or None. Set it to change the default: `streets.default_travel_profile = "foot"`.
+- When the default is None on a network of two travel profiles or more, a query without `travel_profile` raises a `ValueError` that lists the travel profiles. An unknown name raises it too.
+- On a network of two travel profiles or more, the result of `get_route` and each route of `get_pareto_routes` give their travel profile under the key `travel_profile`.
 - An edge keeps its weight in each metric for each travel profile that may take it. So the route has the weight of the route on `select(travel_profiles=[name])`, when the two networks have the same components.
-- On a geograph of two travel profiles or more, the geograph keeps the weights of each metric for each travel profile. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md) (section 2) gives their memory.
+- The first query of a travel profile builds its weights, its reduction and its snapping index. `prepare()` builds them for the default travel profile, and `prepare(travel_profiles=["car", "foot"])` builds them for these two. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md) (section 2) gives their memory.
+- `graph_object` holds the edges of every travel profile. A search on it can give a route that no travel profile may take. Search `get_graph_object(travel_profile="car")` instead.
 
 ## Choosing an Algorithm
 
@@ -467,8 +470,8 @@ world_sea.get_route({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08
 | `read the network file` | `file`, `mapped`, `nodes`, `edges`, `duration_ms` |
 | `convert the built-in network` | `name`, `duration_ms` |
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
-| `reduce the graph` (at INFO, at `create_reduction()`, at `prepare()`, or at the first query after a load, after `create_reduction(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `level_count`, `max_node_count_of_chain`, `metrics`, `nodes`, `levels`, `duration_ms`. `levels` holds the rows of `reduction_level_statistics`: one row for each level that the build made |
-| `build the reduction again` (at INFO, at `prepare()` or at the first query after a change of the metrics) | `metrics`, `nodes`, `levels`, `duration_ms` |
+| `reduce the graph` (at INFO, at `create_reduction()`, at `prepare()`, or at the first query after a load, after `create_reduction(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `level_count`, `max_node_count_of_chain`, `travel_profile` (on a network of two travel profiles or more), `metrics`, `nodes`, `levels`, `duration_ms`. `levels` holds the rows of `reduction_level_statistics`: one row for each level that the build made |
+| `build the reduction again` (at INFO, at `prepare()` or at the first query after a change of the metrics) | `travel_profile` (on a network of two travel profiles or more), `metrics`, `nodes`, `levels`, `duration_ms` |
 | `build the graph of the kept nodes` (at the first `get_pareto_routes` after a build of the reduction) | `nodes`, `kept_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |
 
