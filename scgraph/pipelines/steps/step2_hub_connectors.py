@@ -32,24 +32,18 @@ rail node and 4.08 km from a road node, and the water path to the closest sea no
 0.99 km long. Its node gets three connectors, each in both directions: 0.91 km to the
 railway (1.2 times 0.76), 4.90 km to the road (1.2 times 4.08) and 0.99 km to the sea.
 
-The hubs come from small tables kept with scgraph (`HUB_SOURCE_TABLE`, in `scgraph/pipelines/data/`),
-each made by `utils/build_hub_tables.py` from its source. A pipeline may name its own
-table instead: a source whose URL starts with http is downloaded.
+`join_networks_at_hubs` takes a list of `Hub`.
+`scgraph.pipelines.steps.step1_hub_tables` reads such a list from the hub tables.
 """
 
-import csv
 import math
-import os
-import shutil
 from array import array
-from collections.abc import Iterable, Iterator, Sequence
-from pathlib import Path
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
 from scgraph.network_assembly.network_joining import (
     CIRCUITY,
-    NODE_MODES_JOINED_BY_HUB,
     MAX_KM_OF_LAND_CONNECTOR,
     LandConnectorSearch,
     append_edges_with_connectors,
@@ -64,67 +58,6 @@ MAX_KM_OF_SEA_CONNECTOR = 2500
 # The most water that the line of a land connector may cross, in km. An open
 # roadstead has no shelter and its ships anchor off the coast, so its limit is higher.
 WATER_KM, ROADSTEAD_WATER_KM = 3, 10
-DATA = Path(__file__).parents[1] / "data"
-
-
-def copy_table(url: str, filename: str | os.PathLike) -> None:
-    """The `download` of a hub table: copy the table kept with scgraph named by the last
-    part of `url`, or download `url` if it starts with http."""
-    if url.startswith(("http://", "https://")):
-        from scgraph.pipelines import download_file
-
-        download_file(url, filename)
-    else:
-        shutil.copyfile(DATA / Path(url).name, filename)
-
-
-def _describe_table(
-    name: str, credit: str, license: str, license_url: str, version: str
-):
-    return {
-        "name": name,
-        "url": f"scgraph/pipelines/data/{name}.csv",
-        "download": copy_table,
-        "credit": credit,
-        "license": license,
-        "license_url": license_url,
-        "version": version,
-    }
-
-
-# The sources of the hub tables: rows of the `SOURCE_TABLE` of a pipeline
-HUB_SOURCE_TABLE = [
-    _describe_table(
-        "ports",
-        "National Geospatial-Intelligence Agency, World Port Index (Pub. 150)",
-        "LicenseRef-US-Government-Work",
-        "https://msi.nga.mil/Publications/WPI",
-        "UpdatedPub150.csv, SHA-256 315644f1e7796629",
-    ),
-    _describe_table(
-        "airports",
-        "OurAirports",
-        "LicenseRef-public-domain",
-        "https://ourairports.com/data/",
-        "airports.csv at commit 1cdbf9cbed1e47bed8f115ec173b91aeb999e44f",
-    ),
-    _describe_table(
-        "flights",
-        "The OpenSky Network, flight list (Strohmeier et al., Earth Syst. Sci. "
-        "Data 13, 357-366, 2021); US Bureau of Transportation Statistics, "
-        "T-100 Segment; Eurostat, air transport routes (avia_par, avia_gor)",
-        "CC-BY-4.0",
-        "https://zenodo.org/records/5815448",
-        "flights of 2021: OpenSky v21.12; T-100 and Eurostat read on 2026-11-17",
-    ),
-    _describe_table(
-        "rail_terminals",
-        "Wikidata",
-        "CC0-1.0",
-        "https://www.wikidata.org/wiki/Wikidata:Licensing",
-        "query of 2026-11-16",
-    ),
-]
 
 
 class Hub(NamedTuple):
@@ -140,65 +73,6 @@ class Hub(NamedTuple):
     point: list[float]
     joined_node_modes: tuple[str, ...]
     open_roadstead: bool = False
-
-
-def _read_rows(filename: str | os.PathLike) -> Iterator[dict]:
-    with open(filename, newline="", encoding="utf-8") as file:
-        yield from csv.DictReader(file)
-
-
-def _get_point(row: dict) -> list[float]:
-    return [float(row["latitude"]), float(row["longitude"])]
-
-
-def read_ports(filename: str | os.PathLike) -> list[Hub]:
-    """The ports of a ports table; a port served by rail also joins the rail network."""
-    return [
-        Hub(
-            "port",
-            int(row["id"]),
-            _get_point(row),
-            (*NODE_MODES_JOINED_BY_HUB["port"], "sea")
-            + (("rail",) if row["rail"] == "1" else ()),
-            row["harbor_type"] == "Open Roadstead",
-        )
-        for row in _read_rows(filename)
-    ]
-
-
-def read_airports(filename: str | os.PathLike) -> list[Hub]:
-    """The airports of an airports table; an airport joins the road network."""
-    return [
-        Hub(
-            "airport",
-            int(row["id"]),
-            _get_point(row),
-            NODE_MODES_JOINED_BY_HUB["airport"],
-        )
-        for row in _read_rows(filename)
-    ]
-
-
-def read_rail_terminals(filename: str | os.PathLike) -> list[Hub]:
-    """The terminals of a rail terminals table; a terminal joins the road and rail
-    networks."""
-    return [
-        Hub(
-            "rail_terminal",
-            int(row["id"]),
-            _get_point(row),
-            NODE_MODES_JOINED_BY_HUB["rail_terminal"],
-        )
-        for row in _read_rows(filename)
-    ]
-
-
-def read_flights(filename: str | os.PathLike) -> list[tuple[int, int]]:
-    """The two airport ids of each pair of airports with regular flights."""
-    return [
-        (int(row["airport_a"]), int(row["airport_b"]))
-        for row in _read_rows(filename)
-    ]
 
 
 class _Network:
