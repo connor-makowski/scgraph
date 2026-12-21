@@ -172,6 +172,7 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 **The limits.**
 
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
+- A bridge, a tunnel and an edge of the class `shuttle_train` climb in a straight line from one end to the other. A shuttle train carries cars through a long tunnel.
 - The tiles give the bed of the sea under water, so a value below sea level reads 0 m. A road beside a fjord does not dive to its bed, and the few roads below sea level, such as at the Dead Sea, read 0 m.
 - In very steep terrain, a few edges climb more than their road can. In a gorge of the Himalaya, a node reads 3,028 m on the slope, between two neighbours that read 1,937 m and 2,088 m on the road.
 - An edit of the network removes the elevations with a `UserWarning`. It also removes each metric whose `edge_weight_fn` read them. Call `add_elevations` again after the edits, then create the metric again. The call reads the tiles again, and downloads the ones that the cache does not hold.
