@@ -57,14 +57,6 @@ from scgraph.sources.osm.id_filter import (
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
 
-__all__ = [
-    "GEOFABRIK",
-    "PLANET",
-    "download",
-    "find_regions_without_nodes",
-    "merge_extracts",
-]
-
 # The OpenStreetMap extracts of Geofabrik, `{region}` being the path of an extract
 GEOFABRIK = {
     "url": "https://download.geofabrik.de/{region}-latest.osm.pbf",

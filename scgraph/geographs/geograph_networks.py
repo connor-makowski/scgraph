@@ -539,7 +539,6 @@ class GeoGraphNetworks:
         work_dir: str | os.PathLike | None = None,
         rebuild: bool = False,
         offline: bool | None = None,
-        run_validation_cases: bool = False,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -564,7 +563,7 @@ class GeoGraphNetworks:
             - Note: Keyword-only
             - What: A pipeline module of your own. It has the functions and constants that `scgraph.pipelines` asks of a pipeline. A copy of a pipeline of scgraph, adapted, is a good start. The cache keeps the network under the last part of the module name: `my.cycleways` is kept in `networks/cycleways/`. This last part must not be the name of a network of scgraph. Two modules with the same last part share one cache entry. `list_buildable_geographs` does not list the module
 
-        Optional Arguments, which are keyword-only. They come in the order of the questions that they answer: which network, where the files are, what is checked, when.
+        Optional Arguments, which are keyword-only. They come in the order of the questions that they answer: which network, where the files are, when.
 
         - `regions`
             - Type: list[str] | None
@@ -598,10 +597,6 @@ class GeoGraphNetworks:
             - Type: bool | None
             - What: Whether to use only the cache, without any network request
             - Default: None: True if the environment variable `SCGRAPH_OFFLINE` is `1`, else False
-        - `run_validation_cases`
-            - Type: bool
-            - What: Whether to check the built network against the validation cases of its pipeline. A network that fails a case is not kept in the cache, and a RuntimeError names the failed cases. A network that the cache already holds is checked too. If it fails, the call raises the error, and the network stays in the cache
-            - Default: False
         - `lazy`
             - Type: bool
             - What: Whether to delay downloading or loading the geograph until its first use
@@ -613,8 +608,8 @@ class GeoGraphNetworks:
 
         Raises:
 
-        - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `rebuild` is false
-        - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild`, `run_validation_cases` or `lazy` is not a bool
+        - `RuntimeError` if `work_dir` holds the files of a build of another version and `rebuild` is false
+        - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild` or `lazy` is not a bool
         - `ValueError` when the call gives neither `name` nor `pipeline`, or gives both
         - `ValueError` for an unknown `name`, or for a pipeline module that has the name of a network of scgraph
         - `ValueError` for regions that are missing, refused or invalid, for a region without a source, or for several regions with a pipeline whose download takes one URL
@@ -627,7 +622,6 @@ class GeoGraphNetworks:
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
         check_is_bool(rebuild, "rebuild")
-        check_is_bool(run_validation_cases, "run_validation_cases")
         check_is_bool(lazy, "lazy")
         offline = resolve_offline(offline)
         # A copy, so that a later change of the caller's list does not reach a lazy build
@@ -646,23 +640,9 @@ class GeoGraphNetworks:
                     work_dir=work_dir,
                     rebuild=rebuild,
                     offline=offline,
-                    run_validation_cases=run_validation_cases,
                 )
             )
-        from scgraph.pipelines.network_builder import (
-            build_network_file,
-            validate_built_network,
-        )
-
-        def check_built_file_fn(file):
-            # The geograph is released when the function returns, so that the
-            # runner can move the file into the cache
-            validate_built_network(
-                GeoGraph.load_from_scgraph(file),
-                name,
-                regions,
-                pipeline=pipeline,
-            )
+        from scgraph.pipelines.network_builder import build_network_file
 
         network_path = build_network_file(
             name,
@@ -673,9 +653,6 @@ class GeoGraphNetworks:
             work_dir=work_dir,
             rebuild=rebuild,
             offline=offline,
-            check_built_file_fn=(
-                check_built_file_fn if run_validation_cases else None
-            ),
         )
         return GeoGraph.load_from_scgraph(network_path)
 

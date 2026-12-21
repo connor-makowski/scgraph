@@ -1,42 +1,56 @@
 """
-This module holds the rules that check a built network against validation cases.
-The docstring of the package `step4_validation_cases` describes the kinds of
-cases and their rules.
+This module holds the rules that check a network against validation cases.
+The docstring of `validate_network` describes the kinds of cases and their
+rules. The docstring of the package `step4_validation_cases` describes the CSV
+columns and the `VALIDATION` entries of a pipeline.
 """
 
 import csv
+import importlib
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from scgraph.search.errors import PathNotFoundError
+from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
+from scgraph.network_assembly.network_selection import is_inside_bbox
 from scgraph.network_model.travel_profile_access import (
     get_default_travel_profile,
 )
+from scgraph.search.errors import PathNotFoundError
 
 if TYPE_CHECKING:
     from scgraph.geographs.geograph import GeoGraph
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ValidationResult", "load_validation_cases", "validate_network"]
-
 CASES_DIR = Path(__file__).parent / "cases"
+# The bbox of a selection without a bbox: every point is inside it.
+_WHOLE_GLOBE = (-90, -180, 90, 180)
 
 
 @dataclass
 class ValidationResult:
-    """The result of `validate_network`: counts, and one record for each failed case."""
+    """The result of `validate_network`.
+
+    Attributes:
+        passed: Count of cases that passed.
+        failed: Count of cases that failed.
+        total: Total count of checked cases.
+        cases: List of checked case dicts.
+        failures: List of dicts (`id`, `kind`, `error`), one for each failed
+            case.
+    """
 
     passed: int = 0
     failed: int = 0
     total: int = 0
+    cases: list[dict] = field(default_factory=list)
     failures: list[dict] = field(default_factory=list)
 
     @property
@@ -359,7 +373,7 @@ def _read_all_cases() -> dict[str, dict]:
 def load_validation_cases(
     validation: dict, regions: Sequence[str] | None = None
 ) -> list[dict]:
-    """Return the cases that the `VALIDATION` of a pipeline lists (the module
+    """Return the cases that the `VALIDATION` of a pipeline lists (the package
     docstring describes the entries). For a regional pipeline, return the cases of
     each region of `regions`, and no case for a region that has none. Without
     `regions`, return the cases of every region.
@@ -384,13 +398,15 @@ def load_validation_cases(
     cases = []
     for entry in entries:
         if isinstance(entry, dict):
-            cases.append(entry)
+            cases.append(dict(entry))
         elif entry in RULES:
             cases += [
-                case for case in all_cases.values() if case["kind"] == entry
+                dict(case)
+                for case in all_cases.values()
+                if case["kind"] == entry
             ]
         elif entry in all_cases:
-            cases.append(all_cases[entry])
+            cases.append(dict(all_cases[entry]))
         else:
             raise ValueError(f"Unknown validation case or kind: {entry}")
     return cases
@@ -423,45 +439,230 @@ def _select_node_modes(geograph: "GeoGraph", node_modes: tuple) -> "GeoGraph":
     return part
 
 
-def validate_network(
-    geograph: "GeoGraph", cases: list[dict]
-) -> ValidationResult:
-    """Check `geograph` against `cases`. Each case is checked by the rule of its
-    kind. A case that fails is logged and recorded in the result. A coverage case
-    checks that a city has a road route to the main city of its landmass. When
-    the share of failed coverage cases is at most `MAX_SHARE_OF_FAILED_CITIES`,
-    they all count as passed.
+def _read_point(point: object, argument: str) -> tuple[float, float]:
+    """Return `(latitude, longitude)` from a query point mapping or a
+    `(latitude, longitude)` pair."""
+    if isinstance(point, Mapping):
+        latitude, longitude = read_query_point(point, argument)
+        return latitude, longitude
+    if (
+        not isinstance(point, Sequence)
+        or isinstance(point, (str, bytes))
+        or len(point) != 2
+    ):
+        raise TypeError(
+            f"{argument} must be a (latitude, longitude) pair or a mapping "
+            f"with 'latitude' and 'longitude' keys, not {type(point).__name__}"
+        )
+    latitude, longitude = read_query_point(
+        {"latitude": point[0], "longitude": point[1]}, argument
+    )
+    return latitude, longitude
 
-    The points of a case snap to the nodes of the node modes of its kind: a road node
-    for a road distance, any node for a hub. The usual choice of node modes for a
-    query does not apply: a hub case starts at the node of its hub, which is not a
-    road node. On a network of two travel profiles or more, the cases are checked
-    on the edges of the travel profile `car` when the network has it, otherwise of
-    its first travel profile, because the reference values are driving routes.
+
+def _normalize_case(case: dict) -> dict:
+    """Return a copy of `case` after checking its kind and normalizing its
+    points."""
+    kind = case.get("kind")
+    if kind not in RULES:
+        raise ValueError(
+            f"Unknown validation case kind {kind!r}: expected one of "
+            f"{', '.join(RULES)}"
+        )
+    normalized = dict(case)
+    for end in ("origin", "destination"):
+        if end in normalized and normalized[end] is not None:
+            normalized[end] = _read_point(normalized[end], end)
+    return normalized
+
+
+def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
+    """Return the built-in validation cases for the pipeline recorded in
+    `metadata`.
+
+    When `metadata` holds a `selection`, the function filters the cases. It
+    keeps a case only when its ends lie inside the bbox of the selection. It
+    also checks that the node modes of the case are in `node_modes`. A kind
+    without node modes searches on every node mode, so it stays only when the
+    selection kept every node mode.
 
     Args:
-        geograph: The geograph of a built network, for example the one that
-            `GeoGraph.load_from_scgraph` opens on its file. The function searches
-            each kind of case on a part of it, one part at a time, that holds the
-            node modes of that kind (`GeoGraph.select`). It clears the cached
-            shortest path trees of the geograph. Other caches of the geograph, such
-            as its snapping index, may grow.
-        cases: The cases, as `load_validation_cases` returns them.
+        metadata: The header metadata of a network file or of a `GeoGraph`.
 
     Returns:
-        A `ValidationResult`: the number of cases that passed and failed, and one
-        record (`id`, `kind`, `error`) for each case that failed. A failed case
-        raises no error: the caller reads `is_success` of the result.
+        The matching cases, as `load_validation_cases` returns them.
+
+    Raises:
+        ValueError: `metadata` has no `pipeline`.
+        ModuleNotFoundError: This version of scgraph does not have the pipeline
+            that built the network.
     """
-    result = ValidationResult(total=len(cases))
+    from scgraph.pipelines import BUILDABLE_NETWORKS
+
+    pipeline_header = metadata.get("pipeline")
+    if pipeline_header is None:
+        raise ValueError(
+            "This network has no pipeline in its metadata: pass `cases` to "
+            "validate_network"
+        )
+    pipeline_name = pipeline_header["name"]
+    if pipeline_name not in BUILDABLE_NETWORKS:
+        raise ModuleNotFoundError(
+            f"No built-in pipeline named {pipeline_name!r}"
+        )
+    pipeline = importlib.import_module(f"scgraph.pipelines.{pipeline_name}")
+    validation = getattr(pipeline, "VALIDATION", None)
+    if not validation:
+        return []
+    cases = load_validation_cases(
+        validation, regions=pipeline_header.get("regions")
+    )
+    selection = metadata.get("selection")
+    if selection is None:
+        return cases
+    node_modes = selection.get("node_modes")
+    bbox = selection.get("bbox") or _WHOLE_GLOBE
+
+    def is_selected(case):
+        # A kind without node modes searches its routes on every node mode
+        case_modes = RULES[case["kind"]][0]
+        has_the_modes = node_modes is None or (
+            bool(case_modes) and set(case_modes) <= set(node_modes)
+        )
+        points = [
+            _read_point(case[end], end)
+            for end in ("origin", "destination")
+            if case.get(end) is not None
+        ]
+        is_inside_the_bbox = all(
+            is_inside_bbox(*point, bbox) for point in points
+        )
+        return has_the_modes and is_inside_the_bbox
+
+    return [case for case in cases if is_selected(case)]
+
+
+def validate_network(
+    geograph: "GeoGraph", cases: Sequence[dict] | None = None
+) -> ValidationResult:
+    """Check `geograph` against known routes of the real world.
+
+    A case describes one known route. It gives the two ends of the route and a
+    reference value from a published source. When `cases` is None, the function
+    loads the built-in cases of the pipeline recorded in `geograph.metadata`.
+    For a derived network file, it keeps only the cases inside that derivation.
+
+    Each case is a dict with `id`, `kind`, `origin`, `destination` and the
+    fields that its rule reads (such as `reference`). Non-air `hubs` cases do
+    not need `destination`. Each end is a `{"latitude": ..., "longitude": ...}`
+    mapping or a `(latitude, longitude)` pair. `tolerance` is optional (a share
+    such as 0.05).
+
+        Kind              Node modes  The case passes when
+        ----------------  ----------  -------------------------------------------------
+        road_distances    road        The route is within 10 % of the driving distance
+                                      (or within `tolerance`), in each direction. The
+                                      two directions are within 5 % of each other.
+                                      Optional `reference_back` gives the return value.
+        crossings         road        Each end is within 5 km of a road, and a road
+                                      route joins the two ends.
+        coverage          road        The city is within 5 km of a road, and a road
+                                      route joins it to the main city of its landmass.
+                                      Up to 1 % of the cities may fail.
+        rail_corridors    rail        Each end is within 10 km of a track. The route is
+                                      at most 10 % longer and at most 20 % shorter than
+                                      the published length.
+        sea_distances     port, sea   The water route is within 10 % of the published
+                                      distance, or within 30 km of it.
+        passages          sea         The route enters or avoids the box (`box_south`,
+                                      `box_west`, `box_north`, `box_east`) of `passage`,
+                                      as `reference` ("enters" or "avoids") states.
+        river_ports       port, sea   The port has a node within 5 km. Its water route
+                                      to the sea is at most 1.8 times the straight line.
+        route_lengths     all         The route is within `tolerance` of `reference`
+                                      (5 % when `tolerance` is omitted).
+        hubs              all         A hub of `hub_kind` is within 5 km. For each
+                                      network in `reference` (such as `"road rail sea"`),
+                                      the route from the hub to that network takes the
+                                      connector of the hub to it. For `"air"`, the route
+                                      is a direct flight to the airport of the case.
+
+    The points of a case snap to the nodes of the node modes of its kind. A road
+    distance uses road nodes, and a hub uses any node. The default snapping rule
+    of a query does not apply. On a network of two travel profiles or more, the
+    cases run on `car` when the network has it, or on its first travel profile.
+
+    Args:
+        geograph: The geograph of a built or derived network, or any `GeoGraph`
+            when `cases` is given. The function checks each kind of case on a
+            part of `geograph` (`GeoGraph.select`). It clears the cached
+            shortest path trees of `geograph`, and other caches such as its
+            snapping index may grow.
+        cases: The cases to check, or None to use the built-in cases of the
+            pipeline recorded in `geograph.metadata`.
+
+    Returns:
+        A `ValidationResult` with the counts, the checked `cases`, and one
+        record (`id`, `kind`, `error`) for each failed case. A failed case
+        raises no error. Read `is_success` on the result.
+
+    Raises:
+        ValueError: `cases` is None and `geograph` has no pipeline in its
+            metadata, comes from `select()`, uses a custom pipeline, or has no
+            matching built-in case. Also raised for an unknown `kind` or an
+            out-of-range coordinate.
+        TypeError: `origin` or `destination` of a case has the wrong type.
+    """
+    if cases is None:
+        metadata = getattr(geograph, "metadata", None) or {}
+        selection = metadata.get("selection")
+        if selection is not None and "parent_content_sha256" not in selection:
+            raise ValueError(
+                "This geograph is a part from select(): pass `cases` to "
+                "validate_network"
+            )
+        try:
+            resolved_cases = find_validation_cases_of_metadata(metadata)
+        except ModuleNotFoundError as error:
+            pipeline_name = metadata["pipeline"]["name"]
+            raise ValueError(
+                f"Pipeline '{pipeline_name}' is not a pipeline of scgraph: "
+                "pass `cases` to validate_network"
+            ) from error
+        named_modes = {mode for mode in geograph.node_modes if mode is not None}
+        if named_modes:
+            resolved_cases = [
+                case
+                for case in resolved_cases
+                if set(RULES[case["kind"]][0]) <= named_modes
+            ]
+        if not resolved_cases:
+            pipeline_header = metadata["pipeline"]
+            details = []
+            if pipeline_header.get("regions") is not None:
+                details.append(f"regions={pipeline_header['regions']}")
+            if selection is not None:
+                details.append(f"selection={selection}")
+            detail = f" ({', '.join(details)})" if details else ""
+            raise ValueError(
+                f"Pipeline '{pipeline_header['name']}' has no built-in "
+                f"validation cases for this network{detail}: "
+                "pass `cases` to validate_network"
+            )
+    else:
+        resolved_cases = list(cases)
+    result = ValidationResult(total=len(resolved_cases), cases=resolved_cases)
+    normalized_cases = [_normalize_case(case) for case in resolved_cases]
 
     def modes_of(case):
         return RULES[case["kind"]][0]
 
     # The cities of one landmass follow each other: see the coverage rule
-    cases = sorted(cases, key=lambda case: case.get("landmass") or "")
+    ordered_cases = sorted(
+        normalized_cases, key=lambda case: case.get("landmass") or ""
+    )
     for node_modes, cases_on_modes in groupby(
-        sorted(cases, key=modes_of), key=modes_of
+        sorted(ordered_cases, key=modes_of), key=modes_of
     ):
         part = None  # the previous part is released before the next selection
         part = _select_node_modes(geograph, node_modes)
@@ -484,7 +685,7 @@ def validate_network(
                     {"id": case["id"], "kind": case["kind"], "error": reason}
                 )
         # Coverage is judged on all its cities together
-        cities = sum(case["kind"] == "coverage" for case in cases)
+        cities = sum(case["kind"] == "coverage" for case in normalized_cases)
         cities_failed = sum(
             failure["kind"] == "coverage" for failure in failures
         )

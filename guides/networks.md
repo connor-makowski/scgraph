@@ -232,6 +232,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 - `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads. A reduction hides the nodes that a search can skip. The guide [Routing on a Network](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction) defines it.
 - `osm_region_multimodal` and `osm_world_multimodal` simplify the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape. `osm_extract_ways` keeps every point.
 - `select` gives a part of a built network, as of a released network.
+- `validate_network` (`from scgraph.pipelines import validate_network`) checks a network against built-in cases or cases of your own.
 
 **A pipeline of your own.** `build_geograph(pipeline=my_module)` builds the network of your own pipeline module, for example an adapted copy of a pipeline of scgraph. The cache keeps it in `networks/<last part of the module name>/`. A module with the name of a pipeline of scgraph raises a `ValueError`.
 
@@ -284,11 +285,11 @@ route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hour
 **A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
 ```py
-from scgraph.pipelines.derived_networks import derive_network_file
+from scgraph.pipelines import derive_network_file
 
-# The file of a loaded network is in the cache: scgraph_file gives its path
+# Pass the path of a network file on disk, such as one from list_geograph_cache()
 derive_network_file(
-    GeoGraph.load_geograph("europe").scgraph_file,
+    "europe.scgraph",
     "iberia.scgraph",
     bbox=(36.0, -9.5, 43.8, 3.3),
     node_modes_cut_by_bbox=["road", "rail", "rail_terminal"],

@@ -85,7 +85,7 @@ def parent_file(tmp_path_factory):
 def sea_file(parent_file, tmp_path_factory):
     """The file derived from the parent file with the modes of the sea."""
     path = str(tmp_path_factory.mktemp("sea") / "sea.scgraph")
-    derived_networks.derive_network_file(
+    pipelines.derive_network_file(
         parent_file,
         path,
         node_modes=["sea", "port"],

@@ -208,7 +208,7 @@ The public names of scgraph are the names of the table below. They keep working 
 | Your own graph or grid | `scgraph.Graph` and its attribute `reduction_level_statistics`, `scgraph.CHGraph`, `scgraph.TNRGraph`, `scgraph.GridGraph`, `scgraph.PathNotFoundError`, `scgraph.NegativeCycleError` |
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.sources.geojson`, `scgraph.geometry.visvalingam`, `scgraph.geometry.douglas_peucker` |
-| Building a network | `scgraph.pipelines` (`BUILDABLE_NETWORKS`, `CLASS_TABLE`, `download_file`) and its four pipeline modules, each with its `SOURCE_TABLE`, the command `python -m scgraph.pipelines`, `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases` |
+| Building a network | `scgraph.pipelines`: `validate_network`, `ValidationResult`, `derive_network_file`, and the command `python -m scgraph.pipelines` |
 | Reading OpenStreetMap | `scgraph.sources.osm`: the named lists of classes, such as `MAIN_ROADS` and `LOCAL_STREETS`, `HIGHWAY_VALUES` and `TRAVEL_PROFILE_TABLE`, for `GeoGraph.load_from_osm` and the OpenStreetMap pipelines |
 | Snapping and node order | The method `get_closest_node_id` of `scgraph.GeoGraph`, `scgraph.snapping.SnapIndex`, `scgraph.geometry.get_hilbert_order` |
 

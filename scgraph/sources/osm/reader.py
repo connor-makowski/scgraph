@@ -346,7 +346,8 @@ def locate_ways(
             passes 1 and 2. Otherwise it empties `nodes` first. The caller deletes the
             folder.
         class_names: The class names that a select function may give with the direction
-            of a way. A pipeline gives the names of `scgraph.pipelines.CLASS_TABLE`. Empty
+            of a way. A pipeline gives the names of
+            `scgraph.network_model.edge_classes.CLASS_TABLE`. Empty
             by default: a select function then gives the direction alone.
 
     Returns:
@@ -499,7 +500,7 @@ def build_way_pieces(
     pieces of that node mode. A piece has the class that the select function gave to
     its way, if it gave one. `class_ids` gives the id of each class that a select
     function may give, as `{name: id}`. None takes the ids of
-    `scgraph.pipelines.CLASS_TABLE`. A piece keeps the access of its way forward
+    `scgraph.network_model.edge_classes.CLASS_TABLE`. A piece keeps the access of its way forward
     and backward, if the select function gave it. The shape of a piece is
     simplified to within `shape_tolerance_meters`, and None keeps every shape
     point. With `work_dir`, the
