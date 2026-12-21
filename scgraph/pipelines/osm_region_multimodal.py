@@ -51,7 +51,8 @@ WHAT THE NETWORK HOLDS
   edge starts at the closest road node where the profile can arrive. It ends at the
   closest road node where the profile can leave. So a ferry that ends beside the start
   of a one-way road still goes both ways. Each of these nodes must be within 2 km of
-  an end of the ferry. Otherwise the travel profile does not get the ferry edge. A
+  its end of the ferry, and closer to it than to the other end: a closer node is on
+  the other bank. Otherwise the travel profile does not get the ferry edge. A
   ferry drawn as several ways that meet at sea is left out, because each of its parts
   has an end at sea.
 - Railways. The network holds the lines tagged `railway=rail`, without sidings,

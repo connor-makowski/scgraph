@@ -188,6 +188,7 @@ from pathlib import Path
 from types import ModuleType
 
 from scgraph.geometry.coordinates import decode_coordinate
+from scgraph.geometry.distances import haversine
 from scgraph.network_assembly import assembly
 from scgraph.network_model.edge_classes import CLASS_IDS, build_class_table
 from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
@@ -495,8 +496,8 @@ def build_way_pieces(
     function reads them as the kind `ferries` of the node mode. A ferry is cut at
     its junctions only, not by length. For each travel profile, an edge of a ferry
     starts at the closest node where the profile can arrive, and ends at the
-    closest node where it can leave. Both nodes must be within FERRY_END_KM of the
-    ends of the ferry (`build_ferry_edges`). A ferry joins nodes of its own node
+    closest node where it can leave. Each node must be within FERRY_END_KM of its
+    end of the ferry, and closer to it than to the other end (`build_ferry_edges`). A ferry joins nodes of its own node
     mode: the ends of the pieces of that node mode. A piece has the class that the
     select function gave to its way, if it gave one.
     `class_ids` gives the id of each class that a select function may give, as
@@ -618,9 +619,9 @@ def build_way_pieces(
                     )
                     road_nodes_near_ends = {
                         tuple(end): _find_road_nodes_near(
-                            near, mode_pieces, end
+                            near, mode_pieces, end, other_end
                         )
-                        for end in ends
+                        for end, other_end in zip(ends, ends[::-1])
                     }
                     # For each travel profile, an edge starts at a node where
                     # the profile can arrive, and ends at a node where it can
@@ -687,10 +688,15 @@ def build_way_pieces(
 
 
 def _find_road_nodes_near(
-    near: NearNodes, pieces: PieceArrays, point: list[float]
+    near: NearNodes,
+    pieces: PieceArrays,
+    point: list[float],
+    other_point: list[float],
 ) -> list[tuple[float, int, int, int]]:
     """Return `(km, end, arrive_access, leave_access)` for each road node within
-    FERRY_END_KM of `point`, the closest first. `end` is the lowest end of a piece
+    FERRY_END_KM of `point`, the closest first. `point` is an end of a ferry, and
+    `other_point` is its other end. A node closer to `other_point` is left out: it
+    is on the other bank. `end` is the lowest end of a piece
     at the node, numbered as in `build_way_pieces`. Bit i of `arrive_access` is set
     when the travel profile of row i can arrive at the node on a road. Bit i of
     `leave_access` is set when it can leave the node on a road. A piece without
@@ -701,6 +707,11 @@ def _find_road_nodes_near(
     """
     nodes = {}
     for km, end in near.find_within(point, FERRY_END_KM):
+        node_point = [
+            decode_coordinate(pieces.ends[2 * end + i]) for i in (0, 1)
+        ]
+        if haversine(node_point, other_point) < km:
+            continue
         piece_id, is_destination = divmod(end, 2)
         ends_of_pieces = (pieces.origins, pieces.destinations)
         node_id = ends_of_pieces[is_destination][piece_id]

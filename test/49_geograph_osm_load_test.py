@@ -958,6 +958,36 @@ def test_a_ferry_beside_the_start_of_a_one_way_road_carries_cars_both_ways(
     } == {(2, 6): ["car"], (3, 6): ["foot"], (6, 3): ["car", "foot"]}
 
 
+def test_a_ferry_edge_does_not_start_and_end_on_the_same_bank(tmp_path):
+    # A ferry of 1.1 km runs from node 3 on the west bank to node 5 on the east
+    # bank. A one-way road leaves node 3 for node 4, 3.3 km to the west. A
+    # one-way road leaves node 5 for node 6, 0.6 km to the east. Of these nodes,
+    # a car can arrive only at node 6. Node 6 is 1.7 km from node 3, but it is
+    # on the east bank.
+    crossing_file = tmp_path / "ferry_between_one_way_roads.osm"
+    _write_osm(
+        crossing_file,
+        {3: (0.0, 0.0), 4: (0.0, -0.03), 5: (0.0, 0.01), 6: (0.0, 0.015)},
+        [
+            (1, [3, 4], {"highway": "primary", "oneway": "yes"}),
+            (2, [3, 5], {"route": "ferry"}),
+            (3, [5, 6], {"highway": "primary", "oneway": "yes"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        crossing_file, travel_profiles=["car"], min_node_count_of_component=0
+    )
+
+    # A car boards at node 6 and leaves at node 3. It cannot board on the west
+    # bank, so the ferry has no edge to the east.
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+        for edge in network.get_edges(edge_class="ferry")
+    } == {(6, 3)}
+
+
 # `trucks` is a typing mistake for the profile `truck`, and `follows_oneway`
 # for the field `follows_one_way` of a row of `TRAVEL_PROFILE_TABLE`
 @pytest.mark.parametrize(
