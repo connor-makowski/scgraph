@@ -453,8 +453,8 @@ A tag that ends with `-dev.N` makes a development network release, to try the ne
 new version of scgraph. GitHub shows it as a pre-release. By convention, a version of scgraph
 on PyPI loads a network release without `-dev`.
 
-Push a tag only for networks that scgraph will pin. A tag stays in the repository, also when
-its run fails or when its draft is deleted. To check a change of a pipeline, build a small
+Push a tag only for networks that scgraph will pin. A tag stays in the repository when its
+draft is deleted. A tag whose run failed can be pushed again (*Troubleshooting* below). To check a change of a pipeline, build a small
 region before and after the change, and compare the `content_sha256` of the two files.
 
 ### Run Steps
@@ -548,9 +548,13 @@ scgraph refuses a downloaded file whose `content_sha256` is not the one in
 ### Troubleshooting
 
 - **A download fails.** A server refused a request. The maintainer runs the failed job again.
-- **A validation fails, or a source has no license.** The run stops, and no draft appears. The
-  maintainer corrects the code in a PR, then pushes a new tag on the new commit of `dev`, for
-  example with the next `-dev.N`. The old tag stays, with no network release.
+- **The world build fails.** A step or a validation fails, or a source has no license. The run
+  stops, and no draft appears. The run keeps the work folder of the build as the artifact
+  `world-work`, for 7 days. The maintainer corrects the code in a PR. Then the maintainer
+  deletes the tag (`git push origin :refs/tags/TAG`) and pushes it again on the new commit of
+  `dev`. The new run starts from the work of the failed run, so it does not read the planet
+  again. A change of `PIPELINE_VERSION` or of the version of scgraph makes the build start
+  again from the planet.
 - **The draft is wrong.** The maintainer deletes it (`gh release delete TAG`), and nothing was
   published. A run that is started again also replaces its own draft.
 - **A published network release is wrong.** It stays as it is. The correction is a new network
