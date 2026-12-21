@@ -68,7 +68,7 @@ from scgraph.sources.osm.travel_profiles import (
 from scgraph.sources.osm.way_filter import resolve_classes
 from scgraph.pipelines.steps import step1_osm_sources, step3_elevation
 
-PIPELINE_VERSION = 7
+PIPELINE_VERSION = 8
 
 # The credit and the licence are those of every OpenStreetMap extract
 SOURCE_TABLE = [
