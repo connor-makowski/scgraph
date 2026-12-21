@@ -13,8 +13,8 @@ THE OPTIONS
   directions and its forbidden turns. A railway, a sea lane, a flight and a connector
   are open to every profile.
 - `classes`: the classes of the roads and of the ferries, as the argument of
-  `GeoGraph.load_from_osm`. `CLASSES_OF_RELEASED_NETWORKS` by default: the main
-  roads, the secondary roads and the ferries, as in the released networks. A name is
+  `GeoGraph.load_from_osm`. `CLASSES_OF_RELEASED_NETWORKS` by default:
+  `MAIN_ROADS + FERRIES`, as in the released networks. A name is
   a class of roads or of ferries. None gives the default.
 - `max_km_between_nodes`: the length in km at which a way is cut, and at which a
   chain is cut. 2 by default
@@ -174,7 +174,7 @@ from scgraph.network_model.node_modes import (
 )
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
 from scgraph.network_model.edge_classes import CLASS_TABLE, build_class_table
-from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS, SECONDARY_ROADS
+from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS
 from scgraph.sources.osm.reader import (
     build_way_pieces,
     list_forbidden_turns,
@@ -214,7 +214,7 @@ OPTIONS = (
 TRAVEL_PROFILES_OF_RELEASED_NETWORKS = ("car", "truck", "bike")
 # The classes of the roads and of the ferries of a build that names none, sorted as
 # `resolve_options` sorts the classes of a caller
-CLASSES_OF_RELEASED_NETWORKS = sorted(MAIN_ROADS + SECONDARY_ROADS + FERRIES)
+CLASSES_OF_RELEASED_NETWORKS = sorted(MAIN_ROADS + FERRIES)
 
 
 def resolve_options(options: dict) -> dict:
@@ -223,7 +223,7 @@ def resolve_options(options: dict) -> dict:
     The names of the classes come back sorted, each one once. So the same classes
     in another order are the same options, and the cache keeps one network for
     them. `classes=None` gives `CLASSES_OF_RELEASED_NETWORKS`, the default. The names of
-    the travel profiles come back in the order of `TRAVEL_PROFILE_TABLE`.
+    the travel profiles come back in the order `car`, `truck`, `bike`, `foot`.
 
     Raises:
         TypeError: `classes` or `travel_profiles` is a string, or a rule of a

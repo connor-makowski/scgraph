@@ -13,16 +13,12 @@ from scgraph.sources.osm import reader as osm
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.geometry.hilbert import get_hilbert_order
 from scgraph.sources.osm import (
-    CYCLEWAYS,
+    ALL_ROADS,
+    BIKE_AND_FOOT_WAYS,
     FERRIES,
-    FOOTWAYS,
-    LOCAL_STREETS,
-    MAIN_RAILWAY_LINES,
     MAIN_ROADS,
     MOTORWAYS,
     RAILWAY_LINES,
-    REGIONAL_ROADS,
-    ROADS_AND_PATHS,
     ROADS_BETWEEN_TOWNS,
 )
 from scgraph.sources.osm.reader import TurnRestriction, read_turn_restrictions
@@ -386,7 +382,7 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     }
     # Way 10 (50-51) is the motorway of the file, one way without a oneway
     # tag. Way 4 (3-7) is its residential street, in both directions:
-    # `scgraph.pipelines.CLASS_TABLE` has no class of this name. Every other way
+    # `scgraph.network_model.edge_classes.CLASS_TABLE` has no class of this name. Every other way
     # has another `highway` value, or none.
     assert classes == {
         (50, 51): "motorway",
@@ -405,14 +401,10 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     [
         MOTORWAYS,
         MAIN_ROADS,
-        REGIONAL_ROADS,
-        LOCAL_STREETS,
-        CYCLEWAYS,
-        FOOTWAYS,
-        MAIN_RAILWAY_LINES,
-        RAILWAY_LINES,
         ROADS_BETWEEN_TOWNS,
-        ROADS_AND_PATHS,
+        ALL_ROADS,
+        BIKE_AND_FOOT_WAYS,
+        RAILWAY_LINES,
         MAIN_ROADS + FERRIES,
     ],
 )
@@ -1045,7 +1037,9 @@ def test_classes_closed_to_the_travel_profile_warn(tmp_path):
     with pytest.warns(
         UserWarning, match="cycleway.*closed by default to the travel profile"
     ):
-        _edges_of_streets(tmp_path, [cycleway_open_to_cars], classes=CYCLEWAYS)
+        _edges_of_streets(
+            tmp_path, [cycleway_open_to_cars], classes=BIKE_AND_FOOT_WAYS
+        )
 
 
 def test_a_height_given_for_a_person_on_foot_warns_that_it_has_no_effect(
@@ -1240,7 +1234,7 @@ def test_ways_of_two_modes_do_not_meet_at_a_node_that_both_have(osm_file):
 
 
 # A select function may give the class of a way with its direction. The class
-# is a name of `scgraph.pipelines.CLASS_TABLE`.
+# is a name of `scgraph.network_model.edge_classes.CLASS_TABLE`.
 def test_a_select_that_returns_an_unknown_class_name_is_refused(osm_file):
     def select_roads_as_canals(tags):
         return 0, "canal"

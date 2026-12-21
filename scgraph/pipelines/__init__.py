@@ -3,20 +3,18 @@ A pipeline builds one network from its online sources.
 
 A pipeline is a module. `GeoGraph.build_geograph` runs it: the runner
 (`scgraph.pipelines.network_builder`) downloads the sources, calls `build`, writes the network
-file and keeps it in the cache. With `run_validation_cases`, `build_geograph` gives the runner a
-check of the built file. Each pipeline of this package is also an example to
+file and keeps it in the cache. Each pipeline of this package is also an example to
 copy and adapt. The guide `scgraph/pipelines/README.md` of the repository follows a
 network from its sources to its use: the build step by step, the derivation, the network
 release and the load.
 
 WHAT IS STABLE
 
-scgraph keeps these names working from one release to the next: the contract below,
-the four pipeline modules, the command `python -m scgraph.pipelines`,
-`derived_networks.derive_network_file`, and the names in the `__all__` of
-`steps.step1_osm_sources` and of `steps.step4_validation_cases`. The other functions of
-`steps` are internal. A copy of a pipeline of scgraph that calls them follows one
-version of scgraph.
+scgraph keeps these names working from one release to the next: the names in
+`__all__` of this package (`validate_network`, `ValidationResult` and
+`derive_network_file`), the command `python -m scgraph.pipelines`, and the
+pipeline contract below. The modules of `steps` are internal. A copy of a
+pipeline of scgraph that calls them follows one version of scgraph.
 
 WHAT A PIPELINE MODULE HOLDS
 
@@ -73,11 +71,12 @@ WHAT A PIPELINE MODULE HOLDS
   regions.
 - `VALIDATION`, optional: `{"cases": [...]}`, the cases that the built network must
   pass. A case describes a known route of the real world. The docstring of
-  `steps/step4_validation_cases` describes the kinds of cases, their rules and the entries
-  of this list. A pipeline with regions gives `{"cases": {region: [...]}}`. A build
-  then checks the cases of each of its regions.
+  `validate_network` describes the kinds of cases and their rules, and
+  `steps/step4_validation_cases` describes the entries of this list. A pipeline
+  with regions gives `{"cases": {region: [...]}}`. A build then checks the cases
+  of each of its regions.
 - `download`, optional: a download function for the sources that have none of their
-  own. The default is `download_file`.
+  own. The default is `scgraph.infrastructure.files.download_file`.
 - `OPTIONS`, optional: the names of the options that a caller may give (see *The
   options*).
 - `resolve_options(options)`, optional: the function that checks the options of a
@@ -129,7 +128,7 @@ a part with no airport does not cite the source `flights`.
 THE CLASSES
 
 The class of an edge is its category in the source: a motorway, a vehicle ferry, a
-main railway line, a sea passage. `CLASS_TABLE` gives the edge mode
+main railway line, a sea passage. `scgraph.network_model.edge_classes.CLASS_TABLE` gives the edge mode
 of each class, in one row `{"name": ..., "edge_mode": ...}`. The edge mode of a class is the kind of transport of its edges: `road`,
 `rail`, `sea` or `air`:
 
@@ -343,10 +342,9 @@ HOW TO ADD A NETWORK TO SCGRAPH
    A network whose sources are an option of the caller has no cases.
 5. Build and validate the network with the command above.
 
-scgraph imports only the file `__init__.py` of this package when it is imported. The
-functions that need a module of the package import it when they are called: `build_geograph`,
-`list_buildable_geographs`, `clear_geograph_cache`, and `load_geograph` for a network
-of a network release.
+The four pipeline modules and the runner are imported only when a call needs
+them: `build_geograph`, `list_buildable_geographs`, `clear_geograph_cache`, and
+`load_geograph` for a network of a network release.
 """
 
 import importlib.metadata
@@ -354,11 +352,7 @@ import inspect
 import platform
 import sysconfig
 
-from scgraph.network_model.edge_classes import CLASS_TABLE
-from scgraph.infrastructure.files import download_file
 from scgraph.search.graph_backend import has_cpp
-
-__all__ = ["BUILDABLE_NETWORKS", "CLASS_TABLE", "download_file"]
 
 # The names of the networks that scgraph builds: one module of this package for each.
 BUILDABLE_NETWORKS = (
@@ -367,6 +361,16 @@ BUILDABLE_NETWORKS = (
     "osm_region_multimodal",
     "osm_world_multimodal",
 )
+
+from scgraph.pipelines.derived_networks import (  # noqa: E402 (after BUILDABLE_NETWORKS)
+    derive_network_file as derive_network_file,
+)
+from scgraph.pipelines.steps.step4_validation_cases.validation import (  # noqa: E402 (after BUILDABLE_NETWORKS)
+    ValidationResult as ValidationResult,
+    validate_network as validate_network,
+)
+
+__all__ = ["ValidationResult", "derive_network_file", "validate_network"]
 
 
 def build_metadata(

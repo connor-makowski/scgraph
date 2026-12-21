@@ -1,4 +1,4 @@
-"""Tests of `step4_validation_cases`: a built network checked against its cases."""
+"""Tests of `scgraph.pipelines.validate_network`: a network checked against known routes."""
 
 import importlib
 
@@ -6,10 +6,8 @@ import pytest
 
 from helpers import great_circle_km, write_network_of_two_nodes
 from scgraph import GeoGraph, pipelines
-from scgraph.pipelines.steps.step4_validation_cases import (
-    load_validation_cases,
-    validate_network,
-)
+from scgraph.pipelines import ValidationResult, validate_network
+from scgraph.pipelines.steps.step4_validation_cases import load_validation_cases
 
 # A pipeline with fixed sources lists its validation cases in `VALIDATION`. A
 # case that a pipeline lists by its id must be a row of the files of cases. The
@@ -360,3 +358,174 @@ def test_an_airport_fails_when_its_flight_makes_a_stop():
         result.failures[0]["error"]
         == "no direct flight to the airport of the case"
     )
+
+
+def test_a_case_accepts_query_point_dicts_and_keeps_cases_on_the_result(
+    two_towns,
+):
+    case = {
+        "id": "west_town_east_town",
+        "kind": "route_lengths",
+        "origin": {"latitude": WEST_TOWN[0], "longitude": WEST_TOWN[1]},
+        "destination": {"latitude": EAST_TOWN[0], "longitude": EAST_TOWN[1]},
+        "reference": ROAD_KM,
+    }
+
+    result = validate_network(two_towns, [case])
+
+    assert isinstance(result, ValidationResult)
+    assert result.is_success
+    assert result.cases == [case]
+    # Caller-provided dicts keep their original coordinate format
+    assert isinstance(case["origin"], dict)
+
+
+def test_validate_network_without_cases_reads_pipeline_from_metadata(
+    two_towns,
+):
+    # A network built by `osm_region_multimodal` for Denmark gets its 3 built-in
+    # cases without passing `cases`
+    two_towns.metadata = {
+        "pipeline": {
+            "name": "osm_region_multimodal",
+            "regions": ["europe/denmark"],
+            "version": 1,
+        }
+    }
+
+    result = validate_network(two_towns)
+
+    assert [case["id"] for case in result.cases] == [
+        "aarhus_to_copenhagen_intermodal",
+        "arhus_port",
+        "aalborg_airport",
+    ]
+    assert result.total == 3
+
+
+def test_validate_network_without_cases_filters_by_derived_selection_in_metadata(
+    two_towns,
+):
+    # A European sea derived file keeps only the sea, passage and river-port
+    # cases whose ends lie inside its bbox
+    south, west, north, east = 30.0, -10.0, 60.0, 40.0
+    two_towns.metadata = {
+        "pipeline": {
+            "name": "osm_world_multimodal",
+            "regions": None,
+            "version": 1,
+        },
+        "selection": {
+            "parent_content_sha256": "0" * 64,
+            "node_modes": ["sea", "port"],
+            "bbox": [south, west, north, east],
+        },
+    }
+
+    result = validate_network(two_towns)
+
+    all_world_sea_cases = load_validation_cases(
+        {"cases": ["sea_distances", "passages", "river_ports"]}
+    )
+    assert 0 < result.total < len(all_world_sea_cases)
+    assert all(
+        case["kind"] in ("sea_distances", "passages", "river_ports")
+        and south <= case["origin"][0] <= north
+        and west <= case["origin"][1] <= east
+        and south <= case["destination"][0] <= north
+        and west <= case["destination"][1] <= east
+        for case in result.cases
+    )
+
+
+def test_validate_network_without_cases_refuses_a_part_from_select():
+    network = hub_network()
+    network.metadata = {
+        "pipeline": {
+            "name": "osm_world_multimodal",
+            "regions": None,
+            "version": 1,
+        }
+    }
+    part = network.select(node_modes=["road"], min_node_count_of_component=0)
+
+    with pytest.raises(ValueError, match="part from select"):
+        validate_network(part)
+
+
+def test_mutating_result_cases_leaves_later_calls_unchanged(two_towns):
+    two_towns.metadata = {
+        "pipeline": {
+            "name": "osm_region_multimodal",
+            "regions": ["europe/denmark"],
+            "version": 1,
+        }
+    }
+    first = validate_network(two_towns)
+    original_reference = first.cases[0]["reference"]
+    first.cases[0]["reference"] = "999999"
+
+    second = validate_network(two_towns)
+
+    assert second.cases[0]["reference"] == original_reference
+
+
+def test_validate_network_refuses_unknown_kind_and_bad_coordinates(two_towns):
+    with pytest.raises(ValueError, match="Unknown validation case kind"):
+        validate_network(two_towns, [a_case("no_such_kind", reference=1.0)])
+    with pytest.raises(ValueError, match="latitude"):
+        validate_network(
+            two_towns,
+            [a_case("route_lengths", origin=(95, 0), reference=1.0)],
+        )
+    with pytest.raises(TypeError, match="origin"):
+        validate_network(
+            two_towns,
+            [a_case("route_lengths", origin="12", reference=1.0)],
+        )
+
+
+def test_validate_network_without_cases_refuses_a_geograph_without_a_pipeline(
+    two_towns,
+):
+    with pytest.raises(ValueError, match="no pipeline in its metadata"):
+        validate_network(two_towns)
+
+
+def test_validate_network_without_cases_refuses_unknown_pipeline_names(
+    two_towns,
+):
+    for name in ("atlantis_multimodal", "network_builder"):
+        two_towns.metadata = {
+            "pipeline": {"name": name, "regions": None, "version": 1}
+        }
+        with pytest.raises(ValueError, match="not a pipeline of scgraph"):
+            validate_network(two_towns)
+
+
+def test_validate_network_without_cases_refuses_a_region_without_built_in_cases(
+    two_towns,
+):
+    two_towns.metadata = {
+        "pipeline": {
+            "name": "osm_region_multimodal",
+            "regions": ["europe/spain"],
+            "version": 1,
+        }
+    }
+
+    with pytest.raises(ValueError, match="no built-in validation cases"):
+        validate_network(two_towns)
+
+
+def test_validate_built_network_logs_a_warning_when_no_cases_apply(
+    two_towns, caplog
+):
+    from scgraph.pipelines.network_builder import validate_built_network
+
+    with caplog.at_level("WARNING", logger="scgraph.pipelines.network_builder"):
+        validate_built_network(
+            two_towns, "osm_region_multimodal", regions=["europe/spain"]
+        )
+
+    assert "no validation cases" in caplog.text

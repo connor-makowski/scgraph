@@ -188,7 +188,7 @@ paris_to_le_havre = GeoGraph.build_geograph(
 |---|---|---|---|
 | `url`, the address of the extract | Needed | No | No |
 | `travel_profiles`, `travel_profile_rules` | Yes. The default of `load_from_osm`: `car` | Yes, for the roads and the ferries. The default: `car`, `truck` and `bike` | As `osm_region_multimodal` |
-| `classes` | Yes. The default of `load_from_osm`: every road and path of the travel profiles, and the ferries | Yes, classes of roads and of ferries. The default: `MAIN_ROADS + SECONDARY_ROADS + FERRIES` | As `osm_region_multimodal` |
+| `classes` | Yes. Default: `ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES` (every road, street, cycleway, footway and ferry) | Yes, classes of roads and of ferries. Default: `MAIN_ROADS + FERRIES` (`motorway` to `secondary`, their links, and ferries) | As `osm_region_multimodal` |
 | `max_km_between_nodes`, `min_node_count_of_component` | Yes | Yes | Yes, with defaults of its own |
 | `load_shapes` | Yes | No | No |
 | `add_elevations` | Yes | Yes | No: the network always has the elevations |
@@ -232,6 +232,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 - `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads. A reduction hides the nodes that a search can skip. The guide [Routing on a Network](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction) defines it.
 - `osm_region_multimodal` and `osm_world_multimodal` simplify the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape. `osm_extract_ways` keeps every point.
 - `select` gives a part of a built network, as of a released network.
+- `validate_network` (`from scgraph.pipelines import validate_network`) checks a network against built-in cases or cases of your own.
 
 **A pipeline of your own.** `build_geograph(pipeline=my_module)` builds the network of your own pipeline module, for example an adapted copy of a pipeline of scgraph. The cache keeps it in `networks/<last part of the module name>/`. A module with the name of a pipeline of scgraph raises a `ValueError`.
 
@@ -284,11 +285,11 @@ route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hour
 **A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
 ```py
-from scgraph.pipelines.derived_networks import derive_network_file
+from scgraph.pipelines import derive_network_file
 
-# The file of a loaded network is in the cache: scgraph_file gives its path
+# Pass the path of a network file on disk, such as one from list_geograph_cache()
 derive_network_file(
-    GeoGraph.load_geograph("europe").scgraph_file,
+    "europe.scgraph",
     "iberia.scgraph",
     bbox=(36.0, -9.5, 43.8, 3.3),
     node_modes_cut_by_bbox=["road", "rail", "rail_terminal"],
@@ -403,9 +404,9 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **Closed by default.** A tag of the profile opens a class that is closed by default to it: `bicycle=yes` opens a footway to a bike. The general tags `access=yes` and `vehicle=yes` do not open it.
 - **Railway lines.** The travel profiles have no effect on them. A part without roads, such as `select(node_modes=["rail"])`, has no travel profile.
 - **Roads beside a path.** The tags `bicycle=use_sidepath` and `foot=use_sidepath` close a road whose traffic must take the path beside it. They close it when `classes` holds `cycleway`, `path` and `footway`. Without one of these classes, the network may not hold the path, so the road stays open. It stays open also when its class is closed by default, such as a trunk road for a bike.
-- **Several profiles.** `travel_profiles=["car", "foot"]` gives one network with the ways of both profiles. A footway is open to `foot` only. A one-way street is open to `car` in one direction, and to `foot` in both. The travel profile table of the network follows the order of `TRAVEL_PROFILE_TABLE`, whatever the order of the names.
+- **Several profiles.** `travel_profiles=["car", "foot"]` gives one network with the ways of both profiles. A footway is open to `foot` only. A one-way street is open to `car` in one direction, and to `foot` in both. The travel profile table of the network follows the order `car`, `truck`, `bike`, `foot`, whatever the order of the names.
 
-**The limits of these networks.** The released networks and the networks of `osm_region_multimodal` hold the main roads and the secondary roads (`MAIN_ROADS + SECONDARY_ROADS`) for `car`, `truck` and `bike`.
+**The limits of these networks.** The released networks and the networks of `osm_region_multimodal` hold `MAIN_ROADS` (`motorway`, `trunk`, `primary`, `secondary` and their links) for `car`, `truck` and `bike`.
 
 - **A bike follows the roads between towns.** These networks hold no tertiary road, no street and no cycle path. Many trunk roads are closed to a bike, so its roads form separate parts, and the closest one can be many km away. `build_geograph("osm_extract_ways", ...)` builds the streets and the cycle paths of a region.
 - **A bike can take a train, a ship or a flight.** The connectors of the hubs are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. `europe.select(node_modes=["road"], travel_profiles=["bike"])` keeps the roads of a bike only. A route between two separate parts of these roads then raises `PathNotFoundError`.
@@ -427,7 +428,7 @@ streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car"
 route = streets.get_route(origin=origin, destination=destination, travel_profile="foot")
 ```
 
-`scgraph.sources.osm.TRAVEL_PROFILE_TABLE` holds the rules of each profile, with one row for each profile. `travel_profile_rules` gives, by the name of a profile, the fields of its row that change. The field `vehicle` gives the size of a vehicle. A way with a limit below this size, such as a `maxheight` below the height of the vehicle, is closed to this profile.
+`travel_profile_rules` gives, by the name of a profile, the fields of its rules that change. The docstring of `scgraph/sources/osm/travel_profiles.py` lists every field. The field `vehicle` gives the size of a vehicle. A way with a limit below this size, such as a `maxheight` below the height of the vehicle, is closed to this profile.
 
 ```py
 # A truck 4.2 m high. A metric makes the residential streets slow, so the route avoids them where it can
@@ -449,28 +450,23 @@ The field `vehicle` also takes `width_in_meters`, `length_in_meters`, `weight_in
 
 ### The Classes
 
-The class of a road is its `highway` value in OpenStreetMap, such as `residential`. The class of a ferry is `ferry` or `shuttle_train`. A railway line has a class of its own, such as `rail_main`. `scgraph.sources.osm` holds named lists of these names. Each list is a tuple, and `+` joins two lists, as in `classes=LOCAL_STREETS + CYCLEWAYS`. To add one name, write `classes=[*LOCAL_STREETS, "service"]`. This load also keeps the service roads.
+The class of a road is its `highway` value in OpenStreetMap, such as `residential`. The class of a ferry is `ferry` or `shuttle_train`. A railway line has a class of its own, such as `rail_main`. `scgraph.sources.osm` holds named lists of these names. Each list is a tuple, and `+` joins two lists, as in `classes=ALL_ROADS + BIKE_AND_FOOT_WAYS`. To add one name, write `classes=[*ALL_ROADS, "service"]`. This load also keeps the service roads.
 
 | The ways | Named list | The classes that it holds |
 |---|---|---|
 | The motorways | `MOTORWAYS` | `motorway` and its link |
-| The roads between large towns | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
-| The roads that often link towns | `SECONDARY_ROADS` | `secondary` and its link |
-| The roads between towns and villages | `REGIONAL_ROADS` | `SECONDARY_ROADS`, `tertiary` and its link |
-| The streets of a town | `LOCAL_STREETS` | `unclassified`, `residential`, `living_street` |
-| The cycleways | `CYCLEWAYS` | `cycleway` |
-| The ways of persons on foot | `FOOTWAYS` | `footway`, `pedestrian`, `path`, `steps` |
+| The main roads between towns | `MAIN_ROADS` | `motorway`, `trunk`, `primary`, `secondary` and their links |
+| The roads between towns and villages | `ROADS_BETWEEN_TOWNS` | `MAIN_ROADS`, `tertiary` and its link |
+| Every road and street for motor vehicles | `ALL_ROADS` | `ROADS_BETWEEN_TOWNS`, `unclassified`, `residential`, `living_street` |
+| The ways for bicycles and persons on foot | `BIKE_AND_FOOT_WAYS` | `cycleway`, `footway`, `pedestrian`, `path`, `steps` |
 | The ferries and the shuttle trains | `FERRIES` | `ferry`, `shuttle_train` |
-| For a trip between two towns | `ROADS_BETWEEN_TOWNS` | `MAIN_ROADS`, `REGIONAL_ROADS` |
-| Every road and path that one traffic or another may use | `ROADS_AND_PATHS` | `ROADS_BETWEEN_TOWNS`, `LOCAL_STREETS`, `CYCLEWAYS`, `FOOTWAYS` |
-| The high-speed lines and the main lines | `MAIN_RAILWAY_LINES` | `rail_highspeed`, `rail_main` |
-| Every railway line, without yards, sidings and spurs | `RAILWAY_LINES` | `MAIN_RAILWAY_LINES`, `rail_branch`, `rail_other` |
+| Every railway line, without yards, sidings and spurs | `RAILWAY_LINES` | `rail_highspeed`, `rail_main`, `rail_branch`, `rail_other` |
 
-Without `classes`, the load keeps `ROADS_AND_PATHS` and `FERRIES`, so the network holds every street that the travel profiles may take. Only `FERRIES` holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. One call reads roads and ferries, or railway lines, not both. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that holds roads and railway lines, linked at the rail terminals.
+Without `classes`, the load keeps `ALL_ROADS`, `BIKE_AND_FOOT_WAYS` and `FERRIES`, so the network holds every road, street, cycleway, footway and ferry that the travel profiles may take. Only `FERRIES` holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. One call reads roads and ferries, or railway lines, not both. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that holds roads and railway lines, linked at the rail terminals.
 
-A name that is not a class raises a `ValueError` before the file is read, with the closest name. When every class of road that `classes` names is closed by default to every profile of `travel_profiles`, such as `CYCLEWAYS` for a car alone, the load warns.
+A name that is not a class raises a `ValueError` before the file is read, with the closest name. When every class of road that `classes` names is closed by default to every profile of `travel_profiles`, such as `BIKE_AND_FOOT_WAYS` for a car alone, the load warns.
 
-The load keeps the largest strongly connected component. In such a component, every node can reach every other node. With two travel profiles or more, each profile keeps the largest component of its own edges, and the network holds the components of every profile (the docstring of `load_from_osm`, `min_node_count_of_component`). A list such as `LOCAL_STREETS + CYCLEWAYS` leaves out the larger roads that link the districts of a city. The largest component is then a small part of the city. `min_node_count_of_component=0` keeps every component.
+The load keeps the largest strongly connected component. In such a component, every node can reach every other node. With two travel profiles or more, each profile keeps the largest component of its own edges, and the network holds the components of every profile (the docstring of `load_from_osm`, `min_node_count_of_component`). A list such as `["residential", "cycleway"]` leaves out the larger roads that link the districts of a city. The largest component is then a small part of the city. `min_node_count_of_component=0` keeps every component.
 
 **Ways that `classes` cannot name.** `way_filter_fn` takes the tags of a way and gives its direction. The direction is 1 for one way in the order of the nodes of the way, -1 for one way against that order, and 0 for both ways. None leaves the way out. The function may also give a pair of the direction and the name of a class, such as `"river"`. Only the ways with one of the tag keys of `way_filter_tag_keys` reach the function. With `way_filter_fn`, the caller decides the open ways and their directions. `travel_profiles` then names one profile, which chooses the turn restrictions only.
 

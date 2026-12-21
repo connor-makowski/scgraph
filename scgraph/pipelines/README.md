@@ -59,9 +59,11 @@ the module `network_builder.py`. The command line is `__main__.py`:
 ```py
 import logging
 from scgraph import GeoGraph
+from scgraph.pipelines import validate_network
 
 logging.basicConfig(level=logging.DEBUG)
-GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"], run_validation_cases=True)
+denmark = GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])
+print(validate_network(denmark).summary())
 ```
 
 The runner downloads `https://download.geofabrik.de/{region}-latest.osm.pbf`: `--region europe`
@@ -307,7 +309,7 @@ of a query does not apply here.
 Then the runner moves the file into the cache. A network that fails a case does not enter the
 cache.
 
-Where to read more: the docstring of `steps/step4_validation_cases`.
+Where to read more: the docstring of `validate_network` in `scgraph.pipelines`.
 
 ### Output of a Build
 
@@ -361,7 +363,7 @@ gives each edge mode a speed or a cost, and finds the fastest or the cheapest ro
 
 ## Part 2. Deriving a Network from a Network File
 
-`derive_network_file` of the package `derived_networks` reads one network file, the parent file, and
+`derive_network_file` in `scgraph.pipelines` reads one network file, the parent file, and
 writes a smaller one, the derived file. It downloads nothing. The docstring of
 `derived_networks/__init__.py` gives the rules.
 
