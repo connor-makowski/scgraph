@@ -346,7 +346,8 @@ def locate_ways(
             passes 1 and 2. Otherwise it empties `nodes` first. The caller deletes the
             folder.
         class_names: The class names that a select function may give with the direction
-            of a way. A pipeline gives the names of `scgraph.pipelines.CLASS_TABLE`. Empty
+            of a way. A pipeline gives the names of
+            `scgraph.network_model.edge_classes.CLASS_TABLE`. Empty
             by default: a select function then gives the direction alone.
 
     Returns:
@@ -493,13 +494,15 @@ def build_way_pieces(
     reaches `max_km_between_nodes` (`cut_polylines`). `ferry_selects` gives the
     select function of the ferries of a node mode, as `{mode: select}`. The
     function reads them as the kind `ferries` of the node mode. A ferry is cut at
-    its junctions only, not by length. Each piece of a ferry joins the
-    nodes closest its two ends, if both are within FERRY_END_KM
-    (`build_ferry_edges`). A ferry joins nodes of its own node mode: the ends of the
-    pieces of that node mode. A piece has the class that the select function gave to
-    its way, if it gave one. `class_ids` gives the id of each class that a select
-    function may give, as `{name: id}`. None takes the ids of
-    `scgraph.pipelines.CLASS_TABLE`. A piece keeps the access of its way forward
+    its junctions only, not by length. Each end of a ferry joins the closest node
+    within FERRY_END_KM. A travel profile that cannot arrive at this node to board,
+    or leave it after the ferry, takes the closest node where it can, among the
+    nodes that a road joins to it within FERRY_END_KM (`_find_road_nodes_near`,
+    `build_ferry_edges`). A ferry joins nodes of its own node mode: the ends of
+    the pieces of that node mode. A piece has the class that the select function
+    gave to its way, if it gave one. `class_ids` gives the id of each class that
+    a select function may give, as `{name: id}`. None takes the ids of
+    `scgraph.network_model.edge_classes.CLASS_TABLE`. A piece keeps the access of its way forward
     and backward, if the select function gave it. The shape of a piece is
     simplified to within `shape_tolerance_meters`, and None keeps every shape
     point. With `work_dir`, the
@@ -599,26 +602,73 @@ def build_way_pieces(
             longitudes = mode_pieces.ends[1::2]
             ids = (mode_pieces.origins, mode_pieces.destinations)
             near = NearNodes(latitudes, longitudes)
-            closest = partial(near.find_closest, km=FERRY_END_KM)
             # A ferry is cut at its junctions only. Each piece gives edges of its class.
             edges = []
             for class_id, flag, selection, vertices in ferries[mode]:
                 vertex_points = dict(vertices)
+                # A ferry has one access in both directions. Without travel
+                # profiles, bit 0 stands for every vehicle.
+                access = selection.travel_profile_access
+                ferry_access = access[0] | access[1] if access else 1
                 for origin_id, destination_id, km, _, shape in cut_polylines(
                     (selection.direction, vertices), junctions[mode], math.inf
                 ):
-                    edges += (
-                        (*edge, class_id, flag, selection.travel_profile_access)
-                        for edge in build_ferry_edges(
-                            vertex_points[origin_id],
-                            vertex_points[destination_id],
-                            km,
-                            selection.direction,
-                            shape,
-                            closest,
-                        )
+                    ends = (
+                        vertex_points[origin_id],
+                        vertex_points[destination_id],
                     )
-            # A ferry has one access in both directions, so each of its edges takes it
+                    road_nodes_near_ends = {
+                        tuple(end): _find_road_nodes_near(
+                            near, mode_pieces, end
+                        )
+                        for end in ends
+                    }
+                    nodes_near_origin, nodes_near_destination = (
+                        road_nodes_near_ends[tuple(point)] for point in ends
+                    )
+                    # When both ends of the ferry have the same closest node, the
+                    # ferry joins no two places. The closest node comes first.
+                    if (
+                        nodes_near_origin
+                        and nodes_near_destination
+                        and nodes_near_origin[0][1]
+                        == nodes_near_destination[0][1]
+                    ):
+                        continue
+                    # For each travel profile, an edge starts at a node where
+                    # the profile can arrive, and ends at a node where it can
+                    # leave. Otherwise a ferry that ends beside the start of a
+                    # one-way road carries cars one way only. The profiles that
+                    # take the same two nodes share one edge.
+                    piece_edges = {}
+                    for travel_profile_bit in (1 << i for i in range(8)):
+                        if not ferry_access & travel_profile_bit:
+                            continue
+                        find_node = partial(
+                            _find_closest_road_node,
+                            road_nodes_near_ends,
+                            travel_profile_bit,
+                        )
+                        for u, v, edge_km, drawing in build_ferry_edges(
+                            *ends, km, selection.direction, shape, find_node
+                        ):
+                            edge = piece_edges.setdefault(
+                                (u, v), [u, v, edge_km, drawing, 0]
+                            )
+                            edge[-1] |= travel_profile_bit
+                    for u, v, edge_km, drawing, bits in piece_edges.values():
+                        edge_access = (bits, bits) if access else None
+                        edges.append(
+                            (
+                                u,
+                                v,
+                                edge_km,
+                                drawing,
+                                class_id,
+                                flag,
+                                edge_access,
+                            )
+                        )
             for u, v, km, shape, class_id, flag, access in edges:
                 road = [
                     [
@@ -649,38 +699,119 @@ def build_way_pieces(
     return pieces
 
 
+def _find_road_nodes_near(
+    near: NearNodes, pieces: PieceArrays, point: list[float]
+) -> list[tuple[float, int, int, int]]:
+    """Return `(km, end, arrive_access, leave_access)` for the road nodes near
+    `point`, an end of a ferry, the closest first. The first node is the closest
+    road node within FERRY_END_KM. The others are the nodes within FERRY_END_KM
+    that a road joins to it, inside this distance: a node on the other bank is not
+    one of them. `end` is the lowest end of a piece at the node, numbered as in
+    `build_way_pieces`. Bit i of `arrive_access` is set when the travel profile of
+    row i can arrive at the node on a road. Bit i of `leave_access` is set when it
+    can leave the node on a road. A piece without access is open to every travel
+    profile in its direction.
+
+    Example: a one-way road starts at node 7, and no other road meets node 7. A car
+    can leave node 7, but cannot arrive at it.
+    """
+    nodes, roads = {}, {}
+    ends_of_pieces = (pieces.origins, pieces.destinations)
+    for km, end in near.find_within(point, FERRY_END_KM):
+        piece_id, is_destination = divmod(end, 2)
+        node_id = ends_of_pieces[is_destination][piece_id]
+        other_node_id = ends_of_pieces[1 - is_destination][piece_id]
+        roads.setdefault(node_id, []).append(other_node_id)
+        if len(pieces.travel_profile_access):
+            forward, backward = pieces.travel_profile_access[
+                2 * piece_id : 2 * piece_id + 2
+            ]
+        else:
+            direction = pieces.directions[piece_id]
+            forward, backward = 255 * (direction >= 0), 255 * (direction <= 0)
+        # A piece taken forward leaves its origin and arrives at its destination
+        if is_destination:
+            arrive, leave = forward, backward
+        else:
+            arrive, leave = backward, forward
+        closest, arrives, leaves = nodes.get(node_id, ((km, end), 0, 0))
+        nodes[node_id] = (
+            min(closest, (km, end)),
+            arrives | arrive,
+            leaves | leave,
+        )
+    if not nodes:
+        return []
+    # The nodes that a road joins to the closest node, in either direction
+    joined = {min(nodes, key=lambda node_id: nodes[node_id][0])}
+    to_visit = list(joined)
+    while to_visit:
+        for other_node_id in roads[to_visit.pop()]:
+            if other_node_id in nodes and other_node_id not in joined:
+                joined.add(other_node_id)
+                to_visit.append(other_node_id)
+    return sorted(
+        (*nodes[node_id][0], *nodes[node_id][1:]) for node_id in joined
+    )
+
+
+def _find_closest_road_node(
+    road_nodes_near_ends: dict[tuple, list],
+    travel_profile_bit: int,
+    point: list[float],
+    is_start: bool,
+) -> tuple[float, int | None]:
+    """Return `(km, end)` for the closest node of `road_nodes_near_ends[point]`
+    that a ferry edge may start or end at, for the travel profile of
+    `travel_profile_bit`. With `is_start`, the profile must be able to arrive at
+    the node, to board the ferry there. Otherwise, it must be able to leave the
+    node, after the ferry. Return `(inf, None)` when no node fits.
+    """
+    for km, end, arrive_access, leave_access in road_nodes_near_ends[
+        tuple(point)
+    ]:
+        if (arrive_access if is_start else leave_access) & travel_profile_bit:
+            return km, end
+    return math.inf, None
+
+
 def build_ferry_edges(
     origin: list[float],
     destination: list[float],
     km: float,
     direction: int,
     shape: list[list[float]],
-    closest: Callable,
+    find_node: Callable,
 ) -> Iterator[tuple[int, int, float, list[list[float]]]]:
     """Yield `(u, v, km, shape)` for each ferry edge that a piece of a ferry gives.
 
     `origin`, `destination`, `km`, `direction` and `shape` are one piece, as
-    `cut_polylines` returns it, with the points of its two ends. `closest(point)`
-    returns `(km, road node)` for an end of a ferry. The piece gives no edge unless
-    both its ends are within FERRY_END_KM of a road node, and these two road nodes
-    differ. It then gives the edge from `u` to `v` if `direction` is 0 or 1, and the
-    edge from `v` to `u` if `direction` is 0 or -1. `u` and `v` are these road nodes.
-    `shape` starts and ends with the ends of the ferry, unless they are the road nodes
-    themselves. `km` is the length of this drawing: the ferry route, and the straight
-    line from each of its ends to its road node. So the edge is never shorter than the
-    straight line between its two nodes, which the heuristics of an A* search rely on.
+    `cut_polylines` returns it, with the points of its two ends. The piece gives
+    the edge from its origin to its destination if `direction` is 0 or 1, and the
+    edge back if `direction` is 0 or -1. `find_node(point, is_start)` returns
+    `(km, road node)`: the road node near an end of the ferry where an edge may
+    start (`is_start` true) or end. An edge exists only when both its nodes are
+    within FERRY_END_KM, and they differ. `shape` starts and ends with the ends of
+    the ferry, unless they are the road nodes themselves. `km` is the length of
+    this drawing: the ferry route, and the straight line from each of its ends to
+    its road node. So the edge is never shorter than the straight line between its
+    two nodes, which the heuristics of an A* search rely on.
 
-    Example: a ferry route of 5 km starts 0.6 km from the road node `u` and ends at the
-    road node `v`. Its edge has 5.6 km.
+    Example: a ferry route of 5 km starts 0.6 km from the road node `u` and ends at
+    the road node `v`. Its edge from `u` to `v` has 5.6 km.
     """
-    (to_u, u), (to_v, v) = closest(origin), closest(destination)
-    if u == v or max(to_u, to_v) > FERRY_END_KM:
-        return
-    drawing = [origin] * (to_u > 0) + shape + [destination] * (to_v > 0)
-    if direction >= 0:
+    for start_point, end_point, line, edge_direction in (
+        (origin, destination, shape, 1),
+        (destination, origin, shape[::-1], -1),
+    ):
+        if direction not in (0, edge_direction):
+            continue
+        to_u, u = find_node(start_point, True)
+        to_v, v = find_node(end_point, False)
+        if u == v or max(to_u, to_v) > FERRY_END_KM:
+            continue
+        drawing = [start_point] * (to_u > 0) + line + [end_point] * (to_v > 0)
         yield u, v, to_u + km + to_v, drawing
-    if direction <= 0:
-        yield v, u, to_v + km + to_u, drawing[::-1]
 
 
 def _split_at_unlocated_nodes(way_nodes):

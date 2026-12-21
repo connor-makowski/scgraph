@@ -135,7 +135,7 @@ class GeoGraph(
         - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_route`, `get_weight_matrix`, `get_weight_matrices`, `get_path_weight` and `get_graph_object` use it
         - `default_metric` is 'length', until a loader or the caller sets it to another name in `metrics`
         - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have. This happens, for example, after an edit removes a raw metric
-        - The attribute `default_travel_profile` is the name of the travel profile that a call uses when it gets no `travel_profile`. After the load of a network, it is 'car' when the network has this travel profile. Otherwise it is the only travel profile of the network, or None. Set it to another name in `travel_profiles` to change the default
+        - The attribute `default_travel_profile` is the name of the travel profile that a query uses when it gets no `travel_profile` (`get_route`, `get_weight_matrix`, `get_path_weight`, `get_graph_object`, `get_closest_node_id`, `create_contraction_hierarchy` and `create_tnr_hierarchy`). `get_edges` and `get_path_edges` do not use it. After the load of a network, it is 'car' when the network has this travel profile. Otherwise it is the only travel profile of the network, or None. Set it to another name in `travel_profiles` to change the default
         - A raw metric has weights and no definition, such as a metric loaded from a file or from OSMnx
 
         Required Arguments:

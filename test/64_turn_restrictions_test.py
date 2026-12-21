@@ -14,7 +14,11 @@ from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import build_way_filter
 from scgraph.network_model.turn_restrictions import add_junction_nodes
 from scgraph.network_assembly import assembly
-from scgraph.sources.osm import ROADS_AND_PATHS, reader as osm
+from scgraph.sources.osm import (
+    ALL_ROADS,
+    BIKE_AND_FOOT_WAYS,
+    reader as osm,
+)
 
 osmium = pytest.importorskip("osmium")
 
@@ -359,7 +363,7 @@ def test_a_travel_profile_turns_back_at_the_next_junction_of_its_own_streets(
         | {EAST_STREET: [B, CROSSING, EAST], footway: [CROSSING, BEND]},
         way_tags={footway: {"highway": "footway"}},
         travel_profiles=["car", "foot"],
-        classes=ROADS_AND_PATHS,
+        classes=ALL_ROADS + BIKE_AND_FOOT_WAYS,
     )
 
     one_profile = streets.select(

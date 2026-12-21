@@ -95,7 +95,7 @@ A kernel with a C++ version has its pure-Python version in the folder of its dom
 The package `scgraph.pipelines` builds networks from their online sources. A pipeline is one module of this package. It lists the sources of one network and has a `build` function. The docstring of `scgraph.pipelines` gives the contract of a pipeline, and lists the steps of a build with their modules.
 
 * `network_builder.build_network_file` downloads the sources and calls `build` in a work folder. It writes a `.scgraph` file with the metadata of the build in its header, then moves the file into the cache.
-* `derived_networks.derive_network_file` writes a part of a network file, the parent file, as a new network file. It downloads nothing. It takes the arguments of `GeoGraph.select`, and calls the same function, `network_selection.select_part` (section 2, *Selecting a Part and Joining Networks*).
+* `scgraph.pipelines.derive_network_file` (in `derived_networks`) writes a part of a network file, the parent file, as a new network file. It downloads nothing. It takes the arguments of `GeoGraph.select`, and calls the same function, `network_selection.select_part` (section 2, *Selecting a Part and Joining Networks*).
 * The costly functions of `step2_land_mask` and of `scgraph.network_assembly.assembly` have a C++ version in `scgraph/cpp/src/` (`network_assembly.hpp`) and in `scgraph/cpp/src/pipelines/` (`land_mask.hpp`). Their pure-Python version gives the same results.
 
 A build of roads runs these steps in this order. Each line says, on the right, what the step does for the turn restrictions.

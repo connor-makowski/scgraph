@@ -80,7 +80,7 @@ def validate_built_network(
 ) -> None:
     """Check the geograph of a network that a pipeline built against the validation
     cases that the pipeline lists for the regions of the build. A pipeline without
-    cases passes.
+    cases logs a warning and passes.
 
     Args:
         geograph: The `GeoGraph` of the network file, as `validate_network` takes it.
@@ -96,9 +96,13 @@ def validate_built_network(
     regions = _resolve_regions(pipeline, name, regions)
     validation = getattr(pipeline, "VALIDATION", None)
     if not validation:
+        logger.warning("Pipeline %s has no validation cases", name)
         return
     cases = load_validation_cases(validation, regions=regions)
     if not cases:
+        logger.warning(
+            "Pipeline %s has no validation cases for regions %s", name, regions
+        )
         return
     logger.info("Validating %s against %d case(s)", name, len(cases))
     result = validate_network(geograph, cases)

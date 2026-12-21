@@ -32,9 +32,15 @@ from helpers import (
 )
 
 from scgraph import GeoGraph, pipelines
+from scgraph.infrastructure.files import download_file
 from scgraph.network_assembly import assembly
 from scgraph.network_model import network_file
-from scgraph.sources.osm import FERRIES, MAIN_ROADS, SECONDARY_ROADS
+from scgraph.network_model.edge_classes import CLASS_TABLE
+from scgraph.pipelines.network_builder import (
+    build_network_file,
+    validate_built_network,
+)
+from scgraph.sources.osm import FERRIES, MAIN_ROADS
 from scgraph.sources.osm import reader as osm
 from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import (
@@ -512,7 +518,7 @@ def test_a_download_that_stops_leaves_no_file_at_its_name(tmp_path):
         _local_server(StoppedDownload) as url,
         pytest.raises(requests.RequestException),
     ):
-        pipelines.download_file(f"{url}/roads.osm", tmp_path / "roads.osm")
+        download_file(f"{url}/roads.osm", tmp_path / "roads.osm")
 
     # A later run that finds `roads.osm` would read the start of a file
     assert list(tmp_path.iterdir()) == []
@@ -546,14 +552,30 @@ def _lines_pipeline(source, build=eurostat_sea_lanes.build, expected_km=2.22):
     return module
 
 
+def _build_and_validate_file(pipeline, cache_dir, **keywords):
+    """Build a network file and check its validation cases before caching it."""
+
+    def check(file):
+        validate_built_network(
+            GeoGraph.load_from_scgraph(file), pipeline=pipeline
+        )
+
+    return build_network_file(
+        None,
+        None,
+        cache_dir,
+        pipeline=pipeline,
+        check_built_file_fn=check,
+        **keywords,
+    )
+
+
 def test_build_file_caches_a_network_that_passes_its_validation(
     tmp_path, source
 ):
     pipeline = _lines_pipeline(source)
 
-    built_file = _build_file(
-        pipeline=pipeline, cache_dir=tmp_path, run_validation_cases=True
-    )
+    built_file = _build_and_validate_file(pipeline=pipeline, cache_dir=tmp_path)
 
     cached = GeoGraph.build_geograph(
         pipeline=pipeline, cache_dir=tmp_path, offline=True
@@ -569,9 +591,7 @@ def test_build_file_does_not_cache_a_network_that_fails_its_validation(
     pipeline = _lines_pipeline(source, expected_km=100)
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
-        _build_file(
-            pipeline=pipeline, cache_dir=tmp_path, run_validation_cases=True
-        )
+        _build_and_validate_file(pipeline=pipeline, cache_dir=tmp_path)
 
     assert not (tmp_path / "networks" / "lines").exists()
 
@@ -588,11 +608,8 @@ def test_a_failed_validation_leaves_the_network_of_an_earlier_build_cached(
     failing = _lines_pipeline(source, expected_km=100)
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
-        _build_file(
-            pipeline=failing,
-            cache_dir=tmp_path,
-            rebuild=True,
-            run_validation_cases=True,
+        _build_and_validate_file(
+            pipeline=failing, cache_dir=tmp_path, rebuild=True
         )
 
     cached_file = _build_file(
@@ -600,18 +617,6 @@ def test_a_failed_validation_leaves_the_network_of_an_earlier_build_cached(
     )
     assert cached_file == earlier_file
     assert Path(cached_file).read_bytes() == earlier_bytes
-
-
-def test_build_geograph_refuses_a_network_that_fails_its_validation(
-    tmp_path, source
-):
-    # No route of this network is 100 km long
-    pipeline = _lines_pipeline(source, expected_km=100)
-
-    with pytest.raises(RuntimeError, match="validation failed for lines"):
-        GeoGraph.build_geograph(
-            pipeline=pipeline, cache_dir=tmp_path, run_validation_cases=True
-        )
 
 
 def test_validate_checks_a_cached_network_without_building_it_again(
@@ -622,11 +627,8 @@ def test_validate_checks_a_cached_network_without_building_it_again(
     failing = _lines_pipeline(source, expected_km=100)
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
-        _build_file(
-            pipeline=failing,
-            cache_dir=tmp_path,
-            run_validation_cases=True,
-            offline=True,
+        _build_and_validate_file(
+            pipeline=failing, cache_dir=tmp_path, offline=True
         )
 
     assert _Source.served == ["/lines.gpkg"]  # the first build only
@@ -1273,7 +1275,7 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     )
     class_names = {
         (ids[u], ids[graph["edge_destination_node_ids"][edge]]): (
-            pipelines.CLASS_TABLE[graph["edge_class_ids"][edge]]["name"]
+            CLASS_TABLE[graph["edge_class_ids"][edge]]["name"]
         )
         for u in range(len(ids))
         for edge in range(node_first_edge_ids[u], node_first_edge_ids[u + 1])
@@ -1572,11 +1574,11 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "load_shapes": True,
         "add_elevations": False,
     }
-    # `osm_region_multimodal` reads the main and secondary roads and the ferries by default
+    # `osm_region_multimodal` reads the main roads and the ferries by default
     assert rows["osm_region_multimodal"]["option_defaults"] == {
         "travel_profiles": ["car", "truck", "bike"],
         "travel_profile_rules": None,
-        "classes": sorted(MAIN_ROADS + SECONDARY_ROADS + FERRIES),
+        "classes": sorted(MAIN_ROADS + FERRIES),
         "max_km_between_nodes": 2,
         "min_node_count_of_component": None,
         "add_elevations": False,
@@ -1829,7 +1831,7 @@ def test_several_regions_are_refused_when_the_download_takes_one_url(
     tmp_path, monkeypatch
 ):
     pipeline = _main_roads_pipeline("http://unused")
-    pipeline.download = pipelines.download_file  # its parameter is `url`
+    pipeline.download = download_file  # its parameter is `url`
     monkeypatch.setattr("requests.get", None)  # any download fails at once
 
     with pytest.raises(ValueError, match="builds one region at a time"):
@@ -2230,7 +2232,7 @@ def test_the_edges_of_a_lane_of_a_passage_have_the_class_of_the_passage(
     latitudes = [round(value * 1e-7) for value in sea["node_points"][0::2]]
     classes = {
         (latitudes[u], latitudes[sea["edge_destination_node_ids"][edge]]): (
-            pipelines.CLASS_TABLE[sea["edge_class_ids"][edge]]["name"]
+            CLASS_TABLE[sea["edge_class_ids"][edge]]["name"]
         )
         for u in range(len(latitudes))
         for edge in range(

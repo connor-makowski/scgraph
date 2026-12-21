@@ -626,9 +626,6 @@ def _two_nodes():
         lambda: GeoGraph.load_from_osmnx_graph(None, lazy="yes"),
         lambda: GeoGraph.build_geograph("osm_region_multimodal", lazy="yes"),
         lambda: GeoGraph.build_geograph("osm_region_multimodal", rebuild=1),
-        lambda: GeoGraph.build_geograph(
-            "osm_region_multimodal", run_validation_cases="yes"
-        ),
         lambda: GeoGraph.build_geograph("osm_region_multimodal", offline="no"),
         lambda: GeoGraph.build_geograph(
             "osm_region_multimodal",

@@ -21,11 +21,9 @@ and its `parent_file_name`, such as `world_multimodal.scgraph`.
 
 HOW A DERIVED FILE IS VALIDATED
 
-`list_validation_cases_of_derived_file` reads the validation cases of the pipeline of the
-parent file. It selects a case when two conditions hold. The two ends of the case are inside
-the bbox. The derived file holds the node modes on which the kind of the case searches
-its routes (`RULES` of `step4_validation_cases`). Some kinds search on every node mode:
-the derived file must then hold every node mode of the parent file.
+`list_validation_cases_of_derived_file` calls `find_validation_cases_of_metadata`
+on the header of the derived file to select the cases of the parent pipeline
+that match its node modes and its bbox.
 
 The derived file passes when it fails no selected case that the parent file passes.
 A case that fails in both files does not show a defect of the derivation. The command
@@ -44,7 +42,6 @@ after `OUTPUT_DIR`, it writes these derived networks only, for example `oceania`
 as geographs.
 """
 
-import importlib
 import os
 from collections.abc import Iterable, Sequence
 
@@ -55,14 +52,9 @@ from scgraph.network_assembly.network_selection import (
 from scgraph.network_model import network_file
 from scgraph.network_distribution.cache_directory import get_released_file_name
 from scgraph.pipelines.steps.step4_validation_cases import (
-    RULES,
-    load_validation_cases,
+    find_validation_cases_of_metadata,
 )
 
-__all__ = ["derive_network_file"]
-
-# The bbox of a call without a bbox: every point is inside it.
-_WHOLE_GLOBE = (-90, -180, 90, 180)
 # The node modes that the bbox of a derived network cuts. The nodes of the other node
 # modes (`sea`, `port`, `airport`) all stay. A route can then leave the bbox by sea or
 # by air, and reach a port or an airport outside it.
@@ -236,34 +228,7 @@ def list_validation_cases_of_derived_file(
             f"{derived_file} has no selection or no pipeline in its header: "
             "it is not a file that derive_network_file wrote"
         )
-    parent_pipeline, selection = info["pipeline"], info["selection"]
-    node_modes = selection["node_modes"]
-    bbox = selection["bbox"] or _WHOLE_GLOBE
-
-    def is_selected(case):
-        # A kind without node modes searches its routes on every node mode
-        case_modes = RULES[case["kind"]][0]
-        has_the_modes = node_modes is None or (
-            bool(case_modes) and set(case_modes) <= set(node_modes)
-        )
-        is_inside_the_bbox = all(
-            network_selection.is_inside_bbox(*point, bbox)
-            for point in (case["origin"], case["destination"])
-        )
-        return has_the_modes and is_inside_the_bbox
-
-    # The cases of a file are those of the pipeline that built its parent file.
-    # `derive_network_file` refuses a parent file without a pipeline.
-    pipeline = importlib.import_module(
-        f"scgraph.pipelines.{parent_pipeline['name']}"
-    )
-    return [
-        case
-        for case in load_validation_cases(
-            pipeline.VALIDATION, parent_pipeline["regions"]
-        )
-        if is_selected(case)
-    ]
+    return find_validation_cases_of_metadata(info)
 
 
 def derive_network_release_files(

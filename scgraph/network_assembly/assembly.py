@@ -19,7 +19,7 @@ The node mode of a node is the kind of place where the node is, such as `port`.
 A network file does not hold it: its header gives the count of the nodes of each node mode.
 
 `edge_class_ids`, if the pieces have classes, holds the id of the class of each edge in the classes
-table (`scgraph.pipelines.CLASS_TABLE`). `edge_is_bridge_or_tunnel` holds 1 for an edge on a
+table (`scgraph.network_model.edge_classes.CLASS_TABLE`). `edge_is_bridge_or_tunnel` holds 1 for an edge on a
 bridge or in a tunnel, if the pieces come from ways: the step of the elevations reads it
 before stage 2, and a network file does not hold it.
 

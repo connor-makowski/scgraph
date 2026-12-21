@@ -41,7 +41,11 @@ from scgraph.network_model.edge_classes import (
     HIGHWAY_VALUES,
     build_class_table,
 )
-from scgraph.sources.osm.classes import FERRIES, ROADS_AND_PATHS
+from scgraph.sources.osm.classes import (
+    ALL_ROADS,
+    BIKE_AND_FOOT_WAYS,
+    FERRIES,
+)
 from scgraph.sources.osm.travel_profiles import (
     SIDE_PATH_CLASSES,
     get_way_direction,
@@ -63,8 +67,9 @@ def resolve_classes(classes: Iterable[str] | None) -> tuple[list[str], str]:
     and `["rail_main"]` gives `(["rail_main"], "rail")`.
 
     Args:
-        classes: A list of names, or None for `ROADS_AND_PATHS` and `FERRIES`. A
-            name is a class of `CLASS_TABLE` or a value of `HIGHWAY_VALUES`.
+        classes: A list of names, or None for `ALL_ROADS`, `BIKE_AND_FOOT_WAYS`
+            and `FERRIES`. A name is a class of `CLASS_TABLE` or a value of
+            `HIGHWAY_VALUES`.
 
     Returns:
         The sorted names, and their edge mode: `rail` for railway lines, and `road`
@@ -79,12 +84,16 @@ def resolve_classes(classes: Iterable[str] | None) -> tuple[list[str], str]:
     """
     check_is_not_string(classes, "classes")
     class_names = sorted(
-        set(ROADS_AND_PATHS + FERRIES if classes is None else classes)
+        set(
+            ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES
+            if classes is None
+            else classes
+        )
     )
     if not class_names:
         raise ValueError(
             "classes is empty: name one class at least, or give no classes to "
-            "read ROADS_AND_PATHS and FERRIES"
+            "read ALL_ROADS, BIKE_AND_FOOT_WAYS and FERRIES"
         )
     edge_mode_of_class = {row["name"]: row["edge_mode"] for row in CLASS_TABLE}
     known_names = HIGHWAY_VALUES | edge_mode_of_class.keys()
@@ -100,9 +109,8 @@ def resolve_classes(classes: Iterable[str] | None) -> tuple[list[str], str]:
     if unknown_names:
         raise ValueError(
             f"classes names {', '.join(unknown_names)}: not a class of scgraph, "
-            "and not a `highway` value of a road or of a path. "
-            "`scgraph.sources.osm.HIGHWAY_VALUES` holds these values. Give a "
-            "`way_filter_fn` to keep the ways of another value"
+            "and not a `highway` value of a road or of a path in OpenStreetMap. "
+            "Give a `way_filter_fn` to keep the ways of another value"
         )
     edge_modes = {row["edge_mode"] for row in build_class_table(class_names)}
     if len(edge_modes) > 1 or not edge_modes <= {"road", "rail"}:
@@ -144,9 +152,9 @@ def warn_of_closed_classes(
     The read then keeps only the ways that an access tag opens, so the network
     holds few ways or none. The classes of ferries do not count.
 
-    Example: `CYCLEWAYS` with the profile `car` warns of `cycleway`.
-    `LOCAL_STREETS + CYCLEWAYS` with the profile `car` does not warn, nor
-    `CYCLEWAYS` with the profiles `car` and `bike`.
+    Example: `BIKE_AND_FOOT_WAYS` with the profile `car` warns of those
+    classes. `ALL_ROADS + BIKE_AND_FOOT_WAYS` with the profile `car` does not
+    warn, nor `BIKE_AND_FOOT_WAYS` with the profiles `car` and `bike`.
 
     Args:
         class_names: The names of the classes that the caller gave.

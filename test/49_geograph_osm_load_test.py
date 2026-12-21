@@ -13,16 +13,12 @@ from scgraph.sources.osm import reader as osm
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.geometry.hilbert import get_hilbert_order
 from scgraph.sources.osm import (
-    CYCLEWAYS,
+    ALL_ROADS,
+    BIKE_AND_FOOT_WAYS,
     FERRIES,
-    FOOTWAYS,
-    LOCAL_STREETS,
-    MAIN_RAILWAY_LINES,
     MAIN_ROADS,
     MOTORWAYS,
     RAILWAY_LINES,
-    REGIONAL_ROADS,
-    ROADS_AND_PATHS,
     ROADS_BETWEEN_TOWNS,
 )
 from scgraph.sources.osm.reader import TurnRestriction, read_turn_restrictions
@@ -386,7 +382,7 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     }
     # Way 10 (50-51) is the motorway of the file, one way without a oneway
     # tag. Way 4 (3-7) is its residential street, in both directions:
-    # `scgraph.pipelines.CLASS_TABLE` has no class of this name. Every other way
+    # `scgraph.network_model.edge_classes.CLASS_TABLE` has no class of this name. Every other way
     # has another `highway` value, or none.
     assert classes == {
         (50, 51): "motorway",
@@ -405,14 +401,10 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     [
         MOTORWAYS,
         MAIN_ROADS,
-        REGIONAL_ROADS,
-        LOCAL_STREETS,
-        CYCLEWAYS,
-        FOOTWAYS,
-        MAIN_RAILWAY_LINES,
-        RAILWAY_LINES,
         ROADS_BETWEEN_TOWNS,
-        ROADS_AND_PATHS,
+        ALL_ROADS,
+        BIKE_AND_FOOT_WAYS,
+        RAILWAY_LINES,
         MAIN_ROADS + FERRIES,
     ],
 )
@@ -916,6 +908,108 @@ def test_a_ferry_closed_to_motor_vehicles_carries_a_person_on_foot(tmp_path):
     } == {(2, 3), (3, 2)}
 
 
+def test_a_ferry_beside_the_start_of_a_one_way_road_carries_cars_both_ways(
+    tmp_path,
+):
+    # On the west bank, a road from node 1 to node 2, and a one-way road from
+    # node 3 to node 2. A car can leave node 3 but cannot arrive at it. A person
+    # on foot may walk both ways. The ferry runs from node 5 to node 6. Node 3
+    # is 0.1 km from node 5, and node 2 is 1.1 km from node 5. On the east bank,
+    # a road from node 6 to node 7.
+    crossing_file = tmp_path / "ferry_beside_a_one_way_road.osm"
+    _write_osm(
+        crossing_file,
+        {
+            1: (0.0, 0.0),
+            2: (0.0, 0.01),
+            3: (0.0, 0.019),
+            5: (0.0, 0.02),
+            6: (0.0, 0.05),
+            7: (0.0, 0.06),
+        },
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [3, 2], {"highway": "primary", "oneway": "yes"}),
+            (3, [5, 6], {"route": "ferry", "foot": "yes"}),
+            (4, [6, 7], {"highway": "primary"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        crossing_file, travel_profiles=["car", "foot"]
+    )
+
+    # A car boards the ferry at node 2 and leaves it at node 3. A person on
+    # foot boards and leaves at node 3, the closest node.
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): sorted(
+            edge["travel_profiles"]
+        )
+        for edge in network.get_edges(edge_class="ferry")
+    } == {(2, 6): ["car"], (3, 6): ["foot"], (6, 3): ["car", "foot"]}
+
+
+def test_a_ferry_edge_does_not_start_and_end_on_the_same_bank(tmp_path):
+    # A ferry of 1.1 km runs from node 3 on the west bank to node 5 on the east
+    # bank. A one-way road leaves node 3 for node 4, 3.3 km to the west. A
+    # one-way road leaves node 5 for node 6, 0.6 km to the east. Of these nodes,
+    # a car can arrive only at node 6. Node 6 is 1.7 km from node 3, but no road
+    # joins it to node 3: it is on the east bank.
+    crossing_file = tmp_path / "ferry_between_one_way_roads.osm"
+    _write_osm(
+        crossing_file,
+        {3: (0.0, 0.0), 4: (0.0, -0.03), 5: (0.0, 0.01), 6: (0.0, 0.015)},
+        [
+            (1, [3, 4], {"highway": "primary", "oneway": "yes"}),
+            (2, [3, 5], {"route": "ferry"}),
+            (3, [5, 6], {"highway": "primary", "oneway": "yes"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        crossing_file, travel_profiles=["car"], min_node_count_of_component=0
+    )
+
+    # A car boards at node 6 and leaves at node 3. It cannot board on the west
+    # bank, so the ferry has no edge to the east.
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+        for edge in network.get_edges(edge_class="ferry")
+    } == {(6, 3)}
+
+
+def test_a_ferry_whose_two_ends_have_the_same_closest_road_node_is_left_out(
+    tmp_path,
+):
+    # A ferry of 0.1 km runs from node 5 to node 6, both 0.1 km or less from
+    # node 3. No road reaches the far bank. A one-way road leaves node 3 for
+    # node 4, 0.6 km away: a car can arrive at node 4 only.
+    crossing_file = tmp_path / "ferry_beside_one_road_node.osm"
+    _write_osm(
+        crossing_file,
+        {3: (0.0, 0.0), 4: (0.0, -0.005), 5: (0.0, 0.0005), 6: (0.0, 0.001)},
+        [
+            (1, [3, 4], {"highway": "primary", "oneway": "yes"}),
+            (2, [5, 6], {"route": "ferry"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        crossing_file, travel_profiles=["car"], min_node_count_of_component=0
+    )
+
+    # The network holds the road alone: no ferry edge from node 4 to node 3
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): edge[
+            "edge_class"
+        ]
+        for edge in network.get_edges()
+    } == {(3, 4): "primary"}
+
+
 # `trucks` is a typing mistake for the profile `truck`, and `follows_oneway`
 # for the field `follows_one_way` of a row of `TRAVEL_PROFILE_TABLE`
 @pytest.mark.parametrize(
@@ -943,7 +1037,9 @@ def test_classes_closed_to_the_travel_profile_warn(tmp_path):
     with pytest.warns(
         UserWarning, match="cycleway.*closed by default to the travel profile"
     ):
-        _edges_of_streets(tmp_path, [cycleway_open_to_cars], classes=CYCLEWAYS)
+        _edges_of_streets(
+            tmp_path, [cycleway_open_to_cars], classes=BIKE_AND_FOOT_WAYS
+        )
 
 
 def test_a_height_given_for_a_person_on_foot_warns_that_it_has_no_effect(
@@ -1138,7 +1234,7 @@ def test_ways_of_two_modes_do_not_meet_at_a_node_that_both_have(osm_file):
 
 
 # A select function may give the class of a way with its direction. The class
-# is a name of `scgraph.pipelines.CLASS_TABLE`.
+# is a name of `scgraph.network_model.edge_classes.CLASS_TABLE`.
 def test_a_select_that_returns_an_unknown_class_name_is_refused(osm_file):
     def select_roads_as_canals(tags):
         return 0, "canal"
