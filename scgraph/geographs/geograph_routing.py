@@ -196,6 +196,20 @@ class _OutputMetric(NamedTuple):
     off_graph_weight_per_straight_km: float
 
 
+def _is_direct_route(
+    direct_distance: float,
+    origin_snap_distance: float,
+    destination_snap_distance: float,
+) -> bool:
+    """Return True when the straight line between two query points is not
+    longer than the shorter off-graph access leg (ARCHITECTURE.md, section 3)."""
+    return direct_distance <= (
+        origin_snap_distance
+        if origin_snap_distance < destination_snap_distance
+        else destination_snap_distance
+    )
+
+
 def _find_direct_pairs(
     snapped_origins: list[_SnappedPoint],
     snapped_destinations: list[_SnappedPoint],
@@ -260,7 +274,9 @@ def _find_direct_pairs(
             ):
                 continue
             direct_km = haversine(origin.coordinates, destination.coordinates)
-            if direct_km <= shorter_off_graph_km:
+            if _is_direct_route(
+                direct_km, origin_off_graph_km, destination.off_graph_km
+            ):
                 direct_pairs.append(
                     (origin_index, destination_index, direct_km)
                 )
@@ -1064,10 +1080,8 @@ class GeoGraphRouting:
                 circuity=snap_circuity,
                 units=units,
             )
-            is_direct = direct_length <= (
-                origin_distance
-                if origin_distance < destination_distance
-                else destination_distance
+            is_direct = _is_direct_route(
+                direct_length, origin_distance, destination_distance
             )
             if metric != "length":
                 off_graph_weight_per_unit = self._read_metric(
@@ -1142,8 +1156,10 @@ class GeoGraphRouting:
                 snap_index,
             )
             # If direct distance is better than any entry or exit distance, bypass graph search
-            is_direct = direct_length <= min(
-                min(origin_id.values()), min(destination_id.values())
+            is_direct = _is_direct_route(
+                direct_length,
+                min(origin_id.values()),
+                min(destination_id.values()),
             )
             # In the search, the weight of an off-graph leg is its km times the
             # weight of 1 km. The test above compares lengths: a metric whose
@@ -1561,13 +1577,14 @@ class GeoGraphRouting:
             for point in (origin_coordinates, destination_coordinates)
         )
         # The test of `get_route` for the straight line
-        if haversine(
-            origin_coordinates,
-            destination_coordinates,
-            units=self.geograph_units,
-        ) <= min(
-            *origin_node_distances.values(),
-            *destination_node_distances.values(),
+        if _is_direct_route(
+            haversine(
+                origin_coordinates,
+                destination_coordinates,
+                units=self.geograph_units,
+            ),
+            min(origin_node_distances.values()),
+            min(destination_node_distances.values()),
         ):
             paths = [([], [])]
         else:
