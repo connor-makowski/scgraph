@@ -52,8 +52,12 @@ jobs:
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 355 # a job is stopped at 6 hours
+    permissions:
+      contents: read
+      actions: read # to download the work of a failed run
     env:
       SCGRAPH_REQUIRE_CPP: "1"
+      WORK: cache/.work/osm_world_multimodal
     outputs:
       previous_tag: ${{ steps.previous.outputs.tag }}
     steps:
@@ -77,7 +81,29 @@ jobs:
           tag=$(gh release list --limit 100 --json tagName,isDraft,publishedAt -q "$PREVIOUS_TAG_FILTER")
           echo "previous network release: ${tag:-none}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # A build that fails keeps its work folder, and the next build resumes from
+      # it: it does not read the planet again. The runner is gone after a run, so a
+      # failed run keeps the folder as the artifact `world-work`. A new run of the
+      # same tag starts from this artifact.
+      - name: Find the work of a failed run of this tag
+        id: work
+        run: |
+          run_id=$(gh api "repos/$GH_REPO/actions/artifacts?name=world-work" -q \
+            "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$TAG\")]
+             | sort_by(.created_at) | last | .workflow_run.id // \"\"")
+          echo "work of a failed run: ${run_id:-none}"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Download the work of the failed run
+        if: steps.work.outputs.run_id
+        uses: actions/download-artifact@v4
+        with:
+          name: world-work
+          path: ${{ env.WORK }}
+          run-id: ${{ steps.work.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and validate the world network
+        # The step stops before the job does, so that the last step can keep the work
+        timeout-minutes: 325
         run: |
           uv run python -m scgraph.pipelines osm_world_multimodal --cache-dir cache --validate
           mkdir -p files
@@ -87,6 +113,14 @@ jobs:
           name: world
           path: files/world_multimodal.scgraph
           retention-days: 14
+      - name: Keep the work of the failed build for a new run of this tag
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-work
+          path: ${{ env.WORK }}
+          include-hidden-files: true
+          retention-days: 7
 
   release:
     name: Derive the files and create the draft release
