@@ -44,7 +44,7 @@ The call above gives the weights in four arguments:
 
 **The result.** `length` is the length of the route, in `output_length_units`. `metric_weights` holds the weight of the route in each metric, each in its own unit.
 
-**The default metric.** A query that names no metric uses the **default metric** of the geograph: `geograph.default_metric`. It is `length` after a load, and you can set it: `europe.default_metric = "hours"`. `get_route`, `get_weight_matrix`, `get_path_weight` and `get_graph_object` apply this rule.
+**The default metric.** A query that names no metric uses the **default metric** of the geograph: `geograph.default_metric`. It is `length` after a load, and you can set it: `europe.default_metric = "hours"`. `get_route`, `get_weight_matrix`, `get_weight_matrices`, `get_path_weight` and `get_graph_object` apply this rule.
 
 Metrics created by `create_metric()` keep their definition across edits and recompute lazily at the next read or `prepare()`. Raw metrics have no definition: they come from a network file or from OSMnx. An edit removes raw metrics, and any `weighted_sum_of` or `edge_weight_fn` metrics that depend on them, with a `UserWarning`. If an edit removes the default metric, queries without `metric` raise a `ValueError` until you create it again or change `default_metric`.
 

@@ -2,13 +2,14 @@
 
 This module is internal. `GeoGraphUtils` and `GeoGraphDistanceCalculations` are mixins of
 release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_route`,
-`get_pareto_routes` and `get_weight_matrix`.
+`get_pareto_routes`, `get_weight_matrix` and `get_weight_matrices`.
 """
 
 from scgraph.geometry.distances import (
     haversine,
     distance_converter,
     cheap_ruler,
+    check_units,
     get_units_per_km,
     earth_radius,
     radians_per_degree,
@@ -19,6 +20,7 @@ from scgraph.infrastructure.deprecations import (
     warn_deprecated_parameter,
 )
 from scgraph.network_model import array_views
+from bisect import bisect_left, bisect_right
 import difflib
 import inspect
 import logging
@@ -30,7 +32,7 @@ from array import array
 from functools import partial, reduce
 from operator import add, itemgetter, le
 from decimal import ROUND_FLOOR, Context
-from math import inf, isfinite
+from math import cos, inf, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
 from collections.abc import Callable, Sequence
 from scgraph.search.errors import PathNotFoundError
@@ -171,14 +173,98 @@ class _SnappedPoint(NamedTuple):
 
     # The latitude and the longitude of the point
     coordinates: list[float]
+    # Cosine of the point's latitude, for the longitude bound in `_get_direct_km`
+    cos_latitude: float
     # The node where a route from the point starts
     node_id: int
     # The nodes where a route to the point may end: `node_id` alone, or the
     # nodes of its junction on a network with turn restrictions
     node_ids_of_junction: list[int]
-    # The weight of the off-graph leg between the point and `node_id`, in the
-    # metric and the unit of the matrix
-    off_graph_weight: float
+    # The straight-line distance in km between the point and `node_id`, without
+    # circuity
+    off_graph_km: float
+
+
+class _OutputMetric(NamedTuple):
+    """One metric evaluated along the routes of a weight matrix."""
+
+    name: str
+    weights: array | memoryview | None
+    length_unit_factor: float
+    # Weight of 1 straight-line km off the network, after `off_graph_circuity`
+    # and unit conversion
+    off_graph_weight_per_straight_km: float
+
+
+def _find_direct_pairs(
+    snapped_origins: list[_SnappedPoint],
+    snapped_destinations: list[_SnappedPoint],
+) -> list[tuple[int, int, float]]:
+    """Return `(origin_index, destination_index, direct_km)` for every pair of
+    points where `get_route` takes the direct straight line instead of the
+    network."""
+    if not snapped_origins or not snapped_destinations:
+        return []
+    ordered_destinations = sorted(
+        enumerate(snapped_destinations),
+        key=lambda item: item[1].coordinates[0],
+    )
+    sorted_latitudes = [
+        destination.coordinates[0] for _, destination in ordered_destinations
+    ]
+    direct_pairs: list[tuple[int, int, float]] = []
+    for origin_index, origin in enumerate(snapped_origins):
+        origin_latitude, origin_longitude = origin.coordinates
+        origin_off_graph_km = origin.off_graph_km
+        # A meridian arc is over 111 km per degree, so only destinations inside
+        # this latitude band can be within `origin_off_graph_km`.
+        latitude_bound = origin_off_graph_km / 111.0 + 1e-12
+        first = bisect_left(
+            sorted_latitudes, origin_latitude - latitude_bound
+        )
+        last = bisect_right(
+            sorted_latitudes, origin_latitude + latitude_bound
+        )
+        for destination_index, destination in ordered_destinations[first:last]:
+            if destination.coordinates == origin.coordinates:
+                direct_pairs.append((origin_index, destination_index, 0.0))
+                continue
+            shorter_off_graph_km = (
+                origin_off_graph_km
+                if origin_off_graph_km < destination.off_graph_km
+                else destination.off_graph_km
+            )
+            destination_latitude, destination_longitude = (
+                destination.coordinates
+            )
+            if (
+                abs(origin_latitude - destination_latitude) * 111.0
+                > shorter_off_graph_km
+            ):
+                continue
+            # On a sphere of radius 6371 km, great-circle distance is at least
+            # (2 * 6371 / 180) * min(cos(lat1), cos(lat2)) * dlon > 70 * min_cos * dlon.
+            longitude_difference = abs(
+                origin_longitude - destination_longitude
+            )
+            if longitude_difference > 180.0:
+                longitude_difference = 360.0 - longitude_difference
+            smaller_cos_latitude = (
+                origin.cos_latitude
+                if origin.cos_latitude < destination.cos_latitude
+                else destination.cos_latitude
+            )
+            if (
+                smaller_cos_latitude * longitude_difference * 70.0
+                > shorter_off_graph_km
+            ):
+                continue
+            direct_km = haversine(origin.coordinates, destination.coordinates)
+            if direct_km <= shorter_off_graph_km:
+                direct_pairs.append(
+                    (origin_index, destination_index, direct_km)
+                )
+    return direct_pairs
 
 
 class GeoGraphUtils:
@@ -469,15 +555,6 @@ class GeoGraphRouting:
                 ),
             )
         return self._node_radians
-
-    def _get_path_weight_in_metric(
-        self, path: list[int], metric: str, travel_profile_id: int | None
-    ) -> float:
-        # The weight of a path in a metric: the sum of the weights of its edges
-        return _add_path_weights(
-            self._read_metric_weights(metric, travel_profile_id),
-            self._find_edge_ids_of_path(path),
-        )
 
     def _get_metric_weights_of_route(
         self,
@@ -1995,14 +2072,12 @@ class GeoGraphRouting:
 
     def get_weight_matrix(
         self,
-        origins: list[dict[str, float]],
-        off_graph_circuity: float | None = None,
-        output_length_units: str = "km",
-        silent: bool | None = None,
+        origins: Sequence[dict[str, float]],
+        destinations: Sequence[dict[str, float]] | None = None,
         *,
-        destinations: list[dict[str, float]] | None = None,
         metric: str | None = None,
-        output_metric: str | None = None,
+        output_length_units: str = "km",
+        off_graph_circuity: float | None = None,
         snap_to_node_modes: list[str] | None = None,
         travel_profile: str | None = None,
     ) -> list[list[int | float | None]]:
@@ -2016,45 +2091,37 @@ class GeoGraphRouting:
         - This should run in O(((n+m)*log(n)*i) + (i*j)) time. i is the number of origins, j is the number of destinations, n is the number of nodes of the graph, and m is the number of its edges
            - Compare this to a naive matrix implementation time of O(((n+m)*log(n)*(i*j)) where one search runs for each pair of points
         - A value of the matrix is the weight that `get_route` gives for the same two points, with its default snapping
+        - To read several metrics of the same routes in one call, call `get_weight_matrices`
 
         Required Arguments:
 
         - `origins`
-            - Type: list[dict[str, float | int]]
+            - Type: Sequence[dict[str, float | int]]
             - What: The points where the routes start: dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - EG: [{"latitude": 39.2904, "longitude": -76.6122}, {"latitude": 39.2905, "longitude": -76.6123}]
 
         Optional Arguments:
 
-        - `off_graph_circuity`
-            - Type: int | float | None
-            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network
-            - Default: None (the `default_off_graph_circuity` of the geograph)
+        - `destinations`
+            - Type: Sequence[dict[str, float | int]] | None
+            - What: The points where the routes end, in the form of `origins`
+            - Default: None (the points of `origins`)
+            - EG: `geograph.get_weight_matrix(warehouses, customers)` gives one row for each warehouse and one value for each customer
+        - `metric`
+            - Type: str | None
+            - What: The name of the metric to minimise, a name of `metrics`: the route between two points is the one with the smallest weight in this metric
+            - Note: With a metric other than `length`, a value of the matrix is the weight in this metric, not a length. Call `get_weight_matrices` to read several metrics of these routes
+            - Default: None (the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it)
         - `output_length_units`
             - Type: str
             - What: The units of the matrix, when it holds lengths
             - Default: 'km'
             - Options: 'km', 'm', 'mi', 'ft'
-            - Note: Ignored when the matrix holds the weights in a metric other than 'length'
-        - `silent`
-            - Deprecated and without effect. scgraph reports its messages through `logging`.
-        - `destinations`
-            - Type: list[dict[str, float | int]] | None
-            - What: The points where the routes end, in the form of `origins`
-            - Default: None (the points of `origins`)
-            - EG: `geograph.get_weight_matrix(warehouses, destinations=customers)` gives one row for each warehouse and one value for each customer
-        - `metric`
-            - Type: str
-            - What: The name of the metric to minimise, a name of `metrics`: the route between two points is the one with the smallest weight in this metric
-            - Note: With a metric other than `length`, a value of the matrix is the weight in this metric, not a length. `get_route` returns both: `length` and `metric_weights`
-            - Default: None (the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it)
-        - `output_metric`
-            - Type: str | None
-            - What: The name of the metric that the matrix holds: the entry at (i, j) is the weight in this metric of the route from origin i to destination j
-            - Default: None (the metric of `metric`)
-            - Notes:
-                - EG: `geograph.get_weight_matrix(points, metric="hours", output_metric="length")` gives the lengths of the fastest routes
-                - With an `output_metric` other than `metric`, the call is slower: it reads the path of each pair, where it otherwise reads only its weight
+            - Note: Checked on every call, and used only when the matrix holds lengths
+        - `off_graph_circuity`
+            - Type: int | float | None
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network
+            - Default: None (the `default_off_graph_circuity` of the geograph)
         - `snap_to_node_modes`
             - Type: list of str | None
             - What: The names of the node modes (see `node_modes`) that the origins and the destinations may snap to, as in `get_route`
@@ -2067,10 +2134,10 @@ class GeoGraphRouting:
         Returns:
 
         - A list of lists: the weight matrix, with one row for each origin and one value for each destination
-        - The entry at (i, j) is the weight of the shortest route from origin i to destination j, in `output_metric`. It is 0 when the two points are the same point
+        - The entry at (i, j) is the weight of the shortest route from origin i to destination j, in `metric`. It is 0 when the two points are the same point
         - A pair of points without a route has the weight None, and the call warns once with the number of such pairs
         - With the metric `length`, the weights are distances in the units specified by `output_length_units`
-        - An unknown `metric` or `output_metric` raises a ValueError, as a `travel_profile` that breaks a rule of `get_route` does
+        - An invalid `metric`, `output_length_units` or `travel_profile` raises a ValueError
         - EG:
         ```
         [
@@ -2079,35 +2146,164 @@ class GeoGraphRouting:
             ...
         ]
         """
-        warn_deprecated_parameter("silent", silent)
+        search_metric = self.default_metric if metric is None else metric
+        return self._compute_weight_matrices(
+            origins,
+            destinations,
+            metric=search_metric,
+            output_metrics=[search_metric],
+            output_length_units=output_length_units,
+            off_graph_circuity=off_graph_circuity,
+            snap_to_node_modes=snap_to_node_modes,
+            travel_profile=travel_profile,
+        )[search_metric]
+
+    def get_weight_matrices(
+        self,
+        origins: Sequence[dict[str, float]],
+        destinations: Sequence[dict[str, float]] | None = None,
+        *,
+        metric: str | None = None,
+        output_metrics: Sequence[str] | None = None,
+        output_length_units: str = "km",
+        off_graph_circuity: float | None = None,
+        snap_to_node_modes: list[str] | None = None,
+        travel_profile: str | None = None,
+    ) -> dict[str, list[list[int | float | None]]]:
+        """
+        Function:
+
+        - Calculate one weight matrix for each metric of `output_metrics`, along the routes that minimise `metric`
+        - The call builds one shortest path tree for each origin, as `get_weight_matrix` does, and keeps no tree when it returns. It computes every metric of `output_metrics` on the same routes
+        - Without `destinations`, the destinations are the origins: each matrix holds every pair of one list of points
+        - A value in matrix `name` matches `get_route(..., metric=metric)["metric_weights"][name]` for the same two points, with default snapping
+        - When the result holds only `metric`, the call reads route weights without building paths, as `get_weight_matrix` does. When the result holds another metric, it builds each path once and adds its weights in each metric
+
+        Required Arguments:
+
+        - `origins`
+            - Type: Sequence[dict[str, float | int]]
+            - What: The points where the routes start: dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+
+        Optional Arguments:
+
+        - `destinations`
+            - Type: Sequence[dict[str, float | int]] | None
+            - What: The points where the routes end, in the form of `origins`
+            - Default: None (the points of `origins`)
+        - `metric`
+            - Type: str | None
+            - What: The name of the metric to minimise, a name of `metrics`: the route between two points is the one with the smallest weight in this metric
+            - Default: None (the `default_metric` of the geograph)
+        - `output_metrics`
+            - Type: Sequence[str] | None
+            - What: The names of the metrics to return in the result dictionary, each a name of `metrics`
+            - Default: None (every metric of `metrics`, in the order of `metrics`)
+            - Notes:
+                - EG: `geograph.get_weight_matrices(places, metric="hours", output_metrics=["hours", "length"])` returns the hours and the lengths of the fastest routes in one call
+                - A repeated name appears once in the result dictionary
+        - `output_length_units`
+            - Type: str
+            - What: The units of the `length` matrix: 'km', 'm', 'mi' or 'ft'
+            - Default: 'km'
+            - Note: Checked on every call, and used only for the `length` matrix
+        - `off_graph_circuity`
+            - Type: int | float | None
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights
+            - Default: None (the `default_off_graph_circuity` of the geograph)
+        - `snap_to_node_modes`
+            - Type: list of str | None
+            - What: The names of the node modes (see `node_modes`) that the origins and the destinations may snap to, as in `get_route`
+            - Default: None (as in `get_route`)
+        - `travel_profile`
+            - Type: str | None
+            - What: The name of a travel profile of `travel_profiles`, as in `get_route`
+            - Default: None (the `default_travel_profile` of the geograph)
+
+        Returns:
+
+        - A dictionary `{metric_name: matrix}`, with one matrix for each metric of `output_metrics`
+        - Each matrix has one row for each origin and one value for each destination
+        - A pair of points without a route in `metric` has the weight None in every matrix, and the call warns once with the number of such pairs
+        - A route in `metric` that uses an edge closed in another metric has weight `inf` in that other metric
+
+        Raises:
+
+        - `TypeError`: `output_metrics` or `snap_to_node_modes` is a string, or a query point is not a mapping of numbers
+        - `ValueError`: `output_metrics` is empty, or `metric`, `output_metrics`, `output_length_units`, `snap_to_node_modes`, `travel_profile` or a query point is invalid
+        """
+        search_metric = self.default_metric if metric is None else metric
+        return self._compute_weight_matrices(
+            origins,
+            destinations,
+            metric=search_metric,
+            output_metrics=output_metrics,
+            output_length_units=output_length_units,
+            off_graph_circuity=off_graph_circuity,
+            snap_to_node_modes=snap_to_node_modes,
+            travel_profile=travel_profile,
+        )
+
+    def _compute_weight_matrices(
+        self,
+        origins: Sequence[dict[str, float]],
+        destinations: Sequence[dict[str, float]] | None,
+        *,
+        metric: str,
+        output_metrics: Sequence[str] | None,
+        output_length_units: str,
+        off_graph_circuity: float | None,
+        snap_to_node_modes: list[str] | None,
+        travel_profile: str | None,
+    ) -> dict[str, list[list[int | float | None]]]:
         if off_graph_circuity is None:
             off_graph_circuity = self.default_off_graph_circuity
-        if metric is None:
-            metric = self.default_metric
+        # Validate units, metric names and travel profile before building any
+        # lazy metric weights or graph reduction.
+        check_units(output_length_units, "output_length_units")
+        if output_metrics is None:
+            requested_metrics = list(self.metrics)
+        else:
+            check_is_not_string(output_metrics, "output_metrics")
+            requested_metrics = list(dict.fromkeys(output_metrics))
+            if not requested_metrics:
+                raise ValueError("output_metrics must name one metric or more")
+        self._read_metric(metric, compute_weights=False)
+        for name in requested_metrics:
+            self._read_metric(name, compute_weights=False)
         travel_profile_id = self._find_travel_profile_id_of_query(
             travel_profile
         )
         graph_object = self._get_graph_object(metric, travel_profile_id)
-        if output_metric is None:
-            output_metric = metric
-        output_metric_record = self._read_metric(
-            output_metric, travel_profile_id=travel_profile_id
-        )
-        # A length is converted to `output_length_units`. A weight in another
-        # metric stays in the unit of its metric, and the factor is 1.
-        length_unit_factor = output_metric_record.convert_weight(
-            1, output_length_units
-        )
-        off_graph_weight_per_km = (
-            output_metric_record.off_graph_weight_per_km
-            * length_unit_factor
-            * off_graph_circuity
-        )
+        needs_paths = requested_metrics != [metric]
+        evaluated_metrics = []
+        for name in requested_metrics:
+            record = self._read_metric(
+                name, travel_profile_id=travel_profile_id
+            )
+            # A length is converted to `output_length_units`. A weight in
+            # another metric stays in the unit of its metric, and the factor is 1.
+            length_unit_factor = record.convert_weight(1, output_length_units)
+            evaluated_metrics.append(
+                _OutputMetric(
+                    name=name,
+                    weights=(
+                        self._read_metric_weights(name, travel_profile_id)
+                        if needs_paths
+                        else None
+                    ),
+                    length_unit_factor=length_unit_factor,
+                    off_graph_weight_per_straight_km=(
+                        record.off_graph_weight_per_km
+                        * length_unit_factor
+                        * off_graph_circuity
+                    ),
+                )
+            )
         snapped_origins = self._snap_points_of_matrix(
             origins,
             "origins",
             snap_to_node_modes,
-            off_graph_weight_per_km,
             travel_profile_id,
         )
         snapped_destinations = (
@@ -2117,7 +2313,6 @@ class GeoGraphRouting:
                 destinations,
                 "destinations",
                 snap_to_node_modes,
-                off_graph_weight_per_km,
                 travel_profile_id,
             )
         )
@@ -2125,68 +2320,113 @@ class GeoGraphRouting:
             destination.node_ids_of_junction
             for destination in snapped_destinations
         ]
-        # The weight of the route between the two nodes of each pair, in
-        # `output_metric`, or infinity without a route
-        if output_metric == metric:
+        if not needs_paths:
+            only_metric = evaluated_metrics[0]
+            length_unit_factor = only_metric.length_unit_factor
+            off_graph_weight = only_metric.off_graph_weight_per_straight_km
             weights_from_each_origin = graph_object._find_route_weights(
                 [origin.node_id for origin in snapped_origins],
                 node_ids_of_each_destination,
             )
-        else:
-            # The weight in another metric comes from the path of the route.
-            # The paths of one origin are read, then freed, before the next one.
-            weights_from_each_origin = [
-                [
-                    (
-                        self._get_path_weight_in_metric(
-                            path, output_metric, travel_profile_id
-                        )
-                        if path
-                        else float("inf")
-                    )
-                    for path in graph_object._find_paths_from_origin(
-                        origin.node_id, node_ids_of_each_destination
-                    )
-                ]
+            origin_off_graph_weights = [
+                origin.off_graph_km * off_graph_weight
                 for origin in snapped_origins
             ]
-        # A value is the weight that `get_route` gives for the two points: 0 for
-        # one point, and the weight between the two nodes plus the two
-        # off-graph legs for two points, also when they snap to one node.
-        output_matrix = [
-            [
-                (
-                    0.0
-                    if destination.coordinates == origin.coordinates
-                    else (
-                        None
-                        if weight == float("inf")
-                        else weight * length_unit_factor
-                        + origin.off_graph_weight
-                        + destination.off_graph_weight
-                    )
-                )
-                for weight, destination in zip(weights, snapped_destinations)
-            ]
-            for origin, weights in zip(
-                snapped_origins, weights_from_each_origin
+            destination_off_graph_weights = (
+                origin_off_graph_weights
+                if snapped_destinations is snapped_origins
+                else [
+                    destination.off_graph_km * off_graph_weight
+                    for destination in snapped_destinations
+                ]
             )
-        ]
-        failed_pairs = sum(row.count(None) for row in output_matrix)
+            output_matrices: dict[str, list[list[int | float | None]]] = {
+                only_metric.name: [
+                    [
+                        (
+                            None
+                            if weight == inf
+                            else weight * length_unit_factor
+                            + origin_off_graph_weight
+                            + destination_off_graph_weight
+                        )
+                        for weight, destination_off_graph_weight in zip(
+                            weights, destination_off_graph_weights
+                        )
+                    ]
+                    for origin_off_graph_weight, weights in zip(
+                        origin_off_graph_weights, weights_from_each_origin
+                    )
+                ]
+            }
+        else:
+            # Read the paths of one origin at a time so their memory stays small.
+            output_matrices = {name: [] for name in requested_metrics}
+            for origin in snapped_origins:
+                paths = graph_object._find_paths_from_origin(
+                    origin.node_id, node_ids_of_each_destination
+                )
+                weights_of_each_metric: list[list[int | float | None]] = [
+                    [] for _ in evaluated_metrics
+                ]
+                for path, destination in zip(paths, snapped_destinations):
+                    if not path:
+                        for weights_from_origin in weights_of_each_metric:
+                            weights_from_origin.append(None)
+                    else:
+                        edge_ids = self._find_edge_ids_of_path(path)
+                        off_graph_km = (
+                            origin.off_graph_km + destination.off_graph_km
+                        )
+                        for weights_from_origin, output_metric in zip(
+                            weights_of_each_metric, evaluated_metrics
+                        ):
+                            assert output_metric.weights is not None
+                            weights_from_origin.append(
+                                _add_path_weights(
+                                    output_metric.weights, edge_ids
+                                )
+                                * output_metric.length_unit_factor
+                                + off_graph_km
+                                * output_metric.off_graph_weight_per_straight_km
+                            )
+                for output_metric, weights_from_origin in zip(
+                    evaluated_metrics, weights_of_each_metric
+                ):
+                    output_matrices[output_metric.name].append(
+                        weights_from_origin
+                    )
+        # Overwrite pairs where `get_route` takes the direct straight line
+        # instead of the network (including identical points with direct_km=0).
+        for origin_index, destination_index, direct_km in _find_direct_pairs(
+            snapped_origins, snapped_destinations
+        ):
+            for output_metric in evaluated_metrics:
+                output_matrices[output_metric.name][origin_index][
+                    destination_index
+                ] = (
+                    direct_km * output_metric.off_graph_weight_per_straight_km
+                )
+        first_matrix = output_matrices[requested_metrics[0]]
+        failed_pairs = sum(
+            weights_from_origin.count(None)
+            for weights_from_origin in first_matrix
+        )
         if failed_pairs:
+            # Two frames below the public caller (`get_weight_matrix` or
+            # `get_weight_matrices`)
             warnings.warn(
                 f"{failed_pairs} pair(s) of points have no route between them:"
                 " their weight is None",
-                stacklevel=2,
+                stacklevel=3,
             )
-        return output_matrix
+        return output_matrices
 
     def _snap_points_of_matrix(
         self,
-        points: list[dict[str, float]],
+        points: Sequence[dict[str, float]],
         argument: str,
         snap_to_node_modes: list[str] | None,
-        off_graph_weight_per_km: float,
         travel_profile_id: int | None,
     ) -> list[_SnappedPoint]:
         """Snap each point of a weight matrix to its closest node.
@@ -2197,8 +2437,6 @@ class GeoGraphRouting:
                 message of an error.
             snap_to_node_modes: The names of the node modes that a point may
                 snap to, or None for every node mode.
-            off_graph_weight_per_km: The weight of 1 km of an off-graph leg, in
-                the metric and the unit of the matrix, with the circuity.
             travel_profile_id: The id of the travel profile of the matrix, or
                 None.
 
@@ -2230,10 +2468,10 @@ class GeoGraphRouting:
             snapped_points.append(
                 _SnappedPoint(
                     coordinates,
+                    cos(radians_per_degree * coordinates[0]),
                     node_id,
                     node_ids_of_junction,
-                    haversine(coordinates, self.nodes[node_id])
-                    * off_graph_weight_per_km,
+                    haversine(coordinates, self.nodes[node_id]),
                 )
             )
         return snapped_points

@@ -45,3 +45,20 @@ def test_distance_matrix_warns_once_with_the_number_of_pairs_without_a_route():
         matrix = graph_in_two_parts.get_weight_matrix([origin, destination])
     # The pairs (origin, destination) and (destination, origin) have no route
     assert matrix == [[0.0, None], [None, 0.0]]
+
+
+def test_weight_matrices_warns_once_when_pairs_have_no_route():
+    geograph = GeoGraph(
+        nodes=[[0.0, 0.0], [0.1, 0.1], [50.0, 50.0], [50.1, 50.1]],
+        graph=[{1: 15.0}, {0: 15.0}, {3: 15.0}, {2: 15.0}],
+    )
+    geograph.create_metric("hours", weight_per_km=1 / 50)
+
+    with pytest.warns(UserWarning, match="^2 pair") as caught:
+        matrices = geograph.get_weight_matrices([origin, destination])
+
+    assert len(caught) == 1
+    assert matrices == {
+        "length": [[0.0, None], [None, 0.0]],
+        "hours": [[0.0, None], [None, 0.0]],
+    }

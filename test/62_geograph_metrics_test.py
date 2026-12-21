@@ -1535,16 +1535,6 @@ WEIGHTS_OF_A_MATRIX = {
         {"metric": "minutes"},
         31 + 2 * OFF_GRAPH_LEG_KM * 4.0,
     ),
-    # The railway is 96 km long.
-    "the lengths of the fastest routes": (
-        {"metric": "minutes", "output_metric": "length"},
-        96 + 2 * OFF_GRAPH_LEG_KM,
-    ),
-    # The shortest route is the primary road: 80 km at 1.5 minutes per km.
-    "the minutes of the shortest routes": (
-        {"metric": "length", "output_metric": "minutes"},
-        120 + 2 * OFF_GRAPH_LEG_KM * 4.0,
-    ),
     # Each point snaps to the station of its town, 0.02 degree north of the
     # equator and 0.1 degree of longitude away. The shortest route between the
     # two stations takes the primary road: 1 + 2 + 80 + 2 + 1 = 86 km.
@@ -1569,6 +1559,144 @@ def test_distance_matrix_gives_the_weight_between_each_pair_of_points(
         [0.0, pytest.approx(weight)],
         [pytest.approx(weight), 0.0],
     ]
+
+
+def test_weight_matrices_returns_all_metrics_of_the_fastest_routes(
+    network_with_minutes,
+):
+    # The fastest route is the railway: 31 minutes and 96 km, plus two off-graph
+    # legs. output_length_units converts `length` to metres and leaves `minutes`
+    # in minutes.
+    matrices = network_with_minutes.get_weight_matrices(
+        [WEST_POINT, EAST_POINT], metric="minutes", output_length_units="m"
+    )
+
+    expected_minutes = 31 + 2 * OFF_GRAPH_LEG_KM * 4.0
+    expected_metres = 1000 * (96 + 2 * OFF_GRAPH_LEG_KM)
+    assert list(matrices) == ["length", "minutes"]
+    assert matrices["minutes"] == [
+        [0.0, pytest.approx(expected_minutes)],
+        [pytest.approx(expected_minutes), 0.0],
+    ]
+    assert matrices["length"] == [
+        [0.0, pytest.approx(expected_metres)],
+        [pytest.approx(expected_metres), 0.0],
+    ]
+
+
+def test_weight_matrices_returns_only_the_requested_output_metrics(
+    network_with_minutes,
+):
+    # The shortest route is the primary road: 80 km at 1.5 minutes per km.
+    matrices = network_with_minutes.get_weight_matrices(
+        [WEST_POINT, EAST_POINT],
+        metric="length",
+        output_metrics=["minutes"],
+    )
+
+    expected_minutes = 120 + 2 * OFF_GRAPH_LEG_KM * 4.0
+    assert list(matrices) == ["minutes"]
+    assert matrices["minutes"] == [
+        [0.0, pytest.approx(expected_minutes)],
+        [pytest.approx(expected_minutes), 0.0],
+    ]
+
+
+def test_weight_matrices_gives_inf_when_a_route_uses_an_edge_closed_in_another_metric(
+    network_with_minutes,
+):
+    network_with_minutes.create_metric(
+        "road_only",
+        weight_per_km=1.0,
+        class_weight_per_km={"rail_main": None},
+        off_graph_weight_per_km=1.0,
+    )
+
+    # The fastest route takes the railway, which `road_only` closes.
+    matrices = network_with_minutes.get_weight_matrices(
+        [WEST_POINT, EAST_POINT],
+        metric="minutes",
+        output_metrics=["minutes", "road_only"],
+    )
+
+    expected_minutes = 31 + 2 * OFF_GRAPH_LEG_KM * 4.0
+    assert matrices["minutes"][0][1] == pytest.approx(expected_minutes)
+    assert matrices["road_only"][0][1] == math.inf
+
+
+def test_weight_matrices_takes_the_direct_line_for_two_nearby_points(
+    network_with_minutes,
+):
+    # Two points 0.01 degree apart near WEST_POINT, closer to each other than
+    # to the west town (0.1 degree away). 1 km off the network takes 4 minutes.
+    nearby_point = {"latitude": 0.0, "longitude": -0.09}
+
+    matrices = network_with_minutes.get_weight_matrices(
+        [WEST_POINT, nearby_point], metric="minutes"
+    )
+
+    expected_km = 6371 * math.radians(0.01)
+    assert matrices["length"][0][1] == pytest.approx(expected_km)
+    assert matrices["minutes"][0][1] == pytest.approx(expected_km * 4.0)
+
+
+def test_weight_matrices_deduplicates_output_metrics_and_handles_single_metric(
+    network_with_minutes,
+):
+    # Requesting only the search metric uses the weight-only path; a repeated
+    # name appears once and keeps its first position.
+    single = network_with_minutes.get_weight_matrices(
+        [WEST_POINT, EAST_POINT],
+        metric="minutes",
+        output_metrics=["minutes", "minutes"],
+    )
+    ordered = network_with_minutes.get_weight_matrices(
+        [WEST_POINT, EAST_POINT],
+        metric="minutes",
+        output_metrics=["minutes", "length", "minutes"],
+    )
+
+    expected_minutes = 31 + 2 * OFF_GRAPH_LEG_KM * 4.0
+    assert list(single) == ["minutes"]
+    assert single["minutes"][0][1] == pytest.approx(expected_minutes)
+    assert list(ordered) == ["minutes", "length"]
+    assert ordered["minutes"][0][1] == pytest.approx(expected_minutes)
+    assert ordered["length"][0][1] == pytest.approx(96 + 2 * OFF_GRAPH_LEG_KM)
+
+
+def test_weight_matrices_checks_output_length_units_even_without_length(
+    network_with_minutes,
+):
+    with pytest.raises(ValueError, match="output_length_units"):
+        network_with_minutes.get_weight_matrices(
+            [WEST_POINT, EAST_POINT],
+            metric="minutes",
+            output_metrics=["minutes"],
+            output_length_units="yd",
+        )
+
+
+def test_weight_matrices_refuses_a_string_for_output_metrics(
+    network_with_minutes,
+):
+    with pytest.raises(TypeError, match="output_metrics"):
+        network_with_minutes.get_weight_matrices(
+            [WEST_POINT, EAST_POINT], output_metrics="length"
+        )
+
+
+def test_weight_matrices_refuses_empty_output_metrics(network_with_minutes):
+    with pytest.raises(ValueError, match="output_metrics"):
+        network_with_minutes.get_weight_matrices(
+            [WEST_POINT, EAST_POINT], output_metrics=[]
+        )
+
+
+def test_weight_matrices_refuses_unknown_output_metric(network_with_minutes):
+    with pytest.raises(ValueError, match="unknown"):
+        network_with_minutes.get_weight_matrices(
+            [WEST_POINT, EAST_POINT], output_metrics=["unknown"]
+        )
 
 
 # The legs of a route
