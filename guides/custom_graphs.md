@@ -177,7 +177,7 @@ With this weight, a route by a metric can take an edge that you add without a cl
 
 `edge_weight_fn` receives `None` as the `edge_class` and the `edge_mode` of an edge without a class. The function must return a weight for this edge. To close the edge, give it `None` in `edge_weights` ([time_cost_co2.md](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#closing-an-edge-mode-a-class-or-an-edge)).
 
-The notebook [Your own graph, your own lines and your own grid](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/your_own_graph_and_grid.ipynb) adds an edge to a graph, and a node to a geograph of six cities.
+The notebook [Your own graph, your own lines and your own grid](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/30_custom_graphs_and_grids.ipynb) adds an edge to a graph, and a node to a geograph of six cities.
 
 ## Joining GeoGraphs
 
