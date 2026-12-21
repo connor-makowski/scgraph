@@ -436,3 +436,92 @@ def test_get_multi_path_geojson_draws_the_route_of_the_travel_profile(square):
     # The car goes around the square, through the corner 2
     line = geojson["features"][0]["geometry"]["coordinates"]
     assert [0.01, 0.01] in line
+
+
+def test_get_edges_of_a_travel_profile_keeps_only_its_open_edges_and_weights(
+    square_with_hours,
+):
+    edges = square_with_hours.get_edges(travel_profile="car")
+
+    by_pair = {
+        (edge["origin_id"], edge["destination_id"]): edge for edge in edges
+    }
+    # Edge (0, 1) is open to foot only; the other seven edges are open to car
+    assert (0, 1) not in by_pair
+    assert len(by_pair) == 7
+    assert by_pair[(1, 0)]["metric_weights"]["hours"] == pytest.approx(
+        _STRAIGHT_KM / 60
+    )
+    assert by_pair[(1, 0)]["metric_weights"]["euros"] == pytest.approx(
+        20 * _STRAIGHT_KM / 60
+    )
+
+
+def test_get_edges_without_travel_profile_keeps_every_edge_and_omits_profile_metrics(
+    square_with_hours,
+):
+    edges = square_with_hours.get_edges()
+
+    pairs = {(edge["origin_id"], edge["destination_id"]) for edge in edges}
+    assert (0, 1) in pairs
+    assert all(edge["metric_weights"] == {} for edge in edges)
+
+
+def test_get_path_edges_of_a_travel_profile_gives_its_weights_and_inf_on_closed_edges(
+    square_with_hours,
+):
+    # Path 0 -> 1 -> 2 crosses edge (0, 1), which is closed to car, then (1, 2)
+    edges = square_with_hours.get_path_edges([0, 1, 2], travel_profile="car")
+
+    assert len(edges) == 2
+    assert math.isinf(edges[0]["metric_weights"]["hours"])
+    assert math.isinf(edges[0]["metric_weights"]["euros"])
+    assert edges[1]["metric_weights"]["hours"] == pytest.approx(
+        great_circle_km(_CORNERS[1], _CORNERS[2]) / 60
+    )
+
+
+def test_get_edges_and_get_path_edges_accept_the_only_travel_profile(
+    square_with_hours,
+):
+    foot_only = square_with_hours.select(
+        travel_profiles=["foot"], min_node_count_of_component=0
+    )
+
+    edges = foot_only.get_edges(travel_profile="foot")
+    path_edges = foot_only.get_path_edges([0, 1], travel_profile="foot")
+
+    assert len(edges) == 8
+    assert path_edges[0]["metric_weights"]["hours"] == pytest.approx(
+        _STRAIGHT_KM / 5
+    )
+
+
+@pytest.mark.parametrize(
+    "method, arguments",
+    [
+        ("get_edges", {"travel_profile": "bike"}),
+        ("get_path_edges", {"path": [0, 1], "travel_profile": "bike"}),
+    ],
+)
+def test_get_edges_and_get_path_edges_refuse_an_unknown_travel_profile(
+    square, method, arguments
+):
+    with pytest.raises(ValueError, match="Unknown travel profile 'bike'"):
+        getattr(square, method)(**arguments)
+
+
+@pytest.mark.parametrize(
+    "method, arguments",
+    [
+        ("get_edges", {"travel_profile": "car"}),
+        ("get_path_edges", {"path": [0, 1], "travel_profile": "car"}),
+    ],
+)
+def test_get_edges_and_get_path_edges_refuse_a_travel_profile_without_profiles(
+    method, arguments
+):
+    geograph = GeoGraph(graph=[{1: 1.0}, {}], nodes=[[0.0, 0.0], [0.0, 1.0]])
+
+    with pytest.raises(ValueError, match="has no travel profiles"):
+        getattr(geograph, method)(**arguments)

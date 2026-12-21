@@ -108,7 +108,8 @@ on_foot = streets.get_route(origin=origin, destination=destination, travel_profi
 
 - The route takes only the edges that its travel profile may take, in their direction.
 - Each query point snaps to a node with an edge that leaves it and is open to the travel profile. So a query of a car snaps to a road, also when a footway is closer to the point.
-- `get_route`, `get_weight_matrix`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
+- `get_route`, `get_weight_matrix`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`, and use `default_travel_profile` when it is omitted. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
+- `get_edges` and `get_path_edges` also take `travel_profile`. Without it, they read every travel profile and leave metrics by travel profile out. With `travel_profile="bike"`, `get_edges` returns only the edges open to a bike, and both methods include the bike weights of every metric in `metric_weights`.
 - `get_pareto_routes` takes a list with the name of one travel profile: `get_pareto_routes(origin, destination, ["hours", "length"], travel_profiles=["bike"])`.
 - `geograph.default_travel_profile` is the travel profile of a call without `travel_profile`. After a load, it is `car` when the network has it. Otherwise, it is the only travel profile of the network, or None. Set it to change the default: `streets.default_travel_profile = "foot"`.
 - When the default is None on a network of two travel profiles or more, a query without `travel_profile` raises a `ValueError` that lists the travel profiles. An unknown name raises it too.
@@ -138,7 +139,7 @@ hours_by_bike = streets.get_route(
 - The edge mode of a ferry that carries cars or bikes is `road`. Without a weight for the class `ferry`, a bike on board has a speed of 15 km/h. One number gives the ferry the same speed for every travel profile.
 - Each dictionary has a weight for every travel profile of the network. Infinity closes the edges to a travel profile.
 - A `weighted_sum_of` that names `hours`, such as a cost, is also by travel profile.
-- `get_edges` and `get_path_edges` leave these metrics out, because an edge has one weight for each travel profile.
+- Without `travel_profile`, `get_edges` and `get_path_edges` leave these metrics out, because an edge has one weight for each travel profile. Pass `travel_profile="bike"` to read the weights of a bike in `metric_weights`.
 
 ## Choosing an Algorithm
 
