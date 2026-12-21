@@ -629,12 +629,12 @@ class GeoGraphIO:
                 - Turn restrictions: a car, a truck and a bike follow them. A person on foot follows only a tag such as `restriction:foot`
             - Default: `["car"]` (`scgraph.sources.osm.travel_profiles.DEFAULT_TRAVEL_PROFILES`)
             - Example: `["car", "foot"]` keeps the streets of a car and the footways. A one-way street gives an edge for car and foot in its direction, and an edge for foot only against it. A query takes "car" by default, or names its travel profile: `get_route(..., travel_profile="foot")`
-            - Note: The rows of `travel_profile_table` follow the order of `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`, whatever the order of the names.
+            - Note: The rows of `travel_profile_table` follow the order `car`, `truck`, `bike`, `foot`, whatever the order of the names.
             - Note: The travel profiles have no effect on railway lines: a read of railway lines has no `travel_profile_table`
             - Note: With `way_filter_fn`, the caller decides the open ways and their directions. `travel_profiles` then names one profile, which chooses the turn restrictions only. The network has no `travel_profile_table`
         - `travel_profile_rules`
             - Type: dict | None
-            - What: The rules that replace those of the named profiles, by the name of a profile of `travel_profiles`. The rules of a profile are fields of its row in `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`. An unknown field raises a ValueError. A value of the wrong type raises a TypeError
+            - What: The rules that replace those of the named profiles, by the name of a profile of `travel_profiles`. The fields of a profile are `access_tag_keys`, `classes_closed_by_default`, `follows_one_way`, `follows_turn_restrictions`, `limit_tag_keys` and `vehicle` (see `geograph.travel_profile_table` and the guide *Networks*). An unknown field raises a ValueError. A value of the wrong type raises a TypeError
             - Default: None: the rules of the named profiles
             - Example: a truck 4.2 m high on the roads between towns is `GeoGraph.load_from_osm(filename, travel_profiles=["truck"], travel_profile_rules={"truck": {"vehicle": {"height_in_meters": 4.2}}}, classes=ROADS_BETWEEN_TOWNS)`. The read closes to the truck a way with a lower `maxheight`. `maxheight=13'9"` is read as 4.19 m
             - Example: `{"car": {"follows_turn_restrictions": False}}` gives a network of car without the added nodes of the turn restrictions
@@ -645,11 +645,11 @@ class GeoGraphIO:
         - `classes`
             - Type: Iterable[str]
             - What: The classes of the ways that the network may hold, such as the roads between towns, or every street. A way is kept when its class is in `classes` and a travel profile may take it
-                - Named lists: `scgraph.sources.osm` gives tuples of names, and `+` joins them. `ROADS_BETWEEN_TOWNS` keeps the roads of a country, and `LOCAL_STREETS + CYCLEWAYS` keeps the streets of a town and the cycleways. The guide *Networks* gives each named list with its use
-                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A class name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`. `scgraph.sources.osm.HIGHWAY_VALUES` holds these names
+                - Named lists: `scgraph.sources.osm` gives tuples of names, and `+` joins them. `ROADS_BETWEEN_TOWNS` keeps the roads of a country, and `ALL_ROADS + BIKE_AND_FOOT_WAYS` keeps every road, street, cycleway and footway without ferries. The guide *Networks* gives each named list with its use
+                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A class name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki (`Key:highway`), such as `residential` or `cycleway`
                 - Ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
-            - Default: None: `ROADS_AND_PATHS` and `FERRIES`, so the network holds every street of the travel profiles
+            - Default: None: `ALL_ROADS`, `BIKE_AND_FOOT_WAYS` and `FERRIES`, so the network holds every street of the travel profiles and the ferries
             - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that joins roads and railway lines
             - Note: A name that is not a class raises a ValueError before the file is read, with the closest name: `residental` gives `residential`. For another `highway` value, pass `way_filter_fn`
             - Note: When every class of road that `classes` names is closed by default to every profile of `travel_profiles`, such as `cycleway` for a car alone, the read warns
@@ -1050,7 +1050,7 @@ class GeoGraphIO:
         - OSMnx has already chosen the ways and their directions (`network_type`, `custom_filter`). So the read takes no travel profile and no classes: set them in OSMnx
         - The edges of OSMnx keep their directions. Each edge has the `length` of OSMnx, in kilometers. The edges of a street that goes both ways are cut at the same points
         - An edge is cut at the first point of its geometry where the edge since the previous node reaches `max_km_between_nodes`. A cut point becomes a node with an id below zero in `external_node_ids`. The parts of a cut edge share its length and its travel time in proportion to their great-circle lengths. `scgraph.sources.osmnx` explains the read
-        - Each edge has the class of its `highway` value (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`. The class table lists the classes in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class: `road` for a value of `HIGHWAY_VALUES`, and None for another value
+        - Each edge has the class of its `highway` value (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`. The class table lists the classes in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class: `road` for an OpenStreetMap `highway` value of a road or of a path, and None for another value
         - The geograph has one node mode. When every class has the edge mode `road`, the node mode is `road`, so `GeoGraph.join`, `select` and `snap_to_node_modes` can name it. Otherwise, the node mode has no name. `node_mode` gives the name in place of this rule
         - Of several edges from one node to another, the read keeps the shortest, with its class, its travel time and its shape. It also keeps the shortest edge of each other class, with a new node at its middle. This new node has an id below zero in `external_node_ids`
         - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one (`add_edge_travel_times` of OSMnx). With this metric, `get_route(metric="travel_time")` finds the fastest route. In its result, the key `length` gives the kilometers of this route, and `metric_weights["travel_time"]` gives its seconds. Set `geograph.default_metric = "travel_time"` to make it the metric of a query that names no `metric`

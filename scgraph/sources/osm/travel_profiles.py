@@ -77,8 +77,9 @@ Examples:
   to a person on foot, because `foot` comes before `access`.
 - `highway=primary, bicycle=no` is closed to a bike.
 - `highway=primary, bicycle=use_sidepath` is closed to a bike in a read of
-  `ROADS_AND_PATHS`, which holds the three classes of a side path. It is open to a
-  bike in a read of `MAIN_ROADS`, or of `LOCAL_STREETS + CYCLEWAYS`.
+  `ALL_ROADS + BIKE_AND_FOOT_WAYS`, which holds the three classes of a side
+  path. It is open to a bike in a read of `MAIN_ROADS`, or of
+  `[*ALL_ROADS, "cycleway"]`.
 - `highway=primary, hgv=no` is closed to a truck and open to a car.
 - `highway=footway, bicycle=yes` is open to a bike.
 - `highway=trunk, bicycle=yes` is open to a bike.
@@ -166,8 +167,6 @@ from scgraph.network_model.travel_profile_access import (
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
-
-__all__ = ["TRAVEL_PROFILE_TABLE"]
 
 # The values of an access tag that close a way
 CLOSING_VALUES = frozenset(
@@ -338,8 +337,8 @@ def _replace_fields(row: dict, new_fields: object) -> dict:
     name = row["name"]
     if not isinstance(new_fields, dict):
         raise TypeError(
-            f"travel_profile_rules[{name!r}] must be a dict of fields of "
-            f"TRAVEL_PROFILE_TABLE, not {new_fields!r}"
+            f"travel_profile_rules[{name!r}] must be a dict of travel profile "
+            f"fields, not {new_fields!r}"
         )
     for field in new_fields:
         _check_is_known(field, set(row) - {"name"}, "travel_profile_rules")

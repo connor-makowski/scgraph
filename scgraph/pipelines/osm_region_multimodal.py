@@ -169,7 +169,7 @@ from scgraph.network_model.node_modes import (
 )
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
 from scgraph.network_model.edge_classes import CLASS_TABLE, build_class_table
-from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS, SECONDARY_ROADS
+from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS
 from scgraph.sources.osm.reader import (
     build_way_pieces,
     list_forbidden_turns,
@@ -209,7 +209,9 @@ OPTIONS = (
 TRAVEL_PROFILES_OF_RELEASED_NETWORKS = ("car", "truck", "bike")
 # The classes of the roads and of the ferries of a build that names none, sorted as
 # `resolve_options` sorts the classes of a caller
-CLASSES_OF_RELEASED_NETWORKS = sorted(MAIN_ROADS + SECONDARY_ROADS + FERRIES)
+CLASSES_OF_RELEASED_NETWORKS = sorted(
+    (*MAIN_ROADS, "secondary", "secondary_link", *FERRIES)
+)
 
 
 def resolve_options(options: dict) -> dict:

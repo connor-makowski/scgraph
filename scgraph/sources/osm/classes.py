@@ -11,43 +11,33 @@ from two pages of the OpenStreetMap wiki, `Key:highway` and
 `Tag:highway=unclassified` (https://wiki.openstreetmap.org/wiki/Key:highway).
 """
 
-# The first group names the ways by what they are.
-
 # The motorways, with the links that join them to the other roads
 MOTORWAYS = ("motorway", "motorway_link")
 # The roads between large towns, with their links
 MAIN_ROADS = (*MOTORWAYS, "trunk", "trunk_link", "primary", "primary_link")
-# The roads that "often link towns", with their links
-SECONDARY_ROADS = ("secondary", "secondary_link")
-# The secondary roads, and the roads that link "smaller towns and villages" (tertiary),
-# with their links
-REGIONAL_ROADS = (*SECONDARY_ROADS, "tertiary", "tertiary_link")
+# The roads that "often link towns" (secondary) and the roads that link
+# "smaller towns and villages" (tertiary), with their links
+_SECONDARY_ROADS = ("secondary", "secondary_link")
+_REGIONAL_ROADS = (*_SECONDARY_ROADS, "tertiary", "tertiary_link")
+# For a trip between two towns, without the streets of the towns
+ROADS_BETWEEN_TOWNS = MAIN_ROADS + _REGIONAL_ROADS
 # The streets of a town. An `unclassified` road is one of "the least important
 # through roads". A `residential` road gives "access to housing". On a
 # `living_street`, "pedestrians have legal priority over cars".
-LOCAL_STREETS = ("unclassified", "residential", "living_street")
-# The ways made for bicycles
-CYCLEWAYS = ("cycleway",)
-# The ways made for persons on foot, and the paths without a stated user
-FOOTWAYS = ("footway", "pedestrian", "path", "steps")
+_LOCAL_STREETS = ("unclassified", "residential", "living_street")
+# Every class of road and street for motor vehicles, without cycleways,
+# footways or ferries
+ALL_ROADS = ROADS_BETWEEN_TOWNS + _LOCAL_STREETS
+# The ways made for bicycles or for persons on foot, and the paths without a
+# stated user. Give them with `ALL_ROADS` to keep streets, cycleways and
+# footways without ferries.
+BIKE_AND_FOOT_WAYS = ("cycleway", "footway", "pedestrian", "path", "steps")
 # The ferries, and the shuttle trains that carry vehicles as in the Channel Tunnel.
 # The travel profile of the read says which are open. Their `route` values are
 # their classes. Give them together with classes of roads: a ferry joins two road
 # nodes.
 FERRIES = ("ferry", "shuttle_train")
-# The high-speed lines and the main lines. One read keeps roads and ferries, or
-# railway lines.
-MAIN_RAILWAY_LINES = ("rail_highspeed", "rail_main")
-# Every class of railway line: the main lines, the branch lines and the other lines.
-# No class holds yards, sidings and spurs (`select_rail`).
-RAILWAY_LINES = (*MAIN_RAILWAY_LINES, "rail_branch", "rail_other")
-
-# The second group names the roads and the paths of one scale. None of its named
-# lists holds the ferries.
-
-# For a trip between two towns, without the streets of the towns
-ROADS_BETWEEN_TOWNS = MAIN_ROADS + REGIONAL_ROADS
-# Every class of road, street, cycleway and footway that one traffic or another may
-# use. A travel profile keeps the classes that are open to it. A read that names no
-# classes keeps these classes and the ferries.
-ROADS_AND_PATHS = ROADS_BETWEEN_TOWNS + LOCAL_STREETS + CYCLEWAYS + FOOTWAYS
+# Every class of railway line: high-speed, main, branch and other lines.
+# No class holds yards, sidings and spurs (`select_rail`). One read keeps roads
+# and ferries, or railway lines.
+RAILWAY_LINES = ("rail_highspeed", "rail_main", "rail_branch", "rail_other")

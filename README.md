@@ -209,7 +209,7 @@ The public names of scgraph are the names of the table below. They keep working 
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.sources.geojson`, `scgraph.geometry.visvalingam`, `scgraph.geometry.douglas_peucker` |
 | Building a network | `scgraph.pipelines`: `validate_network`, `ValidationResult`, `derive_network_file`, and the command `python -m scgraph.pipelines` |
-| Reading OpenStreetMap | `scgraph.sources.osm`: the named lists of classes, such as `MAIN_ROADS` and `LOCAL_STREETS`, `HIGHWAY_VALUES` and `TRAVEL_PROFILE_TABLE`, for `GeoGraph.load_from_osm` and the OpenStreetMap pipelines |
+| Reading OpenStreetMap | `scgraph.sources.osm`: `MOTORWAYS`, `MAIN_ROADS`, `ROADS_BETWEEN_TOWNS`, `ALL_ROADS`, `BIKE_AND_FOOT_WAYS`, `FERRIES` and `RAILWAY_LINES`, for `GeoGraph.load_from_osm` and the OpenStreetMap pipelines |
 | Snapping and node order | The method `get_closest_node_id` of `scgraph.GeoGraph`, `scgraph.snapping.SnapIndex`, `scgraph.geometry.get_hilbert_order` |
 
 In these modules, `__all__` lists the public names. Every other module and name is internal: it can change in any release.

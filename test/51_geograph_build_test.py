@@ -40,7 +40,7 @@ from scgraph.pipelines.network_builder import (
     build_network_file,
     validate_built_network,
 )
-from scgraph.sources.osm import FERRIES, MAIN_ROADS, SECONDARY_ROADS
+from scgraph.sources.osm import FERRIES, MAIN_ROADS
 from scgraph.sources.osm import reader as osm
 from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import (
@@ -1578,7 +1578,9 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
     assert rows["osm_region_multimodal"]["option_defaults"] == {
         "travel_profiles": ["car", "truck", "bike"],
         "travel_profile_rules": None,
-        "classes": sorted(MAIN_ROADS + SECONDARY_ROADS + FERRIES),
+        "classes": sorted(
+            (*MAIN_ROADS, "secondary", "secondary_link", *FERRIES)
+        ),
         "max_km_between_nodes": 2,
         "min_node_count_of_component": None,
         "add_elevations": False,
