@@ -97,11 +97,26 @@ def test_a_weight_matrix_of_a_travel_profile_holds_the_weights_of_its_routes(
     square,
 ):
     matrix = square.get_weight_matrix(
-        [_CORNER_0], destinations=[_CORNER_1], travel_profile="car"
+        [_CORNER_0], [_CORNER_1], travel_profile="car"
     )
 
     # The car goes around the square, as its route does
     assert matrix == [[pytest.approx(_AROUND_KM)]]
+
+
+def test_weight_matrices_of_a_travel_profile_use_its_routes_and_weights(
+    square_with_hours,
+):
+    matrices = square_with_hours.get_weight_matrices(
+        [_CORNER_0], [_CORNER_1], metric="hours", travel_profile="car"
+    )
+
+    # The car goes around the square at 60 km/h and 20 euros per hour
+    assert matrices == {
+        "length": [[pytest.approx(_AROUND_KM)]],
+        "hours": [[pytest.approx(_AROUND_KM / 60)]],
+        "euros": [[pytest.approx(_AROUND_KM / 60 * 20)]],
+    }
 
 
 def test_the_pareto_routes_of_a_travel_profile_take_only_the_edges_that_it_may_take(

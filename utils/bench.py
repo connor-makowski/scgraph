@@ -1136,20 +1136,29 @@ def bench_misc_with_automatic_levels(results):
 
     # The weight matrix in another metric reads the path of each route, so it
     # does not use the kernel of the row Weight Matrix. This row comes last, because
-    # create_metric changes the geograph. A version without `output_metric`
-    # leaves the row empty.
-    get_weight_matrix = get_weight_matrix_method(geo)
-    if "output_metric" not in inspect.signature(get_weight_matrix).parameters:
-        return
+    # create_metric changes the geograph. A version without `get_weight_matrices`
+    # or `output_metric` leaves the row empty.
+    if hasattr(geo, "get_weight_matrices"):
+
+        def get_hours_of_shortest(pts):
+            return geo.get_weight_matrices(
+                pts, off_graph_circuity=1, output_metrics=["hours"]
+            )["hours"]
+
+    else:
+        get_weight_matrix = get_weight_matrix_method(geo)
+        if "output_metric" not in inspect.signature(get_weight_matrix).parameters:
+            return
+
+        def get_hours_of_shortest(pts):
+            return get_weight_matrix(
+                pts, off_graph_circuity=1, output_metric="hours"
+            )
+
     geo.create_metric("hours", **HOURS_METRIC)
     # Builds anything made at first use, so that it is not timed below
-    get_weight_matrix(points[:2], off_graph_circuity=1, output_metric="hours")
-    ms, dm = timed(
-        get_weight_matrix,
-        points,
-        off_graph_circuity=1,
-        output_metric="hours",
-    )
+    get_hours_of_shortest(points[:2])
+    ms, dm = timed(get_hours_of_shortest, points)
     results.cell(
         "misc",
         [

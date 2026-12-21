@@ -108,7 +108,7 @@ The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgr
 
 ### A Weight Matrix
 
-`get_weight_matrix` returns the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names another metric.
+`get_weight_matrix` returns the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names another metric. `get_weight_matrices` returns several metrics of the same routes in one call.
 
 ```py
 roads = GeoGraph.load_geograph("europe").select(node_modes=["road"])

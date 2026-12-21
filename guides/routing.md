@@ -76,7 +76,7 @@ route = oceania.get_route(
 )
 ```
 
-Without `snap_to_node_modes`, `get_route` gives a `UserWarning` when a port, an airport or a rail terminal is closer to a point than the closest road, by more than 20 km. The warning gives the list to write. A built network joins each of these places to a road within 20 km, if there is one. So the network has no road near this place. `get_route` with `weight_only=True`, `get_weight_matrix` and `get_pareto_routes` do not give it.
+Without `snap_to_node_modes`, `get_route` gives a `UserWarning` when a port, an airport or a rail terminal is closer to a point than the closest road, by more than 20 km. The warning gives the list to write. A built network joins each of these places to a road within 20 km, if there is one. So the network has no road near this place. `get_route` with `weight_only=True`, `get_weight_matrix`, `get_weight_matrices` and `get_pareto_routes` do not give it.
 
 `origin_snap_type` chooses the candidate nodes of the origin, among the nodes of these node modes. The search links the origin to each candidate by an off-graph leg, and the route starts at one of them. `destination_snap_type` does the same for the destination:
 
@@ -108,7 +108,7 @@ on_foot = streets.get_route(origin=origin, destination=destination, travel_profi
 
 - The route takes only the edges that its travel profile may take, in their direction.
 - Each query point snaps to a node with an edge that leaves it and is open to the travel profile. So a query of a car snaps to a road, also when a footway is closer to the point.
-- `get_route`, `get_weight_matrix`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`, and use `default_travel_profile` when it is omitted. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
+- `get_route`, `get_weight_matrix`, `get_weight_matrices`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`, and use `default_travel_profile` when it is omitted. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
 - `get_edges` and `get_path_edges` also take `travel_profile`. Without it, they keep every edge and leave metrics by travel profile out. With `travel_profile="bike"`, `get_edges` returns only the edges open to a bike. `get_path_edges` keeps every edge of the path, with infinity on edges closed to a bike. Both methods include the bike weights of every metric in `metric_weights`.
 - `get_pareto_routes` takes a list with the name of one travel profile: `get_pareto_routes(origin, destination, ["hours", "length"], travel_profiles=["bike"])`.
 - `geograph.default_travel_profile` is the travel profile of a query without `travel_profile`. After a load, it is `car` when the network has it. Otherwise, it is the only travel profile of the network, or None. Set it to change the default: `streets.default_travel_profile = "foot"`.
@@ -183,7 +183,7 @@ One query needs no preparation. For many queries, choose a way by the form of yo
 | Your queries | Way | The work that it needs |
 |---|---|---|
 | Many destinations from one origin | `algorithm_fn='cached_shortest_path'` | The first query from an origin computes the tree of this origin |
-| Every pair of a list of places | `get_weight_matrix` | One tree for each origin |
+| Every pair of a list of places | `get_weight_matrix`, `get_weight_matrices` | One tree for each origin |
 | Any queries on a sparse network: roads, railways, sea lanes | The reduction of the network | Nothing: the first query builds it, for a loaded network and for a geograph that you create. An edit rebuilds it lazily. The lengths stay exact |
 | Very many queries between any points of a large network | A hierarchy: `'contraction_hierarchy'` or `'tnr'` | A preprocessing of seconds to minutes. An edit drops the built hierarchy and rebuilds it lazily with the same settings |
 | A program that names several networks and uses only some of them | `lazy=True` at the load | Nothing before the first use |
@@ -231,20 +231,21 @@ matrix[0][1]  # the km from Los Angeles to New York City
 
 The two directions of a pair can differ a little: a one-way road is followed in its direction. A pair without a route has the weight `None`.
 
-Give `destinations` when the routes start and end at different places. The matrix then has one row for each origin and one value for each destination:
+Give `destinations`, by position or by keyword, when the routes start and end at different places. The matrix then has one row for each origin and one value for each destination:
 
 ```py
 warehouses = cities[:1]
-km_from_each_warehouse = north_america.get_weight_matrix(warehouses, destinations=cities[1:])
+km_from_each_warehouse = north_america.get_weight_matrix(warehouses, cities[1:])
 km_from_each_warehouse[0][2]  # the km from Los Angeles to Houston
 ```
 
-With a metric, the matrix holds the weights in this metric. `output_metric` names another metric, and the matrix holds the weights in it on the same routes:
+With a metric, `get_weight_matrix` returns the weights in that metric. Call `get_weight_matrices` to read several metrics of the same routes in one call. By default, it returns one matrix for every metric of the geograph. Pass `output_metrics` to choose a subset:
 
 ```py
 north_america.create_metric("hours", weight_per_km={"road": 1 / 80}, off_graph_weight_per_km=1 / 30)
-hours = north_america.get_weight_matrix(cities, metric="hours")
-km_of_the_fastest_routes = north_america.get_weight_matrix(cities, metric="hours", output_metric="length")
+fastest = north_america.get_weight_matrices(cities, metric="hours")
+hours = fastest["hours"]
+km_of_the_fastest_routes = fastest["length"]
 ```
 
 ### Graph Reduction
@@ -311,7 +312,7 @@ Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass
 
 A higher level needs a chain limit, so `max_node_count_of_chain=None` raises a `ValueError` for any level after the first. At a higher level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
 
-Choose more levels when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so the levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count="auto")`. Give an integer in place of `"auto"` to limit the build time and the memory of the reduction. `get_weight_matrix` builds its trees on the last level, so each tree takes less time. `cached_shortest_path` builds its trees on the first level, so more levels do not change its time. `get_pareto_routes` searches the first level, so its time does not change. `contraction_hierarchy` and `tnr` build their hierarchy on the deepest level that keeps 32 nodes or more. When the first level keeps about `max_node_count_of_chain` nodes, more levels make no search faster.
+Choose more levels when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so the levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count="auto")`. Give an integer in place of `"auto"` to limit the build time and the memory of the reduction. `get_weight_matrix` and `get_weight_matrices` build their trees on the last level, so each tree takes less time. `cached_shortest_path` builds its trees on the first level, so more levels do not change its time. `get_pareto_routes` searches the first level, so its time does not change. `contraction_hierarchy` and `tnr` build their hierarchy on the deepest level that keeps 32 nodes or more. When the first level keeps about `max_node_count_of_chain` nodes, more levels make no search faster.
 
 `max_node_count_of_chain="auto"` gives each level a chain limit from the count of levels:
 
@@ -429,7 +430,7 @@ Clearing an upstream target also clears caches built on top of it. Clearing `"me
 
 ### Threads
 
-With the C++ extension, `create_reduction()`, `get_weight_matrix` and the build of a `TNRGraph` use one thread for each processor that the process may use. `get_weight_matrix` uses one thread only when `output_metric` names another metric than `metric`. The result does not depend on the count of threads.
+With the C++ extension, `create_reduction()`, `get_weight_matrix` and the build of a `TNRGraph` use one thread for each processor that the process may use. `get_weight_matrices` does the same when it returns only `metric`, and uses one thread when it returns another metric. The result does not depend on the count of threads.
 
 Set the environment variable `SCGRAPH_MAX_THREADS` to a smaller count on a machine that you share, or in a container that limits the processor time. A value that is not a whole number of 1 or more raises a `ValueError`. The pure-Python build runs on one thread and does not read this variable.
 
