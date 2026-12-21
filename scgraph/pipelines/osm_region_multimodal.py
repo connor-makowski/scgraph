@@ -47,14 +47,15 @@ WHAT THE NETWORK HOLDS
   road node. The pipeline reads as a ferry each way tagged `route=ferry` or
   `route=shuttle_train` (a train that carries cars and lorries, as in the Channel
   Tunnel). It leaves out a ferry that is closed to every travel profile, such as a
-  ferry with `motor_vehicle=no` for a car alone. For each travel profile, a ferry
-  edge starts at the closest road node where the profile can arrive. It ends at the
-  closest road node where the profile can leave. So a ferry that ends beside the start
-  of a one-way road still goes both ways. Each of these nodes must be within 2 km of
-  its end of the ferry, and closer to it than to the other end: a closer node is on
-  the other bank. Otherwise the travel profile does not get the ferry edge. A
-  ferry drawn as several ways that meet at sea is left out, because each of its parts
-  has an end at sea.
+  ferry with `motor_vehicle=no` for a car alone. Each end of a ferry joins the closest
+  road node within 2 km. A travel profile that cannot arrive at this node to board, or
+  leave it after the ferry, takes the closest node where it can. This node is within
+  2 km of the end of the ferry, and a road joins it to the closest node inside this
+  distance, so it is on the same bank. So a ferry that ends beside the start of a
+  one-way road still goes both ways. Without such a node, the travel profile does not
+  get the ferry edge. A ferry whose two ends have the same closest road node is left
+  out. A ferry drawn as several ways that meet at sea is left out too, because each
+  of its parts has an end at sea.
 - Railways. The network holds the lines tagged `railway=rail`, without sidings,
   spurs and yard tracks. Every line is read both ways, whatever its `oneway` tag.
 - Sea lanes. They are the sea lanes of the world, as `eurostat_sea_lanes` reads them,

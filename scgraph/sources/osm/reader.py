@@ -188,7 +188,6 @@ from pathlib import Path
 from types import ModuleType
 
 from scgraph.geometry.coordinates import decode_coordinate
-from scgraph.geometry.distances import haversine
 from scgraph.network_assembly import assembly
 from scgraph.network_model.edge_classes import CLASS_IDS, build_class_table
 from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
@@ -494,10 +493,11 @@ def build_way_pieces(
     reaches `max_km_between_nodes` (`cut_polylines`). `ferry_selects` gives the
     select function of the ferries of a node mode, as `{mode: select}`. The
     function reads them as the kind `ferries` of the node mode. A ferry is cut at
-    its junctions only, not by length. For each travel profile, an edge of a ferry
-    starts at the closest node where the profile can arrive, and ends at the
-    closest node where it can leave. Each node must be within FERRY_END_KM of its
-    end of the ferry, and closer to it than to the other end (`build_ferry_edges`). A ferry joins nodes of its own node
+    its junctions only, not by length. Each end of a ferry joins the closest node
+    within FERRY_END_KM. A travel profile that cannot arrive at this node to board,
+    or leave it after the ferry, takes the closest node where it can, among the
+    nodes that a road joins to it within FERRY_END_KM (`_find_road_nodes_near`,
+    `build_ferry_edges`). A ferry joins nodes of its own node
     mode: the ends of the pieces of that node mode. A piece has the class that the
     select function gave to its way, if it gave one.
     `class_ids` gives the id of each class that a select function may give, as
@@ -619,10 +619,22 @@ def build_way_pieces(
                     )
                     road_nodes_near_ends = {
                         tuple(end): _find_road_nodes_near(
-                            near, mode_pieces, end, other_end
+                            near, mode_pieces, end
                         )
-                        for end, other_end in zip(ends, ends[::-1])
+                        for end in ends
                     }
+                    nodes_near_origin, nodes_near_destination = (
+                        road_nodes_near_ends[tuple(point)] for point in ends
+                    )
+                    # When both ends of the ferry have the same closest node, the
+                    # ferry joins no two places. The closest node comes first.
+                    if (
+                        nodes_near_origin
+                        and nodes_near_destination
+                        and nodes_near_origin[0][1]
+                        == nodes_near_destination[0][1]
+                    ):
+                        continue
                     # For each travel profile, an edge starts at a node where
                     # the profile can arrive, and ends at a node where it can
                     # leave. Otherwise a ferry that ends beside the start of a
@@ -688,33 +700,28 @@ def build_way_pieces(
 
 
 def _find_road_nodes_near(
-    near: NearNodes,
-    pieces: PieceArrays,
-    point: list[float],
-    other_point: list[float],
+    near: NearNodes, pieces: PieceArrays, point: list[float]
 ) -> list[tuple[float, int, int, int]]:
-    """Return `(km, end, arrive_access, leave_access)` for each road node within
-    FERRY_END_KM of `point`, the closest first. `point` is an end of a ferry, and
-    `other_point` is its other end. A node closer to `other_point` is left out: it
-    is on the other bank. `end` is the lowest end of a piece
-    at the node, numbered as in `build_way_pieces`. Bit i of `arrive_access` is set
-    when the travel profile of row i can arrive at the node on a road. Bit i of
-    `leave_access` is set when it can leave the node on a road. A piece without
-    access is open to every travel profile in its direction.
+    """Return `(km, end, arrive_access, leave_access)` for the road nodes near
+    `point`, an end of a ferry, the closest first. The first node is the closest
+    road node within FERRY_END_KM. The others are the nodes within FERRY_END_KM
+    that a road joins to it, inside this distance: a node on the other bank is not
+    one of them. `end` is the lowest end of a piece at the node, numbered as in
+    `build_way_pieces`. Bit i of `arrive_access` is set when the travel profile of
+    row i can arrive at the node on a road. Bit i of `leave_access` is set when it
+    can leave the node on a road. A piece without access is open to every travel
+    profile in its direction.
 
     Example: a one-way road starts at node 7, and no other road meets node 7. A car
     can leave node 7, but cannot arrive at it.
     """
-    nodes = {}
+    nodes, roads = {}, {}
+    ends_of_pieces = (pieces.origins, pieces.destinations)
     for km, end in near.find_within(point, FERRY_END_KM):
-        node_point = [
-            decode_coordinate(pieces.ends[2 * end + i]) for i in (0, 1)
-        ]
-        if haversine(node_point, other_point) < km:
-            continue
         piece_id, is_destination = divmod(end, 2)
-        ends_of_pieces = (pieces.origins, pieces.destinations)
         node_id = ends_of_pieces[is_destination][piece_id]
+        other_node_id = ends_of_pieces[1 - is_destination][piece_id]
+        roads.setdefault(node_id, []).append(other_node_id)
         if len(pieces.travel_profile_access):
             forward, backward = pieces.travel_profile_access[
                 2 * piece_id : 2 * piece_id + 2
@@ -733,9 +740,18 @@ def _find_road_nodes_near(
             arrives | arrive,
             leaves | leave,
         )
+    if not nodes:
+        return []
+    # The nodes that a road joins to the closest node, in either direction
+    joined = {min(nodes, key=lambda node_id: nodes[node_id][0])}
+    to_visit = list(joined)
+    while to_visit:
+        for other_node_id in roads[to_visit.pop()]:
+            if other_node_id in nodes and other_node_id not in joined:
+                joined.add(other_node_id)
+                to_visit.append(other_node_id)
     return sorted(
-        (*closest, arrives, leaves)
-        for closest, arrives, leaves in nodes.values()
+        (*nodes[node_id][0], *nodes[node_id][1:]) for node_id in joined
     )
 
 
