@@ -13,17 +13,21 @@ from two pages of the OpenStreetMap wiki, `Key:highway` and
 
 # The motorways, with the links that join them to the other roads
 MOTORWAYS = ("motorway", "motorway_link")
-# The roads between large towns, with their links
-MAIN_ROADS = (*MOTORWAYS, "trunk", "trunk_link", "primary", "primary_link")
-# The roads between towns, without the streets of the towns. Secondary roads
-# "often link towns", and tertiary roads link "smaller towns and villages".
-ROADS_BETWEEN_TOWNS = (
-    *MAIN_ROADS,
+# The main roads between towns, with their links: motorway, trunk, primary,
+# and secondary ("roads that often link towns"). The released multimodal
+# networks keep these roads and the ferries by default.
+MAIN_ROADS = (
+    *MOTORWAYS,
+    "trunk",
+    "trunk_link",
+    "primary",
+    "primary_link",
     "secondary",
     "secondary_link",
-    "tertiary",
-    "tertiary_link",
 )
+# The roads between towns and villages, without the streets of the towns.
+# Tertiary roads link "smaller towns and villages".
+ROADS_BETWEEN_TOWNS = (*MAIN_ROADS, "tertiary", "tertiary_link")
 # Every class of road and street for motor vehicles, without cycleways,
 # footways or ferries. An `unclassified` road is one of "the least important
 # through roads". A `residential` road gives "access to housing". On a

@@ -13,8 +13,8 @@ THE OPTIONS
   directions and its forbidden turns. A railway, a sea lane, a flight and a connector
   are open to every profile.
 - `classes`: the classes of the roads and of the ferries, as the argument of
-  `GeoGraph.load_from_osm`. `CLASSES_OF_RELEASED_NETWORKS` by default: the main
-  roads, the secondary roads and the ferries, as in the released networks. A name is
+  `GeoGraph.load_from_osm`. `CLASSES_OF_RELEASED_NETWORKS` by default:
+  `MAIN_ROADS + FERRIES`, as in the released networks. A name is
   a class of roads or of ferries. None gives the default.
 - `max_km_between_nodes`: the length in km at which a way is cut, and at which a
   chain is cut. 2 by default
@@ -209,9 +209,7 @@ OPTIONS = (
 TRAVEL_PROFILES_OF_RELEASED_NETWORKS = ("car", "truck", "bike")
 # The classes of the roads and of the ferries of a build that names none, sorted as
 # `resolve_options` sorts the classes of a caller
-CLASSES_OF_RELEASED_NETWORKS = sorted(
-    (*MAIN_ROADS, "secondary", "secondary_link", *FERRIES)
-)
+CLASSES_OF_RELEASED_NETWORKS = sorted(MAIN_ROADS + FERRIES)
 
 
 def resolve_options(options: dict) -> dict:

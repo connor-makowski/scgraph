@@ -188,7 +188,7 @@ paris_to_le_havre = GeoGraph.build_geograph(
 |---|---|---|---|
 | `url`, the address of the extract | Needed | No | No |
 | `travel_profiles`, `travel_profile_rules` | Yes. The default of `load_from_osm`: `car` | Yes, for the roads and the ferries. The default: `car`, `truck` and `bike` | As `osm_region_multimodal` |
-| `classes` | Yes. The default of `load_from_osm`: `ALL_ROADS`, `BIKE_AND_FOOT_WAYS` and `FERRIES` | Yes, classes of roads and of ferries. The default: `MAIN_ROADS`, `secondary`, `secondary_link` and `FERRIES` | As `osm_region_multimodal` |
+| `classes` | Yes. Default: `ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES` (every road, street, cycleway, footway and ferry) | Yes, classes of roads and of ferries. Default: `MAIN_ROADS + FERRIES` (`motorway` to `secondary`, their links, and ferries) | As `osm_region_multimodal` |
 | `max_km_between_nodes`, `min_node_count_of_component` | Yes | Yes | Yes, with defaults of its own |
 | `load_shapes` | Yes | No | No |
 | `add_elevations` | Yes | Yes | No: the network always has the elevations |
@@ -406,7 +406,7 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **Roads beside a path.** The tags `bicycle=use_sidepath` and `foot=use_sidepath` close a road whose traffic must take the path beside it. They close it when `classes` holds `cycleway`, `path` and `footway`. Without one of these classes, the network may not hold the path, so the road stays open. It stays open also when its class is closed by default, such as a trunk road for a bike.
 - **Several profiles.** `travel_profiles=["car", "foot"]` gives one network with the ways of both profiles. A footway is open to `foot` only. A one-way street is open to `car` in one direction, and to `foot` in both. The travel profile table of the network follows the order `car`, `truck`, `bike`, `foot`, whatever the order of the names.
 
-**The limits of these networks.** The released networks and the networks of `osm_region_multimodal` hold the main roads and the secondary roads (`MAIN_ROADS`, `secondary` and `secondary_link`) for `car`, `truck` and `bike`.
+**The limits of these networks.** The released networks and the networks of `osm_region_multimodal` hold `MAIN_ROADS` (`motorway`, `trunk`, `primary`, `secondary` and their links) for `car`, `truck` and `bike`.
 
 - **A bike follows the roads between towns.** These networks hold no tertiary road, no street and no cycle path. Many trunk roads are closed to a bike, so its roads form separate parts, and the closest one can be many km away. `build_geograph("osm_extract_ways", ...)` builds the streets and the cycle paths of a region.
 - **A bike can take a train, a ship or a flight.** The connectors of the hubs are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. `europe.select(node_modes=["road"], travel_profiles=["bike"])` keeps the roads of a bike only. A route between two separate parts of these roads then raises `PathNotFoundError`.
@@ -455,8 +455,8 @@ The class of a road is its `highway` value in OpenStreetMap, such as `residentia
 | The ways | Named list | The classes that it holds |
 |---|---|---|
 | The motorways | `MOTORWAYS` | `motorway` and its link |
-| The roads between large towns | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
-| The roads between towns and villages | `ROADS_BETWEEN_TOWNS` | `MAIN_ROADS`, `secondary`, `tertiary` and their links |
+| The main roads between towns | `MAIN_ROADS` | `motorway`, `trunk`, `primary`, `secondary` and their links |
+| The roads between towns and villages | `ROADS_BETWEEN_TOWNS` | `MAIN_ROADS`, `tertiary` and its link |
 | Every road and street for motor vehicles | `ALL_ROADS` | `ROADS_BETWEEN_TOWNS`, `unclassified`, `residential`, `living_street` |
 | The ways for bicycles and persons on foot | `BIKE_AND_FOOT_WAYS` | `cycleway`, `footway`, `pedestrian`, `path`, `steps` |
 | The ferries and the shuttle trains | `FERRIES` | `ferry`, `shuttle_train` |
