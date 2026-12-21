@@ -42,15 +42,18 @@ WHAT THE NETWORK HOLDS
   explains which turn restrictions are read. `scgraph/network_model/turn_restrictions.py` explains how a network
   follows them: a junction may have several nodes at the same point, with the same
   id.
-- Vehicle ferries. A vehicle ferry joins two road nodes, both ways. Its edge has the
+- Vehicle ferries. A vehicle ferry joins road nodes, both ways. Its edge has the
   length of its route, and of the straight line from each end of the route to its
   road node. The pipeline reads as a ferry each way tagged `route=ferry` or
   `route=shuttle_train` (a train that carries cars and lorries, as in the Channel
   Tunnel). It leaves out a ferry that is closed to every travel profile, such as a
-  ferry with `motor_vehicle=no` for a car alone. Each end of a ferry joins the closest
-  road node, if that node is within 2 km. A ferry with an end farther than 2 km from every road node is left
-  out. A ferry drawn as several ways that meet at sea is left out too, because each
-  of its parts has an end at sea.
+  ferry with `motor_vehicle=no` for a car alone. For each travel profile, a ferry
+  edge starts at the closest road node where the profile can arrive. It ends at the
+  closest road node where the profile can leave. So a ferry that ends beside the start
+  of a one-way road still goes both ways. Each of these nodes must be within 2 km of
+  an end of the ferry. Otherwise the travel profile does not get the ferry edge. A
+  ferry drawn as several ways that meet at sea is left out, because each of its parts
+  has an end at sea.
 - Railways. The network holds the lines tagged `railway=rail`, without sidings,
   spurs and yard tracks. Every line is read both ways, whatever its `oneway` tag.
 - Sea lanes. They are the sea lanes of the world, as `eurostat_sea_lanes` reads them,
@@ -193,7 +196,7 @@ from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 6
+PIPELINE_VERSION = 7
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = (

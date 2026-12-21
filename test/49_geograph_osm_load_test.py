@@ -916,6 +916,48 @@ def test_a_ferry_closed_to_motor_vehicles_carries_a_person_on_foot(tmp_path):
     } == {(2, 3), (3, 2)}
 
 
+def test_a_ferry_beside_the_start_of_a_one_way_road_carries_cars_both_ways(
+    tmp_path,
+):
+    # On the west bank, a road from node 1 to node 2, and a one-way road from
+    # node 3 to node 2. A car can leave node 3 but cannot arrive at it. A person
+    # on foot may walk both ways. The ferry runs from node 5 to node 6. Node 3
+    # is 0.1 km from node 5, and node 2 is 1.1 km from node 5. On the east bank,
+    # a road from node 6 to node 7.
+    crossing_file = tmp_path / "ferry_beside_a_one_way_road.osm"
+    _write_osm(
+        crossing_file,
+        {
+            1: (0.0, 0.0),
+            2: (0.0, 0.01),
+            3: (0.0, 0.019),
+            5: (0.0, 0.02),
+            6: (0.0, 0.05),
+            7: (0.0, 0.06),
+        },
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [3, 2], {"highway": "primary", "oneway": "yes"}),
+            (3, [5, 6], {"route": "ferry", "foot": "yes"}),
+            (4, [6, 7], {"highway": "primary"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        crossing_file, travel_profiles=["car", "foot"]
+    )
+
+    # A car boards the ferry at node 2 and leaves it at node 3. A person on
+    # foot boards and leaves at node 3, the closest node.
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): sorted(
+            edge["travel_profiles"]
+        )
+        for edge in network.get_edges(edge_class="ferry")
+    } == {(2, 6): ["car"], (3, 6): ["foot"], (6, 3): ["car", "foot"]}
+
+
 # `trucks` is a typing mistake for the profile `truck`, and `follows_oneway`
 # for the field `follows_one_way` of a row of `TRAVEL_PROFILE_TABLE`
 @pytest.mark.parametrize(
