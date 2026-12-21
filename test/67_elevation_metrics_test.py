@@ -475,15 +475,18 @@ def test_a_road_and_a_connector_climb_the_difference_of_their_ends(tmp_path):
     )
 
 
-def test_a_connector_climbs_only_from_one_end_to_the_other(tmp_path):
+# A connector is a straight line that a pipeline draws. A shuttle train carries
+# cars through a tunnel.
+@pytest.mark.parametrize("edge_class", ["road_connector", "shuttle_train"])
+def test_a_connector_or_a_shuttle_train_climbs_only_from_one_end_to_the_other(
+    tmp_path, edge_class
+):
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
-    # A connector that a pipeline drew over the valley, from 0.2 E to 0.8 E
-    connector = _two_way_road(
-        [0.5, 0.2], [0.5, 0.8], edge_class="road_connector"
-    )
-    connector.add_elevations(cache_dir=tmp_path)
-    # Both ends are at 100 m: the connector does not follow the valley
-    assert _elevation_changes(connector) == {(0, 1): (0, 0), (1, 0): (0, 0)}
+    # An edge over the valley, from 0.2 E to 0.8 E
+    edge = _two_way_road([0.5, 0.2], [0.5, 0.8], edge_class=edge_class)
+    edge.add_elevations(cache_dir=tmp_path)
+    # Both ends are at 100 m: the edge does not follow the valley
+    assert _elevation_changes(edge) == {(0, 1): (0, 0), (1, 0): (0, 0)}
 
 
 class _TileAnswer:

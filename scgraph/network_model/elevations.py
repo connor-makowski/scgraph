@@ -16,7 +16,7 @@ sum of the falls. Its "steepest grade" is its steepest rise over run, in percent
 | A node of the node mode `sea` | It is at 0 m, because the tiles give the sea floor under a ship | `NODE_MODES_AT_SEA_LEVEL` |
 | A port | It takes the elevation of the road node, or else the rail node, that it joins. A port that joins none is at 0 m | `find_land_nodes_of_ports` |
 | An edge of the edge mode `sea` or `air`, or of the class `ferry` | It climbs nothing | `find_class_ids_without_elevation` |
-| A bridge, a tunnel or a connector | It climbs in a straight line from its origin to its destination | `compute_elevation_changes_between_ends` |
+| A bridge, a tunnel, a connector or a shuttle train | It climbs in a straight line from its origin to its destination | `compute_elevation_changes_between_ends` |
 | A node inside a bridge or a tunnel | It lies on the line between the two nearest ends of the bridge or the tunnel | `find_nearest_ends`, `place_inside_nodes` |
 | Another edge | It reads the ground along its line | `scgraph.sources.elevation_tiles` |
 
@@ -85,8 +85,12 @@ NODE_MODES_THAT_PORTS_READ = ("road", "rail")
 # vehicle ferry floats above the sea floor that the elevation tiles give
 CLASSES_WITHOUT_ELEVATION = frozenset({"ferry"})
 # The classes whose edges take the elevations of their two ends only. A connector is
-# a straight line that a pipeline draws between a hub and a road or a railway.
-CLASSES_READ_AT_TWO_ENDS = frozenset({"road_connector", "rail_connector"})
+# a straight line that a pipeline draws between a hub and a road or a railway. A
+# shuttle train carries cars through a long tunnel, such as the Lotschberg or the
+# Channel Tunnel, and its way is often not mapped as a tunnel.
+CLASSES_READ_AT_TWO_ENDS = frozenset(
+    {"road_connector", "rail_connector", "shuttle_train"}
+)
 
 
 def find_class_ids_without_elevation(class_rows: list[dict]) -> set[int]:
@@ -116,9 +120,9 @@ def classify_edges_for_elevations(
     arrays: dict[str, array | memoryview], class_table: list[dict] | None
 ) -> tuple[bytes, bytes, bytes]:
     """Return three flags by edge id. The first marks an edge on the ground,
-    which reads the tiles along its line. The second marks a bridge, a tunnel or
-    a connector. They do not follow the ground, so their gain and loss come from
-    the elevations of their two end nodes. The third marks a bridge or a tunnel.
+    which reads the tiles along its line. The second marks a bridge, a tunnel,
+    a connector or a shuttle train. They do not follow the ground, so their gain
+    and loss come from the elevations of their two end nodes. The third marks a bridge or a tunnel.
     A ferry, a sea lane or a flight has no flag."""
     edge_count = len(arrays["edge_destination_node_ids"])
     # Without classes, the sets below are empty, so no edge is skipped
