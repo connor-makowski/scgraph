@@ -634,7 +634,7 @@ class GeoGraphIO:
             - Note: With `way_filter_fn`, the caller decides the open ways and their directions. `travel_profiles` then names one profile, which chooses the turn restrictions only. The network has no `travel_profile_table`
         - `travel_profile_rules`
             - Type: dict | None
-            - What: The rules that replace those of the named profiles, by the name of a profile of `travel_profiles`. The fields of a profile are `access_tag_keys`, `classes_closed_by_default`, `follows_one_way`, `follows_turn_restrictions`, `limit_tag_keys` and `vehicle` (see `geograph.travel_profile_table` and the guide *Networks*). An unknown field raises a ValueError. A value of the wrong type raises a TypeError
+            - What: The rules that replace those of the named profiles, by the name of a profile of `travel_profiles`. The fields of a profile are `access_tag_keys`, `classes_closed_by_default`, `follows_one_way`, `follows_turn_restrictions`, `limit_tag_keys` and `vehicle` (the docstring of `scgraph.sources.osm.travel_profiles` defines each field). An unknown field raises a ValueError. A value of the wrong type raises a TypeError
             - Default: None: the rules of the named profiles
             - Example: a truck 4.2 m high on the roads between towns is `GeoGraph.load_from_osm(filename, travel_profiles=["truck"], travel_profile_rules={"truck": {"vehicle": {"height_in_meters": 4.2}}}, classes=ROADS_BETWEEN_TOWNS)`. The read closes to the truck a way with a lower `maxheight`. `maxheight=13'9"` is read as 4.19 m
             - Example: `{"car": {"follows_turn_restrictions": False}}` gives a network of car without the added nodes of the turn restrictions
@@ -649,7 +649,7 @@ class GeoGraphIO:
                 - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A class name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki (`Key:highway`), such as `residential` or `cycleway`
                 - Ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
-            - Default: None: `ALL_ROADS`, `BIKE_AND_FOOT_WAYS` and `FERRIES`, so the network holds every street of the travel profiles and the ferries
+            - Default: None: `ALL_ROADS`, `BIKE_AND_FOOT_WAYS` and `FERRIES`, so the network holds every road, street, cycleway, footway and ferry of the travel profiles
             - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that joins roads and railway lines
             - Note: A name that is not a class raises a ValueError before the file is read, with the closest name: `residental` gives `residential`. For another `highway` value, pass `way_filter_fn`
             - Note: When every class of road that `classes` names is closed by default to every profile of `travel_profiles`, such as `cycleway` for a car alone, the read warns

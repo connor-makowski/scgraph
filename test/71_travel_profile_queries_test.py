@@ -457,28 +457,50 @@ def test_get_edges_of_a_travel_profile_keeps_only_its_open_edges_and_weights(
     )
 
 
-def test_get_edges_without_travel_profile_keeps_every_edge_and_omits_profile_metrics(
+def test_get_edges_and_get_path_edges_without_travel_profile_keep_shared_metrics_only(
     square_with_hours,
 ):
+    square_with_hours.create_metric("toll", weight_per_km=2)
+
     edges = square_with_hours.get_edges()
+    path_edges = square_with_hours.get_path_edges([0, 1])
 
     pairs = {(edge["origin_id"], edge["destination_id"]) for edge in edges}
     assert (0, 1) in pairs
-    assert all(edge["metric_weights"] == {} for edge in edges)
+    assert set(path_edges[0]["metric_weights"]) == {"toll"}
+    assert path_edges[0]["metric_weights"]["toll"] == pytest.approx(
+        2 * _STRAIGHT_KM
+    )
 
 
 def test_get_path_edges_of_a_travel_profile_gives_its_weights_and_inf_on_closed_edges(
     square_with_hours,
 ):
+    square_with_hours.create_metric("toll", weight_per_km=2)
+
     # Path 0 -> 1 -> 2 crosses edge (0, 1), which is closed to car, then (1, 2)
     edges = square_with_hours.get_path_edges([0, 1, 2], travel_profile="car")
 
     assert len(edges) == 2
     assert math.isinf(edges[0]["metric_weights"]["hours"])
     assert math.isinf(edges[0]["metric_weights"]["euros"])
-    assert edges[1]["metric_weights"]["hours"] == pytest.approx(
-        great_circle_km(_CORNERS[1], _CORNERS[2]) / 60
-    )
+    assert math.isinf(edges[0]["metric_weights"]["toll"])
+    second_km = great_circle_km(_CORNERS[1], _CORNERS[2])
+    assert edges[1]["metric_weights"]["hours"] == pytest.approx(second_km / 60)
+    assert edges[1]["metric_weights"]["toll"] == pytest.approx(2 * second_km)
+
+
+def test_get_edges_filters_one_origin_by_travel_profile_before_and_after_edit(
+    square,
+):
+    # Without extra metrics, origin 0 has edge (0, 3) open to car and (0, 1) closed
+    before = square.get_edges(origin_id=0, travel_profile="car")
+    assert [edge["destination_id"] for edge in before] == [3]
+
+    # Adding edge (0, 1) makes it open to every travel profile
+    square.add_edge(0, 1, _STRAIGHT_KM)
+    after = square.get_edges(origin_id=0, travel_profile="car")
+    assert sorted(edge["destination_id"] for edge in after) == [1, 3]
 
 
 def test_get_edges_and_get_path_edges_accept_the_only_travel_profile(

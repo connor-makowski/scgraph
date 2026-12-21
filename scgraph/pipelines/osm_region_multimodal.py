@@ -220,7 +220,7 @@ def resolve_options(options: dict) -> dict:
     The names of the classes come back sorted, each one once. So the same classes
     in another order are the same options, and the cache keeps one network for
     them. `classes=None` gives `CLASSES_OF_RELEASED_NETWORKS`, the default. The names of
-    the travel profiles come back in the order of `TRAVEL_PROFILE_TABLE`.
+    the travel profiles come back in the order `car`, `truck`, `bike`, `foot`.
 
     Raises:
         TypeError: `classes` or `travel_profiles` is a string, or a rule of a

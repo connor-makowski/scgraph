@@ -428,7 +428,7 @@ streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car"
 route = streets.get_route(origin=origin, destination=destination, travel_profile="foot")
 ```
 
-`travel_profile_rules` gives, by the name of a profile, the fields of its rules that change. `geograph.travel_profile_table` shows the fields of each profile of a loaded network. The field `vehicle` gives the size of a vehicle. A way with a limit below this size, such as a `maxheight` below the height of the vehicle, is closed to this profile.
+`travel_profile_rules` gives, by the name of a profile, the fields of its rules that change. The docstring of `scgraph/sources/osm/travel_profiles.py` lists every field. The field `vehicle` gives the size of a vehicle. A way with a limit below this size, such as a `maxheight` below the height of the vehicle, is closed to this profile.
 
 ```py
 # A truck 4.2 m high. A metric makes the residential streets slow, so the route avoids them where it can
@@ -456,13 +456,13 @@ The class of a road is its `highway` value in OpenStreetMap, such as `residentia
 |---|---|---|
 | The motorways | `MOTORWAYS` | `motorway` and its link |
 | The roads between large towns | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
-| For a trip between two towns | `ROADS_BETWEEN_TOWNS` | `MAIN_ROADS`, `secondary`, `tertiary` and their links |
+| The roads between towns and villages | `ROADS_BETWEEN_TOWNS` | `MAIN_ROADS`, `secondary`, `tertiary` and their links |
 | Every road and street for motor vehicles | `ALL_ROADS` | `ROADS_BETWEEN_TOWNS`, `unclassified`, `residential`, `living_street` |
 | The ways for bicycles and persons on foot | `BIKE_AND_FOOT_WAYS` | `cycleway`, `footway`, `pedestrian`, `path`, `steps` |
 | The ferries and the shuttle trains | `FERRIES` | `ferry`, `shuttle_train` |
 | Every railway line, without yards, sidings and spurs | `RAILWAY_LINES` | `rail_highspeed`, `rail_main`, `rail_branch`, `rail_other` |
 
-Without `classes`, the load keeps `ALL_ROADS`, `BIKE_AND_FOOT_WAYS` and `FERRIES`, so the network holds every street that the travel profiles may take. Only `FERRIES` holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. One call reads roads and ferries, or railway lines, not both. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that holds roads and railway lines, linked at the rail terminals.
+Without `classes`, the load keeps `ALL_ROADS`, `BIKE_AND_FOOT_WAYS` and `FERRIES`, so the network holds every road, street, cycleway, footway and ferry that the travel profiles may take. Only `FERRIES` holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. One call reads roads and ferries, or railway lines, not both. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that holds roads and railway lines, linked at the rail terminals.
 
 A name that is not a class raises a `ValueError` before the file is read, with the closest name. When every class of road that `classes` names is closed by default to every profile of `travel_profiles`, such as `BIKE_AND_FOOT_WAYS` for a car alone, the load warns.
 

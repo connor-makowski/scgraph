@@ -15,19 +15,25 @@ from two pages of the OpenStreetMap wiki, `Key:highway` and
 MOTORWAYS = ("motorway", "motorway_link")
 # The roads between large towns, with their links
 MAIN_ROADS = (*MOTORWAYS, "trunk", "trunk_link", "primary", "primary_link")
-# The roads that "often link towns" (secondary) and the roads that link
-# "smaller towns and villages" (tertiary), with their links
-_SECONDARY_ROADS = ("secondary", "secondary_link")
-_REGIONAL_ROADS = (*_SECONDARY_ROADS, "tertiary", "tertiary_link")
-# For a trip between two towns, without the streets of the towns
-ROADS_BETWEEN_TOWNS = MAIN_ROADS + _REGIONAL_ROADS
-# The streets of a town. An `unclassified` road is one of "the least important
+# The roads between towns, without the streets of the towns. Secondary roads
+# "often link towns", and tertiary roads link "smaller towns and villages".
+ROADS_BETWEEN_TOWNS = (
+    *MAIN_ROADS,
+    "secondary",
+    "secondary_link",
+    "tertiary",
+    "tertiary_link",
+)
+# Every class of road and street for motor vehicles, without cycleways,
+# footways or ferries. An `unclassified` road is one of "the least important
 # through roads". A `residential` road gives "access to housing". On a
 # `living_street`, "pedestrians have legal priority over cars".
-_LOCAL_STREETS = ("unclassified", "residential", "living_street")
-# Every class of road and street for motor vehicles, without cycleways,
-# footways or ferries
-ALL_ROADS = ROADS_BETWEEN_TOWNS + _LOCAL_STREETS
+ALL_ROADS = (
+    *ROADS_BETWEEN_TOWNS,
+    "unclassified",
+    "residential",
+    "living_street",
+)
 # The ways made for bicycles or for persons on foot, and the paths without a
 # stated user. Give them with `ALL_ROADS` to keep streets, cycleways and
 # footways without ferries.

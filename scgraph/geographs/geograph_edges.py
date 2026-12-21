@@ -237,7 +237,7 @@ class GeoGraphEdges:
 
         - `origin_id`: The id of a node: only the edges that leave this node are returned; an id that is not in the geograph raises a ValueError
         - `edge_class`: The name of a class of `classes`: only the edges of this class are returned; an unknown name raises a ValueError
-        - `travel_profile`: The name of a travel profile of `travel_profiles`: only the edges open to this travel profile are returned, and `metric_weights` gives its weights, including metrics by travel profile. None keeps every edge and leaves metrics by travel profile out. An unknown name, or a name on a geograph without travel profiles, raises a ValueError
+        - `travel_profile`: The name of a travel profile of `travel_profiles`. Only the edges open to this travel profile are returned, and `metric_weights` holds its weights, including metrics by travel profile. None keeps every edge and leaves metrics by travel profile out. An unknown name, or a name on a geograph without travel profiles, raises a ValueError
 
         Returns:
 
@@ -259,14 +259,30 @@ class GeoGraphEdges:
         travel_profile_id = self._find_travel_profile_id(travel_profile)
         edges = self._iter_edges(origin_id)
         if travel_profile_id is not None:
-            is_open = self._read_edge_is_open_to_travel_profile(
-                travel_profile_id
-            )
-            edges = (
-                (edge_origin_id, edge_id)
-                for edge_origin_id, edge_id in edges
-                if is_open[edge_id]
-            )
+            if origin_id is None:
+                is_open = self._read_edge_is_open_to_travel_profile(
+                    travel_profile_id
+                )
+                edges = (
+                    (edge_origin_id, edge_id)
+                    for edge_origin_id, edge_id in edges
+                    if is_open[edge_id]
+                )
+            else:
+                # A single-node read checks each outgoing edge directly,
+                # avoiding a full-graph access array.
+                find_value = self._edge_classes.find_value
+                edges = (
+                    (edge_origin_id, edge_id)
+                    for edge_origin_id, edge_id in edges
+                    if find_value(
+                        "edge_travel_profile_access",
+                        edge_origin_id,
+                        edge_destination_node_ids[edge_id],
+                    )
+                    >> travel_profile_id
+                    & 1
+                )
         if edge_class is not None:
             find_class = self._edge_classes.find_class
             edges = (
@@ -375,8 +391,8 @@ class GeoGraphEdges:
                 )
                 edge["travel_profiles"] = [
                     name
-                    for travel_profile_id, name in enumerate(travel_profiles)
-                    if access >> travel_profile_id & 1
+                    for profile_id, name in enumerate(travel_profiles)
+                    if access >> profile_id & 1
                 ]
             yield edge
 
@@ -405,7 +421,7 @@ class GeoGraphEdges:
 
         Optional Arguments:
 
-        - `travel_profile`: The name of a travel profile of `travel_profiles`: `metric_weights` gives the weights of this travel profile, including metrics by travel profile, with infinity on edges closed to it. Every edge of the path stays in the result. None leaves metrics by travel profile out. An unknown name, or a name on a geograph without travel profiles, raises a ValueError
+        - `travel_profile`: The name of a travel profile of `travel_profiles`. `metric_weights` then holds the weights of this travel profile, including metrics by travel profile. An edge closed to it stays in the result, with infinity in each metric. None leaves metrics by travel profile out
 
         Returns:
 
@@ -426,9 +442,12 @@ class GeoGraphEdges:
                 f"path must be a sequence of integer node ids, not {path!r}"
             ) from None
         travel_profile_id = self._find_travel_profile_id(travel_profile)
+        edge_ids = self._find_edge_ids_of_path(path)
+        if not edge_ids:
+            return []
         return list(
             self._iter_edge_dicts(
-                zip(path, self._find_edge_ids_of_path(path)),
+                zip(path, edge_ids),
                 travel_profile_id=travel_profile_id,
             )
         )
