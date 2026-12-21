@@ -493,9 +493,13 @@ The times come from the run of the network release `networks-2026.12.14`.
 - **Job 2 has 5 h 55 min.** GitHub stops a job at 6 hours. A job that is run again starts from
   nothing.
 
-`PIPELINE_VERSION` is a number in a pipeline. It has one use: `build_geograph` builds again a
-network of the cache that another `PIPELINE_VERSION` built, or that it cannot read. With
-`offline=True`, it warns and loads the file. The workflow does not read the number.
+`PIPELINE_VERSION` is a number in a pipeline. A change of the code that changes the built
+network raises it. The number has two uses:
+
+- `build_geograph` builds again a network of the cache that another `PIPELINE_VERSION`
+  built, or that it cannot read. With `offline=True`, it warns and loads the file.
+- A build resumes only from the work of a build with the same `PIPELINE_VERSION`
+  (*Troubleshooting* below).
 
 ### Contents of a Network Release
 
@@ -554,7 +558,8 @@ scgraph refuses a downloaded file whose `content_sha256` is not the one in
   deletes the tag (`git push origin :refs/tags/TAG`) and pushes it again on the new commit of
   `dev`. The new run starts from the work of the failed run, so it does not read the planet
   again. A change of `PIPELINE_VERSION` or of the version of scgraph makes the build start
-  again from the planet.
+  again from the planet. A correction that changes the built network raises
+  `PIPELINE_VERSION`, because the work holds what the old code built.
 - **The draft is wrong.** The maintainer deletes it (`gh release delete TAG`), and nothing was
   published. A run that is started again also replaces its own draft.
 - **A published network release is wrong.** It stays as it is. The correction is a new network
