@@ -358,7 +358,7 @@ shortest = ann_arbor.get_route(origin=origin, destination=destination, metric="l
 
 OSMnx can give several edges from one node to another. The geograph keeps the shortest edge, by length, with its class, its travel time and its shape. It also keeps the shortest edge, by length, of each other class, with a new node at its middle. So the metric `travel_time` holds the travel time of the shortest edge of a class, and another edge of this class may be faster.
 
-The [OSMnx notebook](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb) compares the fastest and the shortest route on the streets open to cars.
+The [OSMnx notebook](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/23_osmnx_integration.ipynb) compares the fastest and the shortest route on the streets open to cars.
 
 ## Loading an OpenStreetMap File
 
@@ -389,7 +389,7 @@ michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=M
 michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWAY_LINES)
 ```
 
-`load_from_osm` reads the file at each call. `build_geograph("osm_extract_ways", pipeline_options=...)` downloads the extract, builds the same network once and keeps it in the cache. The notebook [The streets of a city, for a car, a bike and a walker](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb) shows how.
+`load_from_osm` reads the file at each call. `build_geograph("osm_extract_ways", pipeline_options=...)` downloads the extract, builds the same network once and keeps it in the cache. The notebook [The streets of a city, for a car, a bike and a walker](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/20_city_routing_car_bike_foot.ipynb) shows how.
 
 ### The Travel Profiles
 
@@ -446,7 +446,7 @@ boston.create_metric(
 )
 ```
 
-The field `vehicle` also takes `width_in_meters`, `length_in_meters`, `weight_in_tonnes` and `axle_load_in_tonnes`. The docstring of `scgraph/sources/osm/travel_profiles.py` gives each rule with its tags and its examples. The notebook [The same trip, for four vehicles](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/four_vehicles.ipynb) compares the routes of a car, a bike and two trucks of two sizes.
+The field `vehicle` also takes `width_in_meters`, `length_in_meters`, `weight_in_tonnes` and `axle_load_in_tonnes`. The docstring of `scgraph/sources/osm/travel_profiles.py` gives each rule with its tags and its examples. The notebook [The same trip, for four vehicles](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/21_truck_restrictions_and_profiles.ipynb) compares the routes of a car, a bike and two trucks of two sizes.
 
 ### The Classes
 

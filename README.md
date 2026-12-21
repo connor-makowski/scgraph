@@ -166,35 +166,29 @@ These notebooks open in Google Colab. On github.com, the folder [`examples/`](ht
 
 **First steps**
 
-- [Getting started with scgraph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/getting_started.ipynb): load a released network, compute a route, draw it on a map, choose a network.
+- [Getting started with scgraph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/01_getting_started.ipynb): load a released network, compute a route, draw it on a map, choose a network.
+- [Routes in an application](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/02_using_scgraph_in_app.ipynb): load a network with no download at run time, prepare it at the start, choose what a query returns and its algorithm.
+- [Routes on a map](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/03_export_and_plot_routes.ipynb): get the points of a route, write several routes in one GeoJSON file, draw them on a static map and on an interactive map.
 
-**Distances for a table or for a solver**
+**Supply chains and global transport**
 
-- [Sea distances for each row of a table](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/sea_distances_for_a_table.ipynb): compute the km by sea of each row of a table of flows with one call, record which network gave them, close the Suez Canal.
-- [Road distances and hours for a solver](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/travelling_salesman.ipynb): compute the km and the hours between cities and from warehouses to cities, then solve a travelling salesman problem with PuLP.
-
-**Multimodal supply chains**
-
-- [One shipment by air, by road, by rail and by sea](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/multimodal_routes.ipynb): read the legs of a route, give a speed to each edge mode and a wait to each hub, compare four routes.
-- [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb): create three metrics, find one compromise with a weighted sum, then every best trade-off with `get_pareto_routes`.
-- [Build the network of a region](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/build_a_region.ipynb): build Denmark from the newest OpenStreetMap extract, read its sources, check it against known routes.
+- [Sea distances for each row of a table](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/10_sea_distances_table.ipynb): compute the km by sea of each row of a table of flows with one call, record which network gave them, close the Suez Canal.
+- [Road distances and hours for a solver](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/11_travelling_salesman.ipynb): compute the km and the hours between cities and from warehouses to cities, then solve a travelling salesman problem with PuLP.
+- [One shipment by air, by road, by rail and by sea](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/12_multimodal_routing.ipynb): read the legs of a route, give a speed to each edge mode and a wait to each hub, compare four routes.
+- [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/13_pareto_front_time_cost_co2.ipynb): create three metrics, find one compromise with a weighted sum, then every best trade-off with `get_pareto_routes`.
+- [Build the network of a region](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/14_build_regional_network.ipynb): build Denmark from the newest OpenStreetMap extract, read its sources, check it against known routes.
 
 **Transport in a city**
 
-- [The streets of a city, for a car, a bike and a walker](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb): build one network of the streets of Boston and Cambridge for three travellers, compare their routes, see the turn restrictions, join the streets to the sea lanes.
-- [The same trip, for four vehicles](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/four_vehicles.ipynb): build the streets of Boston for a car, a bike and two trucks of two sizes, compare their routes and their hours, find the tag of OpenStreetMap that closes a street to a truck.
-- [Delivery rounds that save fuel on the slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb): build the streets of Mexico City for a truck, with their climbs. Plan one delivery round with the fewest km and with the fewest litres, without and with the opening hours of the shops.
-- [Car routes from an OSMnx graph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb): load a graph of OSMnx, a library that downloads OpenStreetMap data, and compare the fastest and the shortest route.
-
-**Routes in an application**
-
-- [Routes in an application](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/routes_in_an_application.ipynb): load a network with no download at run time, prepare it at the start, choose what a query returns and its algorithm.
-- [Routes on a map](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/routes_on_a_map.ipynb): get the points of a route, write several routes in one GeoJSON file, draw them on a static map and on an interactive map.
+- [The streets of a city, for a car, a bike and a walker](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/20_city_routing_car_bike_foot.ipynb): build one network of the streets of Boston and Cambridge for three travellers, compare their routes, see the turn restrictions, join the streets to the sea lanes.
+- [The same trip, for four vehicles](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/21_truck_restrictions_and_profiles.ipynb): build the streets of Boston for a car, a bike and two trucks of two sizes, compare their routes and their hours, find the tag of OpenStreetMap that closes a street to a truck.
+- [Delivery rounds that save fuel on the slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/22_elevation_and_fuel_routing.ipynb): build the streets of Mexico City for a truck, with their climbs. Plan one delivery round with the fewest km and with the fewest litres, without and with the opening hours of the shops.
+- [Car routes from an OSMnx graph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/23_osmnx_integration.ipynb): load a graph of OSMnx, a library that downloads OpenStreetMap data, and compare the fastest and the shortest route.
 
 **Your own data, and the inside of scgraph**
 
-- [Your own graph, your own lines and your own grid](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/your_own_graph_and_grid.ipynb): search a graph without coordinates, a graph of your own points, the lines of a GeoJSON file and a grid with obstacles.
-- [The order of the nodes, and `SnapIndex`](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/snap_index.ipynb): see the Hilbert order of the nodes at the scale of the world, of a city and of a district, and index your own points.
+- [Your own graph, your own lines and your own grid](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/30_custom_graphs_and_grids.ipynb): search a graph without coordinates, a graph of your own points, the lines of a GeoJSON file and a grid with obstacles.
+- [The order of the nodes, and `SnapIndex`](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/31_spatial_snapping_and_hilbert.ipynb): see the Hilbert order of the nodes at the scale of the world, of a city and of a district, and index your own points.
 
 ## Public API
 
