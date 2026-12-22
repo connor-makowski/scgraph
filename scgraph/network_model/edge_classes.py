@@ -207,6 +207,16 @@ class EdgeClasses:
         """
         self.class_table = [dict(class_row) for class_row in class_table]
         check_class_count(len(self.class_table))
+        # Map every uint8 class id to `(edge_class, edge_mode)` once.
+        class_names_and_edge_modes: list[tuple[str | None, str | None]] = [
+            (None, None)
+        ] * 256
+        for class_id, class_row in enumerate(self.class_table):
+            class_names_and_edge_modes[class_id] = (
+                class_row["name"],
+                class_row["edge_mode"],
+            )
+        self.class_names_and_edge_modes = tuple(class_names_and_edge_modes)
         if node_first_edge_ids is None:
             # Such a geograph has no loaded edge.
             node_first_edge_ids, edge_destination_node_ids = array(

@@ -793,10 +793,11 @@ class GeoGraph(
         self._sync_graph_edits()
         if targets is None:
             self.graph_object.reset_cache()
-            # Drop cached edge arrays and class id array while preserving
-            # `_elevations` and `_arrays_of_loaded_edges`.
+            # Drop cached edge arrays, class ids and travel profile access
+            # while preserving `_elevations` and `_arrays_of_loaded_edges`.
             self._edge_arrays = None
             self._edge_class_ids = None
+            self._edge_travel_profile_access = None
         if "metrics" in selected:
             self._drop_metrics_for_travel_profiles(self.metrics)
             for metric_record in self._metrics.values():

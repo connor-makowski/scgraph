@@ -19,10 +19,10 @@ except ImportError:
 class GeoGraphEdges:
     """The edges of a `GeoGraph`, each with its class."""
 
-    # The travel profile access of each edge of `graph_object`, by edge id, as
-    # `_read_edge_is_open_to_travel_profile` read it. None before its first call
+    # `_edge_travel_profile_access` stores the travel profile access of each
+    # edge by edge id. It is None before the first read, after `reset_cache()`,
     # and after an edit.
-    _edge_travel_profile_access: array | None = None
+    _edge_travel_profile_access: array | memoryview | None = None
 
     @property
     def class_table(self) -> list[dict]:
@@ -120,16 +120,18 @@ class GeoGraphEdges:
             )
         return network
 
-    def _read_edge_is_open_to_travel_profile(
-        self, travel_profile_id: int
-    ) -> bytes:
-        # One byte for each edge, by edge id: 1 when the travel profile may take
-        # the edge, 0 otherwise. An access of 255 has every bit set, so it opens
-        # the edge to every travel profile.
+    def _read_edge_travel_profile_access(self) -> array | memoryview | None:
+        # Return the travel profile access of each edge of `graph_object`, by
+        # edge id, or None for a geograph without travel profiles. A loaded
+        # network file sets it; otherwise the first call computes it, and again
+        # after `reset_cache()` or an edit.
         node_first_edge_ids, edge_destination_node_ids, _ = (
             self._read_edge_arrays()
         )
-        if self._edge_travel_profile_access is None:
+        if (
+            self._edge_travel_profile_access is None
+            and self.travel_profile_table
+        ):
             self._edge_travel_profile_access = (
                 self._edge_classes.list_values_of_edges(
                     "edge_travel_profile_access",
@@ -137,8 +139,20 @@ class GeoGraphEdges:
                     edge_destination_node_ids,
                 )
             )
-        return bytes(self._edge_travel_profile_access).translate(
-            bytes(access >> travel_profile_id & 1 for access in range(256))
+        return self._edge_travel_profile_access
+
+    def _read_edge_is_open_to_travel_profile(
+        self, travel_profile_id: int
+    ) -> bytes:
+        # One byte for each edge, by edge id: 1 when the travel profile may take
+        # the edge, 0 otherwise. An access of 255 has every bit set, so it opens
+        # the edge to every travel profile.
+        access = self._read_edge_travel_profile_access()
+        if access is None:
+            _, edge_destination_node_ids, _ = self._read_edge_arrays()
+            return b"\x01" * len(edge_destination_node_ids)
+        return bytes(access).translate(
+            bytes(value >> travel_profile_id & 1 for value in range(256))
         )
 
     def _sync_graph_edits(self) -> bool:
@@ -191,21 +205,25 @@ class GeoGraphEdges:
         edge_class_ids: array | memoryview | None = None,
         arrays_of_loaded_edges: dict | None = None,
         elevations: dict | None = None,
+        edge_travel_profile_access: array | memoryview | None = None,
     ) -> None:
         # Keep the arrays of the edges of `graph_object` for `_read_edge_arrays`:
         # `node_first_edge_ids`, `edge_destination_node_ids` and the lengths. `edge_class_ids` gives the
         # class id of each of these edges when a network file holds it. With
-        # None, `_read_edge_class_ids` computes it. `arrays_of_loaded_edges`
-        # gives the other arrays of these edges that the geograph passes on, by
-        # name, such as `edge_is_bridge_or_tunnel` (`load_from_osm`).
-        # `elevations` gives the elevation arrays of the network, by their names
-        # in a network file, when a network file holds them. `add_elevations`
-        # computes them otherwise. An edit calls this method without these
-        # arrays, because the edges change.
+        # None, `_read_edge_class_ids` computes it. `edge_travel_profile_access`
+        # gives the travel profile access of each edge when a network file holds
+        # it. With None, `_read_edge_travel_profile_access` computes it.
+        # `arrays_of_loaded_edges` gives the other arrays of these edges that
+        # the geograph passes on, by name, such as `edge_is_bridge_or_tunnel`
+        # (`load_from_osm`). `elevations` gives the elevation arrays of the
+        # network, by their names in a network file, when a network file holds
+        # them. `add_elevations` computes them otherwise. An edit calls this
+        # method without these arrays, because the edges change.
         self._edge_arrays = edge_arrays
         self._edge_arrays_graph = self.graph_object
         self._edge_arrays_edit_count = self.graph_object._edit_count
         self._edge_class_ids = edge_class_ids
+        self._edge_travel_profile_access = edge_travel_profile_access
         self._arrays_of_loaded_edges = arrays_of_loaded_edges
         self._elevations = elevations
 
@@ -257,16 +275,25 @@ class GeoGraphEdges:
             raise ValueError(f"Node {origin_id} is not in the geograph")
         self._edge_classes.check_class(edge_class)
         travel_profile_id = self._find_travel_profile_id(travel_profile)
+        if (
+            origin_id is None
+            and travel_profile_id is None
+            and edge_class is None
+        ):
+            return list(self._iter_edge_dicts())
         edges = self._iter_edges(origin_id)
         if travel_profile_id is not None:
-            if origin_id is None:
-                is_open = self._read_edge_is_open_to_travel_profile(
-                    travel_profile_id
-                )
+            edge_travel_profile_access = (
+                self._read_edge_travel_profile_access()
+                if origin_id is None
+                else self._edge_travel_profile_access
+            )
+            if edge_travel_profile_access is not None:
+                profile_bit = 1 << travel_profile_id
                 edges = (
                     (edge_origin_id, edge_id)
                     for edge_origin_id, edge_id in edges
-                    if is_open[edge_id]
+                    if edge_travel_profile_access[edge_id] & profile_bit
                 )
             else:
                 # A single-node read checks each outgoing edge directly,
@@ -284,17 +311,38 @@ class GeoGraphEdges:
                     & 1
                 )
         if edge_class is not None:
-            find_class = self._edge_classes.find_class
-            edges = (
-                (edge_origin_id, edge_id)
-                for edge_origin_id, edge_id in edges
-                if find_class(
-                    edge_origin_id, edge_destination_node_ids[edge_id]
-                )["name"]
-                == edge_class
+            edge_class_ids = (
+                self._read_edge_class_ids()
+                if origin_id is None
+                else self._edge_class_ids
             )
+            if edge_class_ids is not None:
+                selected_class_id = self.classes.index(edge_class)
+                edges = (
+                    (edge_origin_id, edge_id)
+                    for edge_origin_id, edge_id in edges
+                    if edge_class_ids[edge_id] == selected_class_id
+                )
+            else:
+                find_class = self._edge_classes.find_class
+                edges = (
+                    (edge_origin_id, edge_id)
+                    for edge_origin_id, edge_id in edges
+                    if find_class(
+                        edge_origin_id, edge_destination_node_ids[edge_id]
+                    )["name"]
+                    == edge_class
+                )
+        if origin_id is None:
+            # Materialize class and access arrays once before iterating filtered
+            # full-graph edges.
+            self._read_edge_class_ids()
+            self._read_edge_travel_profile_access()
         return list(
-            self._iter_edge_dicts(edges, travel_profile_id=travel_profile_id)
+            self._iter_edge_dicts(
+                edges,
+                travel_profile_id=travel_profile_id,
+            )
         )
 
     def _iter_edges(
@@ -319,20 +367,41 @@ class GeoGraphEdges:
 
     def _iter_edge_dicts(
         self,
-        edges: Iterable[tuple[int, int]],
+        edges: Iterable[tuple[int, int]] | None = None,
         *,
         include_metrics: Iterable[str] | None = None,
         computing: frozenset[str] = frozenset(),
         travel_profile_id: int | None = None,
     ) -> Iterator[dict]:
         """Yield the dictionary of each edge, as `get_edges` returns it. `edges`
-        gives each edge as (origin id, edge id). When `include_metrics` is given,
-        only those metrics (excluding any in `computing`) are populated. A metric by
-        travel profile needs `travel_profile_id`: without it, it is left out."""
+        gives each edge as (origin id, edge id), or None for every edge of the
+        geograph. When `include_metrics` is given, only those metrics (excluding
+        any in `computing`) are populated. A metric by travel profile needs
+        `travel_profile_id`: without it, it is left out."""
         _, edge_destination_node_ids, lengths = self._read_edge_arrays()
         find_class = self._edge_classes.find_class
         find_value = self._edge_classes.find_value
+        has_classes = bool(self.class_table)
+        class_names_and_edge_modes = (
+            self._edge_classes.class_names_and_edge_modes
+        )
         travel_profiles = self.travel_profiles
+        if edges is None:
+            edges = self._iter_edges()
+            edge_class_ids = self._read_edge_class_ids()
+            edge_travel_profile_access = (
+                self._read_edge_travel_profile_access()
+                if travel_profiles
+                else None
+            )
+        else:
+            edge_class_ids = self._edge_class_ids
+            edge_travel_profile_access = (
+                self._edge_travel_profile_access if travel_profiles else None
+            )
+        # Cache the open travel profile names for each access byte seen here.
+        # Small reads then avoid building all 256 entries.
+        travel_profiles_by_access: dict[int, tuple[str, ...]] = {}
         if include_metrics is not None:
             metrics = self._read_metrics(compute_weights=False)
             weights_of_metrics = []
@@ -357,43 +426,66 @@ class GeoGraphEdges:
         # A value is in tenths of the unit of its key: decimetres for metres,
         # and permille for percent (`scgraph.network_model.elevations`).
         elevations = self._elevations or {}
-        elevation_values = [
-            (key, elevations[name])
-            for key, name in (
-                ("elevation_gain", "edge_elevation_gains_dm"),
-                ("elevation_loss", "edge_elevation_losses_dm"),
-                ("steepest_grade_percent", "edge_steepest_grades_permille"),
-            )
-            if name in elevations
-        ]
+        edge_elevation_gains_dm = elevations.get("edge_elevation_gains_dm")
+        edge_elevation_losses_dm = elevations.get("edge_elevation_losses_dm")
+        edge_steepest_grades_permille = elevations.get(
+            "edge_steepest_grades_permille"
+        )
         for origin_id, edge_id in edges:
             destination_id = edge_destination_node_ids[edge_id]
-            class_row = find_class(origin_id, destination_id)
-            edge = {
+            if edge_class_ids is not None:
+                edge_class_name, edge_mode = class_names_and_edge_modes[
+                    edge_class_ids[edge_id]
+                ]
+            elif has_classes:
+                class_row = find_class(origin_id, destination_id)
+                edge_class_name = class_row["name"]
+                edge_mode = class_row["edge_mode"]
+            else:
+                edge_class_name = None
+                edge_mode = None
+            edge: dict[str, object] = {
                 "origin_id": origin_id,
                 "destination_id": destination_id,
                 "length": lengths[edge_id],
-                "edge_class": class_row["name"],
-                "edge_mode": class_row["edge_mode"],
-                "metric_weights": {
-                    name: weights[edge_id]
-                    for name, weights in weights_of_metrics
-                },
-                **{
-                    key: values[edge_id] / 10
-                    for key, values in elevation_values
-                },
+                "edge_class": edge_class_name,
+                "edge_mode": edge_mode,
+                "metric_weights": (
+                    {
+                        name: weights[edge_id]
+                        for name, weights in weights_of_metrics
+                    }
+                    if weights_of_metrics
+                    else {}
+                ),
             }
-            if travel_profiles:
-                # Bit i of the access is 1 when travel profile i may take the edge
-                access = find_value(
-                    "edge_travel_profile_access", origin_id, destination_id
+            if edge_elevation_gains_dm is not None:
+                edge["elevation_gain"] = edge_elevation_gains_dm[edge_id] / 10
+            if edge_elevation_losses_dm is not None:
+                edge["elevation_loss"] = edge_elevation_losses_dm[edge_id] / 10
+            if edge_steepest_grades_permille is not None:
+                edge["steepest_grade_percent"] = (
+                    edge_steepest_grades_permille[edge_id] / 10
                 )
-                edge["travel_profiles"] = [
-                    name
-                    for profile_id, name in enumerate(travel_profiles)
-                    if access >> profile_id & 1
-                ]
+            if travel_profiles:
+                access = (
+                    edge_travel_profile_access[edge_id]
+                    if edge_travel_profile_access is not None
+                    else find_value(
+                        "edge_travel_profile_access", origin_id, destination_id
+                    )
+                )
+                open_profiles = travel_profiles_by_access.get(access)
+                if open_profiles is None:
+                    # Bit i of the access byte is 1 when travel profile i may
+                    # take the edge.
+                    open_profiles = tuple(
+                        name
+                        for profile_id, name in enumerate(travel_profiles)
+                        if access >> profile_id & 1
+                    )
+                    travel_profiles_by_access[access] = open_profiles
+                edge["travel_profiles"] = list(open_profiles)
             yield edge
 
     def _find_edge_ids_of_path(self, path: list[int]) -> list[int]:
