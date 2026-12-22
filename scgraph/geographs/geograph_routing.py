@@ -1751,10 +1751,14 @@ class GeoGraphRouting:
             )
             if output_coordinate_path == "list_of_tuples":
                 for route_or_leg in (route, *route.get("legs", ())):
-                    route_or_leg["coordinate_path"] = [
-                        points_of_routes.setdefault(point, point)
-                        for point in route_or_leg["coordinate_path"]
-                    ]
+                    coordinate_path = route_or_leg["coordinate_path"]
+                    route_or_leg["coordinate_path"] = list(
+                        map(
+                            points_of_routes.setdefault,
+                            coordinate_path,
+                            coordinate_path,
+                        )
+                    )
             if travel_profile_id is not None:
                 route["travel_profiles"] = [route.pop("travel_profile")]
             routes.append(route)
