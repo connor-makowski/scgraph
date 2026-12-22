@@ -264,6 +264,18 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 
 The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
+**A long trip with less memory.** The first route in a metric prepares a graph of the whole network, and the geograph keeps it. So the memory grows with the size of the network and with the number of metrics. A trip across a continent changes little without the secondary roads. Drop them, and keep the travel profile of your trip only:
+
+```python
+europe = GeoGraph.load_geograph("europe")
+europe = europe.select(
+    classes=[name for name in europe.classes if not name.startswith("secondary")],
+    travel_profiles=["car"],
+)
+```
+
+Keep the secondary roads for a trip inside a region, and for a bike.
+
 **`select` or a metric.** `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops every edge of another class, also the connectors between a rail terminal and its line. To route a freight train on the main lines only, close the other classes in a metric:
 
 ```py
