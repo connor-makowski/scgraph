@@ -277,7 +277,6 @@ def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
         nodes=[[0.0, 0.0], [0.0, 2.0]],
         shapes=[{1: [[1.0, 1.0]]}, {}],
     )
-    network.nodes[1] = [0.0, 2.0]
     route = network.get_route(
         {"latitude": 0.0, "longitude": 0.0},
         {"latitude": 0.0, "longitude": 2.0},
@@ -290,6 +289,28 @@ def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
 
     assert network.nodes[0] == (0.0, 0.0)
     assert network.intermediate_nodes == [{1: [(1.0, 1.0)]}, {}]
+
+
+def test_a_route_gives_a_tuple_for_each_point_that_the_caller_writes():
+    network = GeoGraph(
+        graph=[{1: 300.0}, {}],
+        nodes=[(0.0, 0.0), (0.0, 1.0)],
+        shapes=[{1: [(0.5, 0.5)]}, {}],
+    )
+
+    network.nodes[1] = [0.0, 2.0]
+    network.intermediate_nodes[0][1] = [[1.0, 1.0]]
+    route = network.get_route(
+        {"latitude": 0.0, "longitude": 0.0},
+        {"latitude": 0.0, "longitude": 2.0},
+    )
+
+    # The first and the last point are the two points of the query
+    assert route["coordinate_path"][1:-1] == [
+        (0.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 2.0),
+    ]
 
 
 def test_a_change_of_the_list_of_the_caller_moves_no_node():
