@@ -1241,11 +1241,11 @@ class GeoGraphIO:
             - List of dictionaries with the following keys:
                 - geograph: GeoGraph
                     - Geograph object to use for the shortest route calculation.
-                - origin: dict[float|float]
-                    - Origin coordinates
+                - origin: tuple | list | dict
+                    - The origin, as a point of `get_route`
                     - EG: {"latitude":39.2904, "longitude":-76.6122}
-                - destination: dict[float|int]
-                    - Destination coordinates
+                - destination: tuple | list | dict
+                    - The destination, as a point of `get_route`
                     - EG: {"latitude":39.2904, "longitude":-76.6122}
                 - properties: dict
                     - Dictionary with the properties of the route

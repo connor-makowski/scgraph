@@ -302,6 +302,21 @@ def test_a_change_of_the_list_of_the_caller_moves_no_node():
     assert network.nodes[1] == (0.0, 2.0)
 
 
+# With the snap type "all", the route also computes the distance between the two
+# points before it searches
+@pytest.mark.parametrize("origin_snap_type", ["closest", "all"])
+def test_a_route_can_start_and_end_at_points_that_the_geograph_returned(
+    basic_geograph, origin_snap_type
+):
+    route = basic_geograph.get_route(
+        origin=basic_geograph.nodes[0],
+        destination=basic_geograph.nodes[5],
+        origin_snap_type=origin_snap_type,
+    )
+
+    assert_result(route, _EXPECTED)
+
+
 def test_snap_type_all_finds_the_nodes_on_the_other_side_of_longitude_180():
     # The origin, at longitude 179.9, is 0.2 degrees west of node 0 and 0.9
     # degrees east of node 2. The way through node 2 is much longer.

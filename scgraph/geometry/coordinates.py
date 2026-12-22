@@ -93,17 +93,19 @@ def read_query_point(point: object, argument: str) -> tuple[float, float]:
     `get_route`, `get_pareto_routes`, `get_closest_node_id`, `get_weight_matrix`,
     `get_weight_matrices`, `add_coord_node`, `add_coord_edge` and
     `get_multi_path_geojson` call this
-    function, so they raise the same errors. Example: `{"latitude": 48.85,
-    "longitude": 2.35}` gives `(48.85, 2.35)`, and a latitude of 91 raises a
-    ValueError.
+    function, so they take the same points and raise the same errors. Example:
+    `(48.85, 2.35)` and `{"latitude": 48.85, "longitude": 2.35}` both give
+    `(48.85, 2.35)`, and a latitude of 91 raises a ValueError.
 
     Args:
-        point: A mapping with the keys 'latitude' and 'longitude', in degrees.
+        point: A tuple or a list (latitude, longitude), or a mapping with the keys
+            'latitude' and 'longitude', in degrees.
         argument: The name of the argument, such as 'origin', for the messages.
 
     Raises:
-        TypeError: `point` is not a mapping.
-        ValueError: `point` has no 'latitude' or no 'longitude' key.
+        TypeError: `point` is not a tuple, a list or a mapping.
+        ValueError: `point` does not hold two values, or has no 'latitude' or no
+            'longitude' key.
         TypeError: The latitude or the longitude is not a number, such as a
             string or a bool.
         ValueError: The latitude is not from -90 to 90, or is NaN.
@@ -115,15 +117,24 @@ def read_query_point(point: object, argument: str) -> tuple[float, float]:
         latitude = point.get("latitude")  # type: ignore[attr-defined]
         longitude = point.get("longitude")  # type: ignore[attr-defined]
     except AttributeError:
-        raise TypeError(
-            f"{argument} must be a mapping with 'latitude' and 'longitude' keys, "
-            f"not {type(point).__name__} ({point!r})."
-        ) from None
-    if latitude is None or longitude is None:
-        raise ValueError(
-            f"{argument} must contain 'latitude' and 'longitude' keys: "
-            f"got {point!r}."
-        )
+        if not isinstance(point, (tuple, list)):
+            raise TypeError(
+                f"{argument} must be a point (latitude, longitude), or a mapping "
+                "with 'latitude' and 'longitude' keys, not "
+                f"{type(point).__name__} ({point!r})."
+            ) from None
+        if len(point) != 2:
+            raise ValueError(
+                f"{argument} must hold two values, (latitude, longitude): got "
+                f"{point!r}."
+            ) from None
+        latitude, longitude = point
+    else:
+        if latitude is None or longitude is None:
+            raise ValueError(
+                f"{argument} must contain 'latitude' and 'longitude' keys: "
+                f"got {point!r}."
+            )
     lat_type = type(latitude)
     lon_type = type(longitude)
     # A comparison with NaN is false and an infinity is out of range, so the
@@ -144,9 +155,15 @@ def read_query_point(point: object, argument: str) -> tuple[float, float]:
                 f"{argument} {name} must be a number, not {value!r}"
             )
         if not -limit <= value <= limit:
+            # A pair in the order of GeoJSON has the longitude first
+            order = (
+                ". The order is (latitude, longitude)"
+                if isinstance(point, (tuple, list))
+                else ""
+            )
             raise ValueError(
                 f"{argument} {name} must be from {-limit} to {limit}, "
-                f"not {value!r}"
+                f"not {value!r}{order}"
             )
     return (float(latitude), float(longitude))
 

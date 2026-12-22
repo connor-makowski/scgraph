@@ -250,6 +250,7 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
     [
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 91}),
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 0}),
+        lambda geograph: geograph.add_coord_node(coord_dict=(0, 0, 0)),
         lambda geograph: geograph.add_haversine_edge(
             origin_id=0, destination_id=9
         ),
@@ -329,8 +330,9 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.load_from_scgraph(
             "missing.scgraph", lazy="yes"
         ),
-        # A point is a dict, and a coordinate is a number
-        lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
+        # A point is a pair or a dict, and a coordinate is a number
+        lambda geograph: geograph.add_coord_node(coord_dict="00"),
+        lambda geograph: geograph.add_coord_node(coord_dict=("0", 0)),
         lambda geograph: geograph.add_coord_node(
             coord_dict={"latitude": "0", "longitude": 0}
         ),

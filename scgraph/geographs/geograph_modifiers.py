@@ -4,6 +4,8 @@ This module is internal. `GeoGraphModifiers` is the mixin of `GeoGraph` that add
 nodes and edges, by id or by coordinates.
 """
 
+from collections.abc import Sequence
+
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
 from scgraph.infrastructure.deprecations import (
@@ -150,8 +152,8 @@ class GeoGraphModifiers:
 
     def add_coord_edge(
         self,
-        origin_coord_dict: dict[str, float],
-        destination_coord_dict: dict[str, float],
+        origin_coord_dict: dict[str, float] | Sequence[float],
+        destination_coord_dict: dict[str, float] | Sequence[float],
         symmetric: bool = True,
         length: float | None = None,
         circuity: float = 1,
@@ -168,12 +170,12 @@ class GeoGraphModifiers:
         Required Arguments:
 
         - `origin_coord_dict`
-            - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude' for the origin node. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: tuple | list | dict, of int | float
+            - What: A pair `(latitude, longitude)`, or a dictionary with the keys 'latitude' and 'longitude', for the origin node. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - Note: The function will find the closest node in the graph to these coordinates and use that as the origin node for the edge
         - `destination_coord_dict`
-            - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude' for the destination node. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: tuple | list | dict, of int | float
+            - What: A pair `(latitude, longitude)`, or a dictionary with the keys 'latitude' and 'longitude', for the destination node. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - Note: The function will find the closest node in the graph to these coordinates and use that as the destination node for the edge
 
         Optional Arguments:
@@ -222,7 +224,7 @@ class GeoGraphModifiers:
 
     def add_coord_node(
         self,
-        coord_dict: dict[str, float],
+        coord_dict: dict[str, float] | Sequence[float],
         auto_edge: bool = True,
         circuity: float = 1,
         snap_type: str = "quadrant",
@@ -246,8 +248,8 @@ class GeoGraphModifiers:
         Required Arguments:
 
         - `coord_dict`
-            - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: tuple | list | dict, of int | float
+            - What: A pair `(latitude, longitude)`, or a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 
