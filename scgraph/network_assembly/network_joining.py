@@ -42,8 +42,11 @@ could not leave the port by road. When the node is the same for two travel profi
 they share the connector. A connector is open to every travel profile when it
 serves all those of the network, or when the network has no travel profiles.
 
-A travel profile gets no connector when no edge that it may take leaves a node within
-the limit.
+A travel profile gets no connector to a node that no edge open to it leaves.
+
+A limit: the roads open to a travel profile can have a small part near a hub and a larger
+part farther away, within 20 km. The connector goes to the larger part, so a route of
+this profile cannot go from the small part to the hub.
 
 A junction of turn restrictions has several nodes at one point
 (`scgraph.network_model.turn_restrictions`). The connector from a hub enters the
@@ -104,8 +107,8 @@ import math
 import warnings
 from array import array
 from collections.abc import Callable, Sequence
-from itertools import chain, compress, repeat
-from operator import add
+from itertools import chain, compress, islice, repeat
+from operator import add, lt, mul
 
 from scgraph.geometry.coordinates import (
     decode_coordinates,
@@ -186,24 +189,24 @@ class LandConnectorSearch:
             travel_profile_count: The count of the travel profiles of
                 `edge_travel_profile_access`, or 0 without this array.
         """
-        self._node_first_edge_ids = node_first_edge_ids
-        self._edge_travel_profile_access = edge_travel_profile_access
         # For each travel profile, the count of the nodes of the component of each
         # node. A network without travel profiles has one such array.
-        self._node_counts_of_components = []
-        for travel_profile_id in range(max(travel_profile_count, 1)):
-            edges = node_first_edge_ids, edge_destination_node_ids
-            if travel_profile_count:
-                edges = build_graph_of_flagged_edges(
-                    *edges,
+        self._node_counts_of_components = [
+            _count_nodes_of_component_of_each_node(
+                *build_graph_of_flagged_edges(
+                    node_first_edge_ids,
+                    edge_destination_node_ids,
                     flag_edges_open_to(
                         travel_profile_id, edge_travel_profile_access
                     ),
                 )
-            labels, node_counts = find_strongly_connected_components(*edges)
-            self._node_counts_of_components.append(
-                array("i", map(node_counts.__getitem__, labels))
             )
+            for travel_profile_id in range(travel_profile_count)
+        ] or [
+            _count_nodes_of_component_of_each_node(
+                node_first_edge_ids, edge_destination_node_ids
+            )
+        ]
         points = memoryview(node_points)
         self.near_nodes = NearNodes(points[0::2], points[1::2])
 
@@ -236,10 +239,9 @@ class LandConnectorSearch:
             for _, km, node_id in sorted(
                 (-node_counts[node_id], km, node_id)
                 for km, node_id in near_nodes
+                if node_counts[node_id]
             ):
-                if self._can_leave(
-                    node_id, travel_profile_id
-                ) and is_connector_allowed_fn(node_id, km):
+                if is_connector_allowed_fn(node_id, km):
                     _, access = found.get(node_id, (km, 0))
                     found[node_id] = km, access | 1 << travel_profile_id
                     break
@@ -251,20 +253,22 @@ class LandConnectorSearch:
                 found[node_id] = km, OPEN_TO_EVERY_TRAVEL_PROFILE
         return found
 
-    def _can_leave(self, node_id, travel_profile_id):
-        # Whether an edge that the travel profile may take leaves the node. A
-        # component of one node can be a node of a road that is closed to the
-        # profile.
-        if self._edge_travel_profile_access is None:
-            return True
-        return any(
-            access >> travel_profile_id & 1
-            for access in self._edge_travel_profile_access[
-                self._node_first_edge_ids[node_id] : self._node_first_edge_ids[
-                    node_id + 1
-                ]
-            ]
-        )
+
+def _count_nodes_of_component_of_each_node(
+    node_first_edge_ids, edge_destination_node_ids
+):
+    """The count of the nodes of the strongly connected component of each node, or 0 for
+    a node that no edge leaves, such as a node of a road closed to a travel profile.
+    """
+    labels, node_counts = find_strongly_connected_components(
+        node_first_edge_ids, edge_destination_node_ids
+    )
+    has_leaving_edge = map(
+        lt, node_first_edge_ids, islice(node_first_edge_ids, 1, None)
+    )
+    return array(
+        "i", map(mul, map(node_counts.__getitem__, labels), has_leaving_edge)
+    )
 
 
 def join_network_arrays(
@@ -749,11 +753,11 @@ def _find_connectors(
         )
         edges[destination_id] = km, class_name, access_before | access
 
-    def add_connector(hub_id, junction, *connector):
+    def add_connector(origin_id, junction, km, class_name, access):
         # The connector enters the first node of the junction, and leaves from each
-        add_edge(hub_id, junction[0], *connector)
+        add_edge(origin_id, junction[0], km, class_name, access)
         for node_id in junction:
-            add_edge(node_id, hub_id, *connector)
+            add_edge(node_id, origin_id, km, class_name, access)
 
     names_of_networks = [
         [row.get("name") for row in table] for table in node_mode_tables

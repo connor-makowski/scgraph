@@ -324,7 +324,7 @@ world = GeoGraph.load_geograph("world_multimodal").select(node_modes=["sea", "po
 door_to_door = GeoGraph.join([paris, boston, world])
 ```
 
-- A connector joins a port or an airport to a road node within 20 km. It joins a rail terminal to a road node within 20 km, or to a rail node within 10 km. Its length is the straight line times 1.2. Each travel profile gets the closest road node that it can use, so a port next to a motorway has a second connector, for the bikes. `hub_node_modes` chooses the node modes of the hubs that get connectors.
+- A connector joins a port or an airport to a road node within 20 km. It joins a rail terminal to a road node within 20 km, or to a rail node within 10 km. Its length is the straight line times 1.2. Each travel profile gets the closest node of the largest connected part of the roads that it can use. So a port next to a motorway has a second connector, for the bikes. `hub_node_modes` chooses the node modes of the hubs that get connectors.
 - A road node is a node of the node mode `road`, and a rail node is a node of the node mode `rail`. A geograph whose node mode has no name gets no connector, and a warning gives its position, such as `geographs[1]`. The argument `node_mode` of `load_from_geojson`, `load_from_osm` and `load_from_osmnx_graph` gives the name.
 - `connection_points` joins two geographs at points that you give. [Joining GeoGraphs](https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#joining-geographs) shows it on two graphs of your own.
 - A join adds edges at the hubs and at the connection points only. Two geographs of neighbouring regions are not joined at their border: build them together with `build_geograph(..., regions=[...])`.

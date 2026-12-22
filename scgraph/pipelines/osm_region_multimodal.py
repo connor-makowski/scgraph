@@ -10,8 +10,8 @@ THE OPTIONS
 - `travel_profiles` and `travel_profile_rules`: the travel profiles of the roads, as
   the arguments of `GeoGraph.load_from_osm`. `car`, `truck` and `bike` by default, as
   in the released networks. Each profile chooses its open roads and ferries, their
-  directions and its forbidden turns. A railway, a sea lane, a flight and a connector
-  are open to every profile.
+  directions and its forbidden turns. A railway, a sea lane and a flight are open to
+  every profile. A connector is open to the profiles that it serves.
 - `classes`: the classes of the roads and of the ferries, as the argument of
   `GeoGraph.load_from_osm`. `CLASSES_OF_RELEASED_NETWORKS` by default:
   `MAIN_ROADS + FERRIES`, as in the released networks. A name is

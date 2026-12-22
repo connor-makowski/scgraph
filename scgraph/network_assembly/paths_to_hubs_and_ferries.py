@@ -3,9 +3,10 @@
 WHAT IT ANSWERS
 
 `GeoGraph.select(classes=...)` keeps the edges of some classes, such as the main
-roads. In a network, a port has one connector to the roads, and this connector goes to
-the closest road. This road is often a small one. Without the small roads, the port
-would be cut from the main roads. A ferry has the same problem at each of its ends.
+roads. In a network, each travel profile has one connector from a port to the roads.
+This connector goes to a road near the port, and this road is often a small one. Without
+the small roads, the port would be cut from the main roads. A ferry has the same problem
+at each of its ends.
 
 `keep_paths_to_hubs_and_ferries` also keeps the edges that join these places to the
 kept roads: for each of them, a path to the kept roads, and a path back. These edges can

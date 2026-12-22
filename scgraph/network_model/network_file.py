@@ -96,10 +96,10 @@ class ArrayFormat(NamedTuple):
     # contraction keeps a node where the value changes, and a contracted edge
     # gets the value of its members.
     is_equal_along_chain: bool = False
-    # The value of an edge that has no data in this array, such as a connector
-    # of a join. A join and a geograph carry the array only with such a value.
-    # None for an array with its own rule (the lengths, the elevations), or
-    # that no later step reads.
+    # The value of an edge that has no data in this array, such as a flight. A
+    # join and a geograph carry the array only with such a value. None for an
+    # array with its own rule (the lengths, the elevations), or that no later
+    # step reads.
     value_without_data: int | None = None
 
 

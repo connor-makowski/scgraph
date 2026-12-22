@@ -331,13 +331,13 @@ def _build_land_connector(
 ):
     """`connect(hub)` -> [(node of `layer`, km, shape, travel profile access)], by the
     rule of the module docstring for road and rail."""
-    access = layer.network.get("edge_travel_profile_access")
+    edge_travel_profile_access = layer.network.get("edge_travel_profile_access")
     search = LandConnectorSearch(
         layer.network["node_points"],
         layer.node_first_edge_ids,
         layer.edge_destination_node_ids,
-        access,
-        0 if access is None else travel_profile_count,
+        edge_travel_profile_access,
+        0 if edge_travel_profile_access is None else travel_profile_count,
     )
 
     def connect(hub):

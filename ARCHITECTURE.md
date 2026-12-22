@@ -785,7 +785,7 @@ The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitud
 | `edge_elevation_gains_dm` *(opt)* | `uint16` | $M$ | edge | The height that it climbs along its line, in decimetres (`add_elevations`). |
 | `edge_elevation_losses_dm` *(opt)* | `uint16` | $M$ | edge | The height that it descends along its line, in decimetres. |
 | `edge_steepest_grades_permille` *(opt)* | `uint16` | $M$ | edge | Its steepest grade, in permille, in its direction. A file with the other elevation arrays may lack it. |
-| `node_elevations_m` *(opt)* | `int16` | $N$ | node | Its elevation in metres above the EGM96 geoid (mean sea level), -32768 on a void, 0 for a node of the node mode `sea`; a port has the elevation of the road or rail node that its connector joins. A file holds the elevations of the nodes and the gains and losses of the edges, or none of them. |
+| `node_elevations_m` *(opt)* | `int16` | $N$ | node | Its elevation in metres above the EGM96 geoid (mean sea level), -32768 on a void, 0 for a node of the node mode `sea`; a port has the elevation of the closest road node, or else rail node, that its connectors join. A file holds the elevations of the nodes and the gains and losses of the edges, or none of them. |
 | `node_points` | `int32` or `float64` | $N \times 2$ | node | Its latitude, then its longitude. |
 | `external_node_ids` *(opt)* | `int32` or `int64` | $N$ | node | Its id outside this network, such as a 64-bit OpenStreetMap id. |
 | `edge_first_shape_point_ids` *(opt)* | `int32` | $M + 1$ | edge, and one more | The id of its first shape point: edge $e$ has points `edge_first_shape_point_ids[e]` to `edge_first_shape_point_ids[e+1] - 1`. |

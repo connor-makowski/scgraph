@@ -69,39 +69,32 @@ def test_a_port_joins_the_road_of_another_geograph_within_20_km():
     assert route["length"] == pytest.approx(10 + connector_km + 94.5)
 
 
-@pytest.mark.parametrize(
-    "access_of_motorway, connectors",
-    [
-        # The motorway is closed to bikes: the bikes join the next road
-        (0b01, [(0.01, ["car"]), (0.03, ["bike"])]),
-        # Every travel profile may take the closest road
-        (0b11, [(0.01, ["car", "bike"])]),
-    ],
-)
-def test_a_port_joins_for_each_travel_profile_the_closest_road_open_to_it(
-    tmp_path, access_of_motorway, connectors
-):
-    # A motorway from node 0 to node 1, then a road for cars and bikes to node 2.
-    # The port is at longitude 0.
+def _roads_with_travel_profiles(folder, travel_profiles, longitudes, accesses):
+    # A geograph of road nodes in a line, with an edge in each direction between two
+    # neighbours. `accesses` gives the travel profile access of each such pair.
     roads = GeoGraph.load_from_scgraph(
         write_network_of_points_and_edges(
-            tmp_path / "roads.scgraph",
-            [{"name": "car"}, {"name": "bike"}],
-            [(0, 0.01), (0, 0.03), (0, 0.06)],
-            [
-                (0, 1, access_of_motorway),
-                (1, 0, access_of_motorway),
-                (1, 2, 0b11),
-                (2, 1, 0b11),
-            ],
+            folder / f"{'_'.join(travel_profiles)}.scgraph",
+            [{"name": name} for name in travel_profiles],
+            [(0, longitude) for longitude in longitudes],
+            sorted(
+                edge
+                for node_id, access in enumerate(accesses)
+                for edge in (
+                    (node_id, node_id + 1, access),
+                    (node_id + 1, node_id, access),
+                )
+            ),
         ),
     )
     roads.node_mode_table = [{"name": "road"}]
+    return roads
 
-    joined = GeoGraph.join([roads, _port_and_sea(0)])
 
+def _get_connectors_of_port(joined):
+    # The longitude of the road node and the travel profiles of each connector
     (port,) = joined.get_nodes(node_mode="port")
-    assert [
+    return [
         (
             joined.nodes[edge["destination_id"]][1],
             edge["travel_profiles"],
@@ -109,7 +102,51 @@ def test_a_port_joins_for_each_travel_profile_the_closest_road_open_to_it(
         for edge in joined.get_edges(
             origin_id=port["node_id"], edge_class="road_connector"
         )
-    ] == connectors
+    ]
+
+
+@pytest.mark.parametrize(
+    "access_of_motorway, access_of_road, connectors",
+    [
+        # The motorway is closed to bikes: the bikes join the next road
+        (0b01, 0b11, [(0.01, ["car"]), (0.03, ["bike"])]),
+        # The two travel profiles share the connector to a road open to both
+        (0b11, 0b11, [(0.01, ["car", "bike"])]),
+        # Every road is closed to bikes: the bikes get no connector
+        (0b01, 0b01, [(0.01, ["car"])]),
+    ],
+)
+def test_a_port_joins_for_each_travel_profile_the_closest_road_open_to_it(
+    tmp_path, access_of_motorway, access_of_road, connectors
+):
+    # The motorway goes from longitude 0.01 to 0.03, and the road goes on to 0.06
+    roads = _roads_with_travel_profiles(
+        tmp_path,
+        ["car", "bike"],
+        [0.01, 0.03, 0.06],
+        [access_of_motorway, access_of_road],
+    )
+
+    joined = GeoGraph.join([roads, _port_and_sea(0)])
+
+    assert _get_connectors_of_port(joined) == connectors
+
+
+def test_a_connector_keeps_its_travel_profile_when_the_tables_differ(tmp_path):
+    # A road for cars only 1.1 km east, and a road for trucks only 2.2 km west
+    east = _roads_with_travel_profiles(
+        tmp_path, ["car", "bike"], [0.01, 0.03], [0b01]
+    )
+    west = _roads_with_travel_profiles(
+        tmp_path, ["bike", "truck"], [-0.02, -0.04], [0b10]
+    )
+
+    joined = GeoGraph.join([east, west, _port_and_sea(0)])
+
+    assert sorted(_get_connectors_of_port(joined)) == [
+        (-0.02, ["truck"]),
+        (0.01, ["car"]),
+    ]
 
 
 def test_a_port_beyond_20_km_joins_no_road_and_the_join_warns():
@@ -406,6 +443,23 @@ def test_a_connector_climbs_from_the_elevation_of_one_end_to_the_other(
         for edge in joined.get_edges()
         if edge["edge_class"] == "road_connector"
     ) == [(0, 200), (200, 0)]
+
+
+def test_a_port_with_two_connectors_has_the_elevation_of_the_closest_road(
+    tmp_path,
+):
+    write_elevation_tile(tmp_path, "N00E000", RISING_EAST)
+    # The port is 2.2 km from a motorway node at 200 m, where the cars join it, and
+    # 13.3 km from a road node at 100 m, where the bikes join it
+    roads = _roads_with_travel_profiles(
+        tmp_path, ["car", "bike"], [0.05, 0.1, 0.2], [0b11, 0b01]
+    )
+    joined = GeoGraph.join([roads, _port_and_sea(0.22)])
+
+    joined.add_elevations(cache_dir=tmp_path)
+
+    (port,) = joined.get_nodes(node_mode="port")
+    assert joined.get_node_elevations()[port["node_id"]] == 200
 
 
 def test_connection_points_join_two_geographs():
