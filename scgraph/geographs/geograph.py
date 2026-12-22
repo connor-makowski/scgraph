@@ -441,7 +441,7 @@ class GeoGraph(
         - The part is not the network file of this geograph: its `scgraph_file` is None
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
-        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops every edge of another class, also the connectors between two node modes. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
+        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
         - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of the world
 
         Optional Arguments:
@@ -452,7 +452,9 @@ class GeoGraph(
             - Default: None (every node mode)
         - `classes`
             - Type: Iterable[str] | None
-            - What: The names of the classes of the edges to keep (see `class_table`). An edge of another class, or without a class, is dropped
+            - What: The names of the classes of the edges to keep (see `class_table`). An edge of another class, or without a class, is dropped, with one exception
+            - Exception: A port, an airport, a rail terminal or a ferry often joins a small road. When its own class is kept, the part also keeps a path from it to the kept roads and a path back, on roads of any class. For a port or an airport, its own class is `road_connector`. `scgraph.network_assembly.paths_to_hubs_and_ferries` gives the rule. A `UserWarning` tells that the kept roads are too far from many of these places to find every path
+            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. Without `road_connector`, the ports are cut from the roads
             - Default: None (every edge)
         - `bbox`
             - Type: Sequence[float] | None
