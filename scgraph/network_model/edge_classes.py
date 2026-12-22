@@ -65,6 +65,10 @@ each of their edges is found by its two nodes.
 from array import array
 from collections.abc import Iterable, Sequence
 
+from scgraph.infrastructure.read_only_values import (
+    ReadOnlyDict,
+    build_read_only_table,
+)
 from scgraph.network_model.network_file import (
     NO_CLASS_ID,
     check_class_count,
@@ -154,7 +158,7 @@ def build_class_table(class_names: Iterable[str]) -> list[dict]:
 
 
 # What `find_class` gives for an edge without a class
-_NO_CLASS_ROW = {"name": None, "edge_mode": None}
+_NO_CLASS_ROW = ReadOnlyDict(name=None, edge_mode=None)
 
 
 def find_edge_id(
@@ -208,7 +212,7 @@ class EdgeClasses:
         Raises:
             ValueError: `class_table` has more than 255 rows.
         """
-        self.class_table = [dict(class_row) for class_row in class_table]
+        self.class_table = build_read_only_table(class_table)
         check_class_count(len(self.class_table))
         # The row of each class id, also of the id of an edge without a class
         self.class_rows_by_id = {

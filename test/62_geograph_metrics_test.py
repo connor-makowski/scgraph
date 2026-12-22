@@ -477,6 +477,8 @@ def test_the_constructor_gives_each_edge_the_class_that_edge_classes_names():
     )
 
     assert geograph.class_table == class_table
+    with pytest.raises(TypeError, match="read-only"):
+        geograph.class_table[0]["name"] = "canal"
     assert geograph.classes == ["ferry", "motorway"]
     assert _get_class_of_each_edge(geograph) == {
         (0, 1): "ferry",

@@ -9,6 +9,7 @@ from scgraph.infrastructure.argument_checks import (
     check_is_not_string,
 )
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
+from scgraph.infrastructure.read_only_values import build_read_only_table
 from scgraph.metrics.metric import check_weights
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.sources.geojson import read_line_pieces
@@ -939,7 +940,7 @@ class GeoGraphIO:
         # The nodes of the file are not sorted by node mode, so a header could not
         # give them. The file gives the node mode id of each node. A file without
         # node modes has every node in the first node mode.
-        geograph.node_mode_table = (
+        geograph.node_mode_table = build_read_only_table(
             data.get("node_mode_table") or get_default_node_mode_table()
         )
         geograph.node_mode_ids = array(

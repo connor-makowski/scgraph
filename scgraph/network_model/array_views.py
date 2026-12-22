@@ -28,6 +28,7 @@ from operator import eq, index
 from types import MappingProxyType
 
 from scgraph.geometry.coordinates import get_units_per_degree
+from scgraph.infrastructure.read_only_values import ReadOnlyList
 from scgraph.network_model.network_file import SHAPE_ARRAYS
 from scgraph.network_model.reversed_shapes import find_shape_of_reverse_edge
 
@@ -432,7 +433,11 @@ class NodePoints(_ListView, MutableSequence):
         return self._added[j]
 
     def __setitem__(self, i, value):
-        self._added[self._in_added(i)] = value
+        self._added[self._in_added(i)] = (
+            list(map(ReadOnlyList, value))
+            if isinstance(i, slice)
+            else ReadOnlyList(value)
+        )
 
     def __delitem__(self, i):
         del self._added[self._in_added(i)]
@@ -440,7 +445,7 @@ class NodePoints(_ListView, MutableSequence):
     def insert(self, i: int, value: list[float]) -> None:
         if i < len(self):
             self._own()
-        self._added.insert(i - len(self._latitudes), value)
+        self._added.insert(i - len(self._latitudes), ReadOnlyList(value))
 
     def take(self, ids: Iterable[int]) -> list[list[float]]:
         """`[nodes[i] for i in ids]` (a route's path), without a method call per node: in one
@@ -500,7 +505,7 @@ class NodePoints(_ListView, MutableSequence):
         if len(self._latitudes):
             scale = self._scale
             self._added[:0] = (
-                [latitude / scale, longitude / scale]
+                ReadOnlyList((latitude / scale, longitude / scale))
                 for latitude, longitude in zip(
                     self._latitudes, self._longitudes
                 )

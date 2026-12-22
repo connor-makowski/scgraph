@@ -74,7 +74,7 @@ The modules of `scgraph/` are in folders, one folder for each domain. A domain i
 
 | Folder | What it holds | May also import |
 |---|---|---|
-| `infrastructure` | Files and downloads, the logs of the steps, the deprecation warnings, the locks, the checks of arguments and arrays | Nothing else |
+| `infrastructure` | Files and downloads, the logs of the steps, the deprecation warnings, the locks, the checks of arguments and arrays, the read-only lists and dicts | Nothing else |
 | `geometry` | The storage of coordinates, the distances, the Hilbert order, the index of near nodes, the simplification of lines | Nothing else |
 | `search` | `Graph`, `CHGraph`, `TNRGraph`, `GridGraph`, the reductions and the Pareto paths. These modules know node ids only, and no point | Nothing else |
 | `network_model` | What a network holds: the node modes, the classes, the shapes, the turn restrictions, the elevations and the network file | `geometry`, `search` |

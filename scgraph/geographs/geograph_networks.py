@@ -54,6 +54,7 @@ from scgraph.network_distribution import (
 from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.infrastructure.files import resolve_offline
 from scgraph.network_distribution.cache_directory import resolve_cache_dir
+from scgraph.infrastructure.read_only_values import build_read_only_table
 from scgraph.infrastructure.step_logs import log_step
 
 if TYPE_CHECKING:  # Only for annotations.
@@ -118,7 +119,9 @@ def _load_network(
     # Written in Hilbert order (nodes close on the globe get close ids): node ids
     # differ from the .graphjson's, which the nodes keep as their external_node_ids
     geograph = GeoGraph.load_from_graphjson(str(cached_file))
-    geograph.node_mode_table = [{"name": None, "source": cached_file.name}]
+    geograph.node_mode_table = build_read_only_table(
+        [{"name": None, "source": cached_file.name}]
+    )
     # The save rounds the points to 1e-7 degree, as OSM: the file's compact
     # encoding (a few published ports have 9 decimals, from arcseconds)
     geograph.coordinate_dtype = "int32"

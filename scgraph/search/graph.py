@@ -145,6 +145,7 @@ from scgraph.search.graph_utils import (
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
+    build_read_only_tree,
     check_hierarchy_options,
     check_paths_in_tree,
     normalize_node_input,
@@ -1567,8 +1568,8 @@ class GraphAlgorithms:
                     max_descent_levels=0,
                 )
             if self._cache[orig_node] == 0:
-                self._cache[orig_node] = self._get_shortest_path_tree(
-                    self.search_graph, orig_node
+                self._cache[orig_node] = build_read_only_tree(
+                    self._get_shortest_path_tree(self.search_graph, orig_node)
                 )
             return self._get_tree_path(
                 origin_id=origin_id,
@@ -2372,7 +2373,7 @@ class Graph(
         """Return the cached shortest path trees. On a reduced graph, the call
         expands each tree of the kept nodes of level 1 to a tree with one entry
         for each node of the graph, without changing the cache."""
-        result = list(super().get_cache())
+        result = super().get_cache()
         if self._kept_cache and self._reduction is not None:
             # The trees hold the kept ids of level 1.
             kept_ids = self._kept_node_ids

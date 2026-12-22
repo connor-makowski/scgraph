@@ -17,6 +17,7 @@ select = [
     "N802", "N803", "N806",  # function, argument and variable names
     "UP006", "UP007", "UP035", "UP045",  # built-in types and X | Y in annotations
     "PYI041",  # a number parameter is float; int | float stays in returns and in containers of weights
+    "RUF012",  # a list or a dict of a class, which all its objects share
     "RUF013",  # a parameter whose default is None says | None
     "T201",  # print in library code
 ]
@@ -30,8 +31,9 @@ ignore = ["B905"]
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]  # imports that make the public names
 "utils/validation_references/*.py" = ["T201"]  # command-line scripts
-# Tests may print; an argument that holds a class is named as a class (GraphClass)
-"test/*" = ["T201", "N803"]
+# Tests may print; an argument that holds a class is named as a class (GraphClass);
+# a test server keeps the list of its requests in its class
+"test/*" = ["T201", "N803", "RUF012"]
 
 [build-system]
 requires = ["scikit-build-core", "nanobind>=3.1.0"]

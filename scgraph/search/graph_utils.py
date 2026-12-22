@@ -32,6 +32,7 @@ import operator
 
 from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.infrastructure.deprecations import warn_deprecated
+from scgraph.infrastructure.read_only_values import ReadOnlyDict, ReadOnlyList
 from scgraph.search.errors import NegativeCycleError
 from scgraph.search.graph_reduction import RoutesToTheBoundary
 from scgraph.search.reduction_rules import (
@@ -756,6 +757,18 @@ def check_paths_in_tree(
             )
 
 
+def build_read_only_tree(tree_data: dict) -> ReadOnlyDict:
+    """Return a shortest path tree that refuses every change, for the cache of a graph:
+    `get_cache` gives the trees of the cache to the caller."""
+    return ReadOnlyDict(
+        {
+            **tree_data,
+            "predecessors": ReadOnlyList(tree_data["predecessors"]),
+            "weights": ReadOnlyList(tree_data["weights"]),
+        }
+    )
+
+
 class GraphUtils:
     @property
     def graph(self) -> list[dict[int, int | float]]:
@@ -1115,8 +1128,9 @@ class GraphUtils:
 
         - A list of cached shortest path trees, where each tree is represented as a dictionary
             - If a tree is not cached for a specific node, the corresponding entry in the list will be 0
+            - The trees are read-only in pure Python, because the graph uses them. The C++ graph gives copies
         """
-        return self._cache
+        return list(self._cache)
 
     def set_cache(self, new_cache: list[dict | Literal[0]]) -> None:
         """
@@ -1146,7 +1160,10 @@ class GraphUtils:
                 check_paths_in_tree(
                     tree, len(self._graph), range(len(self._graph))
                 )
-        self._cache = [0 if tree is None else tree for tree in new_cache]
+        self._cache = [
+            build_read_only_tree(tree) if isinstance(tree, dict) else 0
+            for tree in new_cache
+        ]
 
     def get(self, node_id: int) -> dict[int, int | float]:
         """

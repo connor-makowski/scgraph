@@ -74,6 +74,10 @@ from scgraph.search.graph_backend import Graph
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.build_lock import BuildLock
 from scgraph.infrastructure.deprecations import warn_deprecated
+from scgraph.infrastructure.read_only_values import (
+    ReadOnlyList,
+    build_read_only_table,
+)
 from scgraph.search.graph_utils import read_target_names
 from scgraph.geometry.distances import check_units
 
@@ -149,7 +153,7 @@ class GeoGraph(
             - Type: list of lists of ints or floats
             - What: A list of lists where the values are coordinates (latitude then longitude)
             - Note: The length of the nodes list must be the same as that of the graph list
-            - Note: Kept without copying and may be modified by the GeoGraph; do not modify it afterwards
+            - Note: The geograph keeps a list of its own. Each point is read-only: `nodes[i] = [latitude, longitude]` moves a node
             - Example:
             ```
                 [
@@ -178,7 +182,7 @@ class GeoGraph(
             - Type: list of dicts of lists of [float, float]
             - What: One dict per node, {destination: [[latitude, longitude], ...]}: the coordinates of each edge's shape, between its two nodes (not repeated), from origin to destination
             - Note: Allows for more detailed path plotting along edges without needing to increase the number of nodes in the graph
-            - Note: The attribute `intermediate_nodes` gives this list back
+            - Note: The attribute `intermediate_nodes` gives the same shapes, with read-only points
             - Default: None
         - `external_node_ids`
             - Type: list of ints | None
@@ -250,6 +254,18 @@ class GeoGraph(
             self.graph_object = graph
         else:
             self.graph_object = Graph(graph=graph, validate=validate)
+        # A route gives the points of `nodes` and of `shapes` without a copy, so the
+        # points are read-only. A view of a network file gives new points.
+        if isinstance(nodes, list):
+            nodes = list(map(ReadOnlyList, nodes))
+        if isinstance(shapes, list):
+            shapes = [
+                {
+                    destination_id: list(map(ReadOnlyList, shape))
+                    for destination_id, shape in row.items()
+                }
+                for row in shapes
+            ]
         self.nodes = nodes
         if external_node_ids is not None and len(external_node_ids) != len(
             nodes
@@ -321,13 +337,11 @@ class GeoGraph(
         # The travel profiles of the network
         # (`scgraph/network_model/travel_profile_access.py`). Only a network file
         # gives them, so `_from_network_arrays` sets them.
-        self.travel_profile_table = []
+        self.travel_profile_table = ReadOnlyList()
         # The name of the travel profile that a call without `travel_profile` uses
         self.default_travel_profile = None
-        self.node_mode_table = (
-            [dict(mode) for mode in node_mode_table]
-            if node_mode_table
-            else get_default_node_mode_table()
+        self.node_mode_table = build_read_only_table(
+            node_mode_table or get_default_node_mode_table()
         )
         self.node_mode_ids = array(
             "B", bytes(len(nodes) if node_mode_ids is None else node_mode_ids)

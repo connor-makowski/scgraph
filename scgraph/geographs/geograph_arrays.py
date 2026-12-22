@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from scgraph.geometry.coordinates import decode_coordinates, encode_coordinates
 from scgraph.geometry.hilbert import NODE_ORDER
+from scgraph.infrastructure.read_only_values import build_read_only_table
 from scgraph.metrics.metric import Metric, check_weights
 from scgraph.network_assembly import assembly
 from scgraph.network_model import array_views
@@ -100,9 +101,9 @@ class GeoGraphArrays:
         # a loop over the nodes
         geograph.node_mode_ids = node_mode_ids
         # The check of a network file, `join` and `select` have checked the table
-        geograph.travel_profile_table = [
-            dict(row) for row in metadata.get("travel_profiles") or ()
-        ]
+        geograph.travel_profile_table = build_read_only_table(
+            metadata.get("travel_profiles") or ()
+        )
         geograph.default_travel_profile = get_default_travel_profile(
             geograph.travel_profiles
         )

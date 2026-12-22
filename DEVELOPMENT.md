@@ -32,7 +32,7 @@ scgraph/               # One folder for each domain; the map of imports is in AR
   sources/             # osm/ (reader, classes, travel profiles, way filter), geojson.py, osmnx.py, elevation_tiles.py
   metrics/, snapping/  # metric.py, metric_weights.py; node_snapping.py, snap_index.py
   network_distribution/  # network_release.py (the pinned release), built_in_geographs.py (3.6 networks), cache_directory.py
-  geometry/, infrastructure/  # Coordinates, distances, Hilbert order, line simplification; files, step logs, deprecations, checks of arguments
+  geometry/, infrastructure/  # Coordinates, distances, Hilbert order, line simplification; files, step logs, deprecations, checks of arguments, read-only values
   pipelines/           # Buildable networks and build steps (steps/); runner: network_builder.py, command line: __main__.py; guide: README.md
   cpp/
     src/               # C++20 graph classes and kernels (mirroring the pure-Python kernels of the domain folders); pipelines/ (land_mask)
@@ -129,7 +129,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - **Public API**: The public names are the names of the table *Public API* of the README and of the `__all__` of each module. A name outside them can change without a deprecation. A PR that adds a public name adds it to `__all__` and to the README.
 - **No unnecessary abstractions**: Don't create shared helpers unless the same logic appears 3+ times. Remove code that nothing calls. A rule (a check, a default value, a constant or a conversion) is written once, in one module, and the other modules call it.
 - **Domain folders**: A new module goes into the folder of its domain. `utils/check_domain_imports.py` fails the lint session on an import that the map of ARCHITECTURE.md §1 does not allow. The map has no exception.
-- **Don't mutate caller-provided arguments**: Make a copy of small inputs (option dicts, lists of blocks, etc.) before modifying them; large graph data may be kept without copying for performance, so say so in the docstring
+- **Immutable values**: A value that two owners share is immutable. An object converts the mutable input of a caller once, when it receives it. A method that returns a part of the state of its object returns an immutable value or a read-only view. It does not return a copy at each call, and a docstring does not replace this protection. A local value, a new result and the graph that a user edits stay mutable. Large graph data may be kept without a conversion: the docstring then says so. `infrastructure/read_only_values.py` gives a list and a dict that refuse every change
 
 ## Contribution Workflow
 

@@ -10,6 +10,10 @@ from scgraph.infrastructure.deprecations import (
     warn_deprecated,
     warn_deprecated_parameter,
 )
+from scgraph.infrastructure.read_only_values import (
+    ReadOnlyList,
+    build_read_only_table,
+)
 from scgraph.snapping.node_snapping import (
     LazyEveryNodeSnapIndex,
     get_connected_node_distances,
@@ -345,7 +349,7 @@ class GeoGraphModifiers:
             edge_class,
         )
         self._invalidate_metrics_on_edit()
-        self.nodes.append(node)
+        self.nodes.append(ReadOnlyList(node))
         self.node_mode_ids.append(node_mode_id)
         self.snap_index = None
         return new_node_id
@@ -356,7 +360,9 @@ class GeoGraphModifiers:
             if node_mode.get("name") == name:
                 return node_mode_id
         check_node_mode_count(len(self.node_mode_table) + 1)
-        self.node_mode_table.append({"name": name})
+        self.node_mode_table = build_read_only_table(
+            [*self.node_mode_table, {"name": name}]
+        )
         return len(self.node_mode_table) - 1
 
     def remove_coord_node(self) -> None:

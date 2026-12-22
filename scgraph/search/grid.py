@@ -784,7 +784,18 @@ class GridGraph:
                 "add_exterior_walls": self.add_exterior_walls,
                 "conn_data": self.conn_data,
             },
-            "graph_cache": self.graph_object.get_cache(),
+            # Plain dicts and lists, which every release can read
+            "graph_cache": [
+                (
+                    {
+                        key: list(value) if isinstance(value, list) else value
+                        for key, value in tree.items()
+                    }
+                    if isinstance(tree, dict)
+                    else tree
+                )
+                for tree in self.graph_object.get_cache()
+            ],
             "export_version": 1,
         }
         if include_blocks:

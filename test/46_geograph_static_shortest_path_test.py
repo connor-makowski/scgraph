@@ -1,4 +1,5 @@
 import random
+from contextlib import suppress
 
 import pytest
 from copy import deepcopy
@@ -223,6 +224,20 @@ def test_set_cache_loads_what_get_cache_returned(sample_graph, graph_class):
     fresh = graph_class(sample_graph)
     fresh.set_cache(cache)
     assert fresh.get_cache() == cache
+
+
+def test_a_change_of_a_tree_of_get_cache_changes_no_later_route(
+    sample_graph, graph_class
+):
+    """The C++ graph gives a copy of the tree, and the pure-Python graph gives a
+    read-only tree."""
+    g = graph_class(sample_graph)
+    route = g.cached_shortest_path(origin_id=4, destination_id=3)
+
+    with suppress(TypeError):
+        g.get_cache()[4]["weights"][3] = 99.0
+
+    assert g.cached_shortest_path(origin_id=4, destination_id=3) == route
 
 
 def test_set_cache_refuses_a_cache_of_another_length(sample_graph, graph_class):
