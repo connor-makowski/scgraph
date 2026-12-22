@@ -298,10 +298,9 @@ class GeoGraph(
         self._edge_arrays = None
         self._edge_arrays_graph = self.graph_object
         self._edge_arrays_edit_count = self.graph_object._edit_count
-        # The class id of each of these edges, by edge id, as
-        # `_read_edge_class_ids` computed it. None before the first call and
-        # after an edit.
-        self._edge_class_ids = None
+        # The arrays `edge_class_ids` and `edge_travel_profile_access` of these
+        # edges, by name (`_read_values_of_edges`). An edit empties it.
+        self._values_of_edges = {}
         # The arrays of the loaded edges that the geograph passes on, by name, or
         # None (`_set_edge_arrays`)
         self._arrays_of_loaded_edges = None
@@ -795,11 +794,10 @@ class GeoGraph(
         self._sync_graph_edits()
         if targets is None:
             self.graph_object.reset_cache()
-            # Drop cached edge arrays, class ids and travel profile access
-            # while preserving `_elevations` and `_arrays_of_loaded_edges`.
+            # Drop the arrays of the edges while preserving `_elevations` and
+            # `_arrays_of_loaded_edges`.
             self._edge_arrays = None
-            self._edge_class_ids = None
-            self._edge_travel_profile_access = None
+            self._values_of_edges = {}
         if "metrics" in selected:
             self._drop_metrics_for_travel_profiles(self.metrics)
             for metric_record in self._metrics.values():

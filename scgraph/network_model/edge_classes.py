@@ -210,16 +210,11 @@ class EdgeClasses:
         """
         self.class_table = [dict(class_row) for class_row in class_table]
         check_class_count(len(self.class_table))
-        # Map every uint8 class id to `(edge_class, edge_mode)` once.
-        class_names_and_edge_modes: list[tuple[str | None, str | None]] = [
-            (None, None)
-        ] * 256
-        for class_id, class_row in enumerate(self.class_table):
-            class_names_and_edge_modes[class_id] = (
-                class_row["name"],
-                class_row["edge_mode"],
-            )
-        self.class_names_and_edge_modes = tuple(class_names_and_edge_modes)
+        # The row of each class id, also of the id of an edge without a class
+        self.class_rows_by_id = {
+            **dict(enumerate(self.class_table)),
+            NO_CLASS_ID: _NO_CLASS_ROW,
+        }
         if node_first_edge_ids is None:
             # Such a geograph has no loaded edge.
             node_first_edge_ids, edge_destination_node_ids = array(
@@ -335,12 +330,9 @@ class EdgeClasses:
     def find_class(self, origin_id: int, destination_id: int) -> dict:
         """Return the row `{"name", "edge_mode"}` of the class of the edge from one
         node to another. Both values are None for an edge without a class."""
-        class_id = self.find_value("edge_class_ids", origin_id, destination_id)
-        return (
-            _NO_CLASS_ROW
-            if class_id == NO_CLASS_ID
-            else self.class_table[class_id]
-        )
+        return self.class_rows_by_id[
+            self.find_value("edge_class_ids", origin_id, destination_id)
+        ]
 
     def find_value(
         self, array_name: str, origin_id: int, destination_id: int

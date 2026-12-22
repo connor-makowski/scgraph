@@ -254,31 +254,28 @@ class GeoGraphIO:
             separator = ""
             if compact:
                 _, edge_destination_node_ids, _ = self._read_edge_arrays()
-                for origin_id, edge_id in self._iter_edges():
-                    path = [origin_id, edge_destination_node_ids[edge_id]]
-                    coordinates = [
-                        [point[1], point[0]]
-                        for point in array_views.get_coordinate_path(
-                            intermediate_nodes,
-                            path,
-                            [self.nodes[node_id] for node_id in path],
-                        )
-                    ]
-                    f.write(
-                        separator + json.dumps(coordinates, allow_nan=False)
-                    )
-                    separator = ", "
+                edges = (
+                    {
+                        "origin_id": origin_id,
+                        "destination_id": edge_destination_node_ids[edge_id],
+                    }
+                    for origin_id, edge_id in self._iter_edges()
+                )
             else:
-                for edge in self._iter_edge_dicts():
-                    path = [edge["origin_id"], edge["destination_id"]]
-                    coordinates = [
-                        [point[1], point[0]]
-                        for point in array_views.get_coordinate_path(
-                            intermediate_nodes,
-                            path,
-                            [self.nodes[node_id] for node_id in path],
-                        )
-                    ]
+                edges = self._iter_edge_dicts()
+            for edge in edges:
+                path = [edge["origin_id"], edge["destination_id"]]
+                coordinates = [
+                    [point[1], point[0]]
+                    for point in array_views.get_coordinate_path(
+                        intermediate_nodes,
+                        path,
+                        [self.nodes[node_id] for node_id in path],
+                    )
+                ]
+                if compact:
+                    item = coordinates
+                else:
                     properties = {
                         "origin_idx": edge["origin_id"],
                         "destination_idx": edge["destination_id"],
@@ -303,8 +300,8 @@ class GeoGraphIO:
                             "coordinates": coordinates,
                         },
                     }
-                    f.write(separator + json.dumps(item, allow_nan=False))
-                    separator = ", "
+                f.write(separator + json.dumps(item, allow_nan=False))
+                separator = ", "
             f.write(tail)
 
     def save_as_graphjson(
