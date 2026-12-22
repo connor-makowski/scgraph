@@ -391,12 +391,12 @@ without shapes. The workflow of Part 3 runs the command in this way.
 
 The numbers below come from one derivation of `oceania` on 2026-12-22, on Linux, with the C++
 extension. The parent file is the `world_multimodal` of the network release
-`networks-2026.12.21` (678.7 MB).
+`networks-2026.12.22` (678.8 MB).
 
 | Step | Nodes | Edges |
 |---|---|---|
-| the parent file | 7,748,101 | 14,228,713 |
-| select the nodes and the edges of the part | 250,861 | 555,369 |
+| the parent file | 7,748,576 | 14,233,639 |
+| select the nodes and the edges of the part | 250,892 | 555,645 |
 
 - **Select the nodes.** The bbox of `oceania` is `(-50, 110, 0, -134)`, which crosses
   longitude 180. It selects the roads, the railways and the rail terminals inside it. The sea
@@ -406,7 +406,7 @@ extension. The parent file is the `world_multimodal` of the network release
   rest, in strongly connected components of fewer than 10 nodes, and removes them. It does not
   contract the chains again: a junction that lost a road stays as a node.
 
-The derivation of the two files took 7 s, without the validation. The derived file is 27.3 MB,
+The derivation of the two files took 9 s, without the validation. The derived file is 27.3 MB,
 and 16.6 MB without the shapes. Each file has the `content_sha256` of the same file in the
 network release. Its header records the arguments of the selection, and the `content_sha256` and
 the name of the parent file, under the key `selection`.
@@ -440,7 +440,7 @@ for download.
 The date of the data is in the code, not in the tag. The constant `PLANET` of
 `steps/step1_osm_sources.py` holds the URL of one planet file of OpenStreetMap, and this URL
 holds the date of the file. To take newer data, a PR changes this URL. The network release
-`networks-2026.12.21` holds the planet of 2026-11-02.
+`networks-2026.12.22` holds the planet of 2026-11-02.
 
 ### Run Triggers
 
@@ -483,11 +483,11 @@ flowchart TD
 
 | Job | Time |
 |---|---|
-| 1. Check the tag | 5 s |
-| 2. `world_multimodal` | 2 h 59 min |
-| 3. Derive and draft | 19 min 10 s |
+| 1. Check the tag | 7 s |
+| 2. `world_multimodal` | 2 h 27 min |
+| 3. Derive and draft | 13 min 35 s |
 
-The times come from the run of the network release `networks-2026.12.21`.
+The times come from the run of the network release `networks-2026.12.22`.
 
 - **Job 2 reads the planet from another server.** The workflow first replaces the planet URL
   of the code by a mirror that is faster from a machine of GitHub. The header of the world
@@ -508,7 +508,7 @@ network raises it. The number has two uses:
 
 ### Contents of a Network Release
 
-The network release `networks-2026.12.21` holds 23 files.
+The network release `networks-2026.12.22` holds 23 files.
 
 - 22 network files, compressed with gzip: `world_multimodal` and the ten derived networks, each
   with and without the shapes of its edges.
@@ -521,7 +521,9 @@ The network release `networks-2026.12.21` holds 23 files.
   a result.
 
 `utils/draft_network_release.py` compresses the files, and writes the index and the notes of the
-network release. The notes show a table of the files and the credit line of each file.
+network release. The notes give the classes of roads and railways that the networks hold, with
+their OpenStreetMap tags. A table of the files and the credit line of each file follow. The
+script stops when a class has no known tag.
 
 ### Publishing the Draft
 
@@ -588,7 +590,7 @@ This part follows one load of `oceania` without its edge shapes. The **cache** i
 where scgraph keeps network files on the machine of a user.
 
 1. **Download.** The first call downloads
-   `https://github.com/connor-makowski/scgraph/releases/download/networks-2026.12.21/oceania.no_shapes.scgraph.gz`
+   `https://github.com/connor-makowski/scgraph/releases/download/networks-2026.12.22/oceania.no_shapes.scgraph.gz`
    (7.6 MB), and decompresses it (16.6 MB).
 2. **Check the content.** `network_file.check_content` computes the `content_sha256` of the
    decompressed file, and compares it with the one in the header of the file. Two files with
@@ -598,11 +600,11 @@ where scgraph keeps network files on the machine of a user.
    that `scgraph/network_distribution/network_release.py` records. This check finds a file that was replaced on the
    server. A file of another network release has the first check only.
 4. **Keep.** The cache keeps the decompressed file as
-   `releases/networks-2026.12.21/oceania.no_shapes.scgraph`. A later load makes no
+   `releases/networks-2026.12.22/oceania.no_shapes.scgraph`. A later load makes no
    request, and does not check the file again.
    - The cache is not compressed. With the C++ extension, scgraph maps the file and does not
      copy it into memory.
-5. **Read.** The load reads 250,861 nodes and 555,369 edges. When the caller passes a
+5. **Read.** The load reads 250,892 nodes and 555,645 edges. When the caller passes a
    `content_sha256`, the load fails if the file of the cache has another one.
 
 scgraph deletes a download that fails step 2 or 3. The file does not enter the cache, and the

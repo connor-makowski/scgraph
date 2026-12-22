@@ -8,9 +8,11 @@ from array import array
 from pathlib import Path
 
 import pytest
+from helpers import write_network_of_points_and_edges
 
 from scgraph import GeoGraph, pipelines
 from scgraph.network_model import network_file
+from scgraph.network_model.edge_classes import CLASS_TABLE
 from scgraph.pipelines import derived_networks
 from scgraph.pipelines.derived_networks import __main__ as derived_command
 
@@ -678,30 +680,40 @@ def test_a_network_release_gets_two_files_for_each_derived_network(
     ] + ["world_multimodal.no_shapes.scgraph"]
 
 
-# `utils/draft_network_release.py` writes the index of a network release from the
-# files of a run of the workflow `build_networks.yml`. The world file without shapes
-# is derived from the world file, and it is not a derived network.
-def test_the_index_of_a_network_release_describes_every_file(
-    small_world_file, tmp_path
-):
-    files, previous = tmp_path / "files", tmp_path / "previous"
-    files.mkdir()
+def _draft_network_release(files, folder):
+    """Run `utils/draft_network_release.py` on the network files of the folder `files`,
+    as the workflow `build_networks.yml` does. The draft is in `folder / "release"`.
+    """
+    previous = folder / "previous"
     previous.mkdir()
-    shutil.copy(small_world_file, files)
-    derived_networks.derive_network_release_files(small_world_file, files)
-
-    subprocess.run(
+    return subprocess.run(
         [
             sys.executable,
             Path(__file__).parent.parent / "utils" / "draft_network_release.py",
             files,
             previous,
-            tmp_path / "release",
+            folder / "release",
             "networks-2000.01.01",
             "the commit of the run",
         ],
-        check=True,
+        capture_output=True,
+        text=True,
     )
+
+
+# The world file without shapes is derived from the world file, and it is not a derived
+# network.
+def test_the_index_of_a_network_release_describes_every_file(
+    small_world_file, tmp_path
+):
+    files = tmp_path / "files"
+    files.mkdir()
+    shutil.copy(small_world_file, files)
+    derived_networks.derive_network_release_files(small_world_file, files)
+
+    draft = _draft_network_release(files, tmp_path)
+
+    assert draft.returncode == 0, draft.stderr
 
     index = json.loads((tmp_path / "release" / "networks.json").read_text())
     description = {
@@ -715,6 +727,63 @@ def test_the_index_of_a_network_release_describes_every_file(
     assert description["europe.no_shapes.scgraph.gz"] == (
         derived_networks.describe_derived_network("europe")
     )
+
+
+def _write_world_of_two_nodes(folder, class_table):
+    """Write the file `world_multimodal.scgraph` of a network of one road, with the
+    classes of `class_table` and the travel profiles `car` and `bike`."""
+    write_network_of_points_and_edges(
+        folder / "world_multimodal.scgraph",
+        [{"name": "car"}, {"name": "bike"}],
+        points=[(50, 10), (50, 10.01)],
+        edges=[(0, 1, 0b11), (1, 0, 0b11)],
+        header={
+            "classes": class_table,
+            **pipelines.build_metadata(
+                "osm_world_multimodal",
+                None,
+                1,
+                [WORLD_SOURCE],
+                WORLD_DESCRIPTION,
+            ),
+        },
+    )
+
+
+# `CLASS_TABLE` holds every class of railway lines. So this test also fails when a new
+# class has no known tag, long before the build of a network release.
+def test_the_notes_of_a_network_release_describe_each_class(tmp_path):
+    files = tmp_path / "files"
+    files.mkdir()
+    _write_world_of_two_nodes(files, CLASS_TABLE)
+
+    draft = _draft_network_release(files, tmp_path)
+
+    assert draft.returncode == 0, draft.stderr
+    notes = (tmp_path / "release" / "notes.md").read_text()
+    assert (
+        "| `motorway` | `highway=motorway` | `car`. `bike` only with a tag such as "
+        "`bicycle=yes` |" in notes
+    )
+    assert (
+        "| `rail_main` | `railway=rail` with `usage=main`, without `highspeed=yes` | "
+        "Not applicable |" in notes
+    )
+
+
+def test_no_network_release_is_drafted_with_a_class_without_a_known_tag(
+    tmp_path,
+):
+    files = tmp_path / "files"
+    files.mkdir()
+    _write_world_of_two_nodes(
+        files, [{"name": "ice_road", "edge_mode": "road"}]
+    )
+
+    draft = _draft_network_release(files, tmp_path)
+
+    assert draft.returncode != 0
+    assert "'ice_road' has no known OpenStreetMap tag" in draft.stderr
 
 
 def test_a_derived_network_has_the_modes_or_the_bbox_of_its_name(
