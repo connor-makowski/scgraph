@@ -493,9 +493,10 @@ def _build_index_of_node_mode(
             travel_profile_id
         )
         node_first_edge_ids = geograph._read_edge_arrays()[0]
+        # A generator: a list of the ids would hold an int object for each node
         node_ids = array(
             "q",
-            [
+            (
                 node_id
                 for node_id in node_ids
                 if edge_is_open.find(
@@ -504,7 +505,7 @@ def _build_index_of_node_mode(
                     node_first_edge_ids[node_id + 1],
                 )
                 != -1
-            ],
+            ),
         )
     if not node_ids:
         return None
@@ -538,16 +539,16 @@ def _build_snap_index(
                 if isinstance(nodes, array_views.NodePoints)
                 else OrderedSnapIndex(nodes)
             )
-        if isinstance(node_ids, range) and isinstance(
-            nodes, array_views.NodePoints
-        ):
-            # The index reads the points of the range in place, as the index of
-            # every node does
+        if isinstance(nodes, array_views.NodePoints):
             points = memoryview(nodes.points())
             return NodeIdSnapIndex(
                 node_ids,
                 OrderedSnapIndex.from_array(
+                    # The index reads the points of a range in place, as the index
+                    # of every node does
                     points[2 * node_ids.start : 2 * node_ids.stop]
+                    if isinstance(node_ids, range)
+                    else _copy_points(points, node_ids)
                 ),
                 nodes,
             )
@@ -558,6 +559,17 @@ def _build_snap_index(
         # A graph built from a list, or one with many added nodes, does not keep
         # nearby nodes together
         return _build_snap_index_in_hilbert_order(nodes, node_ids)
+
+
+def _copy_points(points: memoryview, node_ids: array) -> array:
+    """Return the points of the nodes `node_ids`, in one array of the format of
+    `points`. A list would hold three Python objects for each point."""
+    copied = array(points.format, bytes(2 * points.itemsize * len(node_ids)))
+    for axis in (0, 1):  # the latitudes, then the longitudes
+        memoryview(copied)[axis::2] = array(
+            points.format, map(points[axis::2].__getitem__, node_ids)
+        )
+    return copied
 
 
 def _build_snap_index_in_hilbert_order(

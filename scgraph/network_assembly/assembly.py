@@ -1129,19 +1129,17 @@ def keep_components_of_each_travel_profile(
     edge_travel_profile_access: bytes | array | memoryview,
     travel_profile_count: int,
     min_node_count_of_component: int | None,
-    is_node_kept: bytes | bytearray | None = None,
-    is_edge_kept: bytes | None = None,
 ) -> tuple[array, bytes, bytes]:
     """Keep the strongly connected components of each travel profile of a graph.
 
     A search of one travel profile must find a route between two nodes that this
     profile can take. So each travel profile keeps the strongly connected
     components of its own edges, as `keep_strongly_connected_components` chooses
-    them. The edges of a travel profile are the kept edges between two kept nodes
-    whose access has the bit of the profile
-    (`scgraph.network_model.travel_profile_access`). An edge outside the kept
-    components of a travel profile loses the bit of this profile. An access of 255,
-    open to every travel profile, that loses a bit gets the bits of the other rows.
+    them. The edges of a travel profile are the edges whose access has the bit of
+    the profile (`scgraph.network_model.travel_profile_access`). An edge outside the
+    kept components of a travel profile loses the bit of this profile. An access of
+    255, open to every travel profile, that loses a bit gets the bits of the other
+    rows.
     A junction with a node in a kept component of a travel profile keeps all its
     nodes for this profile (`keep_junctions_whole`). A node stays when it is in a
     kept component of one travel profile, and an edge stays when its access is not
@@ -1166,10 +1164,6 @@ def keep_components_of_each_travel_profile(
             or more. A table of one row needs no call: the components of all the
             edges are the components of its travel profile.
         min_node_count_of_component: As in `keep_strongly_connected_components`.
-        is_node_kept: One byte for each node: 0 for a dropped node. None keeps
-            every node.
-        is_edge_kept: One byte for each edge: 0 for a dropped edge. None keeps
-            every edge.
 
     Returns:
         `(edge_travel_profile_access, is_node_kept, is_edge_kept)`: a new array
@@ -1182,32 +1176,12 @@ def keep_components_of_each_travel_profile(
     edge_counts_of_nodes = list(
         map(sub, node_first_edge_ids[1:], node_first_edge_ids[:-1])
     )
-    is_kept_edge_between_kept_nodes = (
-        bytes([1]) * len(access) if is_edge_kept is None else is_edge_kept
-    )
-    if is_node_kept is not None:
-        is_kept_edge_between_kept_nodes = bytes(
-            map(
-                min,
-                is_kept_edge_between_kept_nodes,
-                chain.from_iterable(
-                    map(repeat, is_node_kept, edge_counts_of_nodes)
-                ),
-                map(is_node_kept.__getitem__, edge_destination_node_ids),
-            )
-        )
     is_node_in_kept_component = bytes(len(edge_counts_of_nodes))
     access_of_every_row = (1 << travel_profile_count) - 1
     for travel_profile_id in range(travel_profile_count):
         bit = 1 << travel_profile_id
-        is_edge_of_profile = bytes(
-            map(
-                min,
-                access.translate(
-                    bytes(value & bit and 1 for value in range(256))
-                ),
-                is_kept_edge_between_kept_nodes,
-            )
+        is_edge_of_profile = access.translate(
+            bytes(value & bit and 1 for value in range(256))
         )
         # The graph of the edges of the travel profile has every node. The id in
         # this graph of an edge of the network is the count of the edges of the
@@ -1223,9 +1197,6 @@ def keep_components_of_each_travel_profile(
             array("i", compress(edge_destination_node_ids, is_edge_of_profile)),
             min_node_count_of_component,
         )
-        # A dropped node has no edge of the profile, but may be a component alone
-        if is_node_kept is not None:
-            is_in_component = bytes(map(min, is_in_component, is_node_kept))
         is_in_kept_component, labels = keep_junctions_whole(
             external_node_ids, node_mode_ids, is_in_component, labels
         )
