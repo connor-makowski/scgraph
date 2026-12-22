@@ -340,8 +340,7 @@ class GeoGraphUtils:
         coordinates = (
             nodes.take(path)
             if isinstance(nodes, array_views.NodePoints)
-            # Copies, because the caller may change the points of its route
-            else [list(nodes[node_id]) for node_id in path]
+            else [nodes[node_id] for node_id in path]
         )
         if get_intermediate_nodes:
             return array_views.get_coordinate_path(
@@ -619,14 +618,14 @@ class GeoGraphRouting:
         the weights of a route read their km here."""
         if len(path) > 1:
             off_graph_paths = [
-                [origin, list(self.nodes[path[0]])],
-                [list(self.nodes[path[-1]]), destination],
+                [origin, self.nodes[path[0]]],
+                [self.nodes[path[-1]], destination],
             ]
         else:
             off_graph_paths = [
                 [
                     origin,
-                    *(list(self.nodes[node_id]) for node_id in path),
+                    *(self.nodes[node_id] for node_id in path),
                     destination,
                 ]
             ]
@@ -790,6 +789,7 @@ class GeoGraphRouting:
         - Return a dictionary that describes the route, with the keys:
             - `path`: With `output_path=True`, the list of the node ids of the route, in the order that the route visits them
             - `coordinate_path`: The list of the points of the route (latitude then longitude), in the order that the route visits them, in the format of `output_coordinate_path`
+                - Do not change these points in place: a geograph built from lists gives the points of its own `nodes`, without a copy. Copy the points first (`copy.deepcopy`)
             - `length`: The length of the route, in `output_length_units`
             - `travel_profile`: The name of the travel profile of the route, on a geograph of two travel profiles or more only
             - `metric_weights`: A dictionary `{name: weight}` with the weight of the route in each metric of `metrics`. The weight of a route in a metric is the sum of the weights of its edges and of its two off-graph legs. `metric_weights["length"]` is `length`. The weight in another metric is in the unit of this metric

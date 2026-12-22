@@ -65,11 +65,7 @@ def get_coordinate_path(
     result = [coordinates[0]]
     for i in range(len(path) - 1):
         if path[i] < len(intermediate_nodes):
-            # Copies, because the caller may change the points of its route
-            result += [
-                list(point)
-                for point in intermediate_nodes[path[i]].get(path[i + 1], [])
-            ]
+            result += intermediate_nodes[path[i]].get(path[i + 1], [])
         result.append(coordinates[i + 1])
     return result
 

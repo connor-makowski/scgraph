@@ -27,7 +27,7 @@ route["path"]             # the node ids of the route
 The result is a dictionary. It always has three keys:
 
 - `length`: the length of the route, in `output_length_units`.
-- `coordinate_path`: the points of the route, as `[latitude, longitude]` pairs. `output_coordinate_path` chooses another form.
+- `coordinate_path`: the points of the route, as `[latitude, longitude]` pairs. `output_coordinate_path` chooses another form. Do not change these points in place: they can be the points of the geograph.
 - `metric_weights`: the **weight** of the route in each metric, `length` among them. A **metric** gives each edge a weight under a name, such as its hours. The weight of the route is the sum of these weights along the route.
 
 `weight_only=True` returns only `{"metric_weights": {metric: weight}}`. The searches of `Graph` have a `weight_only` too ([Choosing an Algorithm](#choosing-an-algorithm)).
@@ -154,7 +154,7 @@ A **bucket** holds the nodes whose distance from the origin is in one range. A b
 | `'bidirectional_dijkstra'` | A single query. The search runs from the origin and from the destination at the same time | O((n+m) log n) |
 | `'dijkstra_buckets'` | A search in one direction, with weights of zero or more | O(n+m+W) |
 | `'a_star'` | A single query with a good heuristic ([A* Heuristics](#a-heuristics)) | O((n+m) log n) |
-| `'dijkstra_negative'` | A graph with negative weights. Dijkstra with cycle detection | O(n·m) |
+| `'dijkstra_negative'` | A graph with negative weights. Dijkstra with cycle detection | Exponential in the worst case. `'bellman_ford'` has the bound O(n·m) |
 | `'bellman_ford'` | A graph with negative weights. Slower than Dijkstra | O(n·m) |
 | `'bmssp'` | The [BMSSP algorithm](https://arxiv.org/pdf/2504.17033) of the library [bmsspy](https://github.com/connor-makowski/bmsspy). It needs `pip install "scgraph[bmssp]"` | O(m log^(2/3)(n)) with `use_constant_degree_graph=True` |
 | `'cached_shortest_path'` | Many queries from one origin. It keeps the **shortest path tree** of the origin: the shortest path from the origin to every node | O((n+m) log n) first, O(path length) after |
@@ -434,9 +434,11 @@ With the C++ extension, `create_reduction()`, `get_weight_matrix` and the build 
 
 Set the environment variable `SCGRAPH_MAX_THREADS` to a smaller count on a machine that you share, or in a container that limits the processor time. A value that is not a whole number of 1 or more raises a `ValueError`. The pure-Python build runs on one thread and does not read this variable.
 
+Your own threads can send queries to the same geograph. Call `geograph.prepare()` before you start them, so that the first queries do not wait for the reduction. Do not change the geograph during the queries: an edit, `create_metric` or `reset_cache` in another thread can make a query fail. In the C++ build, `a_star` with a heuristic written in Python then raises a `RuntimeError`.
+
 ## A* Heuristics
 
-A* needs a heuristic: a function that gives a lower bound of the distance left to the destination. A geograph has two of them, in its own units (`geograph_units`):
+A* needs a heuristic: a function that gives a lower bound of the distance left to the destination. A geograph has two heuristics, in its own units (`geograph_units`):
 
 ```py
 route = world_sea.get_route(
@@ -447,8 +449,8 @@ route = world_sea.get_route(
 )
 ```
 
-- `geograph.haversine`: the great-circle distance. It is exact, and the C++ build computes it inside the search.
-- `geograph.cheap_ruler`: a fast approximate distance (the method of Mapbox).
+- `geograph.haversine`: the great-circle distance. It is a lower bound, and the C++ build computes it inside the search.
+- `geograph.cheap_ruler`: a fast approximate distance (the method of Mapbox). Over thousands of kilometers, it can exceed the great-circle distance. The route is then not always the shortest: use `geograph.haversine` for long routes.
 
 With any metric, scgraph scales its two heuristics to the weights of the metric. It does not scale a function of your own. Such a function must never exceed the weight in the metric that is left to the destination.
 

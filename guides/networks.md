@@ -207,7 +207,9 @@ paris_to_le_havre = GeoGraph.build_geograph(
 
 **The command line.** `python -m scgraph.pipelines NAME [--region R ...] [--option NAME=VALUE ...] [--cache-dir D] [--validate]` builds a network without loading it, and prints the path of its file. Each region and each option takes its own flag: `--region europe/denmark --region europe/germany`. The command reads a value as JSON, or as a string when it is not JSON: `--option 'classes=["primary", "secondary"]'` gives a list. `--help` lists the other flags.
 
-A build keeps its downloaded sources in a **work folder** of the cache. The file `scgraph_work.json` of this folder records the pipeline, its version, the regions, the options and the version of scgraph. A later build compares these values with its own. When they differ, the files of the folder may come from another build. A build that finds this empties its own folder. It refuses a `work_dir` that you give, unless you pass `rebuild=True`. The docstring of `build_geograph` describes this check.
+A build keeps its downloaded sources in a **work folder** of the cache. The file `scgraph_work.json` of this folder records the pipeline, its version, the regions, the options and the version of scgraph. A later build compares these values with its own. When they differ, or when this file is missing, the files of the folder may come from elsewhere. A build that finds this empties its own folder. It refuses a `work_dir` that you give, unless you pass `rebuild=True`. The docstring of `build_geograph` describes this check.
+
+Two processes can build the same network at the same time. The second one waits for the end of the first, then loads the network that the first one built.
 
 | Case | What `build_geograph` does |
 |---|---|
@@ -614,6 +616,14 @@ A geograph loaded from a file keeps this metadata (`geograph.metadata`) and the 
 - `"float64"` otherwise.
 
 **Mapped files.** In the C++ build, `load_from_scgraph` maps the file. A mapped file stays on the disk, and the geograph reads it in place, without a copy, as long as the geograph exists. On Windows, you cannot replace or delete a mapped file. `save_as_scgraph` onto it raises `PermissionError`.
+
+Do not write into a mapped file: Python can crash at the next query. A copy over the file (`cp`, `shutil.copyfile`) writes into it. To replace the file on Linux or macOS, write the new file under another name in the same folder, then rename it (`mv`, `os.replace`). The geograph keeps the old content until the next load. `save_as_scgraph` does this for you.
+
+**Damaged files.** `load_from_scgraph` checks the form of the file and the weights, not every byte. A file that a copy or a disk damaged can load and give wrong routes. `check_scgraph_file` reads the whole file and raises a `ValueError` when its content changed since the save:
+
+```python
+GeoGraph.check_scgraph_file("my_network.scgraph")
+```
 
 **Nodes and edge shapes read from the file.** A geograph read from a network file reads its node coordinates and its edge shapes from the file. This holds for `load_geograph` and `build_geograph` too.
 

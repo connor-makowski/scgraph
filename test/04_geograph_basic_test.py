@@ -246,26 +246,6 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
     assert route["coordinate_path"][:2] == [[3, 1.5], [3, 1.5]]
 
 
-def test_a_change_of_a_returned_route_does_not_move_a_node_or_a_shape():
-    geograph = _geograph_with_link_shapes()
-    nodes_before = copy.deepcopy(list(geograph.nodes))
-    route = geograph.get_route(
-        origin={"latitude": 0, "longitude": 0},
-        destination={"latitude": 1, "longitude": 1},
-        output_legs=True,
-        get_intermediate_nodes=True,
-    )
-
-    for leg in route["legs"]:
-        for point in leg["coordinate_path"]:
-            point[0] = 80
-    for point in route["coordinate_path"]:
-        point[0] = 80
-
-    assert list(geograph.nodes) == nodes_before
-    assert geograph.intermediate_nodes == _LINK_SHAPES
-
-
 def test_snap_type_all_finds_the_nodes_on_the_other_side_of_longitude_180():
     # The origin, at longitude 179.9, is 0.2 degrees west of node 0 and 0.9
     # degrees east of node 2. The way through node 2 is much longer.
