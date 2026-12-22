@@ -4,12 +4,12 @@ from helpers import great_circle_km
 from scgraph import GeoGraph
 
 _NODES = [
-    [0, 0],
-    [0, 1],
-    [1, 0],
-    [1, 1],
-    [1, 2],
-    [2, 1],
+    (0, 0),
+    (0, 1),
+    (1, 0),
+    (1, 1),
+    (1, 2),
+    (2, 1),
 ]
 _GRAPH = [
     {1: 5, 2: 1},

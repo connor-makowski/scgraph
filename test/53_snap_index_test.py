@@ -336,7 +336,7 @@ def test_geograph_snaps_to_the_lowest_id_of_nodes_at_the_same_place(
     name, request
 ):
     geograph = request.getfixturevalue(name)
-    first_node_there = list(geograph.nodes).index([10.0, 20.0])
+    first_node_there = list(geograph.nodes).index((10.0, 20.0))
 
     assert geograph.snap_index.closest_idx([10.0, 20.0]) == first_node_there
     assert geograph.snap_index.closest_idx_per_quadrant([10.0, 20.0])["ne"] == (

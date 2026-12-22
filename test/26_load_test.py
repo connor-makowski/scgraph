@@ -270,7 +270,7 @@ def test_load_geograph_reads_a_graphjson_with_an_added_node_when_the_cache_is_re
         geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
     finally:
         tmp_path.chmod(0o755)  # The folder can be removed again.
-    assert sorted(geo.nodes) == [[0, 0], [0, 1], [0, 2]]
+    assert sorted(geo.nodes) == [(0, 0), (0, 1), (0, 2)]
 
 
 # A read-only cache keeps no network file, so the load orders the nodes of the

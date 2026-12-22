@@ -69,7 +69,7 @@ from scgraph.geographs.geograph_routing import (
 from array import array
 from math import inf
 from typing import TYPE_CHECKING, Literal
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from scgraph.search.graph_backend import Graph
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.build_lock import BuildLock
@@ -114,9 +114,9 @@ class GeoGraph(
     def __init__(
         self,
         graph: list[dict[int, int | float]],
-        nodes: list[list[float]],
+        nodes: Sequence[Sequence[float]],
         validate: bool = False,
-        shapes: list[dict[int, list[list[float]]]] | None = None,
+        shapes: Sequence[Mapping[int, Sequence[Sequence[float]]]] | None = None,
         default_off_graph_circuity: float = 1,
         default_snap_circuity: float = 4,
         geograph_units: Literal["km", "m", "mi", "ft"] = "km",
@@ -857,10 +857,12 @@ class GeoGraph(
         if not (isinstance(self.nodes, (list, array_views.NodePoints))):
             raise ValueError("Your nodes must be a list")
         if not (all([isinstance(i, (list, tuple)) for i in self.nodes])):
-            raise ValueError("Your nodes must be a list of lists or of tuples")
+            raise ValueError(
+                "Your nodes must be a list of points, each as (latitude, longitude)"
+            )
         if not (all([len(i) == 2 for i in self.nodes])):
             raise ValueError(
-                "Your nodes must be a list of lists where each sub list has a length of 2"
+                "Your nodes must be a list of points where each point has a length of 2"
             )
         if not (
             all(
@@ -874,7 +876,7 @@ class GeoGraph(
             )
         ):
             raise ValueError(
-                "Your nodes must be a list of lists where each sub list has a numeric latitude and longitude value"
+                "Your nodes must be a list of points where each point has a numeric latitude and longitude value"
             )
         if not (
             all(
@@ -890,7 +892,7 @@ class GeoGraph(
             )
         ):
             raise ValueError(
-                "Your nodes must be a list of lists where each sub list has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
+                "Your nodes must be a list of points where each point has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
             )
 
     def _get_snap_type(self, snap_type, argument_name="snap_type"):

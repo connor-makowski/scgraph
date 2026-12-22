@@ -400,7 +400,7 @@ class NodePoints(_ListView, MutableSequence):
     The `nodes` of a GeoGraph read from a network file: a list of (latitude, longitude),
     read from the file's points instead of one Python tuple per node, then the nodes
     added since. Replace a node with `nodes[i] = (latitude, longitude)`.
-    An edit before the last node first turns every node into a tuple.
+    An edit before the last node first makes the tuple of every point.
     """
 
     def __init__(self, node_points):

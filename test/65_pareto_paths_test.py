@@ -356,9 +356,7 @@ def test_the_bound_of_a_stopped_search_is_the_weight_of_the_next_pareto_route():
     assert length_of_b * (1 - 1e-5) < bound <= length_of_b
 
 
-def test_the_routes_of_a_front_share_the_points_that_they_have_in_common(
-    tmp_path,
-):
+def test_the_routes_of_a_front_hold_one_tuple_for_each_point(tmp_path):
     # The points of a network file become Python objects when a route reads them.
     # The three routes pass the nodes 0 and 3, and each route has legs.
     path = str(tmp_path / "example.scgraph")
@@ -485,6 +483,7 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
         {"max_routes": 0},
         {"dominance_tolerance": -1},
         {"max_search_labels": 0},
+        {"output_coordinate_path": "no_such_format"},
     ],
 )
 def test_a_wrong_argument_raises_a_value_error_that_names_it(wrong_argument):

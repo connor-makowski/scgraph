@@ -95,7 +95,7 @@ def test_first_load_downloads_the_network_file_of_the_network_release(
         "europe", cache_dir=str(cache), network_release=OTHER_TAG
     )
 
-    assert sorted(europe.nodes) == [[0, 0], [0, 1], [1, 1]]
+    assert sorted(europe.nodes) == [(0, 0), (0, 1), (1, 1)]
 
 
 def test_later_loads_read_the_cache_without_a_request(
@@ -276,7 +276,7 @@ def test_a_network_is_loaded_again_by_the_digest_of_its_file(
         content_sha256=info["content_sha256"],
     )
 
-    assert sorted(again.nodes) == [[0, 0], [0, 1], [1, 1]]
+    assert sorted(again.nodes) == [(0, 0), (0, 1), (1, 1)]
 
 
 def test_content_sha256_refuses_a_file_with_another_digest(

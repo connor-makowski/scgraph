@@ -6,7 +6,7 @@ of a row by the caller would change the table of the geograph.
 
 Each class is a subclass, so a value is equal to the plain list or dict with the same
 items, and `json` writes it. The protection covers one level: an item that is a plain
-list can still change. A point is not in this module: it is a tuple.
+list can still change.
 """
 
 from collections.abc import Iterable, Mapping

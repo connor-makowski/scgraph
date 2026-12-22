@@ -1884,10 +1884,12 @@ def test_a_route_and_its_legs_share_their_points(tmp_path):
     )
 
     _, road_leg, _ = route["legs"]
-    # The first and the last point of the route are those of the query
-    points_of_the_road = route["coordinate_path"][1:-1]
-    assert points_of_the_road == [(0.0, 0.0), (0.1, 0.25), (0.0, 0.5)]
-    assert all(map(is_, points_of_the_road, road_leg["coordinate_path"]))
+    # The first two points of the route are the origin and the start of the road
+    points_after_the_start = route["coordinate_path"][2:-1]
+    assert points_after_the_start == [(0.1, 0.25), (0.0, 0.5)]
+    assert all(
+        map(is_, points_after_the_start, road_leg["coordinate_path"][1:])
+    )
 
 
 # The node modes that a query point snaps to

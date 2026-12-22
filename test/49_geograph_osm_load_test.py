@@ -325,7 +325,7 @@ def test_the_classes_of_a_way_filter_fn_are_in_alphabetical_order(osm_file):
     assert {
         edge["edge_class"]
         for edge in network.get_edges()
-        if network.nodes[edge["origin_id"]] == [0.0, 0.0]
+        if network.nodes[edge["origin_id"]] == (0.0, 0.0)
     } == {"street"}
 
 

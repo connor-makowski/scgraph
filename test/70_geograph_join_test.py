@@ -643,7 +643,7 @@ def test_a_connector_enters_the_first_node_of_a_junction_and_leaves_from_each():
         edge["origin_id"] for edge in edges if edge["destination_id"] == port
     ] == [
         *junction,
-        joined.nodes.index([0, 1]),
+        joined.nodes.index((0, 1)),
     ]
 
 

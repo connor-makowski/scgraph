@@ -1314,8 +1314,8 @@ def test_a_part_of_some_classes_keeps_the_shape_of_an_edge_whose_reverse_edge_it
 # A two-way road of 10 nodes and a two-way road of 9 nodes, which no edge joins.
 # Two neighbours on a road are 1 km apart.
 def test_a_part_keeps_a_component_of_10_nodes_and_drops_one_of_9_by_default():
-    nodes = [[0, 0.01 * i] for i in range(10)] + [
-        [1, 0.01 * i] for i in range(9)
+    nodes = [(0, 0.01 * i) for i in range(10)] + [
+        (1, 0.01 * i) for i in range(9)
     ]
     graph = [{} for _ in nodes]
     for first, count in ((0, 10), (10, 9)):
@@ -1661,16 +1661,16 @@ def nodes_of_a_file(tmp_path):
 def test_nodes_read_from_a_file_are_read_as_a_list_with_an_appended_node(
     nodes_of_a_file,
 ):
-    assert nodes_of_a_file == [*SMALL_NODES, [3.0, 3.0]]
-    assert nodes_of_a_file[-1] == [3.0, 3.0]
-    assert nodes_of_a_file[-2] == [1.0, 1.0]
-    assert nodes_of_a_file[1:3] == [[0.0, 0.01], [0.01, 0.0]]
+    assert nodes_of_a_file == [*SMALL_NODES, (3.0, 3.0)]
+    assert nodes_of_a_file[-1] == (3.0, 3.0)
+    assert nodes_of_a_file[-2] == (1.0, 1.0)
+    assert nodes_of_a_file[1:3] == [(0.0, 0.01), (0.01, 0.0)]
     # A route reads the coordinates of its path with `take`. The position -1
     # is the last node, as in a list.
     assert nodes_of_a_file.take([-1, 0, 4]) == [
-        [3.0, 3.0],
-        [0.0, 0.0],
-        [3.0, 3.0],
+        (3.0, 3.0),
+        (0.0, 0.0),
+        (3.0, 3.0),
     ]
 
 
@@ -1716,7 +1716,7 @@ def test_nodes_read_from_a_file_are_edited_as_a_list(nodes_of_a_file, edit):
 
     edit(nodes_of_a_file)
 
-    assert nodes_of_a_file == edited_list
+    assert nodes_of_a_file == list(map(tuple, edited_list))
 
 
 def test_snapping_finds_a_node_added_to_a_loaded_network(small_file):
