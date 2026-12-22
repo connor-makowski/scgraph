@@ -1289,20 +1289,11 @@ class GraphModifiers:
             self._graph[destination_id][origin_id] = weight
         self._record_edit()
 
-    def remove_node(
-        self, symmetric_node: bool | None = None
-    ) -> dict[int, int | float]:
+    def remove_node(self) -> dict[int, int | float]:
         """
         Function:
 
         - Removes the last node from the graph
-
-        Optional Arguments:
-
-        - `symmetric_node`:
-            - Type: bool | None
-            - What: Deprecated, without effect: the removal always finds the edges to this node
-            - Default: None
 
         Returns:
 
@@ -1312,11 +1303,6 @@ class GraphModifiers:
 
         - `RuntimeError`: The graph has no node
         """
-        if symmetric_node is not None:
-            warn_deprecated(
-                "The parameter `symmetric_node`",
-                instead="remove_node always finds the edges to the node.",
-            )
         if len(self._graph) == 0:
             raise RuntimeError("Graph is empty, cannot remove node")
         node_id = len(self._graph) - 1

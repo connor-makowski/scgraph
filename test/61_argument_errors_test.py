@@ -152,14 +152,11 @@ def test_the_dict_of_extra_hierarchy_arguments_is_deprecated(
         getattr(graph, method)(**{extra_arguments: {}})
 
 
-def test_symmetric_node_of_remove_node_is_deprecated_and_without_effect(
-    graph_class,
-):
+def test_remove_node_removes_the_edges_that_have_no_edge_back(graph_class):
     # The node 2 has an edge to the node 0. The edge 1 -> 2 has no edge back.
     graph = graph_class([{1: 1.0, 2: 1.0}, {0: 1.0, 2: 1.0}, {0: 1.0}])
 
-    with pytest.warns(DeprecationWarning, match="symmetric_node"):
-        graph.remove_node(symmetric_node=True)
+    graph.remove_node()
 
     assert graph.graph == [{1: 1.0}, {0: 1.0}]
 

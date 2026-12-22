@@ -369,7 +369,7 @@ def test_load_geograph_refuses_a_name_that_no_network_has(
     tmp_path, requested, lazy
 ):
     _save_as_cached_marnet(tmp_path, nodes=[[0, 0], [0, 1]])
-    with pytest.raises(ValueError, match="Did you mean 'marnet'"):
+    with pytest.raises(ValueError, match="Unknown network"):
         GeoGraph.load_geograph(
             "../marnet", cache_dir=str(tmp_path / "cache"), lazy=lazy
         )
@@ -430,16 +430,13 @@ def filled_cache(tmp_path):
         * 20,
         "networks/osm_region_multimodal/regions_16308396eada/cache.json": "r.scgraph",
         "networks/osm_world_multimodal/cache.json": "gone.scgraph",
-        ".work/osm_region_multimodal/europe/scgraph_work.json": b"",
-        ".work/osm_region_multimodal/europe/sources/rail.osm.pbf": b"x" * 50,
+        ".work/osm_region_multimodal.europe/scgraph_work.json": b"",
+        ".work/osm_region_multimodal.europe/sources/rail.osm.pbf": b"x" * 50,
     }
     for path, content in files.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         if isinstance(content, str):
-            downloaded = "2026-11-20T08:00:00Z"
-            content = json.dumps(
-                {"file": content, "downloaded": downloaded}
-            ).encode()
+            content = json.dumps({"file": content}).encode()
         (tmp_path / path).write_bytes(content)
     built = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[0, 0], [0, 1]])
     pipeline = {"name": "eurostat_sea_lanes", "regions": None, "version": 3}
@@ -449,6 +446,7 @@ def filled_cache(tmp_path):
     )
     # Written last: a save refuses a file beside this tag
     (tmp_path / "networks/CACHEDIR.TAG").write_bytes(b"x")
+    (tmp_path / "releases/CACHEDIR.TAG").write_bytes(b"x")
     return tmp_path
 
 
@@ -474,7 +472,7 @@ def test_cache_info_lists_what_scgraph_keeps_on_disk(filled_cache):
             "building",
             "osm_region_multimodal",
             None,
-            "osm_region_multimodal",
+            "osm_region_multimodal.europe",
             50,
         ),
     ]
@@ -486,29 +484,26 @@ def test_cache_info_lists_what_scgraph_keeps_on_disk(filled_cache):
 
 def test_clear_geograph_cache_removes_all_that_scgraph_wrote(filled_cache):
     GeoGraph.clear_geograph_cache(str(filled_cache))
-    assert [path.name for path in filled_cache.iterdir()] == ["notes.txt"]
+    assert list_files(filled_cache) == {"notes.txt"}
 
 
 # The cache directory may be the folder of a project, which has its own folders
-# with the names that scgraph uses.
-def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
-    filled_cache,
+# with the names that scgraph uses. scgraph puts a tag in each folder that it creates.
+def test_clear_geograph_cache_keeps_the_folders_that_scgraph_did_not_create(
+    tmp_path,
 ):
     files_of_the_user = {
         "networks/paris.scgraph",
-        "networks/client/data.csv",
-        "networks/client/cache.json",
-        "networks/osm_region_multimodal/europe/notes.txt",
         "releases/v1.0/europe.scgraph",
         ".work/draft.txt",
     }
     for path in files_of_the_user:
-        (filled_cache / path).parent.mkdir(parents=True, exist_ok=True)
-        (filled_cache / path).write_text("data of the user")
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("data of the user")
 
-    GeoGraph.clear_geograph_cache(str(filled_cache))
+    GeoGraph.clear_geograph_cache(str(tmp_path))
 
-    assert list_files(filled_cache) == {"notes.txt", *files_of_the_user}
+    assert list_files(tmp_path) == files_of_the_user
 
 
 # An empty path would name the current folder.
