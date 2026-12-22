@@ -190,6 +190,10 @@ These notebooks open in Google Colab. On github.com, the folder [`examples/`](ht
 - [Your own graph, your own lines and your own grid](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/30_custom_graphs_and_grids.ipynb): search a graph without coordinates, a graph of your own points, the lines of a GeoJSON file and a grid with obstacles.
 - [The order of the nodes, and `SnapIndex`](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/31_spatial_snapping_and_hilbert.ipynb): see the Hilbert order of the nodes at the scale of the world, of a city and of a district, and index your own points.
 
+**Benchmarks**
+
+- [Comparing scgraph with NetworkX, SciPy and rustworkx](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/40_benchmark_routing_libraries.ipynb): compare the speed and the code of graph loading, shortest routes, distance matrices and Pareto fronts.
+
 ## Public API
 
 The public names of scgraph are the names of the table below. They keep working from one release to the next, and a `DeprecationWarning` announces a change. The [API documentation](https://connor-makowski.github.io/scgraph/scgraph.html) describes each one.
