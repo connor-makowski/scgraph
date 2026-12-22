@@ -108,6 +108,9 @@ CLASS_TABLE = [
     {"name": "sea_connector", "edge_mode": "sea"},
     {"name": "flight", "edge_mode": "air"},
 ]
+# The classes of the edges that carry vehicles between two road nodes: the ferries, and
+# the shuttle trains as in the Channel Tunnel
+FERRIES = ("ferry", "shuttle_train")
 # The id of each class: the value that `edge_class_ids` holds for an edge of the class
 CLASS_IDS = {row["name"]: class_id for class_id, row in enumerate(CLASS_TABLE)}
 # The `highway` values of a way that the OpenStreetMap wiki gives for a road or a

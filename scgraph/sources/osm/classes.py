@@ -11,6 +11,8 @@ from two pages of the OpenStreetMap wiki, `Key:highway` and
 `Tag:highway=unclassified` (https://wiki.openstreetmap.org/wiki/Key:highway).
 """
 
+from scgraph.network_model import edge_classes
+
 # The motorways, with the links that join them to the other roads
 MOTORWAYS = ("motorway", "motorway_link")
 # The main roads between towns, with their links: motorway, trunk, primary,
@@ -46,7 +48,7 @@ BIKE_AND_FOOT_WAYS = ("cycleway", "footway", "pedestrian", "path", "steps")
 # The travel profile of the read says which are open. Their `route` values are
 # their classes. Give them together with classes of roads: a ferry joins two road
 # nodes.
-FERRIES = ("ferry", "shuttle_train")
+FERRIES = edge_classes.FERRIES
 # Every class of railway line: high-speed, main, branch and other lines.
 # No class holds yards, sidings and spurs (`select_rail`). One read keeps roads
 # and ferries, or railway lines.
