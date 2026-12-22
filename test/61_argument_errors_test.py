@@ -152,6 +152,18 @@ def test_the_dict_of_extra_hierarchy_arguments_is_deprecated(
         getattr(graph, method)(**{extra_arguments: {}})
 
 
+def test_symmetric_node_of_remove_node_is_deprecated_and_without_effect(
+    graph_class,
+):
+    # The node 2 has an edge to the node 0. The edge 1 -> 2 has no edge back.
+    graph = graph_class([{1: 1.0, 2: 1.0}, {0: 1.0, 2: 1.0}, {0: 1.0}])
+
+    with pytest.warns(DeprecationWarning, match="symmetric_node"):
+        graph.remove_node(symmetric_node=True)
+
+    assert graph.graph == [{1: 1.0}, {0: 1.0}]
+
+
 def test_get_route_refuses_an_option_passed_by_position(geograph):
     with pytest.raises(TypeError):
         geograph.get_route(
@@ -458,6 +470,35 @@ def test_a_search_refuses_a_node_that_is_not_in_the_graph(
 
     with pytest.raises(ValueError, match="is not in this graph"):
         getattr(graph, algorithm)(origin_id, destination_id)
+
+
+@pytest.mark.parametrize("path", [[3, 1], [-1, 1], [1, 3]])
+@pytest.mark.parametrize("method", ["get_path_weight", "expand_path"])
+def test_a_method_refuses_a_path_with_a_node_that_is_not_in_the_graph(
+    graph_class, method, path
+):
+    graph = graph_class(_GRAPH)
+    graph.create_reduction()
+
+    with pytest.raises(ValueError, match="is not in this graph"):
+        getattr(graph, method)(path)
+
+
+def test_get_tree_path_refuses_a_node_that_is_not_in_the_graph(graph_class):
+    graph = graph_class(_GRAPH)
+    tree = graph.get_shortest_path_tree(0)
+
+    with pytest.raises(ValueError, match="is not in this graph"):
+        graph.get_tree_path(0, 3, tree)
+
+
+def test_get_tree_path_refuses_a_tree_that_is_older_than_a_node(graph_class):
+    graph = graph_class([{1: 1.0}, {0: 1.0}])
+    tree_of_two_nodes = graph.get_shortest_path_tree(0)
+    graph.add_node({0: 1.0}, symmetric=True)
+
+    with pytest.raises(ValueError, match="one weight for each node"):
+        graph.get_tree_path(0, 2, tree_of_two_nodes)
 
 
 def test_a_ch_query_refuses_a_node_that_is_not_in_the_graph(ch_class):

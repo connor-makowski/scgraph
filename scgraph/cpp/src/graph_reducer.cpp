@@ -507,7 +507,13 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
-    return reduction_ ? expand_path(path, *reduction_) : path;
+    if (!reduction_) {
+        return path;
+    }
+    for (const int node_id : path) {
+        check_node_id(node_id, size(), "Path node");
+    }
+    return expand_path(path, *reduction_);
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path, const GraphReduction& reduction) const {

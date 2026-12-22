@@ -127,6 +127,7 @@ from functools import partial
 from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin, sqrt
 from scgraph.infrastructure.array_checks import is_sorted_from_zero
+from scgraph.infrastructure.build_lock import BuildLock
 from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.search.errors import (
     NOT_CONNECTED_MESSAGE,
@@ -145,6 +146,7 @@ from scgraph.search.graph_utils import (
     GraphUtils,
     GraphModifiers,
     check_hierarchy_options,
+    check_paths_in_tree,
     normalize_node_input,
     read_target_names,
 )
@@ -341,7 +343,25 @@ class GraphTrees:
         - A dictionary with the following keys:
             - `path`: A list of node ids in the order they are visited from the origin node to the destination node
             - `weight`: The weight of the path from the origin node to the destination node: the sum of the weights of its edges, plus the start and exit distances
+
+        Raises:
+
+        - `ValueError`: The origin or the destination is not in the graph, or `tree_data` is not a tree of a graph with this count of nodes
         """
+        _, dest_dict = self._input_check(origin_id, destination_id)
+        check_paths_in_tree(tree_data, len(self.graph), dest_dict)
+        return self._get_tree_path(
+            origin_id, destination_id, tree_data, weight_only
+        )
+
+    def _get_tree_path(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        tree_data: dict,
+        weight_only: bool = False,
+    ) -> dict:
+        """The path of `get_tree_path`, in a tree that needs no check."""
         origin_dict = normalize_node_input(origin_id)
         tree_orig_dict = normalize_node_input(tree_data["origin_id"])
 
@@ -1550,7 +1570,7 @@ class GraphAlgorithms:
                 self._cache[orig_node] = self._get_shortest_path_tree(
                     self.search_graph, orig_node
                 )
-            return self.get_tree_path(
+            return self._get_tree_path(
                 origin_id=origin_id,
                 destination_id=destination_id,
                 tree_data=self._cache[orig_node],
@@ -1627,7 +1647,7 @@ class GraphAlgorithms:
         self._ensure_reduction()
         if self._reduction is None:
             tree = self._get_shortest_path_tree(self.search_graph, origin_id)
-            find_route = partial(self.get_tree_path, tree_data=tree)
+            find_route = partial(self._get_tree_path, tree_data=tree)
         else:
             # The call frees its tree when it returns, so the tree is on the
             # kept graph of the last level, where its build takes the least
@@ -2189,6 +2209,7 @@ class Graph(
         self._reduction_settings = None
         self._ch_settings = None
         self._tnr_settings = None
+        self._build_lock = BuildLock()
         self.reset_cache()
         if validate:
             self.validate()

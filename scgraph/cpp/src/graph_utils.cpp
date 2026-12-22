@@ -10,6 +10,29 @@ void check_node_id(int node_id, int node_count, const std::string& name) {
     }
 }
 
+void check_paths_in_tree(const TreeData& tree_data, int node_count, const std::vector<int>& destination_ids) {
+    const std::vector<int>& predecessors = tree_data.predecessors;
+    if (predecessors.size() != static_cast<size_t>(node_count) || tree_data.weights.size() != predecessors.size()) {
+        throw std::invalid_argument("The tree must have one predecessor and one weight for each node of the graph");
+    }
+    // The destination of the path that first reached each node, or -1. A path that comes back to
+    // a node of its own is a cycle.
+    std::vector<int> destination_id_of_node(node_count, -1);
+    for (const int destination_id : destination_ids) {
+        int node_id = destination_id;
+        while (node_id != -1 && destination_id_of_node[node_id] == -1) {
+            destination_id_of_node[node_id] = destination_id;
+            node_id = predecessors[node_id];
+            if (node_id != -1) {
+                check_node_id(node_id, node_count, "Predecessor");
+            }
+        }
+        if (node_id != -1 && destination_id_of_node[node_id] == destination_id) {
+            throw std::invalid_argument("The predecessors of the tree form a cycle at node " + std::to_string(node_id));
+        }
+    }
+}
+
 std::unordered_map<int, double> GraphUtils::get_adjacency_dict(int idx) const {
     std::unordered_map<int, double> result;
     for (const auto& [dest, dist] : graph()[idx]) {
@@ -68,16 +91,16 @@ std::vector<int> GraphUtils::reconstruct_path(int destination_id, const std::vec
 }
 
 void GraphUtils::cycle_check(const std::vector<int>& predecessor_matrix, int node_id) const {
+    // A walk without a cycle ends after at most one step for each node. The walk can enter a cycle
+    // that does not hold its first node.
     int cycle_id = node_id;
-    while (true) {
+    for (size_t step = 0; step < predecessor_matrix.size(); ++step) {
         cycle_id = predecessor_matrix[cycle_id];
         if (cycle_id == -1) {
             return;
         }
-        if (cycle_id == node_id) {
-            throw NegativeCycleException("Cycle detected in the graph at node " + std::to_string(node_id));
-        }
     }
+    throw NegativeCycleException("Cycle detected in the graph at node " + std::to_string(cycle_id));
 }
 
 void GraphUtils::ensure_inverse_graph() {
@@ -186,6 +209,9 @@ void GraphUtils::reset_cache() {
 }
 
 double GraphUtils::get_path_weight(const std::vector<int>& path) const {
+    for (const int node_id : path) {
+        check_node_id(node_id, size(), "Path node");
+    }
     double total = 0.0;
     for (size_t i = 0; i + 1 < path.size(); ++i) {
         int origin = path[i];
@@ -290,7 +316,7 @@ void GraphUtils::add_edge(int origin_id, int destination_id, double weight, bool
     reset_cache();
 }
 
-std::unordered_map<int, double> GraphUtils::remove_node(bool symmetric_node) {
+std::unordered_map<int, double> GraphUtils::remove_node() {
     if (size() == 0) {
         throw std::runtime_error("Graph is empty, cannot remove node");
     }
@@ -298,31 +324,18 @@ std::unordered_map<int, double> GraphUtils::remove_node(bool symmetric_node) {
 
     int node_id = graph.size() - 1;
 
-    if (symmetric_node) {
-        for (const auto& [dest_id, _] : graph[node_id]) {
-            auto& dest_edges = graph[dest_id];
-            dest_edges.erase(
-                std::remove_if(dest_edges.begin(), dest_edges.end(),
-                    [node_id](const std::pair<int, double>& edge) {
-                        return edge.first == node_id;
-                    }),
-                dest_edges.end()
-            );
+    for (int u = 0; u < graph.size(); ++u) {
+        if (!graph.has_edge(u, node_id)) {
+            continue;
         }
-    } else {
-        for (int u = 0; u < graph.size(); ++u) {
-            if (!graph.has_edge(u, node_id)) {
-                continue;
-            }
-            auto& node_edges = graph[u];
-            node_edges.erase(
-                std::remove_if(node_edges.begin(), node_edges.end(),
-                    [node_id](const std::pair<int, double>& edge) {
-                        return edge.first == node_id;
-                    }),
-                node_edges.end()
-            );
-        }
+        auto& node_edges = graph[u];
+        node_edges.erase(
+            std::remove_if(node_edges.begin(), node_edges.end(),
+                [node_id](const std::pair<int, double>& edge) {
+                    return edge.first == node_id;
+                }),
+            node_edges.end()
+        );
     }
 
     std::unordered_map<int, double> removed_dict;

@@ -232,10 +232,12 @@ from itertools import islice
 from operator import sub
 from typing import TYPE_CHECKING
 
+from scgraph.infrastructure.build_lock import run_under_build_lock
 from scgraph.search.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.search.graph_utils import (
     SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON,
     ReductionSettings,
+    check_node_id,
     check_node_input,
     normalize_node_input,
     read_reduction_settings,
@@ -599,8 +601,10 @@ class GraphReducer:
         ]
         self._kept_node_ids_list = kept_node_ids
         self._node_to_kept_id_list = node_to_kept_id
-        self._kept_graph = kept_graph
         self._kept_inverse_graph = None
+        # The last line, because the test above reads this attribute: Ctrl+C or
+        # another thread can come between two lines.
+        self._kept_graph = kept_graph
 
     def _ensure_kept_inverse_graph(self) -> None:
         """Build the reverse of `_kept_graph` lazily on first bidirectional use."""
@@ -628,10 +632,10 @@ class GraphReducer:
 
     def _get_or_build_to_orig(self, parent_to_orig: list[int]) -> list[int]:
         if self._composed_parent_to_orig is not parent_to_orig:
-            self._composed_parent_to_orig = parent_to_orig
             self._composed_to_orig = [
                 parent_to_orig[u] for u in self._kept_node_ids
             ]
+            self._composed_parent_to_orig = parent_to_orig
         assert self._composed_to_orig is not None
         return self._composed_to_orig
 
@@ -724,7 +728,6 @@ class GraphReducer:
         if not 0 <= metric_id < len(reduction.largest_finite_weights):
             raise ValueError(f"the reduction has no metric {metric_id}")
         self.reset_cache()
-        self._reduction = reduction
         self._reduction_metric_id = metric_id
         self.is_reduced = list(map(bool, reduction.node_is_reduced))
         self.reduced_node_chain_ids = [
@@ -745,19 +748,24 @@ class GraphReducer:
             reduction.inverse_edge_nearest_hidden_node_ids,
             reduction.inverse_edge_next_expanded_edge_ids,
         )
-        self.reduced_graph = _build_row_dictionaries(
-            *self._reduced_edge_arrays[:3]
-        )
+        reduced_graph = _build_row_dictionaries(*self._reduced_edge_arrays[:3])
         self.reduced_inverse_graph = _build_row_dictionaries(
             *self._reduced_inverse_edge_arrays[:3]
         )
+        # A search reads the reduction when these two attributes are set. They
+        # come last, so that Ctrl+C leaves no reduction without its rows.
+        self.reduced_graph = reduced_graph
+        self._reduction = reduction
 
+    @run_under_build_lock
     @_without_gc
     def _ensure_reduction(self) -> None:
         """Build the configured reduction if it is missing.
 
         A search or `prepare()` calls this method. If the build fails, the
-        graph forgets its reduction settings and stays unreduced.
+        graph forgets its reduction settings and stays unreduced. If Ctrl+C
+        stops the build, the graph keeps its settings, and the next search
+        builds the reduction. A second thread waits for the end of the build.
         """
         if self._reduction is not None or self._reduction_settings is None:
             return
@@ -809,8 +817,9 @@ class GraphReducer:
                 if current._second_level_graph is None:
                     break
                 current = current._second_level_graph
-        except Exception:
-            self._reduction_settings = None
+        except BaseException as error:
+            if isinstance(error, Exception):
+                self._reduction_settings = None
             self.reset_cache()
             raise
 
@@ -1531,9 +1540,15 @@ class GraphReducer:
         Returns:
 
         - The fully expanded path matching the original graph
+
+        Raises:
+
+        - `ValueError`: On a reduced graph, a node id of `path` is not in the graph
         """
         if getattr(self, "reduced_graph", None) is None:
             return path
+        for node_id in path:
+            check_node_id(node_id, len(self._graph), "Path node")
         new_path = []
         append = new_path.append
         extend = new_path.extend

@@ -18,6 +18,18 @@ def test_negative_cycle_raises():
         )
 
 
+def test_dijkstra_negative_reports_a_cycle_that_does_not_hold_the_origin(
+    graph_class,
+):
+    # The cycle 1 -> 2 -> 1 weighs -1 - 3 = -4, and leads to the node 0 by the edge
+    # 1 -> 0. So the predecessors of the node 0 enter the cycle, and never come
+    # back to the node 0.
+    graph = graph_class([{1: 7, 3: 5}, {2: -1, 0: -3}, {1: -3}, {}])
+
+    with pytest.raises(NegativeCycleError):
+        graph.dijkstra_negative(0, 3)
+
+
 def test_bellman_ford_finds_the_shortest_path_through_a_negative_link(
     graph_class,
 ):

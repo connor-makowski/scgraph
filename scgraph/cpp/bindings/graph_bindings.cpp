@@ -18,6 +18,7 @@
 #include <string>
 #include <stdexcept>
 #include <memory>
+#include <numeric>
 #include <type_traits>
 #include <typeinfo>
 #include <tuple>
@@ -70,12 +71,11 @@ static std::string read_file_name(const nb::object& path) {
     return nb::cast<std::string>(nb::module_::import_("os").attr("fspath")(path));
 }
 
-// Warn that `name`, a dict of extra arguments, is deprecated and has no effect, if the
-// caller gave it. The pure-Python class gives the same warning.
-static void warn_deprecated_kwargs(const char* name, nb::handle value) {
+// Warn that `name`, a parameter without effect, is deprecated, if the caller gave it.
+// `instead` says what to use in its place. The pure-Python class gives the same warning.
+static void warn_deprecated_parameter(const std::string& name, nb::handle value, const std::string& instead) {
     if (value.is_none()) return;
-    std::string message = std::string("`") + name +
-        "` is deprecated. It has no effect. Pass `settled_limit` and `heuristic_fn`.";
+    const std::string message = name + " is deprecated. " + instead;
     if (PyErr_WarnEx(PyExc_DeprecationWarning, message.c_str(), 1) < 0)
         throw nb::python_error();
 }
@@ -927,11 +927,15 @@ NB_MODULE(cpp, m) {
             if (new_cache.size() != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("Cache must be the same length as the graph");
             }
+            std::vector<int> node_ids(new_cache.size());
+            std::iota(node_ids.begin(), node_ids.end(), 0);
             std::unordered_map<int, TreeData> cache_map;
             for (size_t i = 0; i < new_cache.size(); ++i) {
                 const auto& item = new_cache[i];
                 if (!item.is_none() && !nb::isinstance<nb::int_>(item)) {
-                    cache_map[static_cast<int>(i)] = dict_to_tree_data(nb::cast<nb::dict>(item));
+                    TreeData tree = dict_to_tree_data(nb::cast<nb::dict>(item));
+                    check_paths_in_tree(tree, self.size(), node_ids);
+                    cache_map[static_cast<int>(i)] = std::move(tree);
                 }
             }
             self.set_cache(std::move(cache_map));
@@ -955,8 +959,11 @@ NB_MODULE(cpp, m) {
              nb::arg("origin_id"), nb::arg("destination_id"),
              nb::arg("weight"), nb::arg("symmetric") = false,
              "Add an edge to the graph")
-        .def("remove_node", &Graph::remove_node,
-             nb::arg("symmetric_node") = false,
+        .def("remove_node", [](Graph& self, nb::handle symmetric_node) {
+            warn_deprecated_parameter("The parameter `symmetric_node`", symmetric_node,
+                                      "remove_node always finds the edges to the node.");
+            return self.remove_node();
+        }, nb::arg("symmetric_node").none() = nb::none(),
              "Remove the last node from the graph")
         .def("remove_edge", &Graph::remove_edge,
              nb::arg("origin_id"), nb::arg("destination_id"),
@@ -974,9 +981,14 @@ NB_MODULE(cpp, m) {
         // get_tree_path: accepts a dict (as returned by get_shortest_path_tree) and returns a dict
         .def("get_tree_path", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                   const nb::dict& tree_data, bool weight_only) -> nb::dict {
-            return graph_result_to_dict(
-                self.get_tree_path(origin_id, destination_id, dict_to_tree_data(tree_data), weight_only)
-            );
+            check_node_input(origin_id, self.size(), "Origin");
+            std::vector<int> destination_ids;
+            for (const auto& [node_id, exit_distance] : check_node_input(destination_id, self.size(), "Destination")) {
+                destination_ids.push_back(node_id);
+            }
+            const TreeData tree = dict_to_tree_data(tree_data);
+            check_paths_in_tree(tree, self.size(), destination_ids);
+            return graph_result_to_dict(self.get_tree_path(origin_id, destination_id, tree, weight_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("tree_data"), nb::arg("weight_only") = false,
            "Get the path from origin to destination using tree data")
@@ -1104,7 +1116,8 @@ NB_MODULE(cpp, m) {
                                                 nb::handle ch_graph_kwargs,
                                                 nb::handle settled_limit,
                                                 nb::handle lazy) -> std::shared_ptr<CHGraph> {
-            warn_deprecated_kwargs("ch_graph_kwargs", ch_graph_kwargs);
+            warn_deprecated_parameter("`ch_graph_kwargs`", ch_graph_kwargs,
+                                      "It has no effect. Pass `settled_limit` and `heuristic_fn`.");
             auto [limit, _] = read_hierarchy_options(settled_limit, heuristic_fn, lazy);
             HeuristicCallback heuristic_callback = read_heuristic_callback(heuristic_fn);
             return run_with_heuristic_error_check([&] {
@@ -1136,7 +1149,8 @@ NB_MODULE(cpp, m) {
                                         nb::handle settled_limit,
                                         nb::handle heuristic_fn,
                                         nb::handle lazy) -> std::shared_ptr<TNRGraph> {
-            warn_deprecated_kwargs("tnr_graph_kwargs", tnr_graph_kwargs);
+            warn_deprecated_parameter("`tnr_graph_kwargs`", tnr_graph_kwargs,
+                                      "It has no effect. Pass `settled_limit` and `heuristic_fn`.");
             auto [limit, transit] = read_hierarchy_options(settled_limit, heuristic_fn, lazy, num_transit_nodes);
             HeuristicCallback heuristic_callback = read_heuristic_callback(heuristic_fn);
             return run_with_heuristic_error_check([&] {

@@ -74,6 +74,9 @@ void check_node_id(int node_id, int node_count, const std::string& name);
 // and returns its entries as get_node_entries does. name is "Origin" or "Destination".
 std::vector<std::pair<int, double>> check_node_input(const NodeIdVariant& node_input, int node_count,
                                                      const std::string& name);
+// Throws std::invalid_argument when a tree of the caller does not give a path to each destination.
+// Its pure-Python twin in graph_utils.py describes the check.
+void check_paths_in_tree(const TreeData& tree_data, int node_count, const std::vector<int>& destination_ids);
 
 class GraphUtils {
 private:
@@ -152,6 +155,6 @@ public:
     int add_node(const std::vector<int32_t>& edge_destination_node_ids, const std::vector<double>& weights,
                  bool symmetric = false);
     void add_edge(int origin_id, int destination_id, double weight, bool symmetric = false);
-    std::unordered_map<int, double> remove_node(bool symmetric_node = false);
+    std::unordered_map<int, double> remove_node();
     std::optional<double> remove_edge(int origin_id, int destination_id, bool symmetric = false);
 };
