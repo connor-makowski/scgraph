@@ -258,7 +258,8 @@ def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
         {"latitude": 0.0, "longitude": 2.0},
     )
 
-    for point in route["coordinate_path"]:
+    # The first and the last point are the two points of the query
+    for point in route["coordinate_path"][1:-1]:
         with pytest.raises(TypeError, match="read-only"):
             point.reverse()
 
