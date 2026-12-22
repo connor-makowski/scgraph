@@ -133,7 +133,8 @@ of each class, in one row `{"name": ..., "edge_mode": ...}`. The edge mode of a 
 `rail`, `sea` or `air`:
 
 - `road`: `motorway`, `motorway_link`, `trunk`, `trunk_link`, `primary`,
-  `primary_link`, `ferry`, `shuttle_train`, `road_connector`;
+  `primary_link`, `secondary`, `secondary_link`, `ferry`, `shuttle_train`,
+  `road_connector`;
 - `rail`: `rail_highspeed`, `rail_main`, `rail_branch`, `rail_other`,
   `rail_connector`;
 - `sea`: `open_sea` for a lane outside a passage, the passages `babelmandeb`,
