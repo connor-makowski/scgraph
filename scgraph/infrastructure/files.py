@@ -1,7 +1,7 @@
 """What every module needs to fetch and write a file safely: a write under a temporary
 name that is then renamed, the download of a file and the record that identifies it,
-the session and the check of a download by byte ranges, the lock that processes share,
-and the readers of `SCGRAPH_OFFLINE` and of `offline`.
+the session and the check of a download by byte ranges, and the readers of
+`SCGRAPH_OFFLINE` and of `offline`.
 
 This module is internal.
 """
@@ -10,11 +10,8 @@ import hashlib
 import logging
 import os
 import secrets
-import sys
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from functools import partial
 from pathlib import Path
 
 import requests
@@ -104,38 +101,6 @@ def write_atomically(
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-
-
-@contextmanager
-def lock_file(path: Path) -> Iterator[None]:
-    """Hold the lock of the file `path` until the block ends. When another process or
-    another thread holds it, wait for its end, and log this at INFO.
-
-    The function creates the file, and never removes it: a caller that waits has
-    already opened it. The system frees the lock of a process that dies.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "ab") as file:
-        # The imports are here because each module exists on one platform only
-        if sys.platform == "win32":
-            import msvcrt
-
-            lock = partial(msvcrt.locking, file.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            lock = partial(fcntl.flock, file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        is_waiting = False
-        while True:
-            try:
-                lock()
-                break
-            except (BlockingIOError, PermissionError):  # Linux and Mac, Windows
-                if not is_waiting:
-                    logger.info("Waiting for the lock %s of another call", path)
-                is_waiting = True
-                time.sleep(0.1)
-        yield
 
 
 def create_retry_session() -> requests.Session:

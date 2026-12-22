@@ -706,11 +706,12 @@ def test_a_build_refuses_a_work_folder_that_holds_files_of_the_caller(
     work_dir.mkdir()
     (work_dir / "thesis.txt").touch()
 
-    with pytest.raises(RuntimeError, match="rebuild=True to delete the files"):
+    with pytest.raises(RuntimeError, match="no build of scgraph left"):
         _build_file(
             pipeline=_lines_pipeline(source),
             cache_dir=tmp_path / "cache",
             work_dir=work_dir,
+            rebuild=True,
         )
 
     assert (work_dir / "thesis.txt").is_file()
@@ -759,53 +760,23 @@ def test_a_build_keeps_the_sources_of_a_failed_build_with_other_options(
     assert _Source.served == ["/lines.gpkg"] * 2  # once for each set of options
 
 
-def test_a_build_refuses_a_work_folder_that_holds_the_cache(tmp_path, source):
-    with pytest.raises(ValueError, match="holds the cache directory"):
-        _build_file(
-            pipeline=_lines_pipeline(source),
-            cache_dir=tmp_path / "cache",
-            work_dir=tmp_path,
-        )
+def test_a_build_refuses_a_second_build_of_the_same_network_meanwhile(
+    tmp_path, source
+):
+    messages = []
 
-
-# The second call runs in another process. It starts while the first call is inside
-# `build`, and the first call goes on when the second one has logged its first line.
-# The two calls have different work folders and the same cache.
-def test_two_calls_at_the_same_time_build_the_network_once(tmp_path, source):
-    second_call = f"""
-import logging, sys, types
-from scgraph import GeoGraph
-from scgraph.pipelines import eurostat_sea_lanes
-
-logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(message)s")
-pipeline = types.ModuleType("my_pipelines.lines")
-pipeline.SOURCE_TABLE = {_lines_pipeline(source).SOURCE_TABLE}
-pipeline.PIPELINE_VERSION, pipeline.build = 1, eurostat_sea_lanes.build
-geo = GeoGraph.build_geograph(pipeline=pipeline, cache_dir={str(tmp_path)!r})
-print(len(geo.nodes), "nodes")
-"""
-    started, first_lines = [], []
-
-    def build_during_the_second_call(files):
-        started.append(
-            subprocess.Popen(
-                [sys.executable, "-P", "-c", second_call],
-                stdout=subprocess.PIPE,
-                text=True,
-            )
-        )
-        first_lines.append(started[0].stdout.readline())
+    def build_during_the_first_build(files):
+        with pytest.raises(RuntimeError) as refusal:
+            _build_file(pipeline=_lines_pipeline(source), cache_dir=tmp_path)
+        messages.append(str(refusal.value))
         return eurostat_sea_lanes.build(files)
 
     _build_file(
-        pipeline=_lines_pipeline(source, build=build_during_the_second_call),
+        pipeline=_lines_pipeline(source, build=build_during_the_first_build),
         cache_dir=tmp_path,
-        work_dir=tmp_path / "work",
     )
 
-    other_lines, _ = started[0].communicate(timeout=60)
-    assert first_lines[0].startswith("Waiting for the lock")
-    assert other_lines == "4 nodes\n"  # and no line "Building lines"
+    assert messages[0].startswith("Another call builds this network now")
 
 
 def test_a_build_keeps_its_files_in_the_work_folder_that_the_caller_gives(

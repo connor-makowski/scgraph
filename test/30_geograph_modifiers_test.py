@@ -313,13 +313,6 @@ def test_an_edge_added_without_a_length_has_its_length_in_the_units_of_the_geogr
     )
 
 
-def test_remove_node_warns_that_symmetric_node_is_deprecated():
-    geograph = _fresh()
-
-    with pytest.warns(DeprecationWarning, match="symmetric_node"):
-        geograph.remove_node(symmetric_node=True)
-
-
 @pytest.mark.parametrize(
     "change",
     [

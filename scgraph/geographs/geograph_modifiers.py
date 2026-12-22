@@ -76,21 +76,12 @@ class GeoGraphModifiers:
             self._edge_classes.set_class(new_edges, edge_class)
             self._invalidate_metrics_on_edit()
 
-    def remove_node(
-        self, symmetric_node: bool | None = None
-    ) -> dict[int, int | float]:
+    def remove_node(self) -> dict[int, int | float]:
         """
         Function:
 
         - Remove the last node of the geograph: its edges, its point and its node mode
         - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
-
-        Optional Arguments:
-
-        - `symmetric_node`
-            - Type: bool | None
-            - What: Deprecated, without effect: the removal always finds the edges to this node
-            - Default: None
 
         Returns:
 
@@ -100,11 +91,6 @@ class GeoGraphModifiers:
 
         - `RuntimeError`: The geograph has no node
         """
-        if symmetric_node is not None:
-            warn_deprecated(
-                "The parameter `symmetric_node`",
-                instead="remove_node always finds the edges to the node.",
-            )
         removed_edges = self.graph_object.remove_node()
         self.nodes.pop()
         self.external_node_ids.forget_removed_nodes()
