@@ -28,7 +28,7 @@ scgraph/               # One folder for each domain; the map of imports is in AR
   geographs/           # GeoGraph and its mixins: geograph.py, geograph_arrays.py (the one constructor), geograph_io.py (loaders and savers), geograph_networks.py, geograph_metrics.py, ...
   search/              # Graph (graph.py, graph_backend.py), graph_reducer.py, reduction_rules.py, contraction_hierarchies.py, transit_node_routing.py, grid.py, pareto_paths.py, bmssp_search.py
   network_model/       # network_file.py (.scgraph I/O), node_modes.py, edge_classes.py, elevations.py (the rules of the elevations), turn_restrictions.py, array_views.py
-  network_assembly/    # assembly.py (pieces to arrays, node order), network_selection.py (select), network_joining.py (join), edge_selection.py, polylines.py
+  network_assembly/    # assembly.py (pieces to arrays, node order), network_selection.py (select), paths_to_hubs_and_ferries.py (the hubs and the ferries of a part), network_joining.py (join), edge_selection.py, polylines.py
   sources/             # osm/ (reader, classes, travel profiles, way filter), geojson.py, osmnx.py, elevation_tiles.py
   metrics/, snapping/  # metric.py, metric_weights.py; node_snapping.py, snap_index.py
   network_distribution/  # network_release.py (the pinned release), built_in_geographs.py (3.6 networks), cache_directory.py
