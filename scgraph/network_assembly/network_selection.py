@@ -13,6 +13,9 @@ and `derive_network_file` call it. A part keeps:
   of place where the node is, such as `road` or `port`;
 - the edges of the classes of `classes`. The class of an edge is its kind, such as
   `motorway`;
+- the paths that join the hubs and the ferries to the roads of these classes, on
+  roads of any class. A port often joins a small road, and a part of the main roads
+  would cut it from them (`scgraph.network_assembly.paths_to_hubs_and_ferries`);
 - the edges that a travel profile of `travel_profiles` may take, such as `foot`
   (`scgraph.network_model.travel_profile_access`);
 - the nodes inside a bbox. A bbox is a rectangle of latitudes and longitudes:
@@ -40,7 +43,10 @@ edge of the network. Step 4 then takes the part in one pass.
 2. Cut by the bbox, by the classes and by the travel profiles. A node of a node mode
    that the bbox cuts stays flagged when it is inside the bbox. An edge is flagged
    when its class is one of `classes`, and a travel profile of `travel_profiles` may
-   take it. The access of each edge then names the kept travel profiles only.
+   take it. The access of each edge then names the kept travel profiles only. When
+   the classes drop roads, `keep_paths_to_hubs_and_ferries` also flags the paths to the
+   hubs and to the ferries. The connector of the hub must have a kept class: without
+   `road_connector`, the ports join no road.
 3. Keep each strongly connected component of at least `min_node_count_of_component`
    nodes, as a read of a source does. `select_edges` gives the graph of the flagged
    nodes and edges, and `keep_strongly_connected_components` finds its components.
@@ -122,6 +128,9 @@ from scgraph.geometry.coordinates import encode_coordinate, get_units_per_degree
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
+from scgraph.network_assembly.paths_to_hubs_and_ferries import (
+    keep_paths_to_hubs_and_ferries,
+)
 from scgraph.network_model import network_file
 from scgraph.network_model.travel_profile_access import select_travel_profiles
 from scgraph.search.components import keep_strongly_connected_components
@@ -308,9 +317,19 @@ def select_part(
                 if is_edge_kept is None
                 else bytes(map(and_, is_edge_kept, is_open))
             )
+        travel_profile_count = len(travel_profile_table or ())
+        if is_class_kept is not None:
+            is_edge_kept = keep_paths_to_hubs_and_ferries(
+                part,
+                metadata,
+                node_mode_table,
+                travel_profile_count,
+                is_node_kept,
+                is_edge_kept,
+                min_node_count_of_component,
+            )
         # 3. Keep the strongly connected components. 0 keeps every node and edge.
         labels = None
-        travel_profile_count = len(travel_profile_table or ())
         if min_node_count_of_component != 0 and travel_profile_count > 1:
             (
                 part["edge_travel_profile_access"],
