@@ -13,10 +13,16 @@ previous network release, or nothing. The script writes the draft into RELEASE:
   gives the `content_sha256` of the file once decompressed, and the commit of the run
   that made the file. A file is carried over when a file of the previous release has
   the same `content_sha256`: its entry keeps the commit of that release;
-- `notes.md`, the notes of the release, with the credit line of each file.
+- `notes.md`, the notes of the release: the classes of roads and railways that the
+  networks hold, with their OpenStreetMap tags, then a table of the files and the
+  credit line of each file.
 
-The script stops when the license of a source is `NOASSERTION`: the license could not
-be established, so the network is not published.
+The script stops in two cases:
+
+- The license of a source is `NOASSERTION`: the license could not be established, so the
+  network is not published.
+- The world network holds a class of roads or railways without a known tag
+  (`get_openstreetmap_tag`): the notes would not say what this class is.
 """
 
 import gzip
@@ -27,10 +33,22 @@ import sys
 from pathlib import Path
 
 from scgraph import GeoGraph
+from scgraph.network_model.edge_classes import FERRIES, HIGHWAY_VALUES
 from scgraph.pipelines.derived_networks import (
     DERIVED_NETWORKS,
     describe_derived_network,
 )
+from scgraph.pipelines.osm_world_multimodal import MIN_NODE_COUNT_OF_COMPONENT
+from scgraph.sources.osm.travel_profiles import read_travel_profile_table
+
+# The name of a class of railway lines is not a value of OpenStreetMap.
+# `way_filter.select_rail_with_class` gives these classes from these tags.
+TAG_OF_EACH_CLASS_OF_RAILWAY_LINES = {
+    "rail_highspeed": "`railway=rail` with `highspeed=yes`, and any `usage`",
+    "rail_main": "`railway=rail` with `usage=main`, without `highspeed=yes`",
+    "rail_branch": "`railway=rail` with `usage=branch`, without `highspeed=yes`",
+    "rail_other": "`railway=rail` with another `usage` or none, without `highspeed=yes`",
+}
 
 
 def read_previous_commits(previous: str | os.PathLike) -> dict[str, str]:
@@ -81,6 +99,127 @@ def describe_network(file: Path) -> str:
     return " ".join(description.split("\n\n")[0].split())
 
 
+def get_openstreetmap_tag(class_name: str) -> str:
+    """Return the OpenStreetMap tag of the ways of a class, in Markdown. Example: the
+    class `motorway` has the tag `highway=motorway`.
+
+    Args:
+        class_name: The name of a class of roads, of ferries or of railway lines.
+
+    Raises:
+        ValueError: The class has no known tag.
+    """
+    if class_name in HIGHWAY_VALUES:
+        return f"`highway={class_name}`"
+    if class_name in FERRIES:
+        return f"`route={class_name}`"
+    if class_name in TAG_OF_EACH_CLASS_OF_RAILWAY_LINES:
+        return TAG_OF_EACH_CLASS_OF_RAILWAY_LINES[class_name]
+    raise ValueError(
+        f"The class '{class_name}' has no known OpenStreetMap tag. Add its tag to "
+        "utils/draft_network_release.py, so that the notes of the release say what "
+        "the class is."
+    )
+
+
+def describe_travel_profiles_of_class(
+    class_name: str, travel_profiles: list[str]
+) -> str:
+    """Return the travel profiles that may use the edges of a class, in Markdown.
+    Example for `motorway`: `car`, `truck`. `bike` only with a tag such as
+    `bicycle=yes`.
+
+    Args:
+        class_name: The name of a class of roads or of ferries.
+        travel_profiles: The names of the travel profiles of the network. The build
+            of a network release changes no rule of `TRAVEL_PROFILE_TABLE`.
+    """
+    rows = read_travel_profile_table(travel_profiles)
+    open_to = [
+        f"`{row['name']}`"
+        for row in rows
+        if class_name not in row["classes_closed_by_default"]
+    ]
+    open_with_a_tag = [
+        f"`{row['name']}` only with a tag such as "
+        f"`{row['access_tag_keys'][0]}=yes`"
+        for row in rows
+        if class_name in row["classes_closed_by_default"]
+    ]
+    return ". ".join(filter(None, [", ".join(open_to), *open_with_a_tag]))
+
+
+def format_contents_of_networks(world_info: dict, commit: str) -> list[str]:
+    """Return the lines of the notes that say what the networks hold: the classes of
+    roads and railways, with their tags and their travel profiles, then what the
+    networks leave out.
+
+    Args:
+        world_info: What `GeoGraph.get_scgraph_info` gives for the world network.
+        commit: The commit of this run, for the links to the code.
+
+    Raises:
+        ValueError: A class of roads or railways has no known OpenStreetMap tag.
+    """
+    # A connector, a sea lane and a flight do not come from OpenStreetMap
+    edge_mode_of_each_class = {
+        row["name"]: row["edge_mode"]
+        for row in world_info.get("classes", ())
+        if row["edge_mode"] in ("road", "rail")
+        and not row["name"].endswith("_connector")
+    }
+    travel_profiles = [
+        row["name"] for row in world_info.get("travel_profiles", ())
+    ]
+    rows = [
+        f"| `{class_name}` | {get_openstreetmap_tag(class_name)} | "
+        + (
+            describe_travel_profiles_of_class(class_name, travel_profiles)
+            if edge_mode == "road"
+            else "Not applicable"
+        )
+        + " |"
+        for class_name, edge_mode in edge_mode_of_each_class.items()
+    ]
+    values_left_out = [
+        f"`{value}`"
+        for value in sorted(HIGHWAY_VALUES - edge_mode_of_each_class.keys())
+    ]
+    code = f"https://github.com/connor-makowski/scgraph/blob/{commit}/scgraph"
+    return [
+        "## What the networks hold",
+        "",
+        "The class of an edge is its kind, such as `motorway`. This table gives the "
+        "classes of roads and railways, and the OpenStreetMap tag of each class. "
+        "`world_sea` holds no road and no railway, and `world_rail` holds no road.",
+        "",
+        "| Class | OpenStreetMap tag | Travel profiles |",
+        "|---|---|---|",
+        *rows,
+        "",
+        "- The networks hold no other value of `highway`. They leave out "
+        f"{', '.join(values_left_out)}.",
+        "- The networks leave out the sidings, the spurs and the yard tracks of the "
+        "railways.",
+        "- An access tag, such as `hgv=no` or `bicycle=no`, closes a way to a travel "
+        "profile.",
+        "- A travel profile loses a group of roads of fewer than "
+        f"{MIN_NODE_COUNT_OF_COMPONENT:,} nodes when no ferry, port, airport or rail "
+        "terminal joins the group to the rest of the network. So a road that is open to "
+        "a bike can be missing for a bike only.",
+        "- The networks do not hold the limits of height, width or weight of the "
+        "roads.",
+        "- The sea lanes, the ports, the airports, the rail terminals and the flights do "
+        "not come from OpenStreetMap. The credit lines name their sources.",
+        "",
+        "The code of this release gives the full rules: [the roads, the ferries, the "
+        "railways and the hubs]"
+        f"({code}/pipelines/osm_region_multimodal.py), and [the travel profiles]"
+        f"({code}/sources/osm/travel_profiles.py).",
+        "",
+    ]
+
+
 def write_release_draft(
     files: str | os.PathLike,
     previous: str | os.PathLike,
@@ -100,7 +239,8 @@ def write_release_draft(
         commit: The commit of this run.
 
     Raises:
-        ValueError: The license of a source of a network is `NOASSERTION`.
+        ValueError: The license of a source of a network is `NOASSERTION`, or a
+            class of roads or railways has no known OpenStreetMap tag.
     """
     previous_commits = read_previous_commits(previous)
     Path(release).mkdir()
@@ -145,19 +285,25 @@ def write_release_draft(
     Path(release, "networks.json").write_text(
         json.dumps(index, indent=1) + "\n"
     )
-    Path(release, "notes.md").write_text(format_notes(networks, commit))
+    world_info = GeoGraph.get_scgraph_info(
+        Path(files, "world_multimodal.scgraph")
+    )
+    Path(release, "notes.md").write_text(
+        format_notes(networks, world_info, commit)
+    )
 
 
-def format_notes(networks: list[dict], commit: str) -> str:
+def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
     """Return the notes of a network release, in Markdown.
 
     Args:
         networks: The entries of the index `networks.json`.
+        world_info: What `GeoGraph.get_scgraph_info` gives for the world network.
         commit: The commit of this run.
 
     Returns:
-        The text: where the files come from, how to load one, one table row per
-        file, then the credit line of each file.
+        The text: where the files come from, how to load one, the classes of roads
+        and railways, one table row per file, then the credit line of each file.
     """
     rows = [
         f"| `{network['file']}` | {network['compressed_bytes'] / 1e6:.1f} MB "
@@ -199,6 +345,9 @@ def format_notes(networks: list[dict], commit: str) -> str:
             '`GeoGraph.get_scgraph_info("FILE")` gives the sources of a file and '
             "its `content_sha256`. `networks.json` holds the full digests, the "
             "rectangle of each derived file and the commit of each file.",
+            "",
+            *format_contents_of_networks(world_info, commit),
+            "## Files",
             "",
             "| File | Download | Decompressed | Nodes | Edges | Status | `content_sha256` |",
             "|---|---|---|---|---|---|---|",
