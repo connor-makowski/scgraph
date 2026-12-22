@@ -11,6 +11,7 @@ it takes `array` or `memoryview` buffers then.
 
 from array import array
 from collections.abc import Sequence
+from itertools import accumulate, compress
 
 from scgraph.infrastructure.array_checks import is_sorted_from_zero
 
@@ -104,6 +105,31 @@ try:
 except ImportError:
     find_strongly_connected_components = (
         find_strongly_connected_components_python
+    )
+
+
+def build_graph_of_flagged_edges(
+    node_first_edge_ids: Sequence[int],
+    edge_destination_node_ids: Sequence[int],
+    is_edge_flagged: bytes,
+) -> tuple[array, array]:
+    """Return the graph of all the nodes and of some of the edges, such as the edges
+    that one travel profile may take. The nodes keep their ids.
+
+    Args:
+        node_first_edge_ids: For each node, the id of its first edge, and one more
+            value at the end: the count of the edges.
+        edge_destination_node_ids: The destination id of each edge.
+        is_edge_flagged: One byte for each edge: 1 for an edge of the new graph.
+
+    Returns:
+        `(node_first_edge_ids, edge_destination_node_ids)` of the new graph.
+    """
+    # The id in the new graph of an edge is the count of the flagged edges before it
+    new_edge_ids = array("i", accumulate(is_edge_flagged, initial=0))
+    return (
+        array("i", map(new_edge_ids.__getitem__, node_first_edge_ids)),
+        array("i", compress(edge_destination_node_ids, is_edge_flagged)),
     )
 
 

@@ -10,6 +10,7 @@ from collections.abc import Iterable, Iterator
 
 from scgraph.geographs.travel_profile_network import TravelProfileNetwork
 from scgraph.network_model.edge_classes import NO_CLASS_ID
+from scgraph.network_model.travel_profile_access import flag_edges_open_to
 
 try:
     from scgraph.cpp import find_edge_ids_of_path
@@ -120,11 +121,10 @@ class GeoGraphEdges:
         self, travel_profile_id: int
     ) -> bytes:
         # One byte for each edge, by edge id: 1 when the travel profile may take
-        # the edge, 0 otherwise. An access of 255 has every bit set, so it opens
-        # the edge to every travel profile.
-        access = self._read_values_of_edges("edge_travel_profile_access")
-        return bytes(access).translate(
-            bytes(value >> travel_profile_id & 1 for value in range(256))
+        # the edge, 0 otherwise
+        return flag_edges_open_to(
+            travel_profile_id,
+            self._read_values_of_edges("edge_travel_profile_access"),
         )
 
     def _sync_graph_edits(self) -> bool:

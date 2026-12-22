@@ -8,7 +8,11 @@ Each test builds its geographs on the equator, where 0.1 degree of longitude is
 import copy
 
 import pytest
-from helpers import write_elevation_tile, write_network_of_two_nodes
+from helpers import (
+    write_elevation_tile,
+    write_network_of_points_and_edges,
+    write_network_of_two_nodes,
+)
 
 from scgraph import GeoGraph
 from scgraph.utils import haversine
@@ -63,6 +67,49 @@ def test_a_port_joins_the_road_of_another_geograph_within_20_km():
     )
     connector_km = 1.2 * haversine([0, 0.1], [0, 0.15])
     assert route["length"] == pytest.approx(10 + connector_km + 94.5)
+
+
+@pytest.mark.parametrize(
+    "access_of_motorway, connectors",
+    [
+        # The motorway is closed to bikes: the bikes join the next road
+        (0b01, [(0.01, ["car"]), (0.03, ["bike"])]),
+        # Every travel profile may take the closest road
+        (0b11, [(0.01, ["car", "bike"])]),
+    ],
+)
+def test_a_port_joins_for_each_travel_profile_the_closest_road_open_to_it(
+    tmp_path, access_of_motorway, connectors
+):
+    # A motorway from node 0 to node 1, then a road for cars and bikes to node 2.
+    # The port is at longitude 0.
+    roads = GeoGraph.load_from_scgraph(
+        write_network_of_points_and_edges(
+            tmp_path / "roads.scgraph",
+            [{"name": "car"}, {"name": "bike"}],
+            [(0, 0.01), (0, 0.03), (0, 0.06)],
+            [
+                (0, 1, access_of_motorway),
+                (1, 0, access_of_motorway),
+                (1, 2, 0b11),
+                (2, 1, 0b11),
+            ],
+        ),
+    )
+    roads.node_mode_table = [{"name": "road"}]
+
+    joined = GeoGraph.join([roads, _port_and_sea(0)])
+
+    (port,) = joined.get_nodes(node_mode="port")
+    assert [
+        (
+            joined.nodes[edge["destination_id"]][1],
+            edge["travel_profiles"],
+        )
+        for edge in joined.get_edges(
+            origin_id=port["node_id"], edge_class="road_connector"
+        )
+    ] == connectors
 
 
 def test_a_port_beyond_20_km_joins_no_road_and_the_join_warns():

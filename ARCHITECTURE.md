@@ -200,7 +200,7 @@ A `GeoGraph` adds these attributes to its `Graph`:
 The **network arrays** of a network are its arrays, in a dict by the names of a network file (section 7). `network_file.ARRAYS` gives the format of each name: the entity that has one value in the array (a node, an edge or a shape point), its dtypes, and whether a file holds it. The format of an array of the edges also has two fields:
 
 * `is_equal_along_chain`: the edges of a contracted chain have one value, and the contracted edge gets it. The class of an edge and its travel profile access are such values. The assembly keeps a node where the class changes. It also keeps a node where the access changes along the chain, in one direction or the other.
-* `value_without_data`: the value of an edge that has no data in the array, such as a connector. The lengths and the elevations have their own rules. The join, the hub step of the pipelines and a `GeoGraph` carry another array of the edges only when its format has this value. An edit of the edges of a `GeoGraph` drops these arrays, except the classes and the travel profile access (*Classes and Metrics*).
+* `value_without_data`: the value of an edge that has no data in the array, such as a connector in the array of the bridges. The lengths and the elevations have their own rules. The join, the hub step of the pipelines and a `GeoGraph` carry another array of the edges only when its format has this value. An edit of the edges of a `GeoGraph` drops these arrays, except the classes and the travel profile access (*Classes and Metrics*).
 
 The assembly, the selection, the join and a `GeoGraph` read `ARRAYS`, so a new array needs no change in their code. A source that produces a new array of the edges adds its column to `PieceArrays` (`network_assembly/polylines.py`). Three arrays never enter a file:
 
@@ -229,7 +229,7 @@ Every loader produces network arrays and a header, then calls one constructor, `
 
 The header of a part records the arguments of the call under the key `selection`. `derive_network_file` adds the `parent_content_sha256` and the `parent_file_name` of the parent file there. A part has no `scgraph_file`, because it is not the file of its parent.
 
-`GeoGraph.join` returns one geograph of several geographs: all their nodes and edges, and connectors at the hubs and at the connection points. It calls `network_joining.join_network_arrays`. The docstring of [`network_joining.py`](scgraph/network_assembly/network_joining.py) gives the rules of a connector. The multimodal pipelines find the node of a land connector with the same class, `LandConnectorSearch`.
+`GeoGraph.join` returns one geograph of several geographs: all their nodes and edges, and connectors at the hubs and at the connection points. It calls `network_joining.join_network_arrays`. The docstring of [`network_joining.py`](scgraph/network_assembly/network_joining.py) gives the rules of a connector. The multimodal pipelines find the nodes of the land connectors with the same class, `LandConnectorSearch`.
 
 ### Elevations
 

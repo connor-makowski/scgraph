@@ -80,7 +80,9 @@ HUBS AND CONNECTORS
 - Road connector, and rail connector. It is a straight line from the hub to a node
   within 20 km for a road, or 10 km for a railway. The line crosses less than 3 km of
   water, or 10 km for an open roadstead (a port where ships anchor off the coast).
-  Among the nodes that fit, the hub takes the closest one of the largest component.
+  Among the nodes that fit, each travel profile takes the closest one of the largest
+  component of its own roads. Two travel profiles with the same node share the
+  connector. So a port next to a motorway has a second connector, for the bikes.
   The connector weighs 1.2 times the length of the line, because a real road bends.
 - Sea connector. It is the shortest path over water from a port to a sea node, at
   most 2,500 km long. The path starts at a water cell within 6 km of the port. It
@@ -198,7 +200,7 @@ from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 7
+PIPELINE_VERSION = 8
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = (
@@ -431,6 +433,7 @@ def build(
             mask,
             list_node_mode_names(NODE_MODE_TABLE),
             class_table,
+            len(travel_profile_table),
             flights=step1_hub_tables.read_flights(files["flights"]),
         )
         counts.update(joined)

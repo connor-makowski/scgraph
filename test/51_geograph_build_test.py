@@ -2116,6 +2116,37 @@ def test_each_hub_joins_the_modes_it_serves(coast_network):
     }
 
 
+# A motorway from (0, 0.015) to (0, 0.005), which ends 0.6 km from the port "Near", then
+# a primary road to (0, -0.01)
+_FILES["/motorway.osm"] = b"""<osm version="0.6">
+<node id="1" version="1" lat="0" lon="0.015"/>
+<node id="2" version="1" lat="0" lon="0.005"/>
+<node id="3" version="1" lat="0" lon="-0.01"/>
+<way id="1" version="1"><nd ref="1"/><nd ref="2"/>
+<tag k="highway" v="motorway"/><tag k="oneway" v="no"/></way>
+<way id="2" version="1"><nd ref="2"/><nd ref="3"/>
+<tag k="highway" v="primary"/></way>
+</osm>"""
+
+
+def test_a_port_next_to_a_motorway_joins_the_closest_road_open_to_bikes(
+    tmp_path,
+):
+    network = _build_coast_network(tmp_path, region="motorway")
+
+    port = network.nodes.index([0, 0.02])
+    travel_profiles = {
+        tuple(network.nodes[edge["destination_id"]]): edge["travel_profiles"]
+        for edge in network.get_edges(
+            origin_id=port, edge_class="road_connector"
+        )
+    }
+    assert travel_profiles == {
+        (0, 0.015): ["car", "truck"],
+        (0, 0.005): ["bike"],
+    }
+
+
 # The test reads the classes from the network file. The roads of the coast
 # are primary roads. Its railways have no `usage` tag, and its sea lane is
 # outside a passage.

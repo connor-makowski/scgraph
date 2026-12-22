@@ -85,13 +85,17 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import reduce
 from heapq import heappop, heappush
-from itertools import accumulate, chain, compress, repeat
+from itertools import chain, compress, repeat
 from operator import and_, or_, sub
 
 from scgraph.geometry.distances import get_units_per_km
 from scgraph.network_assembly.network_joining import MAX_KM_OF_LAND_CONNECTOR
 from scgraph.network_model.edge_classes import FERRIES
-from scgraph.search.components import find_strongly_connected_components
+from scgraph.network_model.travel_profile_access import flag_edges_open_to
+from scgraph.search.components import (
+    build_graph_of_flagged_edges,
+    find_strongly_connected_components,
+)
 
 # The largest count of nodes that the searches of one travel profile reach beyond the
 # limit, all together. A million nodes take a few seconds in Python.
@@ -187,10 +191,8 @@ def keep_paths_to_hubs_and_ferries(
         for travel_profile_id in range(max(travel_profile_count, 1)):
             # Without travel profiles, every edge is open
             is_open = (
-                bytes(arrays["edge_travel_profile_access"]).translate(
-                    bytes(
-                        value >> travel_profile_id & 1 for value in range(256)
-                    )
+                flag_edges_open_to(
+                    travel_profile_id, arrays["edge_travel_profile_access"]
                 )
                 if travel_profile_count
                 else bytes([1]) * len(is_edge_kept)
@@ -408,15 +410,12 @@ def _find_components(arrays, is_edge_flagged):
     """The strongly connected components of the graph of all the nodes and of the
     flagged edges: `(id of the component of each node, node count of each
     component)`."""
-    flagged_edge_counts = array("i", accumulate(is_edge_flagged, initial=0))
     return find_strongly_connected_components(
-        array(
-            "i",
-            map(flagged_edge_counts.__getitem__, arrays["node_first_edge_ids"]),
-        ),
-        array(
-            "i", compress(arrays["edge_destination_node_ids"], is_edge_flagged)
-        ),
+        *build_graph_of_flagged_edges(
+            arrays["node_first_edge_ids"],
+            arrays["edge_destination_node_ids"],
+            is_edge_flagged,
+        )
     )
 
 

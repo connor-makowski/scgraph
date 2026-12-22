@@ -2,12 +2,13 @@
 
 A hub is a place where goods change from one kind of transport to another: a port, an
 airport or a rail terminal. Each hub becomes one node. It joins each network that it
-serves by one connector, an edge in each direction:
+serves by connectors. A connector is an edge in each direction:
 
 - road or rail: a straight line to a node of that network, by the rule of
   `scgraph.network_assembly.network_joining` (`LandConnectorSearch`): at most
-  `MAX_KM_OF_LAND_CONNECTOR` away, the closest node of the largest component, and
-  `CIRCUITY` times the line. This step adds a check: the line crosses less than
+  `MAX_KM_OF_LAND_CONNECTOR` away, the closest node of the largest component of each
+  travel profile, and `CIRCUITY` times the line. So a port next to a motorway gets a
+  second connector, for the bikes. This step adds a check: the line crosses less than
   WATER_KM of water (ROADSTEAD_WATER_KM for an open roadstead).
 - sea: the shortest path over water to a sea node, at most MAX_KM_OF_SEA_CONNECTOR
   long, on the cells of a `LandMask`. The edge weighs the length of that path, plus
@@ -50,6 +51,9 @@ from scgraph.network_assembly.network_joining import (
 )
 from scgraph.geometry.distances import haversine
 from scgraph.network_model import network_file
+from scgraph.network_model.travel_profile_access import (
+    OPEN_TO_EVERY_TRAVEL_PROFILE,
+)
 
 if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask
@@ -118,6 +122,7 @@ def join_networks_at_hubs(
     land_mask: "LandMask",
     node_modes: Sequence[str],
     class_table: Sequence[dict],
+    travel_profile_count: int,
     flights: Iterable[tuple[int, int]] = (),
 ) -> tuple[dict, dict[str, int]]:
     """Join several networks at their hubs.
@@ -142,6 +147,8 @@ def join_networks_at_hubs(
         class_table: The class table of the network that the build writes. It has
             a row for `flight`, and a row `<node mode>_connector` for each layer,
             such as `road_connector`.
+        travel_profile_count: The count of the travel profiles of
+            `edge_travel_profile_access`, for the layers that hold this array.
         flights: The two airport ids of each pair with regular flights.
 
     Returns:
@@ -152,7 +159,8 @@ def join_networks_at_hubs(
         in `class_table`. The joined network also holds each other array of the
         edges of the layers that has a `value_without_data`
         (`network_file.ArrayFormat`), such as `edge_is_bridge_or_tunnel`. A
-        connector or a flight gets this value.
+        connector or a flight gets this value. Only the travel profile access of a
+        connector can differ: it names the travel profiles that the connector serves.
     """
     layers = {mode: _Network(network) for mode, network in layers.items()}
     # The class id of a connector, by the network that it reaches, and of a flight
@@ -166,26 +174,29 @@ def join_networks_at_hubs(
         first[mode], n = n, n + len(layer)
     points = []  # of the hubs, in degrees, after the layers' nodes
     # The connectors and the flights of each node: destination -> (km, shape, class
-    # id). Of two edges between the same two nodes, the first one stays.
+    # id, travel profile access). Of two edges between the same two nodes, the first
+    # one stays.
     added = {}
 
-    def add(u, v, km, shape, class_id):
+    def add(u, v, km, shape, class_id, access=OPEN_TO_EVERY_TRAVEL_PROFILE):
         if u != v:
-            added.setdefault(u, {}).setdefault(v, (km, shape, class_id))
+            added.setdefault(u, {}).setdefault(v, (km, shape, class_id, access))
 
     # 1. The connectors of each hub, and its node if it reaches two networks
     connect = {
         mode: _build_land_connector(
-            layer, land_mask, MAX_KM_OF_LAND_CONNECTOR[mode]
+            layer,
+            land_mask,
+            MAX_KM_OF_LAND_CONNECTOR[mode],
+            travel_profile_count,
         )
         for mode, layer in layers.items()
         if mode != "sea"
     }
     if "sea" in layers:
         connect["sea"] = _build_sea_connector(layers["sea"], land_mask)
-    connectors = (
-        []
-    )  # each hub, with the connectors it finds: network -> (node, km, shape)
+    # Each hub, with the connectors it finds: network -> [(node, km, shape, access)]
+    connectors = []
     for hub in hubs:
         edges = {
             mode: connect[mode](hub)
@@ -216,10 +227,12 @@ def join_networks_at_hubs(
         ids.append(hub.id)
         if hub.node_mode == "airport":
             airport[hub.id] = h
-        for mode, (u, km, shape) in edges.items():
-            u += first[mode]
-            add(h, u, km, shape, connector_class_id[mode])
-            add(u, h, km, shape[::-1], connector_class_id[mode])
+        for mode, connectors_to_layer in edges.items():
+            class_id = connector_class_id[mode]
+            for u, km, shape, access in connectors_to_layer:
+                u += first[mode]
+                add(h, u, km, shape, class_id, access)
+                add(u, h, km, shape[::-1], class_id, access)
     # 2. The flights, airport to airport
     for one, other in flights:
         a, b = airport[one], airport[other]
@@ -278,21 +291,24 @@ def join_networks_at_hubs(
 
 
 def _append_edges(joined, edges):
-    """Append the edges of `edges` (destination -> (km, shape, class id)) to the
-    joined arrays, sorted by destination id, and end their node there. A shape is a
-    list of points in degrees.
+    """Append the edges of `edges` (destination -> (km, shape, class id, travel profile
+    access)) to the joined arrays, sorted by destination id, and end their node there.
+    A shape is a list of points in degrees.
     """
     # A connector or a flight has no data in the other arrays of the edges
     values_without_data = {
         name: network_file.get_array_format(name).value_without_data
         for name in network_file.list_arrays_of_entity(joined, "edge")
-        if name not in ("metric_length", "edge_class_ids")
+        if name
+        not in ("metric_length", "edge_class_ids", "edge_travel_profile_access")
     }
     for v in sorted(edges):
-        km, shape, class_id = edges[v]
+        km, shape, class_id, access = edges[v]
         joined["edge_destination_node_ids"].append(v)
         joined["metric_length"].append(km)
         joined["edge_class_ids"].append(class_id)
+        if "edge_travel_profile_access" in joined:
+            joined["edge_travel_profile_access"].append(access)
         for name, value in values_without_data.items():
             joined[name].append(value)
         (shape_points,) = encode_coordinates(
@@ -308,19 +324,25 @@ def _append_edges(joined, edges):
 
 
 def _build_land_connector(
-    layer: _Network, land_mask: "LandMask", max_km: float
+    layer: _Network,
+    land_mask: "LandMask",
+    max_km: float,
+    travel_profile_count: int,
 ):
-    """`connect(hub)` -> (node of `layer`, km, shape) or None, by the rule of the module
-    docstring for road and rail."""
+    """`connect(hub)` -> [(node of `layer`, km, shape, travel profile access)], by the
+    rule of the module docstring for road and rail."""
+    access = layer.network.get("edge_travel_profile_access")
     search = LandConnectorSearch(
         layer.network["node_points"],
         layer.node_first_edge_ids,
         layer.edge_destination_node_ids,
+        access,
+        0 if access is None else travel_profile_count,
     )
 
     def connect(hub):
         water_km = ROADSTEAD_WATER_KM if hub.open_roadstead else WATER_KM
-        found = search.find_node(
+        found = search.find_nodes(
             hub.point,
             max_km,
             lambda u, km: _measure_water_km(
@@ -328,17 +350,17 @@ def _build_land_connector(
             )
             < water_km,
         )
-        if found is None:
-            return None
-        u, km = found
-        return u, CIRCUITY * km, []
+        return [
+            (u, CIRCUITY * km, [], access) for u, (km, access) in found.items()
+        ]
 
     return connect
 
 
 def _build_sea_connector(layer: _Network, land_mask: "LandMask"):
-    """`connect(hub)` -> (sea node, km, path) or None: the shortest path over water
-    from the hub to the cell of a sea node, then straight to that node."""
+    """`connect(hub)` -> [(sea node, km, path, travel profile access)], with one
+    connector at most: the shortest path over water from the hub to the cell of a sea
+    node, then straight to that node."""
     cells = {}  # mask cell -> its first sea node
     for s in range(len(layer)):
         cells.setdefault(land_mask.get_cell(*layer.point(s)), s)
@@ -350,10 +372,11 @@ def _build_sea_connector(layer: _Network, land_mask: "LandMask"):
             hub.point, targets, MAX_KM_OF_SEA_CONNECTOR
         )
         if not found:
-            return None
+            return []
         km, path = found
         s = cells[land_mask.get_cell(*path[-1])]
-        return s, km + haversine(path[-1], layer.point(s)), path
+        km += haversine(path[-1], layer.point(s))
+        return [(s, km, path, OPEN_TO_EVERY_TRAVEL_PROFILE)]
 
     return connect
 

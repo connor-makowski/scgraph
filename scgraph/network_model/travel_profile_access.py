@@ -14,8 +14,9 @@ WORDS
   may take the edge, in the direction of the edge. The array
   `edge_travel_profile_access` holds the access of each edge, by edge id.
 - An edge without access data has the access 255 (`OPEN_TO_EVERY_TRAVEL_PROFILE`):
-  every travel profile may take it. A connector of a join, and an edge that an edit
-  adds, get this access.
+  every travel profile may take it. An edge that an edit adds gets this access. A
+  connector gets it when it serves every travel profile
+  (`scgraph.network_assembly.network_joining`).
 
 EXAMPLE
 
@@ -44,6 +45,7 @@ on the first table moves bit 1 to bit 0, and drops bit 0. Its access 3 becomes 1
 its access 1 (car) becomes 0: the selection drops this edge.
 """
 
+from array import array
 from collections.abc import Sequence
 
 # One bit of a byte for each travel profile
@@ -111,6 +113,20 @@ def has_valid_travel_profile_access(
         {*range(1, 2**travel_profile_count), OPEN_TO_EVERY_TRAVEL_PROFILE}
     )
     return not bytes(edge_travel_profile_access).translate(None, valid)
+
+
+def flag_edges_open_to(
+    travel_profile_id: int,
+    edge_travel_profile_access: bytes | array | memoryview,
+) -> bytes:
+    """Return one byte for each edge: 1 when the travel profile may take the edge, 0
+    otherwise. The access OPEN_TO_EVERY_TRAVEL_PROFILE has every bit.
+
+    Example: the accesses 1, 2 and 255 give 0, 1 and 1 for the travel profile 1.
+    """
+    return bytes(edge_travel_profile_access).translate(
+        bytes(access >> travel_profile_id & 1 for access in range(256))
+    )
 
 
 def build_access_translation(new_ids: Sequence[int | None]) -> bytes:

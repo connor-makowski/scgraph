@@ -158,9 +158,11 @@ from scgraph.geometry.coordinates import (
 from scgraph.search.components import (
     find_strongly_connected_components as find_strongly_connected_components,
     find_strongly_connected_components_python,
+    build_graph_of_flagged_edges,
     keep_strongly_connected_components,
 )
 from scgraph.network_model.elevations import encode_decimetres
+from scgraph.network_model.travel_profile_access import flag_edges_open_to
 from scgraph.geometry.hilbert import hilbert_key
 from scgraph.network_assembly.polylines import PieceArrays
 from scgraph.network_model.reversed_shapes import find_shape_of_reverse_edge
@@ -901,9 +903,8 @@ def forbid_turns(
             `node_mode_ids` if it has several node modes.
         forbidden_turns: The forbidden turns, each as a tuple of three node ids or
             more, with the access that it closes, as `add_junction_nodes` takes
-            them. A forbidden turn names edges of roads only, which have their own
-            access: a connector, open to every travel profile, is never the last
-            edge of a forbidden turn.
+            them. A forbidden turn names edges of roads only: a connector is never
+            the last edge of a forbidden turn.
 
     Returns:
         The graph with the added nodes. An added node comes right after the node of
@@ -1180,21 +1181,13 @@ def keep_components_of_each_travel_profile(
     access_of_every_row = (1 << travel_profile_count) - 1
     for travel_profile_id in range(travel_profile_count):
         bit = 1 << travel_profile_id
-        is_edge_of_profile = access.translate(
-            bytes(value & bit and 1 for value in range(256))
-        )
-        # The graph of the edges of the travel profile has every node. The id in
-        # this graph of an edge of the network is the count of the edges of the
-        # travel profile before it.
-        edge_ids_in_profile_graph = array(
-            "i", accumulate(is_edge_of_profile, initial=0)
-        )
+        is_edge_of_profile = flag_edges_open_to(travel_profile_id, access)
         is_in_component, labels = keep_strongly_connected_components(
-            array(
-                "i",
-                map(edge_ids_in_profile_graph.__getitem__, node_first_edge_ids),
+            *build_graph_of_flagged_edges(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                is_edge_of_profile,
             ),
-            array("i", compress(edge_destination_node_ids, is_edge_of_profile)),
             min_node_count_of_component,
         )
         is_in_kept_component, labels = keep_junctions_whole(

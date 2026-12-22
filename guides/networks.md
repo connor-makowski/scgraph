@@ -324,7 +324,7 @@ world = GeoGraph.load_geograph("world_multimodal").select(node_modes=["sea", "po
 door_to_door = GeoGraph.join([paris, boston, world])
 ```
 
-- A connector joins a port or an airport to a road node within 20 km. It joins a rail terminal to a road node within 20 km, or to a rail node within 10 km. Its length is the straight line times 1.2. `hub_node_modes` chooses the node modes of the hubs that get connectors.
+- A connector joins a port or an airport to a road node within 20 km. It joins a rail terminal to a road node within 20 km, or to a rail node within 10 km. Its length is the straight line times 1.2. Each travel profile gets the closest road node that it can use, so a port next to a motorway has a second connector, for the bikes. `hub_node_modes` chooses the node modes of the hubs that get connectors.
 - A road node is a node of the node mode `road`, and a rail node is a node of the node mode `rail`. A geograph whose node mode has no name gets no connector, and a warning gives its position, such as `geographs[1]`. The argument `node_mode` of `load_from_geojson`, `load_from_osm` and `load_from_osmnx_graph` gives the name.
 - `connection_points` joins two geographs at points that you give. [Joining GeoGraphs](https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#joining-geographs) shows it on two graphs of your own.
 - A join adds edges at the hubs and at the connection points only. Two geographs of neighbouring regions are not joined at their border: build them together with `build_geograph(..., regions=[...])`.
@@ -422,7 +422,7 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 **The limits of these networks.** The released networks and the networks of `osm_region_multimodal` hold `MAIN_ROADS` (`motorway`, `trunk`, `primary`, `secondary` and their links) for `car`, `truck` and `bike`.
 
 - **A bike follows the roads between towns.** These networks hold no tertiary road, no street and no cycle path. Many trunk roads are closed to a bike, so its roads form separate parts, and the closest one can be many km away. `build_geograph("osm_extract_ways", ...)` builds the streets and the cycle paths of a region.
-- **A bike can take a train, a ship or a flight.** The connectors of the hubs are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. `europe.select(node_modes=["road"], travel_profiles=["bike"])` keeps the roads of a bike only. A route between two separate parts of these roads then raises `PathNotFoundError`.
+- **A bike can take a train, a ship or a flight.** The railways, the sea lanes and the flights are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. `europe.select(node_modes=["road"], travel_profiles=["bike"])` keeps the roads of a bike only. A route between two separate parts of these roads then raises `PathNotFoundError`.
 - **A truck has no size.** A low bridge or a weight limit closes a road only in a build whose `travel_profile_rules` give the size of the truck.
 - **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives these roads only.
 
@@ -432,7 +432,7 @@ A network file can hold several travel profiles. For each edge, it holds the tra
 - `get_edges` gives the names of the travel profiles that may take each edge, under the key `travel_profiles`.
 - A query takes the travel profile `car` by default. It can name another one: `get_route(..., travel_profile="foot")`. The route then takes only the edges that this profile may take. The guide [Routing](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#the-travel-profile-of-a-query) gives the rules.
 - `select` keeps the strongly connected components of each travel profile, as `min_node_count_of_component` sets them. So a travel profile keeps no fragment of streets that its routes cannot enter or leave.
-- An edge without data on travel profiles is open to every travel profile: a connector of a join, an edge that `add_edge` adds, and each edge of a joined geograph without travel profiles.
+- An edge without data on travel profiles is open to every travel profile: a railway, a sea lane, a flight, an edge that `add_edge` adds, and each edge of a joined geograph without travel profiles.
 
 ```py
 # The streets of a car and the footways, in one read of the file

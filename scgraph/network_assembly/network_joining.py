@@ -18,7 +18,7 @@ node that both networks hold stays two nodes.
 
 THE RULE OF A LAND CONNECTOR
 
-`LandConnectorSearch` finds the node that a connector joins. The multimodal
+`LandConnectorSearch` finds the nodes that the connectors of a hub join. The multimodal
 pipelines use it too (`scgraph.pipelines.steps.step2_hub_connectors`). They give it
 their check of the water that the line of a connector crosses.
 
@@ -26,12 +26,24 @@ their check of the water that the line of a connector crosses.
 |---|---|
 | Node modes that a hub joins | `NODE_MODES_JOINED_BY_HUB` |
 | Longest straight line | `MAX_KM_OF_LAND_CONNECTOR`: 20 km to a road node, 10 km to a rail node |
-| Node | The closest node of the largest strongly connected component, among the nodes within the limit |
+| Node | For each travel profile, the closest node of the largest strongly connected component of the edges that the profile may take, among the nodes within the limit |
+| Travel profiles | Those whose node it is |
 | Length | The straight line times `CIRCUITY`, in each direction |
 
 A "strongly connected component" is a part of a network where every node can reach
 every other node. The largest component comes first, so that a hub does not join a
 road that is cut off from the network.
+
+Each travel profile has its own node, because the closest road can be closed to it.
+Example: a motorway node is 0.1 km from a port, and a node of a secondary road is
+1.3 km from it. The port gets a connector to the motorway node for `car`, and a
+connector to the other node for `bike`. With one connector to the motorway node, a bike
+could not leave the port by road. When the node is the same for two travel profiles,
+they share the connector. A connector is open to every travel profile when it
+serves all those of the network, or when the network has no travel profiles.
+
+A travel profile gets no connector when no edge that it may take leaves a node within
+the limit.
 
 A junction of turn restrictions has several nodes at one point
 (`scgraph.network_model.turn_restrictions`). The connector from a hub enters the
@@ -123,10 +135,15 @@ from scgraph.network_model.node_modes import (
     check_node_mode_count,
 )
 from scgraph.network_model.travel_profile_access import (
+    OPEN_TO_EVERY_TRAVEL_PROFILE,
+    flag_edges_open_to,
     join_travel_profile_tables,
 )
 from scgraph.network_model.turn_restrictions import find_nodes_of_junction
-from scgraph.search.components import find_strongly_connected_components
+from scgraph.search.components import (
+    build_graph_of_flagged_edges,
+    find_strongly_connected_components,
+)
 
 # The node modes that a hub of each node mode joins. A port and an airport join the
 # roads, and a rail terminal joins the roads and the railways. A multimodal pipeline
@@ -147,14 +164,16 @@ _MAX_KM_ON_THE_EARTH = 20038
 
 
 class LandConnectorSearch:
-    """The search of the node that a land connector joins, in one network (module
-    docstring, *The rule of a land connector*)."""
+    """The search of the nodes that the land connectors of a hub join, in one network
+    (module docstring, *The rule of a land connector*)."""
 
     def __init__(
         self,
         node_points: array | memoryview,
         node_first_edge_ids: array | memoryview,
         edge_destination_node_ids: array | memoryview,
+        edge_travel_profile_access: array | memoryview | None = None,
+        travel_profile_count: int = 0,
     ) -> None:
         """
         Args:
@@ -162,24 +181,41 @@ class LandConnectorSearch:
                 file. The search reads them in place.
             node_first_edge_ids, edge_destination_node_ids: The edges of the
                 network, as in a network file.
+            edge_travel_profile_access: The travel profile access of each edge, or
+                None for a network without travel profiles.
+            travel_profile_count: The count of the travel profiles of
+                `edge_travel_profile_access`, or 0 without this array.
         """
-        labels, node_counts = find_strongly_connected_components(
-            node_first_edge_ids, edge_destination_node_ids
-        )
-        # The count of the nodes of the component of each node
-        self._node_counts_of_components = array(
-            "i", (node_counts[label] for label in labels)
-        )
+        self._node_first_edge_ids = node_first_edge_ids
+        self._edge_travel_profile_access = edge_travel_profile_access
+        # For each travel profile, the count of the nodes of the component of each
+        # node. A network without travel profiles has one such array.
+        self._node_counts_of_components = []
+        for travel_profile_id in range(max(travel_profile_count, 1)):
+            edges = node_first_edge_ids, edge_destination_node_ids
+            if travel_profile_count:
+                edges = build_graph_of_flagged_edges(
+                    *edges,
+                    flag_edges_open_to(
+                        travel_profile_id, edge_travel_profile_access
+                    ),
+                )
+            labels, node_counts = find_strongly_connected_components(*edges)
+            self._node_counts_of_components.append(
+                array("i", map(node_counts.__getitem__, labels))
+            )
         points = memoryview(node_points)
         self.near_nodes = NearNodes(points[0::2], points[1::2])
 
-    def find_node(
+    def find_nodes(
         self,
         point: Sequence[float],
         max_km: float,
         is_connector_allowed_fn: Callable[[int, float], bool],
-    ) -> tuple[int, float] | None:
-        """Return the node that a connector from a point joins.
+    ) -> dict[int, tuple[float, int]]:
+        """Return the nodes that the connectors from a point join: one node for each
+        travel profile, or one node for a network without travel profiles. Two travel
+        profiles can have the same node.
 
         Args:
             point: The `[latitude, longitude]` of the hub, in degrees.
@@ -188,15 +224,47 @@ class LandConnectorSearch:
                 receives the id of the node and the km of the straight line.
 
         Returns:
-            `(node id, km of the straight line)`, or None when no node fits.
+            `{node id: (km of the straight line, travel profile access of the
+            connector)}`. It is empty when no node fits.
         """
-        for _, km, node_id in sorted(
-            (-self._node_counts_of_components[node_id], km, node_id)
-            for km, node_id in self.near_nodes.find_within(point, max_km)
+        near_nodes = list(self.near_nodes.find_within(point, max_km))
+        is_connector_allowed_fn = functools.cache(is_connector_allowed_fn)
+        found = {}
+        for travel_profile_id, node_counts in enumerate(
+            self._node_counts_of_components
         ):
-            if is_connector_allowed_fn(node_id, km):
-                return node_id, km
-        return None
+            for _, km, node_id in sorted(
+                (-node_counts[node_id], km, node_id)
+                for km, node_id in near_nodes
+            ):
+                if self._can_leave(
+                    node_id, travel_profile_id
+                ) and is_connector_allowed_fn(node_id, km):
+                    _, access = found.get(node_id, (km, 0))
+                    found[node_id] = km, access | 1 << travel_profile_id
+                    break
+        access_of_every_travel_profile = (
+            1 << len(self._node_counts_of_components)
+        ) - 1
+        for node_id, (km, access) in found.items():
+            if access == access_of_every_travel_profile:
+                found[node_id] = km, OPEN_TO_EVERY_TRAVEL_PROFILE
+        return found
+
+    def _can_leave(self, node_id, travel_profile_id):
+        # Whether an edge that the travel profile may take leaves the node. A
+        # component of one node can be a node of a road that is closed to the
+        # profile.
+        if self._edge_travel_profile_access is None:
+            return True
+        return any(
+            access >> travel_profile_id & 1
+            for access in self._edge_travel_profile_access[
+                self._node_first_edge_ids[node_id] : self._node_first_edge_ids[
+                    node_id + 1
+                ]
+            ]
+        )
 
 
 def join_network_arrays(
@@ -306,8 +374,12 @@ def join_network_arrays(
             joined["node_elevations_m"].extend(arrays["node_elevations_m"])
         first_node_ids.append(first_node_ids[-1] + len(node_mode_ids))
     # 3. Find the connectors
+    travel_profile_table, access_translations = join_travel_profile_tables(
+        [metadata.get("travel_profiles") or [] for _, metadata in networks]
+    )
     connectors = _find_connectors(
         networks,
+        access_translations,
         node_mode_tables,
         node_mode_ids_of_networks,
         first_node_ids,
@@ -324,7 +396,7 @@ def join_network_arrays(
     class_names_of_connectors = dict.fromkeys(
         class_name
         for edges in connectors.values()
-        for _, class_name in edges.values()
+        for _, class_name, _ in edges.values()
     )
     class_rows_of_connectors = [
         CLASS_TABLE[CLASS_IDS[name]]
@@ -341,9 +413,6 @@ def join_network_arrays(
     if None in class_names_of_connectors:
         edge_modes.add("null")  # the header writes the edge mode None so
     metric_table = _join_metric_tables(networks, edge_modes)
-    travel_profile_table, access_translations = join_travel_profile_tables(
-        [metadata.get("travel_profiles") or [] for _, metadata in networks]
-    )
     # A hub joins only a node of the node mode road or rail. So a geograph whose
     # node modes all lack a name gets a connector only at a connection point.
     geographs_without_node_mode_name = ", ".join(
@@ -633,6 +702,7 @@ def _add(ids, shift):
 
 def _find_connectors(
     networks,
+    access_translations,
     node_mode_tables,
     node_mode_ids_of_networks,
     first_node_ids,
@@ -640,8 +710,9 @@ def _find_connectors(
     connection_points,
 ):
     """The connectors of the join, in each direction: `{origin id: {destination id:
-    (km of the straight line, class name or None)}}`, by node ids of the join. Of
-    two connectors between the same two nodes, the first one stays."""
+    (km of the straight line, class name or None, travel profile access)}}`, by node ids
+    of the join. Two connectors between the same two nodes become one, open to the
+    travel profiles of both."""
     connectors = {}
     searches = {}  # by network id, built at their first use
 
@@ -660,23 +731,29 @@ def _find_connectors(
 
     def get_search(network_id):
         if network_id not in searches:
-            arrays = networks[network_id][0]
+            arrays, metadata = networks[network_id]
             searches[network_id] = LandConnectorSearch(
                 arrays["node_points"],
                 arrays["node_first_edge_ids"],
                 arrays["edge_destination_node_ids"],
+                arrays.get("edge_travel_profile_access"),
+                len(metadata.get("travel_profiles") or ()),
             )
         return searches[network_id]
 
-    def add_connector(origin_id, junction, km, class_name):
-        # The connector enters the first node of the junction, and leaves from each
-        connectors.setdefault(origin_id, {}).setdefault(
-            junction[0], (km, class_name)
+    def add_edge(origin_id, destination_id, km, class_name, access):
+        edges = connectors.setdefault(origin_id, {})
+        # Two travel profiles can have two nodes of one junction
+        km, class_name, access_before = edges.get(
+            destination_id, (km, class_name, 0)
         )
+        edges[destination_id] = km, class_name, access_before | access
+
+    def add_connector(hub_id, junction, *connector):
+        # The connector enters the first node of the junction, and leaves from each
+        add_edge(hub_id, junction[0], *connector)
         for node_id in junction:
-            connectors.setdefault(node_id, {}).setdefault(
-                origin_id, (km, class_name)
-            )
+            add_edge(node_id, hub_id, *connector)
 
     names_of_networks = [
         [row.get("name") for row in table] for table in node_mode_tables
@@ -714,19 +791,20 @@ def _find_connectors(
                     is_of_node_mode = flag_nodes_of_node_mode(
                         other_id, node_mode
                     )
-                    found = get_search(other_id).find_node(
+                    found = get_search(other_id).find_nodes(
                         point,
                         MAX_KM_OF_LAND_CONNECTOR[node_mode],
                         lambda node_id, km, flags=is_of_node_mode: flags[
                             node_id
                         ],
                     )
-                    if found is not None:
+                    for node_id, (km, access) in found.items():
                         add_connector(
                             first_node_ids[network_id] + hub_id,
-                            find_nodes_of_junction_in_join(other_id, found[0]),
-                            found[1],
+                            find_nodes_of_junction_in_join(other_id, node_id),
+                            km,
                             f"{node_mode}_connector",
+                            access_translations[other_id][access],
                         )
     for point_number, point in enumerate(connection_points):
         point_id = first_node_ids[-1] + point_number
@@ -747,6 +825,7 @@ def _find_connectors(
                     if name in MAX_KM_OF_LAND_CONNECTOR
                     else None
                 ),
+                OPEN_TO_EVERY_TRAVEL_PROFILE,
             )
     return connectors
 
@@ -908,19 +987,20 @@ def append_edges_with_connectors(
 
 def _append_connectors(joined, origin_id, edges, class_names, units_per_km):
     """Append the connectors of one node, sorted by destination id, and end the
-    edges of the node there. `edges` gives the km of the straight line and the class
-    name of each connector, by destination id. A connector has no shape point. Its
-    elevation changes follow the rule of `compute_elevation_changes_between_ends`.
+    edges of the node there. `edges` gives the km of the straight line, the class
+    name and the travel profile access of each connector, by destination id. A
+    connector has no shape point. Its elevation changes follow the rule of
+    `compute_elevation_changes_between_ends`.
     """
     # A connector has no data in the other arrays of the edges: for example, it
     # is not a bridge, and it has its own shape
     values_without_data = {
         name: network_file.get_array_format(name).value_without_data
         for name in network_file.list_arrays_of_entity(joined, "edge")
-        if name != "edge_class_ids"
+        if name not in ("edge_class_ids", "edge_travel_profile_access")
     }
     for destination_id in sorted(edges):
-        km, class_name = edges[destination_id]
+        km, class_name, access = edges[destination_id]
         joined["edge_destination_node_ids"].append(destination_id)
         joined["metric_length"].append(CIRCUITY * km * units_per_km)
         if "edge_class_ids" in joined:
@@ -929,6 +1009,8 @@ def _append_connectors(joined, origin_id, edges, class_names, units_per_km):
                 if class_name is None
                 else class_names.index(class_name)
             )
+        if "edge_travel_profile_access" in joined:
+            joined["edge_travel_profile_access"].append(access)
         for name, value in values_without_data.items():
             if value is not None:
                 joined[name].append(value)
