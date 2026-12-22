@@ -404,10 +404,10 @@ extension. The parent file is the `world_multimodal` of the network release
   rest, in strongly connected components of fewer than 10 nodes, and removes them. It does not
   contract the chains again: a junction that lost a road stays as a node.
 
-The derivation of the two files took 80 s, without the validation. The derived file is 27.3 MB,
-and 16.6 MB without the shapes. Each file has the `content_sha256` of the same file in the network release. Its
-header records the arguments of the selection, and the `content_sha256` and the name of the
-parent file, under the key `selection`.
+The derivation of the two files took 7 s, without the validation. The derived file is 27.3 MB,
+and 16.6 MB without the shapes. Each file has the `content_sha256` of the same file in the
+network release. Its header records the arguments of the selection, and the `content_sha256` and
+the name of the parent file, under the key `selection`.
 
 The **`content_sha256`** of a network file is the SHA-256 digest of its bytes from byte 40 to
 the end. The first 40 bytes hold `SCGRAPH1` (8 bytes) and this digest (32 bytes).
