@@ -145,3 +145,16 @@ def test_gridgraph_blocks_cell_from_negative_coordinate():
     )
 
     assert grid.graph[2] == {}
+
+
+def test_a_shape_with_negative_decimal_coordinates_does_not_cross_a_wall():
+    # The wall fills the cells of the column 3, from x = 3 to x = 4. The shape is
+    # a square of side 1 around its location. At x = 4, it covers x = 3.5 to 4.5.
+    wall = [(3, y) for y in range(6)]
+    square = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+
+    grid = GridGraph(
+        x_size=9, y_size=6, blocks=wall, shape=square, add_exterior_walls=False
+    )
+
+    assert grid.graph[grid.get_node_id(4, 2)] == {}
