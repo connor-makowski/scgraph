@@ -248,15 +248,27 @@ class GeoGraphIO:
         # The text of each edge is written as soon as it is built. The
         # separators are those of `json.dump`, so a geograph without classes
         # and metrics gives the same file as scgraph 3.6.
+        intermediate_nodes = self.intermediate_nodes if save_shapes else None
         with open(filename, "w") as f:
             f.write(head)
             separator = ""
-            for edge in self._iter_edge_dicts(self._iter_edges()):
+            if compact:
+                _, edge_destination_node_ids, _ = self._read_edge_arrays()
+                edges = (
+                    {
+                        "origin_id": origin_id,
+                        "destination_id": edge_destination_node_ids[edge_id],
+                    }
+                    for origin_id, edge_id in self._iter_edges()
+                )
+            else:
+                edges = self._iter_edge_dicts()
+            for edge in edges:
                 path = [edge["origin_id"], edge["destination_id"]]
                 coordinates = [
                     [point[1], point[0]]
                     for point in array_views.get_coordinate_path(
-                        self.intermediate_nodes if save_shapes else None,
+                        intermediate_nodes,
                         path,
                         [self.nodes[node_id] for node_id in path],
                     )

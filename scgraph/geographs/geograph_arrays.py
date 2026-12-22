@@ -111,6 +111,11 @@ class GeoGraphArrays:
             for name in network_file.ELEVATION_ARRAYS
             if name in arrays
         }
+        values_of_edges = {
+            name: arrays[name]
+            for name in ("edge_class_ids", "edge_travel_profile_access")
+            if name in arrays
+        }
         # The geograph passes these arrays on to a save, `select` and `join`, until
         # an edit. `EdgeClasses` holds the classes. It also holds the travel
         # profile access, which an edit keeps. The shapes hold the flags of the
@@ -120,20 +125,20 @@ class GeoGraphArrays:
             for name in network_file.list_arrays_of_entity(arrays, "edge")
             if network_file.get_array_format(name).value_without_data
             is not None
-            and name not in ("edge_class_ids", "edge_has_reversed_shape")
+            and name not in values_of_edges
+            and name != "edge_has_reversed_shape"
         }
         geograph._set_edge_arrays(
             edge_arrays,
-            arrays.get("edge_class_ids"),
+            values_of_edges,
             arrays_of_loaded_edges or None,
             elevations or None,
         )
-        if "edge_class_ids" in arrays or "edge_travel_profile_access" in arrays:
+        if values_of_edges:
             geograph._edge_classes = EdgeClasses(
                 metadata.get("classes", ()),
                 *edge_arrays[:2],
-                arrays.get("edge_class_ids"),
-                arrays.get("edge_travel_profile_access"),
+                **values_of_edges,
             )
         for row in metric_table[1:]:
             name = row["name"]
@@ -298,17 +303,11 @@ class GeoGraphArrays:
         # An edit of the edges drops these arrays (`_set_edge_arrays`)
         if self._arrays_of_loaded_edges is not None:
             arrays.update(self._arrays_of_loaded_edges)
-        if (
-            self.travel_profile_table
-            and "edge_travel_profile_access" not in arrays
-        ):
-            arrays["edge_travel_profile_access"] = (
-                self._edge_classes.list_values_of_edges(
-                    "edge_travel_profile_access",
-                    node_first_edge_ids,
-                    edge_destination_node_ids,
-                )
-            )
+        edge_travel_profile_access = self._read_values_of_edges(
+            "edge_travel_profile_access"
+        )
+        if edge_travel_profile_access is not None:
+            arrays["edge_travel_profile_access"] = edge_travel_profile_access
         shapes = self.intermediate_nodes if save_shapes else None
         if shapes is not None:
             arrays.update(

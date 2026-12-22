@@ -202,7 +202,8 @@ def _is_direct_route(
     destination_snap_distance: float,
 ) -> bool:
     """Return True when the straight line between two query points is not
-    longer than the shorter off-graph access leg (ARCHITECTURE.md, section 3)."""
+    longer than the shorter off-graph access leg (ARCHITECTURE.md, section 3).
+    """
     return direct_distance <= (
         origin_snap_distance
         if origin_snap_distance < destination_snap_distance
@@ -233,12 +234,8 @@ def _find_direct_pairs(
         # A meridian arc is over 111 km per degree, so only destinations inside
         # this latitude band can be within `origin_off_graph_km`.
         latitude_bound = origin_off_graph_km / 111.0 + 1e-12
-        first = bisect_left(
-            sorted_latitudes, origin_latitude - latitude_bound
-        )
-        last = bisect_right(
-            sorted_latitudes, origin_latitude + latitude_bound
-        )
+        first = bisect_left(sorted_latitudes, origin_latitude - latitude_bound)
+        last = bisect_right(sorted_latitudes, origin_latitude + latitude_bound)
         for destination_index, destination in ordered_destinations[first:last]:
             if destination.coordinates == origin.coordinates:
                 direct_pairs.append((origin_index, destination_index, 0.0))
@@ -258,9 +255,7 @@ def _find_direct_pairs(
                 continue
             # On a sphere of radius 6371 km, great-circle distance is at least
             # (2 * 6371 / 180) * min(cos(lat1), cos(lat2)) * dlon > 70 * min_cos * dlon.
-            longitude_difference = abs(
-                origin_longitude - destination_longitude
-            )
+            longitude_difference = abs(origin_longitude - destination_longitude)
             if longitude_difference > 180.0:
                 longitude_difference = 360.0 - longitude_difference
             smaller_cos_latitude = (
@@ -2421,9 +2416,7 @@ class GeoGraphRouting:
             for output_metric in evaluated_metrics:
                 output_matrices[output_metric.name][origin_index][
                     destination_index
-                ] = (
-                    direct_km * output_metric.off_graph_weight_per_straight_km
-                )
+                ] = (direct_km * output_metric.off_graph_weight_per_straight_km)
         first_matrix = output_matrices[requested_metrics[0]]
         failed_pairs = sum(
             weights_from_origin.count(None)

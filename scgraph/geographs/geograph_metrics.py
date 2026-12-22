@@ -166,7 +166,6 @@ class GeoGraphMetrics:
             weights = compute_weights_from_function(
                 definition.edge_weight_fn,
                 self._iter_edge_dicts(
-                    self._iter_edges(),
                     include_metrics=definition.available_metrics,
                     computing=computing,
                 ),
