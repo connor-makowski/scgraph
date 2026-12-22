@@ -16,6 +16,7 @@ Each method holds its own code. The module also holds these:
 file of a released network. `scgraph.network_distribution.released_files` downloads that file.
 """
 
+import difflib
 import hashlib
 import importlib
 import logging
@@ -35,10 +36,13 @@ from scgraph.network_distribution.cache_directory import (
     NETWORKS_FOLDER,
     RELEASES_FOLDER,
     WORK_FOLDER,
+    WORK_JSON,
     find_build_region,
+    find_built_files,
     find_cached_file,
     get_build_folder,
     get_released_file_name,
+    remove_empty_folders,
     resolve_regions,
 )
 from scgraph.network_distribution import built_in_geographs
@@ -208,6 +212,7 @@ class GeoGraphNetworks:
         Raises:
 
         - `TypeError` if `load_shapes`, `offline` or `lazy` is not a bool (`offline` may also be None)
+        - `ValueError` if `name` is not the name of a network that `list_geographs()` lists, also with `lazy=True`
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
         - `ValueError` if the file does not have the digest of `content_sha256`, or if `network_release` is not a tag
         - `ValueError` if `network_release`, `content_sha256` or `load_shapes` is passed for a network that is not loaded from a network release
@@ -219,6 +224,21 @@ class GeoGraphNetworks:
         check_is_bool(load_shapes, "load_shapes")
         check_is_bool(lazy, "lazy")
         offline = resolve_offline(offline)
+        # The name becomes a part of a path and of a URL, so no other name may pass
+        known_names = (
+            *RELEASED_GEOGRAPHS,
+            *built_in_geographs.BUILT_IN_GEOGRAPHS,
+        )
+        if name not in known_names:
+            close = difflib.get_close_matches(str(name), known_names, n=3)
+            hint = (
+                f" Did you mean {', '.join(map(repr, close))}?" if close else ""
+            )
+            raise ValueError(
+                f"Unknown network {name!r}.{hint} Available: "
+                f"{', '.join(known_names)}. Load a file of your own with "
+                "load_from_scgraph or load_from_graphjson"
+            )
         # The warning comes from this call, also for a lazy load that reads the
         # network later.
         built_in_geographs.warn_deprecated_load(name)
@@ -393,6 +413,7 @@ class GeoGraphNetworks:
                     path.unlink(missing_ok=True)
             except OSError as error:
                 left(None, path, (None, error, None))
+            remove_empty_folders(path.parent, cache_path)
 
         # Only what scgraph writes there, so that a folder given as the cache keeps the
         # user's own files; then the folder itself if nothing else is left
@@ -401,16 +422,27 @@ class GeoGraphNetworks:
                 for suffix in (".graphjson", ".scgraph"):
                     remove(cache_path.joinpath(built_in + suffix))
         if name is None:
-            remove(root)
-            remove(cache_path.joinpath(RELEASES_FOLDER))
-            remove(
-                cache_path.joinpath(WORK_FOLDER)
-            )  # failed or interrupted builds
+            releases = cache_path.joinpath(RELEASES_FOLDER)
+            works = cache_path.joinpath(WORK_FOLDER)
+            for path in [
+                *find_built_files(root),
+                # The tag of a network release starts with `networks-`
+                *releases.glob("networks-*/*.scgraph"),
+                *releases.glob(".*.download*"),  # left by a killed download
+                # The work folder of a build that runs, that failed or was killed
+                *(file.parent for file in works.rglob(WORK_JSON)),
+            ]:
+                remove(path)
+            for folder in (root, releases, works):
+                remove_empty_folders(folder, cache_path)
         elif regions is None:
-            remove(root.joinpath(name))
+            for file in find_built_files(root.joinpath(name)):
+                remove(file)
             for has_shapes in (True, False):
                 file_name = get_released_file_name(name, has_shapes)
-                for file in cache_path.glob(f"{RELEASES_FOLDER}/*/{file_name}"):
+                for file in cache_path.glob(
+                    f"{RELEASES_FOLDER}/networks-*/{file_name}"
+                ):
                     remove(file)
         else:
             # Only this entry's files: a sub-region is an entry of its own, in a sub-folder
@@ -588,7 +620,8 @@ class GeoGraphNetworks:
             - What: The work folder, where the build keeps the downloaded sources and the files of its steps, so that a long build can be resumed
             - Default: None: a folder in the cache directory, which the build removes after it succeeds
             - Note: The build does not remove a folder that you give. A build that fails keeps its work folder, and the next call resumes from it
-            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When the file records other values, the files of the folder may come from a build with other settings. In this case, the build empties its own folder. It refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`
+            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When the file records other values, or when it is missing, the files of the folder may come from elsewhere. In this case, the build empties its own folder. It refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`
+            - Note: One build uses a work folder at a time. When another process or another thread builds the same network, the call waits for its end, then loads the network that it built. The INFO level of `logging` shows this wait
         - `rebuild`
             - Type: bool
             - What: Whether to download the sources and build the network again even if the cache holds a current build. The build empties the work folder first, also a `work_dir` that you give
@@ -608,7 +641,7 @@ class GeoGraphNetworks:
 
         Raises:
 
-        - `RuntimeError` if `work_dir` holds the files of a build of another version and `rebuild` is false
+        - `RuntimeError` if `work_dir` holds files that are not from this build and `rebuild` is false
         - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild` or `lazy` is not a bool
         - `ValueError` when the call gives neither `name` nor `pipeline`, or gives both
         - `ValueError` for an unknown `name`, or for a pipeline module that has the name of a network of scgraph

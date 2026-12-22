@@ -699,6 +699,104 @@ def test_a_build_refuses_a_work_folder_of_the_caller_that_another_version_left(
         )
 
 
+def test_a_build_refuses_a_work_folder_that_holds_files_of_the_caller(
+    tmp_path, source
+):
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    (work_dir / "thesis.txt").touch()
+
+    with pytest.raises(RuntimeError, match="rebuild=True to delete the files"):
+        _build_file(
+            pipeline=_lines_pipeline(source),
+            cache_dir=tmp_path / "cache",
+            work_dir=work_dir,
+        )
+
+    assert (work_dir / "thesis.txt").is_file()
+
+
+# A caller may link the work folder to a folder on a larger disk.
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a link needs a privilege on Windows"
+)
+def test_rebuild_downloads_again_when_the_work_folder_is_a_link(
+    tmp_path, source
+):
+    pipeline = _lines_pipeline(source)
+    (tmp_path / "disk").mkdir()
+    work_dir = tmp_path / "work"
+    work_dir.symlink_to(tmp_path / "disk")
+    _build_file(pipeline=pipeline, cache_dir=tmp_path, work_dir=work_dir)
+
+    _build_file(
+        pipeline=pipeline, cache_dir=tmp_path, work_dir=work_dir, rebuild=True
+    )
+
+    assert _Source.served == ["/lines.gpkg"] * 2
+
+
+# The work folder of a build with options is inside the one of the build without
+# options.
+def test_a_build_keeps_the_sources_of_a_failed_build_with_other_options(
+    tmp_path, source
+):
+    def build(files, *, fails=False):
+        return (
+            _fail_to_build(files) if fails else eurostat_sea_lanes.build(files)
+        )
+
+    pipeline = _lines_pipeline(source, build=build)
+    pipeline.OPTIONS = ("fails",)
+    failing = {"pipeline": pipeline, "pipeline_options": {"fails": True}}
+    with pytest.raises(RuntimeError, match="build failed"):
+        _build_file(**failing, cache_dir=tmp_path)
+
+    _build_file(pipeline=pipeline, cache_dir=tmp_path)
+
+    with pytest.raises(RuntimeError, match="build failed"):
+        _build_file(**failing, cache_dir=tmp_path)
+    assert _Source.served == ["/lines.gpkg"] * 2  # once for each set of options
+
+
+# The second call runs in another process. It starts while the first call is inside
+# `build`, and the first call goes on when the second one has logged its first line.
+def test_two_calls_at_the_same_time_build_the_network_once(tmp_path, source):
+    second_call = f"""
+import logging, sys, types
+from scgraph import GeoGraph
+from scgraph.pipelines import eurostat_sea_lanes
+
+logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(message)s")
+pipeline = types.ModuleType("my_pipelines.lines")
+pipeline.SOURCE_TABLE = {_lines_pipeline(source).SOURCE_TABLE}
+pipeline.PIPELINE_VERSION, pipeline.build = 1, eurostat_sea_lanes.build
+geo = GeoGraph.build_geograph(pipeline=pipeline, cache_dir={str(tmp_path)!r})
+print(len(geo.nodes), "nodes")
+"""
+    started, first_lines = [], []
+
+    def build_during_the_second_call(files):
+        started.append(
+            subprocess.Popen(
+                [sys.executable, "-P", "-c", second_call],
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+        )
+        first_lines.append(started[0].stdout.readline())
+        return eurostat_sea_lanes.build(files)
+
+    _build_file(
+        pipeline=_lines_pipeline(source, build=build_during_the_second_call),
+        cache_dir=tmp_path,
+    )
+
+    other_lines, _ = started[0].communicate(timeout=60)
+    assert first_lines[0].startswith("Waiting for the lock")
+    assert other_lines == "4 nodes\n"  # and no line "Building lines"
+
+
 def test_a_build_keeps_its_files_in_the_work_folder_that_the_caller_gives(
     tmp_path, source
 ):

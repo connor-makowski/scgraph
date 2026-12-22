@@ -18,6 +18,7 @@ import string
 import types
 import warnings
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from scgraph.sources import elevation_tiles
 from scgraph.infrastructure.files import (
     download_file,
     identify_file,
+    lock_file,
     resolve_offline,
 )
 from scgraph.pipelines.steps.step4_validation_cases import (
@@ -39,15 +41,20 @@ from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
     NETWORKS_FOLDER,
     WORK_FOLDER,
+    WORK_JSON,
     create_networks_folder,
     find_cached_file,
     get_build_folder,
+    remove_empty_folders,
     resolve_cache_dir,
     resolve_regions,
     write_cache_json,
 )
 
 logger = logging.getLogger(__name__)
+
+# The lock of the build that uses a work folder of the caller, in this folder
+_WORK_LOCK = "scgraph_work.lock"
 
 __all__: list[str] = []
 
@@ -58,17 +65,40 @@ def join_source_values(pipeline, key: str) -> str:
     return "; ".join(dict.fromkeys(row[key] for row in pipeline.SOURCE_TABLE))
 
 
+def _empty_work_folder(work: Path) -> None:
+    """Remove what a build left in its work folder. The folder itself stays, because
+    it may be a link to a folder of another disk. The lock of the running build stays,
+    and so does the work folder of another build. For example, the folder of
+    `europe/france` is inside the folder of `europe`.
+
+    Raises:
+        OSError: A file cannot be removed. No later build resumes from what is left.
+    """
+    stamp = work.joinpath(WORK_JSON)
+    stamp.write_text("{}")
+    for path in work.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            if not any(path.rglob(WORK_JSON)):
+                shutil.rmtree(path)
+        elif path.name not in (WORK_JSON, _WORK_LOCK):
+            path.unlink()
+    stamp.unlink()
+
+
 def _clean_work(work: Path, cache: Path) -> None:
     """Remove the work folder, and each folder above it that is then empty, up to the
-    cache directory."""
-    shutil.rmtree(work, ignore_errors=True)
-    parent = work.parent
-    while parent != cache and parent.exists() and not any(parent.iterdir()):
-        try:
-            parent.rmdir()
-            parent = parent.parent
-        except OSError:
-            break
+    cache directory. A file that cannot be removed stays."""
+    with suppress(OSError):
+        _empty_work_folder(work)
+    remove_empty_folders(work, cache)
+
+
+def _has_files_of_a_build(work: Path) -> bool:
+    """Return True if the work folder holds more than its record and its lock."""
+    return any(
+        path.is_file() and path.name not in (WORK_JSON, _WORK_LOCK)
+        for path in work.rglob("*")
+    )
 
 
 def validate_built_network(
@@ -611,7 +641,9 @@ def build_network_file(
             `PIPELINE_VERSION`, list of regions, set of options or version of scgraph may have
             left the folder:
             the function then empties its own folder first, and refuses a folder
-            that the caller gives.
+            that the caller gives. Two builds never use one work folder at the same
+            time: the second waits for the end of the first, then looks for its
+            network in the cache again.
         rebuild: Download the sources and build again, even if the cache holds a
             current network. The function empties the work folder first, also a
             `work_dir` that the caller gives.
@@ -638,7 +670,7 @@ def build_network_file(
             missing. With `offline`: `rebuild` is true, or scgraph cannot
             read the cached file.
         FileNotFoundError: The network is not in the cache, with `offline`.
-        RuntimeError: `work_dir` holds the files of a build of another version, and
+        RuntimeError: `work_dir` holds files that are not from this build, and
             `rebuild` is false.
         Exception: The error that `check_built_file_fn` raises.
         requests.HTTPError: A source cannot be downloaded.
@@ -658,100 +690,122 @@ def build_network_file(
         return str(cached_file)
 
     create_networks_folder(cache)
-    # The time of the download is the only clock time of a build. It goes into
-    # cache.json, not into the network file.
-    downloaded = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     work = (
         Path(work_dir)
         if work_dir
         else cache.joinpath(WORK_FOLDER, build_folder)
     )
-    # A work folder serves one pipeline, version, list of regions, set of options and
-    # scgraph version. After an upgrade, its files may follow old rules, so the
-    # build does not resume from them. It empties its own folder. A folder of the
-    # caller may hold other files: the caller empties it with `rebuild`.
-    stamp = work.joinpath("scgraph_work.json")
-    built_by = pipelines.build_metadata(
-        name, regions, pipeline.PIPELINE_VERSION, [], options=options
+    # A build removes its own work folder, so the lock of this folder is elsewhere
+    lock_path = (
+        work.joinpath(_WORK_LOCK)
+        if work_dir
+        else cache.joinpath(
+            NETWORKS_FOLDER, f".scgraph_{'.'.join(build_folder.parts)}.lock"
+        )
     )
-    built_by = {
-        **built_by["pipeline"],
-        "scgraph": built_by["software"]["scgraph"],
-    }
-    try:
-        is_stale = json.loads(stamp.read_text()) != built_by
-    except (OSError, ValueError):
-        is_stale = False
-    if is_stale and work_dir and not rebuild:
-        raise RuntimeError(
-            f"{work} holds the files of another build (see {stamp.name}). Pass "
-            "rebuild=True to empty this folder, or give another work_dir"
-        )
-    if rebuild or is_stale:
-        shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True, exist_ok=True)
-    stamp.write_text(json.dumps(built_by))
-    building = work.joinpath(f"{name}.scgraph")
-    try:
-        files, sources = _download_sources(
-            pipeline, regions, options, work.joinpath("sources")
-        )
-        logger.info("Building %s", name)
-        parameters = inspect.signature(pipeline.build).parameters
-        network = pipeline.build(
-            files,
-            **build_options,
-            **({"regions": regions} if "regions" in parameters else {}),
-            **({"work_dir": str(work)} if "work_dir" in parameters else {}),
-            **({"cache_dir": str(cache)} if "cache_dir" in parameters else {}),
-            **({"offline": offline} if "offline" in parameters else {}),
-        )
-        # Everything that describes the network, except clock times, so that
-        # the same rules, sources and software give the same file
-        metadata = pipelines.build_metadata(
-            name,
-            regions,
-            pipeline.PIPELINE_VERSION,
-            sources,
-            pipeline.__doc__,
-            options,
-        )
-        digest = _write_network(network, building, metadata)
-        if check_built_file_fn:
-            check_built_file_fn(str(building))
-        built_file = _move_into_cache(
-            building, digest, folder, downloaded, cached_file
-        )
-        logger.info(
-            "Built %s. Credit: %s (%s)",
-            name,
-            join_source_values(pipeline, "credit"),
-            join_source_values(pipeline, "license"),
-        )
-    except (Exception, KeyboardInterrupt) as error:
-        if work_dir is None and not any(
-            path.is_file() and path != stamp for path in work.rglob("*")
+    with lock_file(lock_path):
+        # Another build may have ended while this call waited for the lock
+        earlier_file = cached_file
+        cached_file = find_cached_file(folder.joinpath(CACHE_JSON))
+        if cached_file != earlier_file and not _should_build(
+            pipeline, name, folder, cached_file, rebuild, offline
         ):
-            # The build stopped before it wrote a file, for example on an
-            # unknown region. There is nothing to resume from.
-            _clean_work(work, cache)
-        else:
-            # The work folder is kept. It holds the downloaded sources and
-            # the files that the steps saved.
-            logger.warning(
-                "The build of %s did not finish. Its work folder %s is kept, "
-                "and the next build resumes from it. "
-                "GeoGraph.clear_geograph_cache() removes a work folder that "
-                "is in the cache",
+            if check_built_file_fn:
+                check_built_file_fn(str(cached_file))
+            return str(cached_file)
+
+        # The time of the download is the only clock time of a build. It goes into
+        # cache.json, not into the network file.
+        downloaded = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # A work folder serves one pipeline, version, list of regions, set of options and
+        # scgraph version. After an upgrade, its files may follow old rules, so the
+        # build does not resume from them. It empties its own folder. A folder of the
+        # caller may hold other files: the caller empties it with `rebuild`.
+        stamp = work.joinpath(WORK_JSON)
+        built_by = pipelines.build_metadata(
+            name, regions, pipeline.PIPELINE_VERSION, [], options=options
+        )
+        built_by = {
+            **built_by["pipeline"],
+            "scgraph": built_by["software"]["scgraph"],
+        }
+        try:
+            is_stale = json.loads(stamp.read_text()) != built_by
+        except (OSError, ValueError):
+            is_stale = _has_files_of_a_build(work)
+        if is_stale and work_dir and not rebuild:
+            raise RuntimeError(
+                f"{work} holds files, and its {stamp.name} does not say that they are "
+                "from this build. Pass rebuild=True to delete the files of this "
+                "folder, or give another work_dir"
+            )
+        work.mkdir(parents=True, exist_ok=True)
+        if rebuild or is_stale:
+            _empty_work_folder(work)
+        stamp.write_text(json.dumps(built_by))
+        building = work.joinpath(f"{name}.scgraph")
+        try:
+            files, sources = _download_sources(
+                pipeline, regions, options, work.joinpath("sources")
+            )
+            logger.info("Building %s", name)
+            parameters = inspect.signature(pipeline.build).parameters
+            network = pipeline.build(
+                files,
+                **build_options,
+                **({"regions": regions} if "regions" in parameters else {}),
+                **({"work_dir": str(work)} if "work_dir" in parameters else {}),
+                **(
+                    {"cache_dir": str(cache)}
+                    if "cache_dir" in parameters
+                    else {}
+                ),
+                **({"offline": offline} if "offline" in parameters else {}),
+            )
+            # Everything that describes the network, except clock times, so that
+            # the same rules, sources and software give the same file
+            metadata = pipelines.build_metadata(
                 name,
-                work,
+                regions,
+                pipeline.PIPELINE_VERSION,
+                sources,
+                pipeline.__doc__,
+                options,
             )
-        if cached_file is not None and isinstance(error, OSError):
-            error.add_note(
-                f"The cache still holds {name}: build_geograph(..., "
-                "offline=True) loads it"
+            digest = _write_network(network, building, metadata)
+            if check_built_file_fn:
+                check_built_file_fn(str(building))
+            built_file = _move_into_cache(
+                building, digest, folder, downloaded, cached_file
             )
-        raise
-    if work_dir is None:
-        _clean_work(work, cache)
-    return str(built_file)
+            logger.info(
+                "Built %s. Credit: %s (%s)",
+                name,
+                join_source_values(pipeline, "credit"),
+                join_source_values(pipeline, "license"),
+            )
+        except (Exception, KeyboardInterrupt) as error:
+            if work_dir is None and not _has_files_of_a_build(work):
+                # The build stopped before it wrote a file, for example on an
+                # unknown region. There is nothing to resume from.
+                _clean_work(work, cache)
+            else:
+                # The work folder is kept. It holds the downloaded sources and
+                # the files that the steps saved.
+                logger.warning(
+                    "The build of %s did not finish. Its work folder %s is kept, "
+                    "and the next build resumes from it. "
+                    "GeoGraph.clear_geograph_cache() removes a work folder that "
+                    "is in the cache",
+                    name,
+                    work,
+                )
+            if cached_file is not None and isinstance(error, OSError):
+                error.add_note(
+                    f"The cache still holds {name}: build_geograph(..., "
+                    "offline=True) loads it"
+                )
+            raise
+        if work_dir is None:
+            _clean_work(work, cache)
+        return str(built_file)

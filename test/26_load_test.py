@@ -362,6 +362,20 @@ def test_offline_false_downloads_despite_scgraph_offline(
     assert len(requested) == 1
 
 
+# A service may pass a name that its own user typed. The name becomes a part of a
+# path and of a URL, so another name could reach a file outside the cache.
+@pytest.mark.parametrize("lazy", [False, True])
+def test_load_geograph_refuses_a_name_that_no_network_has(
+    tmp_path, requested, lazy
+):
+    _save_as_cached_marnet(tmp_path, nodes=[[0, 0], [0, 1]])
+    with pytest.raises(ValueError, match="Did you mean 'marnet'"):
+        GeoGraph.load_geograph(
+            "../marnet", cache_dir=str(tmp_path / "cache"), lazy=lazy
+        )
+    assert requested == []
+
+
 # The names of the built-in geographs are a fixed list in scgraph.
 def test_list_geographs_makes_no_request_for_the_built_in_geographs(
     tmp_path, requested
@@ -396,7 +410,7 @@ def filled_cache(tmp_path):
     """A cache holding a built-in geograph, two files of a network release, built
     networks (eurostat_sea_lanes, a real network file, and osm_region_multimodal of a region,
     of a sub-region and of two regions), a cache.json that names no file, a build's work
-    folder and a user file. The folder of the two regions `europe/denmark` and
+    folder, the file of a killed download and a user file. The folder of the two regions `europe/denmark` and
     `europe/sweden` is named by the first 12 digits of the SHA-256 of
     `["europe/denmark", "europe/sweden"]`.
     """
@@ -406,6 +420,7 @@ def filled_cache(tmp_path):
         "notes.txt": b"x",
         "releases/networks-1/europe.no_shapes.scgraph": b"x" * 3,
         "releases/networks-1/europe.scgraph": b"x" * 7,
+        "releases/.europe.scgraph.1.ab.download.gz": b"x",
         "networks/eurostat_sea_lanes/cache.json": "m.scgraph",
         "networks/osm_region_multimodal/europe/e.scgraph": b"x" * 30,
         "networks/osm_region_multimodal/europe/cache.json": "e.scgraph",
@@ -415,6 +430,7 @@ def filled_cache(tmp_path):
         * 20,
         "networks/osm_region_multimodal/regions_16308396eada/cache.json": "r.scgraph",
         "networks/osm_world_multimodal/cache.json": "gone.scgraph",
+        ".work/osm_region_multimodal/europe/scgraph_work.json": b"",
         ".work/osm_region_multimodal/europe/sources/rail.osm.pbf": b"x" * 50,
     }
     for path, content in files.items():
@@ -428,6 +444,8 @@ def filled_cache(tmp_path):
         str(tmp_path / "networks/eurostat_sea_lanes/m.scgraph"),
         metadata={"pipeline": pipeline, "software": {"scgraph": "9.9"}},
     )
+    # Written last: a save refuses a file beside this tag
+    (tmp_path / "networks/CACHEDIR.TAG").write_bytes(b"x")
     return tmp_path
 
 
@@ -463,11 +481,36 @@ def test_cache_info_lists_what_scgraph_keeps_on_disk(filled_cache):
     assert (info[5]["pipeline_version"], info[5]["scgraph"]) == (None, None)
 
 
+def test_clear_geograph_cache_removes_all_that_scgraph_wrote(filled_cache):
+    GeoGraph.clear_geograph_cache(str(filled_cache))
+    assert [path.name for path in filled_cache.iterdir()] == ["notes.txt"]
+
+
+# The cache directory may be the folder of a project, which has its own folders
+# with the names that scgraph uses.
 def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
     filled_cache,
 ):
+    files_of_the_user = {
+        "networks/paris.scgraph",
+        "networks/client/data.csv",
+        "networks/osm_region_multimodal/europe/notes.txt",
+        "releases/v1.0/europe.scgraph",
+        ".work/draft.txt",
+    }
+    for path in files_of_the_user:
+        (filled_cache / path).parent.mkdir(parents=True, exist_ok=True)
+        (filled_cache / path).write_text("data of the user")
+
     GeoGraph.clear_geograph_cache(str(filled_cache))
-    assert list_files(filled_cache) == {"notes.txt"}
+
+    assert list_files(filled_cache) == {"notes.txt", *files_of_the_user}
+
+
+# An empty path would name the current folder.
+def test_an_empty_cache_dir_is_refused():
+    with pytest.raises(ValueError, match="cache_dir is an empty text"):
+        GeoGraph.list_geograph_cache("")
 
 
 # France is a sub-region of Europe, and a network of its own.
