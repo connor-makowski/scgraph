@@ -71,7 +71,7 @@ include = [
 
 [project]
 name = "scgraph"
-version = "4.0.0.dev0"
+version = "4.0.0rc1"
 description = "Determine an approximate distance and route between two points on earth."
 authors = [
     {name="Connor Makowski", email="conmak@mit.edu"}
