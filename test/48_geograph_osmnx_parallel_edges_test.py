@@ -57,8 +57,8 @@ SHORT_EDGE_WITHOUT_GEOMETRY = {"length": 1112}
 
 
 # OSMnx lists parallel edges in any order. The same edge must be kept
-# whether it is listed first or last. A shape is a list of [latitude,
-# longitude] points.
+# whether it is listed first or last. A shape is a list of (latitude,
+# longitude) points.
 @pytest.mark.parametrize(
     "parallel_edges, shapes_kept",
     [

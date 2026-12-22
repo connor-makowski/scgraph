@@ -635,7 +635,7 @@ def get_quadrant_node_ids(
 
     Args:
         snap_index: The snapping index of the nodes that may be selected.
-        point: The [latitude, longitude] of the query point.
+        point: The (latitude, longitude) of the query point.
     """
     node_ids = {
         node_id
@@ -658,7 +658,7 @@ def get_node_distances(
 
     Args:
         geograph: The geograph whose nodes the point joins.
-        point: The [latitude, longitude] of the query point.
+        point: The (latitude, longitude) of the query point.
         circuity: The multiplier of each distance. A high value keeps a search from
             leaving the network on a straight line over land, in a maritime network.
         snap_type: 'closest' or 'kdclosest' joins the closest node.

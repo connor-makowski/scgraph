@@ -19,10 +19,10 @@ from scgraph.pipelines.derived_networks import __main__ as derived_command
 # from node 2 to node 4, two degrees north. Node 10 is a port. It joins node
 # 3 to the sea lane from node 20 to node 21, which is at 50 degrees east.
 # A flight joins the airports 30 and 31.
-ROAD_NODES = {1: [0, 0], 2: [0, 0.03], 3: [0, 0.06], 4: [2, 0.03]}
-PORT_NODES = {10: [0, 0.07]}
-SEA_NODES = {20: [-0.1, 0.07], 21: [-0.1, 50]}
-AIRPORT_NODES = {30: [0.5, 0.5], 31: [0.5, 40]}
+ROAD_NODES = {1: (0, 0), 2: (0, 0.03), 3: (0, 0.06), 4: (2, 0.03)}
+PORT_NODES = {10: (0, 0.07)}
+SEA_NODES = {20: (-0.1, 0.07), 21: (-0.1, 50)}
+AIRPORT_NODES = {30: (0.5, 0.5), 31: (0.5, 40)}
 NODES = ROAD_NODES | PORT_NODES | SEA_NODES | AIRPORT_NODES
 # Each link is (node, node, km), and gives one edge each way.
 ROAD_LINKS = [(1, 2, 3.0), (2, 3, 3.0), (2, 4, 222.0)]

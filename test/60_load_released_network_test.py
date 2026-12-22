@@ -236,7 +236,7 @@ def test_a_load_without_intermediate_nodes_has_no_edge_shapes(
     )
 
     # The file with shapes would add the point (0.5, 0.5).
-    assert _road_route(europe) == [[0, 0], [0, 0], [0, 1], [0, 1]]
+    assert _road_route(europe) == [(0, 0), (0, 0), (0, 1), (0, 1)]
 
 
 def test_the_cache_keeps_the_file_with_shapes_and_the_file_without(
@@ -257,7 +257,7 @@ def test_the_cache_keeps_the_file_with_shapes_and_the_file_without(
         "europe", cache_dir=str(cache), network_release=OTHER_TAG
     )
 
-    assert [0.5, 0.5] in _road_route(europe)
+    assert (0.5, 0.5) in _road_route(europe)
 
 
 def test_a_network_is_loaded_again_by_the_digest_of_its_file(

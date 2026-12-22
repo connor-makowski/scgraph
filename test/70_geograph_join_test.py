@@ -590,7 +590,7 @@ def test_a_join_keeps_float64_coordinates_when_a_geograph_has_them():
 
     joined = GeoGraph.join([in_int32, in_float64], connection_points=[[0.5, 0]])
 
-    assert (joined.coordinate_dtype, [1, 0.123456789] in joined.nodes) == (
+    assert (joined.coordinate_dtype, (1, 0.123456789) in joined.nodes) == (
         "float64",
         True,
     )

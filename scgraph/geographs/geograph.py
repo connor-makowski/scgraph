@@ -256,9 +256,11 @@ class GeoGraph(
             self.graph_object = Graph(graph=graph, validate=validate)
         # A route gives the points of `nodes` and of `shapes` without a copy, so a
         # point is a tuple. A view of a network file gives tuples too.
-        if isinstance(nodes, list):
+        if not isinstance(nodes, array_views.NodePoints):
             nodes = list(map(tuple, nodes))
-        if isinstance(shapes, list):
+        if shapes is not None and not isinstance(
+            shapes, array_views.EdgeShapes
+        ):
             shapes = [
                 {
                     destination_id: list(map(tuple, shape))

@@ -2102,7 +2102,7 @@ class GeoGraphRouting:
 
         - `algorithm_name`: the name of the search, or "custom" for a search function
         - `graph_object`: the graph that the query searched, which counts the node scans
-        - `origin`, `destination`: the [latitude, longitude] of the two ends of the query
+        - `origin`, `destination`: the (latitude, longitude) of the two ends of the query
         - `origin_entries`, `destination_entries`: the graph nodes that each end was
           joined to, with the cost to reach each node
         - The snapping distance of an end is the great-circle distance to its closest

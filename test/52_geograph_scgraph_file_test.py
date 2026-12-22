@@ -469,7 +469,7 @@ def test_a_route_on_a_loaded_network_passes_the_points_of_the_shapes(
 
     route = _route_0_to_1(GeoGraph.load_from_scgraph(path))
 
-    assert [0.0029, 0.0058] in route
+    assert (0.0029, 0.0058) in route
     assert route == _route_0_to_1(_small())
 
 
@@ -1646,7 +1646,7 @@ def test_load_from_scgraph_keeps_the_original_graph_after_reduction(tmp_path):
 
 
 # The nodes of a loaded network are read from the arrays of the file. They
-# must still behave as the list of [latitude, longitude] that a geograph has.
+# must still behave as the list of points that a geograph has.
 # Each test below uses the nodes of a new load of the small network, after a
 # fifth node was appended.
 @pytest.fixture

@@ -246,12 +246,38 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
     assert route["coordinate_path"][:2] == [(3, 1.5), (3, 1.5)]
 
 
+@pytest.mark.parametrize(
+    "output_coordinate_path, second_node_of_the_route",
+    [
+        ("list_of_tuples", (1, 0)),
+        ("list_of_lists", [1, 0]),
+        ("list_of_lists_long_first", [0, 1]),
+        ("list_of_dicts", {"latitude": 1, "longitude": 0}),
+    ],
+)
+def test_output_coordinate_path_chooses_the_form_of_each_point(
+    basic_geograph, output_coordinate_path, second_node_of_the_route
+):
+    route = basic_geograph.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 2, "longitude": 1},
+        output_coordinate_path=output_coordinate_path,
+    )
+
+    # The origin and its node come first
+    assert route["coordinate_path"][2] == second_node_of_the_route
+
+
 def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
     """A route shares its points with the geograph, so a caller cannot change them."""
-    # The edge from the node 0 to the node 1 has one shape point.
-    nodes = [(0.0, 0.0), (0.0, 2.0)]
-    shapes = [{1: [(1.0, 1.0)]}, {}]
-    network = GeoGraph(graph=[{1: 300.0}, {}], nodes=nodes, shapes=shapes)
+    # The edge from the node 0 to the node 1 has one shape point. The caller
+    # gives each point as a list.
+    network = GeoGraph(
+        graph=[{1: 300.0}, {}],
+        nodes=[[0.0, 0.0], [0.0, 2.0]],
+        shapes=[{1: [[1.0, 1.0]]}, {}],
+    )
+    network.nodes[1] = [0.0, 2.0]
     route = network.get_route(
         {"latitude": 0.0, "longitude": 0.0},
         {"latitude": 0.0, "longitude": 2.0},
@@ -262,8 +288,8 @@ def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
         with pytest.raises(TypeError):
             point[0] = 45.0
 
-    assert network.nodes == nodes
-    assert network.intermediate_nodes == shapes
+    assert network.nodes[0] == (0.0, 0.0)
+    assert network.intermediate_nodes == [{1: [(1.0, 1.0)]}, {}]
 
 
 def test_a_change_of_the_list_of_the_caller_moves_no_node():
