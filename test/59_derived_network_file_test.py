@@ -30,7 +30,7 @@ PORT_AND_SEA_LINKS = [(3, 10, 1.0), (10, 20, 11.0), (20, 21, 5550.0)]
 FLIGHT_LINKS = [(30, 31, 4392.0)]
 # The road from node 1 to node 2 bends at these two points: the only edge
 # shape. The road from node 2 to node 1 passes them in the reverse order.
-BEND = [[0.01, 0.01], [0.01, 0.02]]
+BEND = [(0.01, 0.01), (0.01, 0.02)]
 NODE_MODE_TABLE = [
     {"name": "road", "source": "osm"},
     {"name": "port", "source": "ports"},

@@ -1329,7 +1329,7 @@ def test_a_car_ferry_joins_the_road_nodes_closest_its_two_ends(strait_network):
     # road 1, which joins the same nodes.
     assert edges[(1, 3)] == pytest.approx(_strait_km(1, 2, 10, 11, 3))
     # After node 2, the drawing goes to the start of ferry 3, then along it.
-    assert shapes[(1, 3)] == [list(_STRAIT_NODES[node]) for node in (2, 10, 11)]
+    assert shapes[(1, 3)] == [_STRAIT_NODES[node] for node in (2, 10, 11)]
 
 
 def test_a_ferry_that_starts_inside_a_road_cuts_the_road_at_that_node(
@@ -1992,8 +1992,8 @@ def test_a_route_from_the_road_to_the_sea_lane_passes_through_a_port(
         snap_to_node_modes=["road", "sea"],
     )
 
-    assert [-0.004, 0.001] in route["coordinate_path"]  # the bend of the road
-    assert [0, 0.02] in route["coordinate_path"]  # the port "Near"
+    assert (-0.004, 0.001) in route["coordinate_path"]  # the bend of the road
+    assert (0, 0.02) in route["coordinate_path"]  # the port "Near"
 
 
 def test_a_port_is_joined_to_the_road_by_1_2_times_the_straight_line(
@@ -2013,7 +2013,7 @@ def test_a_port_is_joined_to_the_sea_by_the_length_of_its_path_on_water(
     coast_network,
 ):
     nodes = list(coast_network.nodes)
-    port, lane_end = nodes.index([0, 0.02]), nodes.index([0, 0.2])
+    port, lane_end = nodes.index((0, 0.02)), nodes.index((0, 0.2))
     shapes = coast_network.intermediate_nodes
 
     connector_km = coast_network.graph_object.graph[port][lane_end]

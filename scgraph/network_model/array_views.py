@@ -10,8 +10,10 @@ as its `nodes` and `EdgeShapes` as its `intermediate_nodes`, in place of Python
 lists. Every
 `GeoGraph` holds `ExternalNodeIds` as its `external_node_ids`. Each class reads a
 value from the arrays when it is asked for, and behaves as the list that it replaces.
-Example: `NodePoints(node_points)[3]` builds the list `[latitude, longitude]` of the
-node 3 from its two values in `node_points`, and keeps no list of it.
+Example: `NodePoints(node_points)[3]` builds the point `(latitude, longitude)` of the
+node 3 from its two values in `node_points`, and keeps no copy of it.
+A point is a tuple, which no one can change: a route, its legs and the geograph can
+share it.
 `NodeEdges`, `ReductionMarks` and `ReducedNodeChainIds` do the same for the
 attributes of a C++ `Graph` that have one item for each node. `NodeEdges` gives
 the edges of each node, such as `graph` and `reduced_graph`. `ReductionMarks`
@@ -28,23 +30,22 @@ from operator import eq, index
 from types import MappingProxyType
 
 from scgraph.geometry.coordinates import get_units_per_degree
-from scgraph.infrastructure.read_only_values import ReadOnlyList
 from scgraph.network_model.network_file import SHAPE_ARRAYS
 from scgraph.network_model.reversed_shapes import find_shape_of_reverse_edge
 
 # The C++ kernels take typed buffers only, so each call chooses its kernel.
 try:
-    from scgraph.cpp import coordinate_lists as _coordinate_lists
     from scgraph.cpp import shape_path as _shape_path
+    from scgraph.cpp import take_points as _take_points
 except ImportError:
-    _coordinate_lists = _shape_path = None
+    _shape_path = _take_points = None
 
 
 def get_coordinate_path(
     intermediate_nodes: "Sequence[dict] | EdgeShapes | None",
     path: Sequence[int],
-    coordinates: list[list[float]],
-) -> list[list[float]]:
+    coordinates: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
     """Return `coordinates` with the shape of each edge of `path` between them.
 
     Args:
@@ -52,7 +53,7 @@ def get_coordinate_path(
             {destination id: shape} (a list of dicts, or `EdgeShapes`). None if the
             geograph has no shapes. A node added after the load has no shape.
         path: The node ids of the path.
-        coordinates: One [latitude, longitude] for each node of `path`.
+        coordinates: One (latitude, longitude) for each node of `path`.
 
     Returns:
         A new list of points: each node, with the points of the shape of the edge
@@ -66,7 +67,8 @@ def get_coordinate_path(
     result = [coordinates[0]]
     for i in range(len(path) - 1):
         if path[i] < len(intermediate_nodes):
-            result += intermediate_nodes[path[i]].get(path[i + 1], [])
+            shape = intermediate_nodes[path[i]].get(path[i + 1], ())
+            result += map(tuple, shape)
         result.append(coordinates[i + 1])
     return result
 
@@ -167,7 +169,7 @@ class EdgeShapes(_ListView, Sequence):
     """
     The `intermediate_nodes` of a GeoGraph read from a network file: for each origin, a
     read-only mapping {destination: shape}, read from the file's arrays when asked for
-    instead of one Python list per point. A shape is a new list of [latitude, longitude]
+    instead of one Python tuple per point. A shape is a new list of (latitude, longitude)
     each time. An edge with a reversed shape reads the shape of its
     reverse edge backwards (`scgraph/cpp/src/reversed_shapes.hpp`).
     """
@@ -245,7 +247,7 @@ class EdgeShapes(_ListView, Sequence):
             raise ValueError("invalid edge_first_shape_point_ids")
         flat, scale = self._points[2 * first : 2 * last].tolist(), self._scale
         shape = [
-            [flat[i] / scale, flat[i + 1] / scale]
+            (flat[i] / scale, flat[i + 1] / scale)
             for i in range(0, len(flat), 2)
         ]
         if self._has_reversed_shape[edge_id]:
@@ -253,9 +255,9 @@ class EdgeShapes(_ListView, Sequence):
         return shape
 
     def coordinate_path(
-        self, path: Sequence[int], coordinates: list[list[float]]
-    ) -> list[list[float]]:
-        """`coordinates` (one [latitude, longitude] per node of `path`) with the shape of
+        self, path: Sequence[int], coordinates: list[tuple[float, float]]
+    ) -> list[tuple[float, float]]:
+        """`coordinates` (one (latitude, longitude) per node of `path`) with the shape of
         each edge of the path between them; in one C loop in the C++ build"""
         if _shape_path is not None:
             return _shape_path(
@@ -395,11 +397,10 @@ class ExternalNodeIds(_ListView, Sequence):
 
 class NodePoints(_ListView, MutableSequence):
     """
-    The `nodes` of a GeoGraph read from a network file: a list of [latitude, longitude],
-    read from the file's points instead of one Python list per node, then the nodes
-    added since. `nodes[i]` gives a new list each time: replace a node with
-    `nodes[i] = [latitude, longitude]` (changing the list it gives changes nothing).
-    An edit before the last node first turns every node into a list.
+    The `nodes` of a GeoGraph read from a network file: a list of (latitude, longitude),
+    read from the file's points instead of one Python tuple per node, then the nodes
+    added since. Replace a node with `nodes[i] = (latitude, longitude)`.
+    An edit before the last node first turns every node into a tuple.
     """
 
     def __init__(self, node_points):
@@ -418,47 +419,45 @@ class NodePoints(_ListView, MutableSequence):
 
     def __getitem__(self, i):
         if type(i) is int and 0 <= i < len(self._latitudes):
-            return [
+            return (
                 self._latitudes[i] / self._scale,
                 self._longitudes[i] / self._scale,
-            ]
+            )
         if isinstance(i, slice):
             return [self[j] for j in range(*i.indices(len(self)))]
         j = self._in_added(i, edit=False)
         if j < 0:  # a node of the file, given from the end
-            return [
+            return (
                 self._latitudes[j] / self._scale,
                 self._longitudes[j] / self._scale,
-            ]
+            )
         return self._added[j]
 
     def __setitem__(self, i, value):
         self._added[self._in_added(i)] = (
-            list(map(ReadOnlyList, value))
-            if isinstance(i, slice)
-            else ReadOnlyList(value)
+            list(map(tuple, value)) if isinstance(i, slice) else tuple(value)
         )
 
     def __delitem__(self, i):
         del self._added[self._in_added(i)]
 
-    def insert(self, i: int, value: list[float]) -> None:
+    def insert(self, i: int, value: Sequence[float]) -> None:
         if i < len(self):
             self._own()
-        self._added.insert(i - len(self._latitudes), ReadOnlyList(value))
+        self._added.insert(i - len(self._latitudes), tuple(value))
 
-    def take(self, ids: Iterable[int]) -> list[list[float]]:
+    def take(self, ids: Iterable[int]) -> list[tuple[float, float]]:
         """`[nodes[i] for i in ids]` (a route's path), without a method call per node: in one
         C loop in the C++ build when no node was added"""
-        if _coordinate_lists is not None and not self._added:
-            return _coordinate_lists(
+        if _take_points is not None and not self._added:
+            return _take_points(
                 self._points, ids if type(ids) is list else list(ids)
             )
         latitudes, longitudes = self._latitudes, self._longitudes
         count, scale = len(latitudes), self._scale
         return [
             (
-                [latitudes[i] / scale, longitudes[i] / scale]
+                (latitudes[i] / scale, longitudes[i] / scale)
                 if 0 <= i < count
                 else self[i]
             )
@@ -468,7 +467,7 @@ class NodePoints(_ListView, MutableSequence):
     def __iter__(self):
         scale = self._scale
         for latitude, longitude in zip(self._latitudes, self._longitudes):
-            yield [latitude / scale, longitude / scale]
+            yield (latitude / scale, longitude / scale)
         yield from self._added
 
     def __reduce__(self):
@@ -505,7 +504,7 @@ class NodePoints(_ListView, MutableSequence):
         if len(self._latitudes):
             scale = self._scale
             self._added[:0] = (
-                ReadOnlyList((latitude / scale, longitude / scale))
+                (latitude / scale, longitude / scale)
                 for latitude, longitude in zip(
                     self._latitudes, self._longitudes
                 )

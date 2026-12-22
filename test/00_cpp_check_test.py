@@ -19,7 +19,7 @@ def test_cpp_availability():
             has_cpp()
         ), "SCGRAPH_REQUIRE_CPP=1 but the extension is unavailable"
         assert Graph.__module__ == "scgraph.cpp"
-        assert array_views._coordinate_lists is not None
+        assert array_views._take_points is not None
     elif require_python:
         assert (
             not has_cpp()

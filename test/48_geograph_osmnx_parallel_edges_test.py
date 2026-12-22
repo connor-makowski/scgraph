@@ -62,8 +62,8 @@ SHORT_EDGE_WITHOUT_GEOMETRY = {"length": 1112}
 @pytest.mark.parametrize(
     "parallel_edges, shapes_kept",
     [
-        ([STRAIGHT_EDGE, DETOUR_EDGE], {1: [[0.0, 0.005]]}),
-        ([DETOUR_EDGE, STRAIGHT_EDGE], {1: [[0.0, 0.005]]}),
+        ([STRAIGHT_EDGE, DETOUR_EDGE], {1: [(0.0, 0.005)]}),
+        ([DETOUR_EDGE, STRAIGHT_EDGE], {1: [(0.0, 0.005)]}),
         ([DETOUR_EDGE, SHORT_EDGE_WITHOUT_GEOMETRY], {}),
     ],
     ids=[
@@ -116,7 +116,7 @@ def test_a_geometry_listed_from_destination_to_origin_is_reversed():
     )
 
     assert geograph.intermediate_nodes[0] == {
-        1: [[0.002, 0.003], [0.001, 0.007]]
+        1: [(0.002, 0.003), (0.001, 0.007)]
     }
 
 
@@ -139,7 +139,7 @@ def test_geometry_points_that_round_onto_the_nodes_are_left_out():
         osmnx_graph, min_node_count_of_component=0
     )
 
-    assert geograph.intermediate_nodes[0] == {1: [[0.0, 0.005]]}
+    assert geograph.intermediate_nodes[0] == {1: [(0.0, 0.005)]}
 
 
 def test_an_edge_between_two_nodes_at_the_same_place_keeps_its_shape():
@@ -159,7 +159,7 @@ def test_an_edge_between_two_nodes_at_the_same_place_keeps_its_shape():
     )
 
     assert geograph.intermediate_nodes[0] == {
-        1: [[0.002, 0.003], [0.001, 0.007]]
+        1: [(0.002, 0.003), (0.001, 0.007)]
     }
 
 
@@ -173,7 +173,7 @@ def test_osmnx_nodes_keep_their_osm_ids_in_hilbert_order():
     )
 
     assert list(geograph.external_node_ids) == [WEST, EAST]
-    assert geograph.nodes == [[0.0, 0.0], [0.0, 0.01]]
+    assert geograph.nodes == [(0.0, 0.0), (0.0, 0.01)]
 
 
 def test_osmnx_coordinates_rounded_to_7_decimals_or_fewer_are_integers():

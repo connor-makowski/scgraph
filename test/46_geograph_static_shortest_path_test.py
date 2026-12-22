@@ -640,8 +640,8 @@ def test_geograph_direct_connection(marnet):
         destination_snap_type="closest",
     )
     assert len(res["coordinate_path"]) == 2
-    assert res["coordinate_path"][0] == [30.001, 160.001]
-    assert res["coordinate_path"][1] == [30.002, 160.002]
+    assert res["coordinate_path"][0] == (30.001, 160.001)
+    assert res["coordinate_path"][1] == (30.002, 160.002)
     assert res["length"] > 0
 
 

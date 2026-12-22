@@ -66,12 +66,12 @@ def test_coordinate_path_holds_each_node_and_the_shape_of_each_link():
     )
 
     assert route["coordinate_path"] == [
-        [0, 0],  # the requested origin
-        [0, 0],  # node 0, which is at the same place
-        [0.1, 0.5],  # the shape of the link 0 -> 1
-        [0, 1],  # node 1
-        [0, 2],  # node 2
-        [0, 2],  # the requested destination
+        (0, 0),  # the requested origin
+        (0, 0),  # node 0, which is at the same place
+        (0.1, 0.5),  # the shape of the link 0 -> 1
+        (0, 1),  # node 1
+        (0, 2),  # node 2
+        (0, 2),  # the requested destination
     ]
 
 
@@ -137,7 +137,7 @@ def test_every_coordinate_path_follows_the_links_of_its_path():
             expected += _LINK_SHAPES[u].get(v, []) + [_NODES[v]]
         expected.append(_NODES[destination_id])
         assert route["path"][-1] == destination_id
-        assert route["coordinate_path"] == expected
+        assert route["coordinate_path"] == list(map(tuple, expected))
 
 
 def test_reduction_changes_no_route_of_a_geograph_with_link_shapes():
@@ -203,7 +203,7 @@ def test_route_between_two_points_far_from_the_network_is_a_straight_line():
         destination={"latitude": 10, "longitude": 10.01},
     )
 
-    assert route["coordinate_path"] == [[10, 10], [10, 10.01]]
+    assert route["coordinate_path"] == [(10, 10), (10, 10.01)]
 
 
 def test_route_from_an_added_node_starts_with_that_node():
@@ -223,7 +223,7 @@ def test_route_from_an_added_node_starts_with_that_node():
 
     # The requested origin, then the added node. The rest of the route follows
     # links that have a shape, which the tests above check.
-    assert route["coordinate_path"][:2] == [[3, 1.5], [3, 1.5]]
+    assert route["coordinate_path"][:2] == [(3, 1.5), (3, 1.5)]
 
 
 def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
@@ -243,15 +243,14 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
         origin_snap_type="all",
     )
 
-    assert route["coordinate_path"][:2] == [[3, 1.5], [3, 1.5]]
+    assert route["coordinate_path"][:2] == [(3, 1.5), (3, 1.5)]
 
 
 def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
-    """A route gives the points of the geograph without a copy, so a caller cannot
-    change them."""
+    """A route shares its points with the geograph, so a caller cannot change them."""
     # The edge from the node 0 to the node 1 has one shape point.
-    nodes = [[0.0, 0.0], [0.0, 2.0]]
-    shapes = [{1: [[1.0, 1.0]]}, {}]
+    nodes = [(0.0, 0.0), (0.0, 2.0)]
+    shapes = [{1: [(1.0, 1.0)]}, {}]
     network = GeoGraph(graph=[{1: 300.0}, {}], nodes=nodes, shapes=shapes)
     route = network.get_route(
         {"latitude": 0.0, "longitude": 0.0},
@@ -260,8 +259,8 @@ def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
 
     # The first and the last point are the two points of the query
     for point in route["coordinate_path"][1:-1]:
-        with pytest.raises(TypeError, match="read-only"):
-            point.reverse()
+        with pytest.raises(TypeError):
+            point[0] = 45.0
 
     assert network.nodes == nodes
     assert network.intermediate_nodes == shapes
@@ -274,7 +273,7 @@ def test_a_change_of_the_list_of_the_caller_moves_no_node():
 
     points_of_the_caller[1][0] = 45.0
 
-    assert network.nodes[1] == [0.0, 2.0]
+    assert network.nodes[1] == (0.0, 2.0)
 
 
 def test_snap_type_all_finds_the_nodes_on_the_other_side_of_longitude_180():

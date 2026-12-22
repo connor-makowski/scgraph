@@ -5,7 +5,7 @@ from scgraph import GeoGraph
 from scgraph.utils import has_cpp, haversine
 from helpers import assert_result, write_network_of_two_nodes
 
-_NODES = [[0, 0], [0, 1], [1, 0], [1, 1]]
+_NODES = [(0, 0), (0, 1), (1, 0), (1, 1)]
 _GRAPH = [
     {1: 100, 2: 200},
     {0: 100, 3: 100},
@@ -197,7 +197,7 @@ def test_remove_coord_node_removes_a_node_added_after_remove_node():
 
     g.remove_coord_node()
 
-    assert g.nodes == [[0, 0], [0, 1], [1, 0]]
+    assert g.nodes == [(0, 0), (0, 1), (1, 0)]
 
 
 # A copy of a geograph keeps the nodes that add_coord_node added.
@@ -224,7 +224,7 @@ def test_remove_node_removes_the_point_of_the_node():
 
     g.remove_node()
 
-    assert g.nodes == [[0, 0], [0, 1], [1, 0]]
+    assert g.nodes == [(0, 0), (0, 1), (1, 0)]
 
 
 def _snapped(g, point):

@@ -150,25 +150,25 @@ class GeoGraph(
             - See: https://connor-makowski.github.io/scgraph/scgraph/graph.html#Graph
             - Note: The pure-Python build may keep and modify this list, in place of a copy. The C++ build copies it. Do not modify the list after the call
         - `nodes`
-            - Type: list of lists of ints or floats
-            - What: A list of lists where the values are coordinates (latitude then longitude)
+            - Type: list of points. A point is a pair of ints or floats
+            - What: The latitude then the longitude of each node, in degrees
             - Note: The length of the nodes list must be the same as that of the graph list
-            - Note: The geograph keeps a list of its own. Each point is read-only: `nodes[i] = [latitude, longitude]` moves a node
+            - Note: The geograph keeps a list of its own, where each point is a tuple. `nodes[i] = (latitude, longitude)` moves a node
             - Example:
             ```
                 [
                     # London (index 0)
-                    [51.5074, 0.1278],
+                    (51.5074, 0.1278),
                     # Paris (index 1)
-                    [48.8566, 2.3522],
+                    (48.8566, 2.3522),
                     # Berlin (index 2)
-                    [52.5200, 13.4050],
+                    (52.5200, 13.4050),
                     # Rome (index 3)
-                    [41.9028, 12.4964],
+                    (41.9028, 12.4964),
                     # Madrid (index 4)
-                    [40.4168, 3.7038],
+                    (40.4168, 3.7038),
                     # Lisbon (index 5)
-                    [38.7223, 9.1393]
+                    (38.7223, 9.1393)
                 ]
             ```
 
@@ -179,10 +179,10 @@ class GeoGraph(
             - What: Whether to validate the graph upon initialization
             - Default: False
         - `shapes`
-            - Type: list of dicts of lists of [float, float]
-            - What: One dict per node, {destination: [[latitude, longitude], ...]}: the coordinates of each edge's shape, between its two nodes (not repeated), from origin to destination
+            - Type: list of dicts of lists of points
+            - What: One dict per node, {destination: [(latitude, longitude), ...]}: the coordinates of each edge's shape, between its two nodes (not repeated), from origin to destination
             - Note: Allows for more detailed path plotting along edges without needing to increase the number of nodes in the graph
-            - Note: The attribute `intermediate_nodes` gives the same shapes, with read-only points
+            - Note: The attribute `intermediate_nodes` gives the same shapes, where each point is a tuple
             - Default: None
         - `external_node_ids`
             - Type: list of ints | None
@@ -254,14 +254,14 @@ class GeoGraph(
             self.graph_object = graph
         else:
             self.graph_object = Graph(graph=graph, validate=validate)
-        # A route gives the points of `nodes` and of `shapes` without a copy, so the
-        # points are read-only. A view of a network file gives new points.
+        # A route gives the points of `nodes` and of `shapes` without a copy, so a
+        # point is a tuple. A view of a network file gives tuples too.
         if isinstance(nodes, list):
-            nodes = list(map(ReadOnlyList, nodes))
+            nodes = list(map(tuple, nodes))
         if isinstance(shapes, list):
             shapes = [
                 {
-                    destination_id: list(map(ReadOnlyList, shape))
+                    destination_id: list(map(tuple, shape))
                     for destination_id, shape in row.items()
                 }
                 for row in shapes
@@ -856,8 +856,8 @@ class GeoGraph(
         """
         if not (isinstance(self.nodes, (list, array_views.NodePoints))):
             raise ValueError("Your nodes must be a list")
-        if not (all([isinstance(i, list) for i in self.nodes])):
-            raise ValueError("Your nodes must be a list of lists")
+        if not (all([isinstance(i, (list, tuple)) for i in self.nodes])):
+            raise ValueError("Your nodes must be a list of lists or of tuples")
         if not (all([len(i) == 2 for i in self.nodes])):
             raise ValueError(
                 "Your nodes must be a list of lists where each sub list has a length of 2"

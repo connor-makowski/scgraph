@@ -1,12 +1,12 @@
 """A list and a dict that refuse every change: `ReadOnlyList` and `ReadOnlyDict`.
 
 This module is internal. A geograph and a graph use them for the values that they share
-with the caller, such as the points of `nodes`. A route gives these points without a
-copy. With a plain list, a change of the route would move the nodes of the network.
+with the caller, such as the rows of `travel_profile_table`. With a plain dict, a change
+of a row by the caller would change the table of the geograph.
 
 Each class is a subclass, so a value is equal to the plain list or dict with the same
-items, and `json` writes it. A tuple is not equal to such a list. The protection covers
-one level: an item that is a plain list can still change.
+items, and `json` writes it. The protection covers one level: an item that is a plain
+list can still change. A point is not in this module: it is a tuple.
 """
 
 from collections.abc import Iterable, Mapping

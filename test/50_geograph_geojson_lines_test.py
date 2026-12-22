@@ -115,7 +115,7 @@ def test_an_edge_has_the_length_and_the_shape_of_its_line(geograph, edges):
         great_circle_km(LONG_START, LONG_BEND)
         + great_circle_km(LONG_BEND, LONG_CUT)
     )
-    assert shapes[(LONG_START, LONG_CUT)] == [list(LONG_BEND)]
+    assert shapes[(LONG_START, LONG_CUT)] == [LONG_BEND]
 
 
 def test_a_read_keeps_only_the_largest_component_by_default(lines_file):

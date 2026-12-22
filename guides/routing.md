@@ -20,14 +20,14 @@ route = world_sea.get_route(
     output_path=True,
 )
 route["length"]           # the miles of the route
-route["coordinate_path"]  # [[31.23, 121.47], ..., [32.08, -81.09]]
+route["coordinate_path"]  # [(31.23, 121.47), ..., (32.08, -81.09)]
 route["path"]             # the node ids of the route
 ```
 
 The result is a dictionary. It always has three keys:
 
 - `length`: the length of the route, in `output_length_units`.
-- `coordinate_path`: the points of the route, as `[latitude, longitude]` pairs. `output_coordinate_path` chooses another form. To change them, change a copy: `[list(point) for point in route["coordinate_path"]]`. The points of a geograph built from lists are read-only, and a change of one raises a `TypeError`.
+- `coordinate_path`: the points of the route, as `(latitude, longitude)` tuples. `output_coordinate_path` chooses another form, such as `"list_of_lists"` for points that you can change.
 - `metric_weights`: the **weight** of the route in each metric, `length` among them. A **metric** gives each edge a weight under a name, such as its hours. The weight of the route is the sum of these weights along the route.
 
 `weight_only=True` returns only `{"metric_weights": {metric: weight}}`. The searches of `Graph` have a `weight_only` too ([Choosing an Algorithm](#choosing-an-algorithm)).

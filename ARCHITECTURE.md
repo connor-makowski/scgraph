@@ -188,7 +188,7 @@ Weights:         [ 4.5, 7.2,   2.1,   7.2 ]      (length: m = total edges)
 
 A `GeoGraph` adds these attributes to its `Graph`:
 
-* **`nodes`**: The point of each node, as `[latitude, longitude]` in degrees.
+* **`nodes`**: The point of each node, as the tuple `(latitude, longitude)` in degrees.
 * **`external_node_ids`**: The id that each node has outside this network: in its data source (for example its 64-bit OpenStreetMap id), or in the file of release 3.6.0. A node that scgraph adds gets a negative id: a node added after the load, and the node that a build puts where it splits an edge. The node mode of a node and its id together name the node. A junction is one crossing of roads. In a network that follows turn restrictions, the node mode and the id name a junction, and a junction may have several nodes.
 * **Turn restrictions**: A network that follows the turn restrictions of its source gives some junctions more than one node. [`turn_restrictions.py`](scgraph/network_model/turn_restrictions.py) explains the method, with diagrams. The nodes of a junction follow each other. They have the same point, the same external id and the same node mode. The row of this node mode in `node_mode_table` has `has_turn_restrictions`.
 * **`node_mode_ids`**: A byte array that gives the node mode of each node, such as `road`, `sea` or `port`. Each node has one node mode. The value is the position of that node mode in `node_mode_table`, counted from 0. [`node_modes.py`](scgraph/network_model/node_modes.py) holds the rules of the table `node_mode_table`: the table of one node mode without a name, the names of the node modes, and the node mode ids of a network file. The attribute `node_modes` of a `GeoGraph` lists the names of its node modes, in the order of the table.
@@ -398,7 +398,7 @@ If the search ran on a reduced graph, `run_with_reduced` replaces each contracte
 ### 5. Length, Weights and Coordinates of the Result
 * **Length**: `length` is the length of the route in `output_length_units`, for every metric: the lengths of its edges, plus the two off-graph legs times `off_graph_circuity`. For the metric `length`, the search returns this value with the search penalty, and the penalty is removed. For another metric, `get_path_weight` adds the lengths of the edges of the path.
 * **Weights**: `metric_weights` gives the weight of the route in each metric, `length` first: the weights of its edges, plus the two off-graph legs. `metric_weights["length"]` is `length`. The weight in the metric of the query is the value that the search returned, without the search penalty.
-* **Coordinates**: The `coordinate_path` is built from `nodes` and `intermediate_nodes`, in the requested format (`list_of_lists`, `list_of_dicts`, or GeoJSON).
+* **Points**: The `coordinate_path` is built from `nodes` and `intermediate_nodes`. The points of a route are the points of its legs, one leg after the other. A point is a tuple, which no one can change, so the route and its legs hold the same tuples. The routes of `get_pareto_routes` also share the points of the roads that they have in common. Another format of `output_coordinate_path` makes new points for each list.
 * **Legs**: With `output_legs=True`, the geograph cuts the edges of the path where the edge mode of their class changes. Each part is a leg, with its length, its weights and its length on each class. Its `edge_mode` is the edge mode of its edges.
   * One off-graph leg comes before the first leg, and one after the last leg: their `edge_mode` is `off_graph`. The sum of the lengths of the legs is `length`, and the sum of their weights is `metric_weights`.
   * `transfers` lists the transfers of the route, each with its node id and its node mode. The two nodes where an off-graph leg meets the network are not transfers.
@@ -764,7 +764,7 @@ The row of a metric by travel profile has a `definition` in place of `off_graph_
 
 ### Stored Binary Arrays
 
-* **point**: one `[latitude, longitude]` pair, its two coordinates.
+* **point**: one `(latitude, longitude)` tuple, its two coordinates.
 * **node**: a vertex of the graph, from `0` to $N - 1$, at a point.
 * **edge id**: the position of an edge in `edge_destination_node_ids`, from `0` to $M - 1$.
 * **shape points**: the $K$ points of the edges between their two nodes, which the search never visits (`GeoGraph.intermediate_nodes`). The shape of an edge is the list of its shape points.

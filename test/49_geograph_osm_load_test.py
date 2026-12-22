@@ -160,7 +160,7 @@ def test_a_route_passes_each_shape_point_of_its_ways(whole_network):
         destination={"latitude": 4.0, "longitude": 0.01},
     )
 
-    assert [4.0001, 0.005] in route["coordinate_path"]
+    assert (4.0001, 0.005) in route["coordinate_path"]
 
 
 def test_a_long_way_is_cut_at_the_first_point_2_km_from_its_start(edges):

@@ -140,6 +140,29 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
     return legs
 
 
+def _share_points(
+    coordinate_path: list[tuple[float, float]],
+    shared_points: dict[tuple, tuple] | None,
+) -> list[tuple[float, float]]:
+    """Return the points of `coordinate_path`, each one as the equal tuple that
+    `shared_points` holds, so that several paths hold one tuple for one place. The
+    function adds the new points to `shared_points`, as key and as value. Without
+    `shared_points`, it returns `coordinate_path` itself."""
+    if shared_points is None:
+        return coordinate_path
+    return [shared_points.setdefault(point, point) for point in coordinate_path]
+
+
+def _join_points_of_legs(legs: list[dict]) -> list[tuple[float, float]]:
+    """Return the points of a route: those of its legs, one leg after the other. A
+    leg starts at the point where the leg before it ends, and the route holds this
+    point once. The route and its legs share the points."""
+    coordinate_path = list(legs[0]["coordinate_path"])
+    for leg in legs[1:]:
+        coordinate_path += leg["coordinate_path"][1:]
+    return coordinate_path
+
+
 def get_lat_lon_bound_between_pts(
     origin: dict[str, int | float], destination: dict[str, int | float]
 ) -> float:
@@ -281,29 +304,34 @@ def _find_direct_pairs(
 class GeoGraphUtils:
     def _format_coordinates(
         self,
-        coordinate_path: list[list[int | float]],
-        output_format: str = "list_of_lists",
+        coordinate_path: list[tuple[float, float]],
+        output_format: str = "list_of_tuples",
     ) -> list:
         """
         Function:
 
+        - Return `coordinate_path` itself for 'list_of_tuples', and a new list of new points for another format
+
         Arguments:
 
         - `coordinate_path`
-            - Type: list of lists
-            - What: A list of lists where each sublist is a point [latitude, longitude]
+            - Type: list of tuples
+            - What: The points of a route or of a leg, each as (latitude, longitude)
         - `output_format`
             - Type: str
             - What: The format to return the coordinates in
             - Options:
+                - 'list_of_tuples': A list of tuples with the first value being latitude and the second being longitude
                 - 'list_of_lists': A list of lists with the first value being latitude and the second being longitude
                 - 'list_of_lists_long_first': A list of lists with the first value being longitude and the second being latitude
                 - 'list_of_dicts': A list of dictionaries with keys 'latitude' and 'longitude'
-            - Default: 'list_of_lists'
+            - Default: 'list_of_tuples'
 
         """
-        if output_format == "list_of_lists":
+        if output_format == "list_of_tuples":
             return coordinate_path
+        elif output_format == "list_of_lists":
+            return list(map(list, coordinate_path))
         elif output_format == "list_of_lists_long_first":
             return [[i[1], i[0]] for i in coordinate_path]
         elif output_format == "list_of_dicts":
@@ -312,16 +340,27 @@ class GeoGraphUtils:
             ]
         else:
             raise ValueError(
-                "Invalid output_format. Must be one of 'list_of_lists', 'list_of_lists_long_first', or 'list_of_dicts'"
+                "Invalid output_format. Must be one of 'list_of_tuples', 'list_of_lists', 'list_of_lists_long_first', or 'list_of_dicts'"
             )
+
+    def _get_points_of_nodes(
+        self, node_ids: list[int]
+    ) -> list[tuple[float, float]]:
+        """Return the point of each node of `node_ids`, in a new list."""
+        nodes = self.nodes
+        if isinstance(nodes, array_views.NodePoints):
+            return nodes.take(node_ids)
+        # A caller can write `nodes[i] = [latitude, longitude]` in a list of nodes.
+        # `tuple` copies this point, and returns any other point itself.
+        return [tuple(nodes[node_id]) for node_id in node_ids]
 
     def _get_coordinate_path(
         self, path: list[int], get_intermediate_nodes: bool = False
-    ) -> list[list[float]]:
+    ) -> list[tuple[float, float]]:
         """
         Function:
 
-        - Return a list of node dictionaries (lat + long) in the order they are visited
+        - Return a new list of the points of a path, each as a tuple (latitude, longitude), in the order they are visited
 
         Required Arguments:
 
@@ -336,17 +375,12 @@ class GeoGraphUtils:
             - What: If True, returns the intermediate nodes in the path (if they exist for each edge)
             - Default: False
         """
-        nodes = self.nodes
-        coordinates = (
-            nodes.take(path)
-            if isinstance(nodes, array_views.NodePoints)
-            else [nodes[node_id] for node_id in path]
-        )
+        coordinate_path = self._get_points_of_nodes(path)
         if get_intermediate_nodes:
             return array_views.get_coordinate_path(
-                self.intermediate_nodes, path, coordinates
+                self.intermediate_nodes, path, coordinate_path
             )
-        return coordinates
+        return coordinate_path
 
     def get_path_weight(
         self,
@@ -374,7 +408,7 @@ class GeoGraphUtils:
             - Type: dict
             - What: The output from `get_route` called with `output_path=True`
             - Must contain both a `path` key (list of on-graph node ids) and a
-              `coordinate_path` key (list of [lat, lon] pairs)
+              `coordinate_path` key (list of (latitude, longitude) pairs)
 
         Optional Arguments:
 
@@ -617,17 +651,16 @@ class GeoGraphRouting:
         edge has one, through the node of its path if it has one. The legs and
         the weights of a route read their km here."""
         if len(path) > 1:
+            first_point, last_point = self._get_points_of_nodes(
+                [path[0], path[-1]]
+            )
             off_graph_paths = [
-                [origin, self.nodes[path[0]]],
-                [self.nodes[path[-1]], destination],
+                [origin, first_point],
+                [last_point, destination],
             ]
         else:
             off_graph_paths = [
-                [
-                    origin,
-                    *(self.nodes[node_id] for node_id in path),
-                    destination,
-                ]
+                [origin, *self._get_points_of_nodes(path), destination]
             ]
         return [
             (
@@ -654,7 +687,7 @@ class GeoGraphRouting:
         describes them. `_cut_legs` makes the legs on the network from the edges of
         `path`, whose ids are `edge_ids`. An off-graph leg joins each point of the
         query to its node (`_get_off_graph_legs`). The lengths are in the units of
-        the geograph, and each coordinate path is a list of [latitude, longitude].
+        the geograph, and each coordinate path is a list of (latitude, longitude).
         `_format_leg` then gives a leg the units and the format that the query asks
         for."""
         edges = self._iter_edge_dicts(
@@ -766,7 +799,7 @@ class GeoGraphRouting:
         origin_snap_type: str = "closest",
         destination_snap_type: str = "closest",
         snap_circuity: float | None = None,
-        output_coordinate_path: str = "list_of_lists",
+        output_coordinate_path: str = "list_of_tuples",
         output_path: bool = False,
         snap_lat_lon_bound: float | Literal["auto"] = "auto",
         max_auto_snap_lat_lon_bound: float = 2,
@@ -788,8 +821,7 @@ class GeoGraphRouting:
 
         - Return a dictionary that describes the route, with the keys:
             - `path`: With `output_path=True`, the list of the node ids of the route, in the order that the route visits them
-            - `coordinate_path`: The list of the points of the route (latitude then longitude), in the order that the route visits them, in the format of `output_coordinate_path`
-                - A geograph built from lists gives its own points without a copy. They are read-only: a change of one raises a `TypeError`. Change a copy: `[list(point) for point in route["coordinate_path"]]`
+            - `coordinate_path`: The list of the points of the route, in the order that the route visits them, in the format of `output_coordinate_path`. By default, each point is a tuple (latitude, longitude)
             - `length`: The length of the route, in `output_length_units`
             - `travel_profile`: The name of the travel profile of the route, on a geograph of two travel profiles or more only
             - `metric_weights`: A dictionary `{name: weight}` with the weight of the route in each metric of `metrics`. The weight of a route in a metric is the sum of the weights of its edges and of its two off-graph legs. `metric_weights["length"]` is `length`. The weight in another metric is in the unit of this metric
@@ -800,7 +832,7 @@ class GeoGraphRouting:
                 - A route without an edge is one leg of the mode 'off_graph'
                 - `length` and `metric_weights` are the length and the weights of the leg, as those of the route. The length of the route is the sum of the lengths of its legs, and so is each weight of `metric_weights`
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_length_units`. It is empty for an off-graph leg
-                - `coordinate_path` holds the coordinates of the leg, in the format of `output_coordinate_path`
+                - `coordinate_path` holds the points of the leg, in the format of `output_coordinate_path`
             - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
                 - Each dictionary gives a node where the route goes from a leg of one edge mode to a leg of another
                 - It also gives the node mode of this node, such as road, sea or port (see `node_modes`)
@@ -904,9 +936,10 @@ class GeoGraphRouting:
                 - The factor changes only the choice of the nodes, when a point has several candidate nodes (`origin_snap_type` or `destination_snap_type` is 'quadrant' or 'all'). The reported `length` uses `off_graph_circuity`
         - `output_coordinate_path`
             - Type: str
-            - What: The format of the output coordinate path
-            - Default: 'list_of_lists'
+            - What: The format of each coordinate path, of the route and of its legs
+            - Default: 'list_of_tuples'
             - Options:
+                - 'list_of_tuples': A list of tuples with the first value being latitude and the second being longitude. The route and its legs share the tuples, so this format takes the least memory
                 - 'list_of_dicts': A list of dictionaries with keys 'latitude' and 'longitude'
                 - 'list_of_lists': A list of lists with the first value being latitude and the second being longitude
                 - 'list_of_lists_long_first': A list of lists with the first value being longitude and the second being latitude
@@ -1333,13 +1366,14 @@ class GeoGraphRouting:
         search_metric: str | None = None,
         search_metric_weight: float | None = None,
         edge_ids: list[int] | None = None,
+        shared_points: dict[tuple, tuple] | None = None,
     ) -> dict:
         """Return the result of a route, as `get_route` describes it.
 
         Args:
             route: A dict with the node ids of the route under `path`, such as the
                 result of a search. The method adds the other keys to it.
-            origin, destination: The [latitude, longitude] of the query points.
+            origin, destination: The (latitude, longitude) of the query points.
             off_graph_circuity, output_length_units, output_coordinate_path,
                 output_path, output_legs, get_intermediate_nodes: The arguments
                 of `get_route`.
@@ -1352,6 +1386,8 @@ class GeoGraphRouting:
                 returned, converted by `convert_weight`.
             edge_ids: The id of each edge of the route, or None. The method then
                 finds them when the result needs them.
+            shared_points: The points that the routes of one result share, or None
+                for a single route (see `_share_points`).
 
         Returns:
             `route`, with `length`, `metric_weights`, `coordinate_path`,
@@ -1392,22 +1428,8 @@ class GeoGraphRouting:
             )
         if search_metric is not None:
             route["metric_weights"][search_metric] = search_metric_weight
-        route["coordinate_path"] = (
-            [origin]
-            + self._get_coordinate_path(
-                path, get_intermediate_nodes=get_intermediate_nodes
-            )
-            + [destination]
-        )
-        if output_coordinate_path != "list_of_lists":
-            route["coordinate_path"] = self._format_coordinates(
-                coordinate_path=route["coordinate_path"],
-                output_format=output_coordinate_path,
-            )
-            if output_coordinate_path == "list_of_lists_long_first":
-                route["long_first"] = True
         if output_legs:
-            route["legs"], route["transfers"] = self._get_legs(
+            legs, transfers = self._get_legs(
                 path,
                 edge_ids,
                 origin,
@@ -1416,10 +1438,33 @@ class GeoGraphRouting:
                 get_intermediate_nodes,
                 travel_profile_id,
             )
-            for leg in route["legs"]:
+            for leg in legs:
+                leg["coordinate_path"] = _share_points(
+                    leg["coordinate_path"], shared_points
+                )
+            coordinate_path = _join_points_of_legs(legs)
+        else:
+            coordinate_path = _share_points(
+                [
+                    origin,
+                    *self._get_coordinate_path(
+                        path, get_intermediate_nodes=get_intermediate_nodes
+                    ),
+                    destination,
+                ],
+                shared_points,
+            )
+        route["coordinate_path"] = self._format_coordinates(
+            coordinate_path, output_coordinate_path
+        )
+        if output_coordinate_path == "list_of_lists_long_first":
+            route["long_first"] = True
+        if output_legs:
+            for leg in legs:
                 self._format_leg(
                     leg, output_length_units, output_coordinate_path
                 )
+            route["legs"], route["transfers"] = legs, transfers
         if not output_path:
             del route["path"]
         return route
@@ -1436,7 +1481,7 @@ class GeoGraphRouting:
         output_length_units: str = "km",
         off_graph_circuity: float | None = None,
         snap_to_node_modes: list[str] | None = None,
-        output_coordinate_path: str = "list_of_lists",
+        output_coordinate_path: str = "list_of_tuples",
         output_path: bool = False,
         output_legs: bool = False,
         get_intermediate_nodes: bool | None = None,
@@ -1522,8 +1567,9 @@ class GeoGraphRouting:
             - Default: None, with the rule of `get_route`
         - `output_coordinate_path`
             - Type: str
-            - What: The format of each coordinate path: 'list_of_lists', 'list_of_lists_long_first' or 'list_of_dicts', as in `get_route`
-            - Default: 'list_of_lists'
+            - What: The format of each coordinate path: 'list_of_tuples', 'list_of_lists', 'list_of_lists_long_first' or 'list_of_dicts', as in `get_route`
+            - Default: 'list_of_tuples'
+            - Note: With 'list_of_tuples', the routes that take the same road share its points in memory. Another format makes new points for each route and for each leg, so a front of many long routes takes much more memory
         - `output_path`
             - Type: bool
             - What: Whether to output the node ids of each route under the key `path`
@@ -1687,6 +1733,10 @@ class GeoGraphRouting:
                     "metric.",
                     stacklevel=2,
                 )
+        # Many routes of a front take the same roads, so they share the points of
+        # these roads. Without this, each route would hold thousands of points of
+        # its own.
+        shared_points = {}
         routes = [
             self._build_route_result(
                 {"path": path},
@@ -1700,6 +1750,7 @@ class GeoGraphRouting:
                 get_intermediate_nodes=get_intermediate_nodes,
                 travel_profile_id=travel_profile_id,
                 edge_ids=edge_ids,
+                shared_points=shared_points,
             )
             for path, edge_ids in paths
         ]

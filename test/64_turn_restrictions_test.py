@@ -240,7 +240,7 @@ def test_a_route_through_an_added_node_follows_the_drawing_of_its_street(
         dict(zip(("latitude", "longitude"), _POINTS[B])),
     )
     # The route arrives at B by the bent street: at the added node of B
-    assert [tuple(point) for point in route["coordinate_path"]] == [
+    assert route["coordinate_path"] == [
         _POINTS[place] for place in (WEST, WEST, A, BEND, B, B)
     ]
 

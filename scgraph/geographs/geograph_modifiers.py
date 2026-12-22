@@ -10,10 +10,7 @@ from scgraph.infrastructure.deprecations import (
     warn_deprecated,
     warn_deprecated_parameter,
 )
-from scgraph.infrastructure.read_only_values import (
-    ReadOnlyList,
-    build_read_only_table,
-)
+from scgraph.infrastructure.read_only_values import build_read_only_table
 from scgraph.snapping.node_snapping import (
     LazyEveryNodeSnapIndex,
     get_connected_node_distances,
@@ -349,7 +346,7 @@ class GeoGraphModifiers:
             edge_class,
         )
         self._invalidate_metrics_on_edit()
-        self.nodes.append(ReadOnlyList(node))
+        self.nodes.append(node)
         self.node_mode_ids.append(node_mode_id)
         self.snap_index = None
         return new_node_id

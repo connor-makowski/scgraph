@@ -389,7 +389,7 @@ def _port(point):
 
 def test_a_join_keeps_the_shapes_and_gives_none_to_a_geograph_without_shapes():
     # The road bends 0.01 degree north between its two nodes
-    bend = [[0.01, 0.05]]
+    bend = [(0.01, 0.05)]
     with_shapes = GeoGraph(
         graph=[{1: 10.0}, {0: 10.0}],
         nodes=[[0, 0], [0, 0.1]],

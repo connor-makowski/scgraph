@@ -34,6 +34,14 @@ def assert_result(realized, expected):
             for key, value in realized.items()
             if key != "metric_weights"
         }
+    # A point of a route is a tuple. The expected results of release 3.6.0 hold
+    # lists.
+    if isinstance(expected, dict) and "coordinate_path" in expected:
+        points = [
+            tuple(point) if isinstance(point, list) else point
+            for point in expected["coordinate_path"]
+        ]
+        expected = {**expected, "coordinate_path": points}
     # A route of a geograph has a `length`, and a route of a graph a `weight`
     for key in ("length", "weight"):
         if isinstance(realized, dict) and key in realized:

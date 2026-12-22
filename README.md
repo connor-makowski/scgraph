@@ -44,7 +44,7 @@ route = world_sea.get_route(
 print(route["length"])  # the km of the route
 ```
 
-`world_sea` is a **released network**: the maintainers of scgraph build it and publish it. The first load downloads it and keeps it in a cache. The two points need not be on the network: each one **snaps** to its closest node, where the route starts or ends. The result also holds `coordinate_path`: the points of the route, as `[latitude, longitude]` pairs.
+`world_sea` is a **released network**: the maintainers of scgraph build it and publish it. The first load downloads it and keeps it in a cache. The two points need not be on the network: each one **snaps** to its closest node, where the route starts or ends. The result also holds `coordinate_path`: the points of the route, as `(latitude, longitude)` pairs.
 
 ## Which Network?
 

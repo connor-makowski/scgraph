@@ -187,7 +187,7 @@ def test_first_load_converts_the_built_in_geograph_into_a_network_file(
     geo = GeoGraph.load_geograph("marnet", cache_dir=str(cache_with_marnet))
     # The nodes are numbered along the Hilbert curve: nodes 1, 2, 0 of the
     # .graphjson become nodes 0, 1, 2. The links follow.
-    assert geo.nodes == [[-45, -90], [45, -90], [45, 90]]
+    assert geo.nodes == [(-45, -90), (45, -90), (45, 90)]
     assert list(geo.external_node_ids) == [1, 2, 0]
     assert geo.graph_object.graph == [
         {2: 1.5, 1: 2.0},
@@ -224,7 +224,7 @@ def test_load_geograph_converts_again_a_damaged_network_file(
     GeoGraph.load_geograph("marnet", cache_dir=str(cache_with_marnet))
     converted.write_bytes(converted.read_bytes()[:-8])
     geo = GeoGraph.load_geograph("marnet", cache_dir=str(cache_with_marnet))
-    assert geo.nodes == [[-45, -90], [45, -90], [45, 90]]
+    assert geo.nodes == [(-45, -90), (45, -90), (45, 90)]
     assert GeoGraph.load_from_scgraph(str(converted)).nodes == geo.nodes
 
 
@@ -247,7 +247,7 @@ def test_load_geograph_reads_the_graphjson_when_the_cache_is_read_only(
         geo = GeoGraph.load_geograph("marnet", cache_dir=str(cache_with_marnet))
     finally:
         cache_with_marnet.chmod(0o755)  # The folder can be removed again.
-    assert geo.nodes == [[-45, -90], [45, -90], [45, 90]]
+    assert geo.nodes == [(-45, -90), (45, -90), (45, 90)]
     assert geo.coordinate_dtype == "int32"
     assert not (cache_with_marnet / "marnet.scgraph").exists()
 
