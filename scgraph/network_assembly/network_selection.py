@@ -316,16 +316,12 @@ def select_part(
                 part["edge_travel_profile_access"],
                 is_node_kept,
                 is_edge_kept,
-            ) = assembly.keep_components_of_each_travel_profile(
-                part["node_first_edge_ids"],
-                part["edge_destination_node_ids"],
-                part["external_node_ids"],
-                part["node_mode_ids"],
-                part["edge_travel_profile_access"],
-                travel_profile_count,
-                min_node_count_of_component,
+            ) = _keep_components_of_each_travel_profile(
+                part,
                 is_node_kept,
                 is_edge_kept,
+                travel_profile_count,
+                min_node_count_of_component,
             )
         elif min_node_count_of_component != 0:
             is_node_kept, labels = _flag_nodes_of_kept_components(
@@ -462,6 +458,50 @@ def _flag_nodes_of_kept_components(
     )
 
 
+def _keep_components_of_each_travel_profile(
+    part,
+    is_node_kept,
+    is_edge_kept,
+    travel_profile_count,
+    min_node_count_of_component,
+):
+    """Step 3 with two travel profiles or more: `(edge_travel_profile_access,
+    is_node_kept, is_edge_kept)`, one value for each edge or node of the network.
+    The search runs on the graph of the flagged nodes and edges, so its time follows
+    the size of the part and not the size of the network."""
+    (
+        node_first_edge_ids,
+        edge_destination_node_ids,
+        _,
+        node_runs,
+        edge_runs,
+        *_,
+    ) = select_edges(
+        part["node_first_edge_ids"],
+        part["edge_destination_node_ids"],
+        is_node_kept,
+        is_edge_kept,
+    )
+    access_in_graph, is_node_kept_in_graph, is_edge_kept_in_graph = (
+        assembly.keep_components_of_each_travel_profile(
+            node_first_edge_ids,
+            edge_destination_node_ids,
+            _take_runs(part["external_node_ids"], node_runs),
+            _take_runs(part["node_mode_ids"], node_runs),
+            _take_runs(part["edge_travel_profile_access"], edge_runs),
+            travel_profile_count,
+            min_node_count_of_component,
+        )
+    )
+    node_count = len(is_node_kept)
+    edge_count = len(part["edge_destination_node_ids"])
+    return (
+        array("B", _put_runs(access_in_graph, edge_runs, edge_count)),
+        _put_runs(is_node_kept_in_graph, node_runs, node_count),
+        _put_runs(is_edge_kept_in_graph, edge_runs, edge_count),
+    )
+
+
 def _flag_kept_classes(metadata, classes):
     """One byte for each class id from 0 to 255: 1 when `classes` names the class, and
     0 otherwise. `bytes.translate` then flags the kept edges in one pass in C. None
@@ -587,6 +627,19 @@ def _copy_shapes_of_dropped_reverse_edges(
     part["edge_first_shape_point_ids"] = new_starts
     part["shape_points"] = new_points
     part["edge_has_reversed_shape"] = has_reversed_shape
+
+
+def _put_runs(taken, runs, count):
+    """The reverse of `_take_runs`, for arrays of bytes: `count` bytes, with the
+    values of `taken` at the positions of `runs` and 0 at the other positions.
+    """
+    values = bytearray(count)
+    index_in_taken = 0
+    for first, last in runs:
+        next_index = index_in_taken + last - first
+        values[first:last] = taken[index_in_taken:next_index]
+        index_in_taken = next_index
+    return values
 
 
 def _take_runs(values, runs, width=1):
