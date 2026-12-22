@@ -90,11 +90,8 @@ def get_units_per_degree(values: array | memoryview) -> float:
 def read_query_point(point: object, argument: str) -> tuple[float, float]:
     """Return the `(latitude, longitude)` of a query point, after its checks.
 
-    `get_route`, `get_pareto_routes`, `get_closest_node_id`, `get_weight_matrix`,
-    `get_weight_matrices`, `add_coord_node`, `add_coord_edge` and
-    `get_multi_path_geojson` call this
-    function, so they take the same points and raise the same errors. Example:
-    `(48.85, 2.35)` and `{"latitude": 48.85, "longitude": 2.35}` both give
+    Every public function that takes a point of the caller calls this function, so
+    they take the same points and raise the same errors. Example: `(48.85, 2.35)` and `{"latitude": 48.85, "longitude": 2.35}` both give
     `(48.85, 2.35)`, and a latitude of 91 raises a ValueError.
 
     Args:
@@ -119,8 +116,8 @@ def read_query_point(point: object, argument: str) -> tuple[float, float]:
     except AttributeError:
         if not isinstance(point, (tuple, list)):
             raise TypeError(
-                f"{argument} must be a point (latitude, longitude), or a mapping "
-                "with 'latitude' and 'longitude' keys, not "
+                f"{argument} must be a tuple or a list (latitude, longitude), or a "
+                "mapping with 'latitude' and 'longitude' keys, not "
                 f"{type(point).__name__} ({point!r})."
             ) from None
         if len(point) != 2:
@@ -155,16 +152,18 @@ def read_query_point(point: object, argument: str) -> tuple[float, float]:
                 f"{argument} {name} must be a number, not {value!r}"
             )
         if not -limit <= value <= limit:
-            # A pair in the order of GeoJSON has the longitude first
-            order = (
-                ". The order is (latitude, longitude)"
-                if isinstance(point, (tuple, list))
-                else ""
-            )
-            raise ValueError(
+            message = (
                 f"{argument} {name} must be from {-limit} to {limit}, "
-                f"not {value!r}{order}"
+                f"not {value!r}"
             )
+            # GeoJSON writes the longitude first. This value can be one
+            if (
+                name == "latitude"
+                and abs(value) <= 180
+                and isinstance(point, (tuple, list))
+            ):
+                message += ". The order of a pair is (latitude, longitude)"
+            raise ValueError(message)
     return (float(latitude), float(longitude))
 
 

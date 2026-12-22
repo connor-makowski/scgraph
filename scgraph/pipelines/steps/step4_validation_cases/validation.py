@@ -9,7 +9,7 @@ import csv
 import importlib
 import logging
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import groupby
@@ -95,8 +95,8 @@ def _find_path(
     options = {"algorithm_fn": "cached_shortest_path"} if from_tree else {}
     try:
         return network.get_route(
-            {"latitude": origin[0], "longitude": origin[1]},
-            {"latitude": destination[0], "longitude": destination[1]},
+            origin,
+            destination,
             metric="length",
             weight_only=not with_path,
             snap_to_node_modes=_list_snap_to_node_modes(network, case),
@@ -298,8 +298,8 @@ def _check_hub(network, case) -> str | None:
             _, end = _find_closest_node(network, hub, mode)
         try:
             path = network.get_route(
-                {"latitude": hub[0], "longitude": hub[1]},
-                {"latitude": end[0], "longitude": end[1]},
+                hub,
+                end,
                 output_path=True,
                 snap_to_node_modes=_list_snap_to_node_modes(network, case),
             )["path"]
@@ -439,27 +439,6 @@ def _select_node_modes(geograph: "GeoGraph", node_modes: tuple) -> "GeoGraph":
     return part
 
 
-def _read_point(point: object, argument: str) -> tuple[float, float]:
-    """Return `(latitude, longitude)` from a query point mapping or a
-    `(latitude, longitude)` pair."""
-    if isinstance(point, Mapping):
-        latitude, longitude = read_query_point(point, argument)
-        return latitude, longitude
-    if (
-        not isinstance(point, Sequence)
-        or isinstance(point, (str, bytes))
-        or len(point) != 2
-    ):
-        raise TypeError(
-            f"{argument} must be a (latitude, longitude) pair or a mapping "
-            f"with 'latitude' and 'longitude' keys, not {type(point).__name__}"
-        )
-    latitude, longitude = read_query_point(
-        {"latitude": point[0], "longitude": point[1]}, argument
-    )
-    return latitude, longitude
-
-
 def _normalize_case(case: dict) -> dict:
     """Return a copy of `case` after checking its kind and normalizing its
     points."""
@@ -472,7 +451,7 @@ def _normalize_case(case: dict) -> dict:
     normalized = dict(case)
     for end in ("origin", "destination"):
         if end in normalized and normalized[end] is not None:
-            normalized[end] = _read_point(normalized[end], end)
+            normalized[end] = read_query_point(normalized[end], end)
     return normalized
 
 
@@ -530,7 +509,7 @@ def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
             bool(case_modes) and set(case_modes) <= set(node_modes)
         )
         points = [
-            _read_point(case[end], end)
+            read_query_point(case[end], end)
             for end in ("origin", "destination")
             if case.get(end) is not None
         ]

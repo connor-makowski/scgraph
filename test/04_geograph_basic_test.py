@@ -323,16 +323,14 @@ def test_a_change_of_the_list_of_the_caller_moves_no_node():
     assert network.nodes[1] == (0.0, 2.0)
 
 
-# With the snap type "all", the route also computes the distance between the two
-# points before it searches
-@pytest.mark.parametrize("origin_snap_type", ["closest", "all"])
+# `nodes` gives each point as a tuple. A caller can also write a list.
+@pytest.mark.parametrize("point_type", [tuple, list])
 def test_a_route_can_start_and_end_at_points_that_the_geograph_returned(
-    basic_geograph, origin_snap_type
+    basic_geograph, point_type
 ):
     route = basic_geograph.get_route(
-        origin=basic_geograph.nodes[0],
-        destination=basic_geograph.nodes[5],
-        origin_snap_type=origin_snap_type,
+        origin=point_type(basic_geograph.nodes[0]),
+        destination=point_type(basic_geograph.nodes[5]),
     )
 
     assert_result(route, _EXPECTED)

@@ -1179,7 +1179,9 @@ class GeoGraphRouting:
             if origin_snap_type == "all" or destination_snap_type == "all":
                 if snap_lat_lon_bound == "auto":
                     snap_lat_lon_bound = min(
-                        get_lat_lon_bound_between_pts(origin, destination)
+                        get_lat_lon_bound_between_pts(
+                            origin_coordinates, destination_coordinates
+                        )
                         * 1.01,
                         max_auto_snap_lat_lon_bound,
                     )
@@ -2178,14 +2180,14 @@ class GeoGraphRouting:
         Required Arguments:
 
         - `origins`
-            - Type: Sequence[dict[str, float | int]]
+            - Type: Sequence of tuple | list | dict, of int | float
             - What: The points where the routes start: pairs `(latitude, longitude)`, or dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - EG: [{"latitude": 39.2904, "longitude": -76.6122}, {"latitude": 39.2905, "longitude": -76.6123}]
 
         Optional Arguments:
 
         - `destinations`
-            - Type: Sequence[dict[str, float | int]] | None
+            - Type: Sequence of tuple | list | dict, of int | float, or None
             - What: The points where the routes end, in the form of `origins`
             - Default: None (the points of `origins`)
             - EG: `geograph.get_weight_matrix(warehouses, customers)` gives one row for each warehouse and one value for each customer
@@ -2266,13 +2268,13 @@ class GeoGraphRouting:
         Required Arguments:
 
         - `origins`
-            - Type: Sequence[dict[str, float | int]]
+            - Type: Sequence of tuple | list | dict, of int | float
             - What: The points where the routes start: pairs `(latitude, longitude)`, or dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 
         - `destinations`
-            - Type: Sequence[dict[str, float | int]] | None
+            - Type: Sequence of tuple | list | dict, of int | float, or None
             - What: The points where the routes end, in the form of `origins`
             - Default: None (the points of `origins`)
         - `metric`
@@ -2313,7 +2315,7 @@ class GeoGraphRouting:
 
         Raises:
 
-        - `TypeError`: `output_metrics` or `snap_to_node_modes` is a string, or a query point is not a point of numbers
+        - `TypeError`: `output_metrics` or `snap_to_node_modes` is a string, or a query point is not a pair or a dictionary of numbers
         - `ValueError`: `output_metrics` is empty, or `metric`, `output_metrics`, `output_length_units`, `snap_to_node_modes`, `travel_profile` or a query point is invalid
         """
         search_metric = self.default_metric if metric is None else metric

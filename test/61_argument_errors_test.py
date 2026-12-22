@@ -996,6 +996,14 @@ def test_get_route_refuses_bad_origin(geograph, point, error_type):
         )
 
 
+# GeoJSON writes the longitude first. A latitude of -118.2 comes from this order.
+def test_a_pair_with_the_longitude_first_raises_an_error_that_gives_the_order(
+    geograph,
+):
+    with pytest.raises(ValueError, match="order of a pair is"):
+        geograph.get_route(origin=(-118.2, 34.05), destination=(0, 2))
+
+
 def test_distance_matrix_names_the_wrong_point(geograph):
     points = [
         {"latitude": 0, "longitude": 0},
