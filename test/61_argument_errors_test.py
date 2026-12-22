@@ -983,7 +983,8 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
 @pytest.mark.parametrize(
     "point, error_type",
     [
-        ((0, 0), TypeError),
+        ("Paris", TypeError),
+        ((0, 0, 0), ValueError),
         ({"lat": 0, "lon": 0}, ValueError),
         ({"latitude": "0", "longitude": 0}, TypeError),
         ({"latitude": float("nan"), "longitude": 0}, ValueError),
@@ -1035,7 +1036,7 @@ def test_get_pareto_routes_refuses_bad_origin(geograph):
 
     with pytest.raises(TypeError, match="origin"):
         geograph.get_pareto_routes(
-            origin=(0, 0),
+            origin="Paris",
             destination={"latitude": 0, "longitude": 2},
             metrics=["length", "cost"],
         )
