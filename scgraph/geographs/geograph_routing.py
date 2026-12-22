@@ -185,10 +185,10 @@ def get_lat_lon_bound_between_pts(
     Required Arguments:
 
     - `origin`:
-        - Type: dict | tuple | list
+        - Type: tuple | list | dict
         - What: The origin, as a point of `GeoGraph.get_route`
     - `destination`:
-        - Type: dict | tuple | list
+        - Type: tuple | list | dict
         - What: The destination, as a point of `GeoGraph.get_route`
     """
     return (
