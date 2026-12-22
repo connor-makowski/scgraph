@@ -4,6 +4,7 @@
 import gc
 import logging
 import shutil
+import threading
 import weakref
 
 import pytest
@@ -1629,3 +1630,44 @@ def test_ch_saved_state_refuses_invalid_settled_limit(
             original_graph=[{1: 1.0}, {}],
             settled_limit=bad_limit,
         )
+
+
+def test_the_first_queries_of_two_threads_compute_a_lazy_metric_once():
+    geograph = _build_geograph()
+    count_of_computations = 0
+    second_computation = threading.Event()
+
+    def weight_edge(edge):
+        nonlocal count_of_computations
+        if (edge["origin_id"], edge["destination_id"]) == (0, 1):
+            count_of_computations += 1
+            if count_of_computations == 2:
+                second_computation.set()
+            # The first computation waits here, so that the query of the other
+            # thread can start a computation
+            second_computation.wait(timeout=0.5)
+        return edge["length"] / 80
+
+    geograph.create_metric(
+        "hours",
+        edge_weight_fn=weight_edge,
+        off_graph_weight_per_km=1 / 80,
+        lazy=True,
+    )
+    hours = []
+
+    def send_query():
+        route = geograph.get_route(
+            _GEO_ORIGIN, _GEO_DESTINATION, metric="hours"
+        )
+        hours.append(route["metric_weights"]["hours"])
+
+    threads = [threading.Thread(target=send_query) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    # The rail edge from node 0 to node 2 has 30 km
+    assert hours == [pytest.approx(30 / 80)] * 2
+    assert count_of_computations == 1

@@ -72,6 +72,7 @@ from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Sequence
 from scgraph.search.graph_backend import Graph
 from scgraph.infrastructure.argument_checks import check_is_not_string
+from scgraph.infrastructure.build_lock import BuildLock
 from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.search.graph_utils import read_target_names
 from scgraph.geometry.distances import check_units
@@ -279,6 +280,9 @@ class GeoGraph(
         # id None is for the searches on every edge
         # (`scgraph/geographs/travel_profile_network.py`).
         self._travel_profile_networks = {None: TravelProfileNetwork(None)}
+        # Two threads can send the first query at the same time. One of them builds
+        # the reduction and the graph of the metric, and the other waits.
+        self._build_lock = BuildLock()
         # Saved CH and TNR hierarchy settings per metric name
         # (`scgraph/geographs/geograph_hierarchies.py`).
         self._ch_settings_of_metrics = {}
@@ -913,13 +917,19 @@ class LazyGeoGraph(GeoGraph):
     def __init__(self, loader_fn) -> None:
         object.__setattr__(self, "_loader_fn", loader_fn)
         object.__setattr__(self, "_initialized", False)
+        object.__setattr__(self, "_load_lock", BuildLock())
 
     def _load(self) -> "GeoGraph":
-        if not object.__getattribute__(self, "_initialized"):
-            loader_fn = object.__getattribute__(self, "_loader_fn")
-            real_geo = loader_fn()
-            object.__setattr__(self, "_initialized", True)
-            object.__getattribute__(self, "__dict__").update(real_geo.__dict__)
+        with object.__getattribute__(self, "_load_lock"):
+            if not object.__getattribute__(self, "_initialized"):
+                loader_fn = object.__getattribute__(self, "_loader_fn")
+                real_geo = loader_fn()
+                object.__getattribute__(self, "__dict__").update(
+                    real_geo.__dict__
+                )
+                # Another thread reads the attributes without the lock as soon as
+                # this flag is True, so the flag comes last.
+                object.__setattr__(self, "_initialized", True)
         return self
 
     def load(self) -> "GeoGraph":

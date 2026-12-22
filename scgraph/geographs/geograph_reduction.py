@@ -147,6 +147,7 @@ from scgraph.search.reduction_rules import (
 )
 from scgraph.geographs.travel_profile_network import TravelProfileNetwork
 from scgraph.metrics.metric import Metric
+from scgraph.infrastructure.build_lock import run_under_build_lock
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.search.graph_backend import Graph, has_cpp
 
@@ -393,6 +394,7 @@ class GeoGraphReduction:
         for network in self._travel_profile_networks.values():
             self._drop_reduction(network)
 
+    @run_under_build_lock
     def _read_reduction(
         self, travel_profile_id: int | None
     ) -> "GraphReduction | None":
@@ -747,6 +749,7 @@ class GeoGraphReduction:
             ),
         )
 
+    @run_under_build_lock
     def _get_reduction_with_weights(
         self, metric_names: list[str], travel_profile_id: int | None = None
     ) -> "tuple[GraphReduction, tuple, list, list] | None":

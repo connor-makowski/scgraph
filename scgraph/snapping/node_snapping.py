@@ -698,12 +698,12 @@ def get_node_distances(
         raise ValueError(f"Invalid snap type provided ({snap_type})")
     top_lat = point[0] + snap_lat_lon_bound
     bottom_lat = point[0] - snap_lat_lon_bound
-    top_lon = point[1] + snap_lat_lon_bound
-    bottom_lon = point[1] - snap_lat_lon_bound
     nodes = {
         node_id: node
         for node_id, node in snap_index.list_nodes()
-        if bottom_lat <= node[0] <= top_lat and bottom_lon <= node[1] <= top_lon
+        if bottom_lat <= node[0] <= top_lat
+        # The shorter way between the two longitudes, also across longitude 180
+        and abs((node[1] - point[1] + 180) % 360 - 180) <= snap_lat_lon_bound
     }
     if not nodes:
         logger.debug(

@@ -833,6 +833,30 @@ def test_a_file_with_a_weight_below_zero_is_refused_at_load(tmp_path):
         GeoGraph.load_from_scgraph(path)
 
 
+def test_a_file_with_a_length_below_zero_is_refused_at_load(tmp_path):
+    path = str(tmp_path / "arrays.scgraph")
+    arrays = _two_road_nodes_and_a_port() | {
+        "metric_length": array("d", [1.0, -1.0])
+    }
+    network_file.write(path, arrays, ROAD_AND_PORT_HEADER)
+
+    with pytest.raises(
+        ValueError, match="node 1 to node 0 .*, in the metric 'length'"
+    ):
+        GeoGraph.load_from_scgraph(path)
+
+
+# The load refuses a length below zero, so a save must not write such a file.
+def test_save_as_scgraph_refuses_a_length_below_zero(tmp_path):
+    path = tmp_path / "small.scgraph"
+    geograph = GeoGraph(graph=[{1: -1.0}, {0: 1.0}], nodes=[[0, 0], [0, 1]])
+
+    with pytest.raises(ValueError, match="in the metric 'length'"):
+        geograph.save_as_scgraph(path)
+
+    assert not path.exists()
+
+
 # `network_file.write` must refuse arrays that do not fit together, and name
 # what is wrong. Each case below replaces or adds arrays of the valid network
 # above.
@@ -1532,20 +1556,22 @@ def test_a_file_holds_the_sha256_of_its_bytes_from_byte_40(tmp_path):
     assert GeoGraph.get_scgraph_info(str(path))["content_sha256"] == digest
 
 
-def test_check_content_returns_the_digest_of_a_file_that_is_whole(tmp_path):
+def test_check_scgraph_file_returns_the_digest_of_a_file_that_is_whole(
+    tmp_path,
+):
     path = tmp_path / "small.scgraph"
     digest = _small().save_as_scgraph(str(path))
 
-    assert network_file.check_content(path) == digest
+    assert GeoGraph.check_scgraph_file(path) == digest
 
 
-def test_check_content_refuses_a_file_that_was_cut(tmp_path):
+def test_check_scgraph_file_refuses_a_file_that_was_cut(tmp_path):
     path = tmp_path / "small.scgraph"
     _small().save_as_scgraph(str(path))
     path.write_bytes(path.read_bytes()[:-8])
 
     with pytest.raises(ValueError, match="content_sha256"):
-        network_file.check_content(path)
+        GeoGraph.check_scgraph_file(path)
 
 
 def test_the_order_of_the_keys_of_the_metadata_does_not_change_the_file(

@@ -246,6 +246,56 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
     assert route["coordinate_path"][:2] == [[3, 1.5], [3, 1.5]]
 
 
+def test_a_change_of_a_returned_route_does_not_move_a_node_or_a_shape():
+    geograph = _geograph_with_link_shapes()
+    nodes_before = copy.deepcopy(list(geograph.nodes))
+    route = geograph.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 1, "longitude": 1},
+        output_legs=True,
+        get_intermediate_nodes=True,
+    )
+
+    for leg in route["legs"]:
+        for point in leg["coordinate_path"]:
+            point[0] = 80
+    for point in route["coordinate_path"]:
+        point[0] = 80
+
+    assert list(geograph.nodes) == nodes_before
+    assert geograph.intermediate_nodes == _LINK_SHAPES
+
+
+def test_snap_type_all_finds_the_nodes_on_the_other_side_of_longitude_180():
+    # The origin, at longitude 179.9, is 0.2 degrees west of node 0 and 0.9
+    # degrees east of node 2. The way through node 2 is much longer.
+    geograph = GeoGraph(
+        nodes=[[0, -179.9], [0, -170], [0, 179]],
+        graph=[{1: 1100, 2: 5000}, {0: 1100}, {0: 5000}],
+    )
+
+    route = geograph.get_route(
+        origin={"latitude": 0, "longitude": 179.9},
+        destination={"latitude": 0, "longitude": -170},
+        origin_snap_type="all",
+        snap_lat_lon_bound=1,
+        output_path=True,
+    )
+
+    assert route["path"] == [0, 1]
+
+
+def test_get_route_refuses_weight_only_in_the_arguments_of_the_algorithm(
+    basic_geograph,
+):
+    with pytest.raises(ValueError, match="weight_only=True to get_route"):
+        basic_geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 2, "longitude": 1},
+            algorithm_kwargs={"weight_only": True},
+        )
+
+
 def _dijkstra_on_the_graph_argument(origin_id, destination_id, graph):
     # A custom algorithm that receives the edges of the graph as `graph`.
     return Graph(graph).dijkstra(origin_id, destination_id)

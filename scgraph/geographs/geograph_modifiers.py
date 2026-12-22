@@ -74,7 +74,7 @@ class GeoGraphModifiers:
             self._invalidate_metrics_on_edit()
 
     def remove_node(
-        self, symmetric_node: bool = False
+        self, symmetric_node: bool | None = None
     ) -> dict[int, int | float]:
         """
         Function:
@@ -85,9 +85,9 @@ class GeoGraphModifiers:
         Optional Arguments:
 
         - `symmetric_node`
-            - Type: bool
-            - What: Whether each edge to this node has an edge back from this node; if True, the removal reads the edges of this node only
-            - Default: False
+            - Type: bool | None
+            - What: Deprecated, without effect: the removal always finds the edges to this node
+            - Default: None
 
         Returns:
 
@@ -97,9 +97,12 @@ class GeoGraphModifiers:
 
         - `RuntimeError`: The geograph has no node
         """
-        removed_edges = self.graph_object.remove_node(
-            symmetric_node=symmetric_node
-        )
+        if symmetric_node is not None:
+            warn_deprecated(
+                "The parameter `symmetric_node`",
+                instead="remove_node always finds the edges to the node.",
+            )
+        removed_edges = self.graph_object.remove_node()
         self.nodes.pop()
         self.external_node_ids.forget_removed_nodes()
         self._edge_classes.forget_node(len(self.nodes))
@@ -204,6 +207,7 @@ class GeoGraphModifiers:
                 haversine(
                     self.nodes[closest_origin_idx],
                     self.nodes[closest_destination_idx],
+                    units=self.geograph_units,
                 )
                 * circuity
             )
@@ -409,7 +413,11 @@ class GeoGraphModifiers:
         self.add_edge(
             origin_id=origin_id,
             destination_id=destination_id,
-            length=haversine(self.nodes[origin_id], self.nodes[destination_id]),
+            length=haversine(
+                self.nodes[origin_id],
+                self.nodes[destination_id],
+                units=self.geograph_units,
+            ),
             symmetric=symmetric,
             edge_class=edge_class,
         )

@@ -1,5 +1,6 @@
 import json
 import tempfile
+import threading
 from pathlib import Path
 from scgraph import GeoGraph
 from scgraph.geographs.geograph import LazyGeoGraph
@@ -240,3 +241,31 @@ def test_lazy_load_error_deferred():
     # Error is raised upon first attribute access / query
     with pytest.raises(FileNotFoundError):
         _ = geo.nodes
+
+
+def test_a_lazy_geograph_that_two_threads_read_loads_once():
+    load_count = 0
+    second_load = threading.Event()
+
+    def load_network():
+        nonlocal load_count
+        load_count += 1
+        if load_count == 2:
+            second_load.set()
+        # The first load waits here, so that the other thread can start a load
+        second_load.wait(timeout=0.5)
+        return GeoGraph(nodes=[[0, 0], [0, 1]], graph=[{1: 1.0}, {0: 1.0}])
+
+    geograph = LazyGeoGraph(load_network)
+    node_counts = []
+    threads = [
+        threading.Thread(target=lambda: node_counts.append(len(geograph.nodes)))
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert node_counts == [2, 2]
+    assert load_count == 1
