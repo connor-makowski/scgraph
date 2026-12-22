@@ -77,7 +77,7 @@ def fetch_released_file(
         ConnectionError: The server answers the download with another error status.
     """
     tag = pinned_network_release.TAG if tag is None else tag
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
+    if not re.fullmatch(r"networks-[A-Za-z0-9._-]+", tag):
         raise ValueError(
             f"Invalid network_release '{tag}': a network release is named by its tag, "
             f"such as '{pinned_network_release.TAG}'"

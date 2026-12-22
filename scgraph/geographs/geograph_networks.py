@@ -436,7 +436,10 @@ class GeoGraphNetworks:
             for folder in (root, releases, works):
                 remove_empty_folders(folder, cache_path)
         elif regions is None:
-            for file in find_built_files(root.joinpath(name)):
+            for file in [
+                *find_built_files(root.joinpath(name)),
+                *root.glob(f".scgraph_{name}.*lock"),
+            ]:
                 remove(file)
             for has_shapes in (True, False):
                 file_name = get_released_file_name(name, has_shapes)
@@ -493,7 +496,9 @@ class GeoGraphNetworks:
             for suffix in (".graphjson", ".scgraph")
             if (file := cache_path.joinpath(name + suffix)).is_file()
         ]
-        for file in sorted(cache_path.glob(f"{RELEASES_FOLDER}/*/*.scgraph")):
+        for file in sorted(
+            cache_path.glob(f"{RELEASES_FOLDER}/networks-*/*.scgraph")
+        ):
             info.append(
                 {
                     "kind": "released",
@@ -644,6 +649,7 @@ class GeoGraphNetworks:
         - `RuntimeError` if `work_dir` holds files that are not from this build and `rebuild` is false
         - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild` or `lazy` is not a bool
         - `ValueError` when the call gives neither `name` nor `pipeline`, or gives both
+        - `ValueError` if `work_dir` holds the cache directory
         - `ValueError` for an unknown `name`, or for a pipeline module that has the name of a network of scgraph
         - `ValueError` for regions that are missing, refused or invalid, for a region without a source, or for several regions with a pipeline whose download takes one URL
         - `ValueError` for an option that the network does not have, or for a missing option. The call raises the errors of this list before any large download

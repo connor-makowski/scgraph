@@ -158,3 +158,14 @@ def test_a_shape_with_negative_decimal_coordinates_does_not_cross_a_wall():
     )
 
     assert grid.graph[grid.get_node_id(4, 2)] == {}
+
+
+def test_get_route_refuses_weight_only_in_the_arguments_of_the_algorithm():
+    grid = GridGraph(x_size=3, y_size=3, blocks=[])
+
+    with pytest.raises(ValueError, match="length_only=True to get_route"):
+        grid.get_route(
+            origin={"x": 0, "y": 0},
+            destination={"x": 2, "y": 2},
+            algorithm_kwargs={"weight_only": True},
+        )

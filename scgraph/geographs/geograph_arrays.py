@@ -140,7 +140,6 @@ class GeoGraphArrays:
                 *edge_arrays[:2],
                 **values_of_edges,
             )
-        check_weights("length", edge_arrays[2], *edge_arrays[:2])
         for row in metric_table[1:]:
             name = row["name"]
             if "definition" in row:

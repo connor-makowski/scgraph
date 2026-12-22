@@ -846,6 +846,19 @@ def test_a_file_with_a_length_below_zero_is_refused_at_load(tmp_path):
         GeoGraph.load_from_scgraph(path)
 
 
+# `bellman_ford` takes lengths below zero, so the other loads accept them.
+def test_a_geograph_with_a_length_below_zero_is_read_back_from_graphjson(
+    tmp_path,
+):
+    path = str(tmp_path / "small.graphjson")
+    geograph = GeoGraph(graph=[{1: -1.0}, {0: 3.0}], nodes=[[0, 0], [0, 1]])
+    geograph.save_as_graphjson(path)
+
+    loaded = GeoGraph.load_from_graphjson(path)
+
+    assert loaded.graph_object.bellman_ford(0, 1)["weight"] == -1.0
+
+
 # The load refuses a length below zero, so a save must not write such a file.
 def test_save_as_scgraph_refuses_a_length_below_zero(tmp_path):
     path = tmp_path / "small.scgraph"

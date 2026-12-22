@@ -18,7 +18,7 @@ import string
 import types
 import warnings
 from collections.abc import Callable, Sequence
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -65,6 +65,17 @@ def join_source_values(pipeline, key: str) -> str:
     return "; ".join(dict.fromkeys(row[key] for row in pipeline.SOURCE_TABLE))
 
 
+def _list_entries_of_a_build(work: Path) -> list[Path]:
+    """Return the files and the folders of a work folder, without its record, its lock
+    and a folder that holds the work folder of another build."""
+    return [
+        path
+        for path in work.iterdir()
+        if path.name not in (WORK_JSON, _WORK_LOCK)
+        and not any(path.rglob(WORK_JSON))
+    ]
+
+
 def _empty_work_folder(work: Path) -> None:
     """Remove what a build left in its work folder. The folder itself stays, because
     it may be a link to a folder of another disk. The lock of the running build stays,
@@ -76,11 +87,10 @@ def _empty_work_folder(work: Path) -> None:
     """
     stamp = work.joinpath(WORK_JSON)
     stamp.write_text("{}")
-    for path in work.iterdir():
+    for path in _list_entries_of_a_build(work):
         if path.is_dir() and not path.is_symlink():
-            if not any(path.rglob(WORK_JSON)):
-                shutil.rmtree(path)
-        elif path.name not in (WORK_JSON, _WORK_LOCK):
+            shutil.rmtree(path)
+        else:
             path.unlink()
     stamp.unlink()
 
@@ -94,10 +104,11 @@ def _clean_work(work: Path, cache: Path) -> None:
 
 
 def _has_files_of_a_build(work: Path) -> bool:
-    """Return True if the work folder holds more than its record and its lock."""
-    return any(
-        path.is_file() and path.name not in (WORK_JSON, _WORK_LOCK)
-        for path in work.rglob("*")
+    """Return True if the work folder exists and holds a file of a build."""
+    return work.is_dir() and any(
+        path.is_file()
+        for entry in _list_entries_of_a_build(work)
+        for path in (entry, *entry.rglob("*"))
     )
 
 
@@ -662,7 +673,8 @@ def build_network_file(
 
     Raises:
         TypeError: `regions` is a string.
-        ValueError: Not one of `name` and `pipeline`. The name is unknown, or the
+        ValueError: `work_dir` holds the cache directory.
+            Not one of `name` and `pipeline`. The name is unknown, or the
             module has the name of a pipeline of scgraph. The regions are missing for
             a pipeline with regions, given to another pipeline, not valid, or one has
             no source. Several regions are given to a pipeline whose download takes
@@ -689,21 +701,27 @@ def build_network_file(
             check_built_file_fn(str(cached_file))
         return str(cached_file)
 
-    create_networks_folder(cache)
     work = (
         Path(work_dir)
         if work_dir
         else cache.joinpath(WORK_FOLDER, build_folder)
     )
-    # A build removes its own work folder, so the lock of this folder is elsewhere
-    lock_path = (
-        work.joinpath(_WORK_LOCK)
-        if work_dir
-        else cache.joinpath(
-            NETWORKS_FOLDER, f".scgraph_{'.'.join(build_folder.parts)}.lock"
+    if cache.resolve().is_relative_to(work.resolve()):
+        raise ValueError(
+            f"work_dir ({work}) holds the cache directory ({cache}), and a build "
+            "can empty its work folder. Give another work_dir"
         )
+    create_networks_folder(cache)
+    # The first lock is for the network in the cache. It is outside the work folder,
+    # because a build removes its own work folder. The second lock is for a folder of
+    # the caller, which a build of another network can also use.
+    network_lock = cache.joinpath(
+        NETWORKS_FOLDER, f".scgraph_{'.'.join(build_folder.parts)}.lock"
     )
-    with lock_file(lock_path):
+    with (
+        lock_file(network_lock),
+        lock_file(work.joinpath(_WORK_LOCK)) if work_dir else nullcontext(),
+    ):
         # Another build may have ended while this call waited for the lock
         earlier_file = cached_file
         cached_file = find_cached_file(folder.joinpath(CACHE_JSON))

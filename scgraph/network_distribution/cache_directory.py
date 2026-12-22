@@ -222,22 +222,33 @@ def find_cached_file(cache_json_path: Path) -> Path | None:
     return file if file.is_file() else None
 
 
+def _is_written_by_a_build(cache_json_path: Path) -> bool:
+    """Return False for a `cache.json` of another program, or one that is not valid."""
+    try:
+        record = json.loads(cache_json_path.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and {"file", "downloaded"} <= record.keys()
+
+
 def find_built_files(folder: Path) -> list[Path]:
     """Return the files that builds wrote in `folder` and below it, with their locks
     and the `CACHEDIR.TAG` of `networks/`. A file may appear twice.
 
-    The folder of a built network holds a `cache.json`. When a build was killed
-    before it wrote this file, the folder holds a network file named by its digest.
-    The function leaves out the files of every other folder, because scgraph did not
-    write them.
+    The folder of a built network holds a `cache.json` that `write_cache_json` wrote.
+    When a build was killed before it wrote this file, the folder holds a network file
+    named by its digest. The function leaves out the files of every other folder,
+    because scgraph did not write them.
 
     Args:
         folder: The folder `networks/` of a cache directory, or a folder inside it.
     """
     return [
         file
-        for pattern in (CACHE_JSON, "[0-9a-f]" * 64 + ".scgraph*")
-        for path in folder.rglob(pattern)
+        for path in [
+            *filter(_is_written_by_a_build, folder.rglob(CACHE_JSON)),
+            *folder.rglob("[0-9a-f]" * 64 + ".scgraph*"),
+        ]
         for file in path.parent.iterdir()
         if file.name == CACHE_JSON or file.suffix in (".scgraph", ".part")
     ] + [*folder.glob(".scgraph_*.lock"), *folder.glob(_CACHEDIR_TAG_NAME)]

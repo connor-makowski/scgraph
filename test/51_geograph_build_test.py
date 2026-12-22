@@ -759,8 +759,18 @@ def test_a_build_keeps_the_sources_of_a_failed_build_with_other_options(
     assert _Source.served == ["/lines.gpkg"] * 2  # once for each set of options
 
 
+def test_a_build_refuses_a_work_folder_that_holds_the_cache(tmp_path, source):
+    with pytest.raises(ValueError, match="holds the cache directory"):
+        _build_file(
+            pipeline=_lines_pipeline(source),
+            cache_dir=tmp_path / "cache",
+            work_dir=tmp_path,
+        )
+
+
 # The second call runs in another process. It starts while the first call is inside
 # `build`, and the first call goes on when the second one has logged its first line.
+# The two calls have different work folders and the same cache.
 def test_two_calls_at_the_same_time_build_the_network_once(tmp_path, source):
     second_call = f"""
 import logging, sys, types
@@ -790,6 +800,7 @@ print(len(geo.nodes), "nodes")
     _build_file(
         pipeline=_lines_pipeline(source, build=build_during_the_second_call),
         cache_dir=tmp_path,
+        work_dir=tmp_path / "work",
     )
 
     other_lines, _ = started[0].communicate(timeout=60)

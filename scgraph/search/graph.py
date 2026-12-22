@@ -1777,6 +1777,9 @@ class GraphAlgorithms:
         settings = self._ch_settings
         try:
             owner, level = self._select_hierarchy_owner()
+            # The level comes before the hierarchy, because another thread can
+            # read the hierarchy as soon as it is set
+            self._ch_hierarchy_level = level
             if owner is not None:
                 self._ch_graph = CHGraph(
                     graph=owner._kept_graph,
@@ -1784,9 +1787,7 @@ class GraphAlgorithms:
                     # The heuristic gets the id of a node in the hierarchy.
                     heuristic_fn=settings.heuristic_fn,
                 )
-                self._ch_hierarchy_level = level
                 return self._ch_graph
-            self._ch_hierarchy_level = 0
             self._ch_graph = CHGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1807,6 +1808,7 @@ class GraphAlgorithms:
         settings = self._tnr_settings
         try:
             owner, level = self._select_hierarchy_owner()
+            self._tnr_hierarchy_level = level
             if owner is not None:
                 n_transit = min(
                     settings.num_transit_nodes,
@@ -1819,9 +1821,7 @@ class GraphAlgorithms:
                     # The heuristic gets the id of a node in the hierarchy.
                     heuristic_fn=settings.heuristic_fn,
                 )
-                self._tnr_hierarchy_level = level
                 return self._tnr_graph
-            self._tnr_hierarchy_level = 0
             self._tnr_graph = TNRGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,

@@ -612,6 +612,12 @@ class GridGraph:
         algorithm_kwargs = (
             dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
         )
+        if algorithm_kwargs.get("weight_only") and not length_only:
+            # The search would give no path, and the result needs one
+            raise ValueError(
+                "algorithm_kwargs cannot hold weight_only=True: pass "
+                "length_only=True to get_route"
+            )
         raw_algorithm_fn = algorithm_fn
         if getattr(algorithm_fn, "_is_graph_algorithm", False):
             # A function of `@Graph.algorithm` takes the graph as `self`.

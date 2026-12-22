@@ -1062,6 +1062,12 @@ class GeoGraphIO:
             values["edges"] = len(arrays["edge_destination_node_ids"])
         try:
             geograph = GeoGraph._from_network_arrays(arrays, metadata)
+            check_weights(
+                "length",
+                arrays["metric_length"],
+                arrays["node_first_edge_ids"],
+                arrays["edge_destination_node_ids"],
+            )
         except ValueError as error:
             raise ValueError(f"{filename}: {error}") from error
         geograph.scgraph_file = filename

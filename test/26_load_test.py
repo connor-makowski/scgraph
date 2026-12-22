@@ -436,7 +436,10 @@ def filled_cache(tmp_path):
     for path, content in files.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         if isinstance(content, str):
-            content = json.dumps({"file": content}).encode()
+            downloaded = "2026-11-20T08:00:00Z"
+            content = json.dumps(
+                {"file": content, "downloaded": downloaded}
+            ).encode()
         (tmp_path / path).write_bytes(content)
     built = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[0, 0], [0, 1]])
     pipeline = {"name": "eurostat_sea_lanes", "regions": None, "version": 3}
@@ -494,6 +497,7 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
     files_of_the_user = {
         "networks/paris.scgraph",
         "networks/client/data.csv",
+        "networks/client/cache.json",
         "networks/osm_region_multimodal/europe/notes.txt",
         "releases/v1.0/europe.scgraph",
         ".work/draft.txt",
