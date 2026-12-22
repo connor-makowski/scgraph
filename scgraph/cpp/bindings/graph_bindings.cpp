@@ -71,11 +71,12 @@ static std::string read_file_name(const nb::object& path) {
     return nb::cast<std::string>(nb::module_::import_("os").attr("fspath")(path));
 }
 
-// Warn that `name`, a parameter without effect, is deprecated, if the caller gave it.
-// `instead` says what to use in its place. The pure-Python class gives the same warning.
-static void warn_deprecated_parameter(const std::string& name, nb::handle value, const std::string& instead) {
+// Warn that `name`, a dict of extra arguments, is deprecated and has no effect, if the
+// caller gave it. The pure-Python class gives the same warning.
+static void warn_deprecated_kwargs(const char* name, nb::handle value) {
     if (value.is_none()) return;
-    const std::string message = name + " is deprecated. " + instead;
+    std::string message = std::string("`") + name +
+        "` is deprecated. It has no effect. Pass `settled_limit` and `heuristic_fn`.";
     if (PyErr_WarnEx(PyExc_DeprecationWarning, message.c_str(), 1) < 0)
         throw nb::python_error();
 }
@@ -959,11 +960,7 @@ NB_MODULE(cpp, m) {
              nb::arg("origin_id"), nb::arg("destination_id"),
              nb::arg("weight"), nb::arg("symmetric") = false,
              "Add an edge to the graph")
-        .def("remove_node", [](Graph& self, nb::handle symmetric_node) {
-            warn_deprecated_parameter("The parameter `symmetric_node`", symmetric_node,
-                                      "remove_node always finds the edges to the node.");
-            return self.remove_node();
-        }, nb::arg("symmetric_node").none() = nb::none(),
+        .def("remove_node", &Graph::remove_node,
              "Remove the last node from the graph")
         .def("remove_edge", &Graph::remove_edge,
              nb::arg("origin_id"), nb::arg("destination_id"),
@@ -1116,8 +1113,7 @@ NB_MODULE(cpp, m) {
                                                 nb::handle ch_graph_kwargs,
                                                 nb::handle settled_limit,
                                                 nb::handle lazy) -> std::shared_ptr<CHGraph> {
-            warn_deprecated_parameter("`ch_graph_kwargs`", ch_graph_kwargs,
-                                      "It has no effect. Pass `settled_limit` and `heuristic_fn`.");
+            warn_deprecated_kwargs("ch_graph_kwargs", ch_graph_kwargs);
             auto [limit, _] = read_hierarchy_options(settled_limit, heuristic_fn, lazy);
             HeuristicCallback heuristic_callback = read_heuristic_callback(heuristic_fn);
             return run_with_heuristic_error_check([&] {
@@ -1149,8 +1145,7 @@ NB_MODULE(cpp, m) {
                                         nb::handle settled_limit,
                                         nb::handle heuristic_fn,
                                         nb::handle lazy) -> std::shared_ptr<TNRGraph> {
-            warn_deprecated_parameter("`tnr_graph_kwargs`", tnr_graph_kwargs,
-                                      "It has no effect. Pass `settled_limit` and `heuristic_fn`.");
+            warn_deprecated_kwargs("tnr_graph_kwargs", tnr_graph_kwargs);
             auto [limit, transit] = read_hierarchy_options(settled_limit, heuristic_fn, lazy, num_transit_nodes);
             HeuristicCallback heuristic_callback = read_heuristic_callback(heuristic_fn);
             return run_with_heuristic_error_check([&] {

@@ -21,10 +21,10 @@ A build of several regions has a folder named by a digest of its regions, in pla
 of the folder of its region. The header of the network file holds the regions and
 the options themselves.
 
-The folder `networks/` also holds a `CACHEDIR.TAG` file, so a backup tool can leave
-it out. A save refuses a file inside this folder (`check_save_path`). The folder also
-holds the lock of each build, an empty file such as
-`.scgraph_osm_region_multimodal.europe.denmark.lock` (`build_network_file`).
+The folders `networks/` and `releases/` also hold a `CACHEDIR.TAG` file, so a backup
+tool can leave them out. The tag says that scgraph made the folder: only then does
+`clear_geograph_cache` remove it. A save refuses a file inside `networks/`
+(`check_save_path`).
 
 `resolve_cache_dir` gives the cache directory itself.
 
@@ -46,14 +46,12 @@ RELEASES_FOLDER = "releases"
 WORK_FOLDER = ".work"
 ELEVATION_FOLDER = "elevation"
 CACHE_JSON = "cache.json"
-# The record of the build that uses a work folder, in this folder
-WORK_JSON = "scgraph_work.json"
 # The start of the name of the folder of the options of a build, and of the folder of
 # a build of several regions. A part of a region holds no underscore, so these folders
 # are never taken for a part of a region.
 OPTIONS_FOLDER_PREFIX = "options_"
 REGIONS_FOLDER_PREFIX = "regions_"
-_CACHEDIR_TAG_NAME = "CACHEDIR.TAG"
+CACHEDIR_TAG_NAME = "CACHEDIR.TAG"
 # The signature comes from the Cache Directory Tagging Specification
 _CACHEDIR_TAG = (
     "Signature: 8a477f597d28d172789f06886806bc55\n"
@@ -140,17 +138,21 @@ def resolve_regions(regions: Sequence[str]) -> list[str]:
     return sorted(set(regions))
 
 
-def create_networks_folder(cache_path: Path) -> None:
-    """Create the folder `networks/` of a cache directory, with its `CACHEDIR.TAG`.
+def create_cache_folder(folder: Path) -> None:
+    """Create the folder `networks/` or `releases/` of a cache directory, with its
+    `CACHEDIR.TAG`.
 
-    The tag goes in `networks/`, the own folder of scgraph: a `cache_dir` of the
-    user may hold other files, which a backup must not leave out. The tag also
-    tells `check_save_path` that the folder holds built networks.
+    A folder that is already there gets no tag. The `cache_dir` may be the folder of
+    a project, whose own `releases/` must stay in a backup and in the project.
     """
-    cache_path.joinpath(NETWORKS_FOLDER).mkdir(parents=True, exist_ok=True)
-    cache_path.joinpath(NETWORKS_FOLDER, _CACHEDIR_TAG_NAME).write_text(
-        _CACHEDIR_TAG
-    )
+    if not folder.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.joinpath(CACHEDIR_TAG_NAME).write_text(_CACHEDIR_TAG)
+
+
+def has_cache_tag(folder: Path) -> bool:
+    """Return True if `create_cache_folder` made the folder."""
+    return folder.joinpath(CACHEDIR_TAG_NAME).is_file()
 
 
 def get_build_folder(
@@ -222,49 +224,6 @@ def find_cached_file(cache_json_path: Path) -> Path | None:
     return file if file.is_file() else None
 
 
-def _is_written_by_a_build(cache_json_path: Path) -> bool:
-    """Return False for a `cache.json` of another program, or one that is not valid."""
-    try:
-        record = json.loads(cache_json_path.read_text())
-    except (OSError, ValueError):
-        return False
-    return isinstance(record, dict) and {"file", "downloaded"} <= record.keys()
-
-
-def find_built_files(folder: Path) -> list[Path]:
-    """Return the files that builds wrote in `folder` and below it, with their locks
-    and the `CACHEDIR.TAG` of `networks/`. A file may appear twice.
-
-    The folder of a built network holds a `cache.json` that `write_cache_json` wrote.
-    When a build was killed before it wrote this file, the folder holds a network file
-    named by its digest. The function leaves out the files of every other folder,
-    because scgraph did not write them.
-
-    Args:
-        folder: The folder `networks/` of a cache directory, or a folder inside it.
-    """
-    return [
-        file
-        for path in [
-            *filter(_is_written_by_a_build, folder.rglob(CACHE_JSON)),
-            *folder.rglob("[0-9a-f]" * 64 + ".scgraph*"),
-        ]
-        for file in path.parent.iterdir()
-        if file.name == CACHE_JSON or file.suffix in (".scgraph", ".part")
-    ] + [*folder.glob(".scgraph_*.lock"), *folder.glob(_CACHEDIR_TAG_NAME)]
-
-
-def remove_empty_folders(folder: Path, cache_path: Path) -> None:
-    """Remove `folder` if it is empty, then each folder above it that is then empty, up
-    to the cache directory, which stays."""
-    while folder != cache_path:
-        try:
-            folder.rmdir()
-        except OSError:  # it holds a file, or it is not there
-            break
-        folder = folder.parent
-
-
 def write_cache_json(folder: Path, file_name: str, downloaded: str) -> None:
     """Write the `cache.json` of a build folder in one step, so that it always
     names a whole file.
@@ -284,7 +243,7 @@ def check_save_path(filename: str | os.PathLike) -> None:
     """Refuse a save into the folder `networks/` of a cache directory.
 
     A built network must stay the file that its `cache.json` names, and
-    `clear_geograph_cache` removes the files of the builds. A save does not know the
+    `clear_geograph_cache` removes the whole folder. A save does not know the
     `cache_dir` of a build. So it refuses a file under the folder `networks/` of
     the default cache directory, or under a folder `networks/` that holds a
     `CACHEDIR.TAG`, which every build writes.
@@ -296,8 +255,7 @@ def check_save_path(filename: str | os.PathLike) -> None:
     default = resolve_cache_dir().joinpath(NETWORKS_FOLDER).resolve()
     for folder in path.parents:
         if folder == default or (
-            folder.name == NETWORKS_FOLDER
-            and folder.joinpath(_CACHEDIR_TAG_NAME).is_file()
+            folder.name == NETWORKS_FOLDER and has_cache_tag(folder)
         ):
             raise ValueError(
                 f"{filename} is in scgraph's cache ({folder}); save it elsewhere"

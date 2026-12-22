@@ -207,9 +207,9 @@ paris_to_le_havre = GeoGraph.build_geograph(
 
 **The command line.** `python -m scgraph.pipelines NAME [--region R ...] [--option NAME=VALUE ...] [--cache-dir D] [--validate]` builds a network without loading it, and prints the path of its file. Each region and each option takes its own flag: `--region europe/denmark --region europe/germany`. The command reads a value as JSON, or as a string when it is not JSON: `--option 'classes=["primary", "secondary"]'` gives a list. `--help` lists the other flags.
 
-A build keeps its downloaded sources in a **work folder** of the cache. The file `scgraph_work.json` of this folder records the pipeline, its version, the regions, the options and the version of scgraph. A later build compares these values with its own. When they differ, or when this file is missing, the files of the folder may come from elsewhere. A build that finds this empties its own folder. It refuses a `work_dir` that you give, unless you pass `rebuild=True`. The docstring of `build_geograph` describes this check.
+A build keeps its downloaded sources in a **work folder** of the cache. The file `scgraph_work.json` of this folder records the pipeline, its version, the regions, the options and the version of scgraph. A later build compares these values with its own. When they differ, the files of the folder may come from another build. A build that finds this empties its own folder. It refuses a `work_dir` that you give, unless you pass `rebuild=True`. It always refuses a `work_dir` that holds files but no `scgraph_work.json`, because these files are yours. The docstring of `build_geograph` describes this check.
 
-Two processes can build the same network at the same time. The second one waits for the end of the first, then loads the network that the first one built.
+One build of a network runs at a time. A second call for the same network raises a `RuntimeError`. Call again after the end of the first: the cache then holds the network.
 
 | Case | What `build_geograph` does |
 |---|---|

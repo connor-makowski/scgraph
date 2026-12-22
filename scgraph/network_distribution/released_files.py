@@ -21,6 +21,7 @@ from scgraph.network_distribution import (
 )
 from scgraph.network_distribution.cache_directory import (
     RELEASES_FOLDER,
+    create_cache_folder,
     get_released_file_name,
 )
 from scgraph.network_model import network_file
@@ -77,7 +78,7 @@ def fetch_released_file(
         ConnectionError: The server answers the download with another error status.
     """
     tag = pinned_network_release.TAG if tag is None else tag
-    if not re.fullmatch(r"networks-[A-Za-z0-9._-]+", tag):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
         raise ValueError(
             f"Invalid network_release '{tag}': a network release is named by its tag, "
             f"such as '{pinned_network_release.TAG}'"
@@ -95,7 +96,7 @@ def fetch_released_file(
             )
         url = f"{_RELEASE_URL}/{tag}/{stem}.scgraph.gz"
         releases = cache_path.joinpath(RELEASES_FOLDER)
-        releases.mkdir(parents=True, exist_ok=True)
+        create_cache_folder(releases)
         compressed = None
         try:
             with files.write_atomically(
