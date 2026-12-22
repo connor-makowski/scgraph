@@ -277,6 +277,9 @@ def select_rail_with_class(
     way. A line with `highspeed=yes` has the class `rail_highspeed`. Another line has
     the class of its `usage` value: `rail_main` for `main`, `rail_branch` for `branch`,
     and `rail_other` for any other value or none.
+
+    `utils/draft_network_release.py` gives these tags in the notes of a network
+    release: change them there too.
     """
     direction = select_rail(tags)
     if direction is None:
