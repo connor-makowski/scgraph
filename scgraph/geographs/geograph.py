@@ -518,7 +518,7 @@ class GeoGraph(
         Function:
 
         - Return a new geograph that joins several geographs: all their nodes and edges, and connectors between them
-        - A hub is a node of the node mode `port`, `airport` or `rail_terminal`. A connector joins a hub to a road or rail node of another geograph. The road node is within 20 km of the hub, and the rail node within 10 km. The connector goes to the node closest to the hub, among the nodes of the largest strongly connected component. Its length is the straight line times 1.2, in each direction. `scgraph.network_assembly.network_joining` gives the rules
+        - A hub is a node of the node mode `port`, `airport` or `rail_terminal`. A connector joins a hub to a road or rail node of another geograph. The road node is within 20 km of the hub, and the rail node within 10 km. The connector goes to the node closest to the hub, among the nodes of the largest strongly connected component. Each travel profile has its own node, on the roads open to it: a hub next to a motorway gets a second connector, for the bikes. The length of a connector is the straight line times 1.2, in each direction. `scgraph.network_assembly.network_joining` gives the rules
         - A join adds edges at the hubs and at the connection points only. Two geographs of neighbouring regions are not joined at their border: build them together with `build_geograph`
         - The geographs that the call joins do not change. During the call, the memory holds these geographs and one copy of their network arrays. While the call orders the nodes, it holds a second copy
         - Limit: a connector is a straight line, which may cross a strait. The multimodal pipelines also check the water that the line of a connector crosses
@@ -530,7 +530,7 @@ class GeoGraph(
         | External ids | Kept, except where two geographs give one id to two nodes of a node mode name: one of them then gets a new id below zero (`network_joining`, *External ids*) |
         | Node modes | The rows of every geograph, joined by name. A row has `has_turn_restrictions` when one of its rows has it, and cites the sources of all of them |
         | Classes | The rows of every geograph, joined by name, then `road_connector` and `rail_connector` if a connector needs them |
-        | Travel profiles | The rows of every geograph, joined by name. Each edge keeps the travel profiles that may take it. Every travel profile may take a connector, and each edge of a geograph without travel profiles |
+        | Travel profiles | The rows of every geograph, joined by name. Each edge keeps the travel profiles that may take it. A connector of a hub is open to the travel profiles that it serves. Every travel profile may take a connector of a connection point, and each edge of a geograph without travel profiles |
         | Shapes, elevations | Kept. The edges of a geograph without shapes have no shape points. The elevations are kept when every geograph has them, else dropped with a warning. A connector climbs from the elevation of one end to the other |
         | Metrics | `length`, and each metric by travel profile (see `create_metric`) that has the same definition, units and description in every geograph, and a weight for the connectors. A connector to a node of the node mode `road` or `rail` has the edge mode `road` or `rail`. Another connector of `connection_points` has no class: its weight has the key None in `weight_per_km`. The other metrics are dropped with a warning: create them on the joined geograph |
         | `metadata` | The sources of every geograph, in order. A repeated name gets a suffix, such as `osm_2`. The other records of each geograph are under `joined_from` |
@@ -550,7 +550,7 @@ class GeoGraph(
             - Default: every node mode of hubs
         - `connection_points`
             - Type: Sequence[Sequence[float]] | None
-            - What: `[latitude, longitude]` points. Each point becomes a node without a node mode name, joined to the closest node of each geograph. A connector to a road or rail node has the class `road_connector` or `rail_connector`, and no class otherwise. Only with two geographs
+            - What: `[latitude, longitude]` points. Each point becomes a node without a node mode name, joined to the closest node of each geograph. This node can be on a road closed to a travel profile, such as a motorway: give a point next to a road open to all of them. A connector to a road or rail node has the class `road_connector` or `rail_connector`, and no class otherwise. Only with two geographs
             - Default: None (no point)
 
         Returns:

@@ -219,7 +219,9 @@ hub that reaches at least two networks:
 - a rail terminal can reach a road and a railway.
 
 A hub reaches a network within a limit: 20 km in a straight line to a road, 10 km to a
-railway, and a water path of 2,500 km to a sea lane. This build joins 63 ports, 10 airports and
+railway, and a water path of 2,500 km to a sea lane. Each travel profile has its own road
+connector, to the closest node of the largest connected part of the roads that it can use.
+Two travel profiles with the same node share the connector. This build joins 63 ports, 10 airports and
 1 rail terminal. The other hubs stay out.
 
 For example, the port of Aarhus gets three connectors: 0.91 km to a rail node, 4.89 km to a road

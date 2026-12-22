@@ -14,7 +14,7 @@ sum of the falls. Its "steepest grade" is its steepest rise over run, in percent
 | Case | Rule | Name in this module |
 |---|---|---|
 | A node of the node mode `sea` | It is at 0 m, because the tiles give the sea floor under a ship | `NODE_MODES_AT_SEA_LEVEL` |
-| A port | It takes the elevation of the road node, or else the rail node, that it joins. A port that joins none is at 0 m | `find_land_nodes_of_ports` |
+| A port | It takes the elevation of the closest road node, or else the closest rail node, that it joins. A port that joins none is at 0 m | `find_land_nodes_of_ports` |
 | An edge of the edge mode `sea` or `air`, or of the class `ferry` | It climbs nothing | `find_class_ids_without_elevation` |
 | A bridge, a tunnel, a connector or a shuttle train | It climbs in a straight line from its origin to its destination | `compute_elevation_changes_between_ends` |
 | A node inside a bridge or a tunnel | It lies on the line between the two nearest ends of the bridge or the tunnel | `find_nearest_ends`, `place_inside_nodes` |
@@ -78,8 +78,8 @@ def remove_credit_of_elevation_tiles(metadata: dict) -> dict:
 NODE_MODES_AT_SEA_LEVEL = frozenset({"sea"})
 # The point of a port is rounded to the minute in its table, so its ground may be a
 # hill above the quay or the bed of a lake. A port reads instead the elevation of the
-# node that its connector joins, of the first of these node modes that it reaches;
-# a port that reaches none is at 0 m.
+# closest node that its connectors join, of the first of these node modes that it
+# reaches; a port that reaches none is at 0 m.
 NODE_MODES_THAT_PORTS_READ = ("road", "rail")
 # The classes whose edges climb nothing, as the edge modes `sea` and `air`: a
 # vehicle ferry floats above the sea floor that the elevation tiles give
@@ -169,8 +169,12 @@ def make_point_reader_for_node_elevations(
 def find_land_nodes_of_ports(
     arrays: dict[str, array | memoryview], node_mode_table: list[dict]
 ) -> dict[int, int | None]:
-    """Return the node that each port joins by an edge, of the first node mode of
-    `NODE_MODES_THAT_PORTS_READ` that it reaches, or None."""
+    """Return the closest node that each port joins by an edge, of the first node mode
+    of `NODE_MODES_THAT_PORTS_READ` that it reaches, or None.
+
+    Example: a port has a connector of 0.1 km to a motorway node for the cars, and one
+    of 15 km to a road node on a hill for the bikes. It takes the elevation of the
+    motorway node."""
     node_first_edge_ids = arrays["node_first_edge_ids"]
     edge_destination_node_ids = arrays["edge_destination_node_ids"]
     node_mode_ids = arrays.get("node_mode_ids") or bytes(
@@ -186,18 +190,21 @@ def find_land_nodes_of_ports(
     for port_id in range(len(node_mode_ids)):
         if node_mode_ids[port_id] not in port_mode_ids:
             continue
-        neighbours = [
-            edge_destination_node_ids[edge_id]
+        edges_to_land = [
+            (
+                ranks[node_mode_ids[node_id]],
+                arrays["metric_length"][edge_id],
+                node_id,
+            )
             for edge_id in range(
                 node_first_edge_ids[port_id],
                 node_first_edge_ids[port_id + 1],
             )
-            if node_mode_ids[edge_destination_node_ids[edge_id]] in ranks
+            if node_mode_ids[node_id := edge_destination_node_ids[edge_id]]
+            in ranks
         ]
-        land_node_of_port[port_id] = min(
-            neighbours,
-            key=lambda node_id: ranks[node_mode_ids[node_id]],
-            default=None,
+        land_node_of_port[port_id] = (
+            min(edges_to_land)[-1] if edges_to_land else None
         )
     return land_node_of_port
 
