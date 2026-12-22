@@ -277,6 +277,8 @@ main_europe = europe.select(
 
 **`select` or a metric.** `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops the edges of another class, also the connectors between a rail terminal and its line. To route a freight train on the main lines only, close the other classes in a metric:
 
+**A long trip with less memory.** The first route in a metric prepares a graph of the whole network, and the geograph keeps it. So the memory grows with the size of the network and with the number of metrics. A trip across a continent changes little without the secondary roads: the code above drops them. Give `travel_profiles` too, with the travel profile of your trip only. Keep the secondary roads for a trip inside a region, and for a bike.
+
 ```py
 rail = GeoGraph.load_geograph("world_rail").select(bbox=(43.0, -2.0, 54.0, 12.0))
 rail.create_metric(
