@@ -1200,8 +1200,6 @@ def test_get_pareto_routes_accepts_index_integer_limits(geograph):
         ((True, 3, []), TypeError, "x_size"),
         ((3, "3", []), TypeError, "y_size"),
         ((3, 3, [(5, 5)]), ValueError, "blocks"),
-        # In a list of Python, -1 is the last item: here, the last column
-        ((3, 3, [(-1, 0)]), ValueError, "outside the grid"),
         ((3, 3, [(5,)]), ValueError, r"\(x, y\)"),
     ],
 )

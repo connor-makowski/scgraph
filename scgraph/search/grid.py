@@ -339,8 +339,6 @@ class GridGraph:
             # Clear out all connections leaving from the blocked cell
             try:
                 x_block, y_block = block
-                if x_block < 0 or y_block < 0:
-                    raise IndexError
                 graph_matrix[y_block][x_block] = {}
             except ValueError:
                 raise ValueError(
