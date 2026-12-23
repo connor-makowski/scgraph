@@ -302,7 +302,7 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
     if (!reduction || reduction->node_count != this->graph().size()) {
         throw std::invalid_argument("the reduction must be the reduction of a graph with the same count of nodes");
     }
-    if (metric_id < 0 || static_cast<size_t>(metric_id) >= reduction->largest_finite_weights.size()) {
+    if (metric_id < 0 || static_cast<size_t>(metric_id) >= reduction->reduced_graph.weights_of_metrics.size()) {
         throw std::invalid_argument("the reduction has no metric " + std::to_string(metric_id));
     }
     this->reset_cache();

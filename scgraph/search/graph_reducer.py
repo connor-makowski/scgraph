@@ -725,7 +725,7 @@ class GraphReducer:
                 "the reduction must be the reduction of a graph with the same"
                 " count of nodes"
             )
-        if not 0 <= metric_id < len(reduction.largest_finite_weights):
+        if not 0 <= metric_id < len(reduction.weights_of_metrics):
             raise ValueError(f"the reduction has no metric {metric_id}")
         self.reset_cache()
         self._reduction_metric_id = metric_id

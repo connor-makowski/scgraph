@@ -1158,13 +1158,6 @@ std::shared_ptr<GraphReduction> build_reduction(const GraphEdgeArrays& edges, co
         remove_beaten_edges_from_reduction(node_is_reduced, *arrays, max_edge_count_of_node_to_remove_beaten_edges);
         reduction->max_edge_count_of_node_to_remove_beaten_edges = max_edge_count_of_node_to_remove_beaten_edges;
     }
-    // The maximum and the median read the finite weights only, as the searches with buckets do
-    // on a graph that is not reduced
-    for (const std::vector<double>& weights : arrays->reduced_graph.weights_of_metrics) {
-        const auto [largest_finite_weight, median_finite_weight] = find_largest_and_median_finite_weight(weights);
-        reduction->largest_finite_weights.push_back(largest_finite_weight);
-        reduction->median_finite_weights.push_back(median_finite_weight);
-    }
     reduction->reduced_graph = view_reduced_graph(arrays->reduced_graph);
     reduction->reduced_inverse_graph = view_reduced_graph(arrays->reduced_inverse_graph);
     reduction->owner = std::move(arrays);
