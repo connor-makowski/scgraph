@@ -47,3 +47,4 @@ def lint(session):
     session.run("pyrefly", "check", "scgraph")
     session.run("python", "utils/check_domain_imports.py")
     session.run("python", "utils/check_document_snippets.py")
+    session.run("python", "utils/extract_readme_figures.py", "--check")

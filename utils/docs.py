@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,21 @@ def update_versions_manifest():
     versions_js = root / "docs" / "versions.js"
     versions_js.write_text(
         f"window.DOC_VERSIONS = {json.dumps(versions, indent=2)};\n"
+    )
+
+
+def complete_readme_links(out_dir):
+    """Give a full address to each relative link of the README, which the page of the package includes."""
+    page = Path(out_dir) / "scgraph.html"
+
+    def complete_link(match):
+        # A link to another page of the site is not a file of the repository
+        if not (root / match["path"]).exists():
+            return match[0]
+        return f'href="https://github.com/connor-makowski/scgraph/blob/{VERSION}/{match["path"]}'
+
+    page.write_text(
+        re.sub(r'href="(?P<path>[^":#]+)', complete_link, page.read_text())
     )
 
 
@@ -64,6 +80,7 @@ def generate_docs(version):
             ],
             check=True,
         )
+        complete_readme_links(out_dir)
 
 
 # Update the versions manifest loaded dynamically by client-side JS
