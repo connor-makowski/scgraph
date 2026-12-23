@@ -1,3 +1,4 @@
+from contextlib import suppress
 from copy import deepcopy
 import pytest
 from scgraph import PathNotFoundError
@@ -168,3 +169,28 @@ def test_contraction_hierarchy_sees_an_added_edge(graph_class):
     assert _search_every_pair(
         graph, "contraction_hierarchy"
     ) == _search_every_pair(rebuilt, "contraction_hierarchy")
+
+
+class RowThatInterruptsOnce(dict):
+    """The edges of a node. The first read of them stops the search, as Ctrl+C
+    does. The C++ class copies the edges, so its search never stops."""
+
+    was_read = False
+
+    def items(self):
+        if not self.was_read:
+            self.was_read = True
+            raise KeyboardInterrupt
+        return super().items()
+
+
+def test_an_interrupted_search_leaves_a_graph_that_finds_the_shortest_path(
+    graph_class,
+):
+    rows = deepcopy(_GRAPH_DATA)
+    rows[3] = RowThatInterruptsOnce(rows[3])
+    graph = graph_class(rows)
+    with suppress(KeyboardInterrupt):
+        graph.bidirectional_dijkstra(0, 5)
+
+    assert_result(graph.bidirectional_dijkstra(0, 5), _EXPECTED)

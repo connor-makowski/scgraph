@@ -9,6 +9,8 @@ from scgraph.infrastructure.argument_checks import (
     check_is_not_string,
 )
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
+from scgraph.infrastructure.read_only_values import build_read_only_table
+from scgraph.metrics.metric import check_weights
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.sources.geojson import read_line_pieces
 from scgraph.sources.osmnx import read_edge_pieces
@@ -459,6 +461,13 @@ class GeoGraphIO:
             metadata,
             save_shapes=save_shapes,
             coordinate_dtype=coordinate_dtype,
+        )
+        # The load refuses such a length, so the save must not write it
+        check_weights(
+            "length",
+            arrays["metric_length"],
+            arrays["node_first_edge_ids"],
+            arrays["edge_destination_node_ids"],
         )
         return network_file.write(filename, arrays, header)
 
@@ -931,7 +940,7 @@ class GeoGraphIO:
         # The nodes of the file are not sorted by node mode, so a header could not
         # give them. The file gives the node mode id of each node. A file without
         # node modes has every node in the first node mode.
-        geograph.node_mode_table = (
+        geograph.node_mode_table = build_read_only_table(
             data.get("node_mode_table") or get_default_node_mode_table()
         )
         geograph.node_mode_ids = array(
@@ -963,6 +972,31 @@ class GeoGraphIO:
         return network_file.get_scgraph_info(filename)
 
     @staticmethod
+    def check_scgraph_file(filename: str | os.PathLike) -> str:
+        """
+        Function:
+
+        - Check that a binary network file was not cut or changed since `save_as_scgraph` wrote it
+        - The check computes the digest of the whole file, and compares it with the digest in its header
+        - The digest finds damage. It does not show who wrote the file: anyone can compute it
+
+        Required Arguments:
+
+        - `filename`
+            - Type: str
+            - What: The network file (.scgraph) to check
+
+        Returns:
+
+        - The `content_sha256` of the file
+
+        Raises:
+
+        - `ValueError`: The file was cut or changed, or it is not a network file
+        """
+        return network_file.check_content(filename)
+
+    @staticmethod
     def load_from_scgraph(
         filename: str | os.PathLike,
         *,
@@ -972,8 +1006,8 @@ class GeoGraphIO:
         Function:
 
         - Load a GeoGraph from a binary network file saved with `save_as_scgraph`
-        - The file is checked before use: a damaged or foreign file raises a ValueError (in the C++ build, damaged edge shapes raise it when they are read)
-        - In the C++ build, the file is mapped and read in place while the geograph or its `snap_index` is alive; on Windows it can't be replaced or deleted meanwhile
+        - The load checks the form of the file and the weights, and raises a ValueError when they are not valid (in the C++ build, damaged edge shapes raise it when they are read). It does not find every damage: `check_scgraph_file` does, and reads the whole file
+        - In the C++ build, the file is mapped and read in place while the geograph or its `snap_index` is alive. Do not write into this file, or Python can crash: write another file, then rename it (`os.replace`). On Windows, the file can't be replaced or deleted meanwhile
         - `nodes` reads the file's coordinates: `nodes[i]` is a new list each time, so replace a node with `nodes[i] = [latitude, longitude]`
         - `intermediate_nodes` reads the file's edge shapes when asked for, read-only: `intermediate_nodes[i]` is a new mapping {destination: shape} each time, so editing a shape changes nothing and assigning raises a TypeError
         - `external_node_ids` reads the file's node ids, if it has them (otherwise each node's id is its position); `node_mode_ids` and `node_modes` give the node mode of each node
@@ -1029,6 +1063,12 @@ class GeoGraphIO:
             values["edges"] = len(arrays["edge_destination_node_ids"])
         try:
             geograph = GeoGraph._from_network_arrays(arrays, metadata)
+            check_weights(
+                "length",
+                arrays["metric_length"],
+                arrays["node_first_edge_ids"],
+                arrays["edge_destination_node_ids"],
+            )
         except ValueError as error:
             raise ValueError(f"{filename}: {error}") from error
         geograph.scgraph_file = filename

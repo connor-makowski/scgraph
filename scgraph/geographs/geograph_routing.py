@@ -525,6 +525,7 @@ class GeoGraphDistanceCalculations:
         - This is based off of Mapbox's cheap ruler algorithm which is a fast approximation of the haversine distance
         - It has modifications to support distances across the antimeridian
         - The distance is in the units of the GeoGraph (`geograph_units`).
+        - Over thousands of kilometers, it can exceed the haversine distance. `a_star` can then return a route that is not the shortest. `haversine` has no such limit.
 
         Required Arguments:
 
@@ -788,6 +789,7 @@ class GeoGraphRouting:
         - Return a dictionary that describes the route, with the keys:
             - `path`: With `output_path=True`, the list of the node ids of the route, in the order that the route visits them
             - `coordinate_path`: The list of the points of the route (latitude then longitude), in the order that the route visits them, in the format of `output_coordinate_path`
+                - A geograph built from lists gives its own points without a copy. They are read-only: a change of one raises a `TypeError`. Change a copy: `[list(point) for point in route["coordinate_path"]]`
             - `length`: The length of the route, in `output_length_units`
             - `travel_profile`: The name of the travel profile of the route, on a geograph of two travel profiles or more only
             - `metric_weights`: A dictionary `{name: weight}` with the weight of the route in each metric of `metrics`. The weight of a route in a metric is the sum of the weights of its edges and of its two off-graph legs. `metric_weights["length"]` is `length`. The weight in another metric is in the unit of this metric
@@ -1012,6 +1014,16 @@ class GeoGraphRouting:
             raise ValueError(
                 "weight_only=True returns no path: it cannot be used with "
                 f"{'output_path' if output_path else 'output_legs'}=True"
+            )
+        if (
+            algorithm_kwargs
+            and algorithm_kwargs.get("weight_only")
+            and not weight_only
+        ):
+            # The search would give no path, and the result needs one
+            raise ValueError(
+                "algorithm_kwargs cannot hold weight_only=True: pass "
+                "weight_only=True to get_route"
             )
         # The graph whose weights are those of the metric
         travel_profile_id = self._find_travel_profile_id_of_query(

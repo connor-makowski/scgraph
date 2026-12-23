@@ -246,6 +246,67 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
     assert route["coordinate_path"][:2] == [[3, 1.5], [3, 1.5]]
 
 
+def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
+    """A route gives the points of the geograph without a copy, so a caller cannot
+    change them."""
+    # The edge from the node 0 to the node 1 has one shape point.
+    nodes = [[0.0, 0.0], [0.0, 2.0]]
+    shapes = [{1: [[1.0, 1.0]]}, {}]
+    network = GeoGraph(graph=[{1: 300.0}, {}], nodes=nodes, shapes=shapes)
+    route = network.get_route(
+        {"latitude": 0.0, "longitude": 0.0},
+        {"latitude": 0.0, "longitude": 2.0},
+    )
+
+    # The first and the last point are the two points of the query
+    for point in route["coordinate_path"][1:-1]:
+        with pytest.raises(TypeError, match="read-only"):
+            point.reverse()
+
+    assert network.nodes == nodes
+    assert network.intermediate_nodes == shapes
+
+
+def test_a_change_of_the_list_of_the_caller_moves_no_node():
+    """The geograph keeps its own points: the lists of the caller stay free."""
+    points_of_the_caller = [[0.0, 0.0], [0.0, 2.0]]
+    network = GeoGraph(graph=[{1: 300.0}, {}], nodes=points_of_the_caller)
+
+    points_of_the_caller[1][0] = 45.0
+
+    assert network.nodes[1] == [0.0, 2.0]
+
+
+def test_snap_type_all_finds_the_nodes_on_the_other_side_of_longitude_180():
+    # The origin, at longitude 179.9, is 0.2 degrees west of node 0 and 0.9
+    # degrees east of node 2. The way through node 2 is much longer.
+    geograph = GeoGraph(
+        nodes=[[0, -179.9], [0, -170], [0, 179]],
+        graph=[{1: 1100, 2: 5000}, {0: 1100}, {0: 5000}],
+    )
+
+    route = geograph.get_route(
+        origin={"latitude": 0, "longitude": 179.9},
+        destination={"latitude": 0, "longitude": -170},
+        origin_snap_type="all",
+        snap_lat_lon_bound=1,
+        output_path=True,
+    )
+
+    assert route["path"] == [0, 1]
+
+
+def test_get_route_refuses_weight_only_in_the_arguments_of_the_algorithm(
+    basic_geograph,
+):
+    with pytest.raises(ValueError, match="weight_only=True to get_route"):
+        basic_geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 2, "longitude": 1},
+            algorithm_kwargs={"weight_only": True},
+        )
+
+
 def _dijkstra_on_the_graph_argument(origin_id, destination_id, graph):
     # A custom algorithm that receives the edges of the graph as `graph`.
     return Graph(graph).dijkstra(origin_id, destination_id)

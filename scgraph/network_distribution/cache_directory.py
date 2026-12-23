@@ -21,8 +21,10 @@ A build of several regions has a folder named by a digest of its regions, in pla
 of the folder of its region. The header of the network file holds the regions and
 the options themselves.
 
-The folder `networks/` also holds a `CACHEDIR.TAG` file, so a backup tool can leave
-it out. A save refuses a file inside this folder (`check_save_path`).
+The folders `networks/` and `releases/` also hold a `CACHEDIR.TAG` file, so a backup
+tool can leave them out. The tag says that scgraph made the folder: only then does
+`clear_geograph_cache` remove a file in it. A save refuses a file inside `networks/`
+(`check_save_path`).
 
 `resolve_cache_dir` gives the cache directory itself.
 
@@ -49,7 +51,7 @@ CACHE_JSON = "cache.json"
 # are never taken for a part of a region.
 OPTIONS_FOLDER_PREFIX = "options_"
 REGIONS_FOLDER_PREFIX = "regions_"
-_CACHEDIR_TAG_NAME = "CACHEDIR.TAG"
+CACHEDIR_TAG_NAME = "CACHEDIR.TAG"
 # The signature comes from the Cache Directory Tagging Specification
 _CACHEDIR_TAG = (
     "Signature: 8a477f597d28d172789f06886806bc55\n"
@@ -63,7 +65,15 @@ def resolve_cache_dir(cache_dir: str | os.PathLike | None = None) -> Path:
     The cache directory of every function that uses the cache: `cache_dir` if given, else the
     `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory
     (`get_default_cache_path`).
+
+    Raises:
+        ValueError: `cache_dir` is an empty text, which would name the current folder.
     """
+    if cache_dir == "":
+        raise ValueError(
+            "cache_dir is an empty text. Give the path of a folder, or None for "
+            "the default cache directory"
+        )
     if cache_dir is not None:
         return Path(cache_dir)
     from_environment = os.environ.get("SCGRAPH_CACHE_DIR")
@@ -128,23 +138,30 @@ def resolve_regions(regions: Sequence[str]) -> list[str]:
     return sorted(set(regions))
 
 
-def create_networks_folder(cache_path: Path) -> None:
-    """Create the folder `networks/` of a cache directory, with its `CACHEDIR.TAG`.
+def create_cache_folder(folder: Path) -> None:
+    """Create the folder `networks/` or `releases/` of a cache directory, with its
+    `CACHEDIR.TAG`.
 
-    The tag goes in `networks/`, the own folder of scgraph: a `cache_dir` of the
-    user may hold other files, which a backup must not leave out. The tag also
-    tells `check_save_path` that the folder holds built networks.
+    A folder that already holds a file gets no tag. The `cache_dir` may be the folder
+    of a project, whose own `releases/` must stay in a backup and in the project.
     """
-    cache_path.joinpath(NETWORKS_FOLDER).mkdir(parents=True, exist_ok=True)
-    cache_path.joinpath(NETWORKS_FOLDER, _CACHEDIR_TAG_NAME).write_text(
-        _CACHEDIR_TAG
-    )
+    folder.mkdir(parents=True, exist_ok=True)
+    if not any(folder.iterdir()):
+        folder.joinpath(CACHEDIR_TAG_NAME).write_text(_CACHEDIR_TAG)
+
+
+def has_cache_tag(folder: Path) -> bool:
+    """Return True if `create_cache_folder` made the folder. The tag of another
+    program does not count."""
+    tag = folder.joinpath(CACHEDIR_TAG_NAME)
+    return tag.is_file() and b"created by scgraph" in tag.read_bytes()
 
 
 def get_build_folder(
     name: str, regions: list[str] | None, options: dict
 ) -> Path:
-    """Return the folder of a build, as a path inside `networks/` or `.work/`.
+    """Return the folder of a build, as a path inside `networks/`. The name of its work
+    folder in `.work/` is this path with a dot between its parts.
 
     The cache keeps one folder for each name, list of regions and set of options. The
     folder of one region is the path of the region. The folder of several regions is
@@ -241,8 +258,7 @@ def check_save_path(filename: str | os.PathLike) -> None:
     default = resolve_cache_dir().joinpath(NETWORKS_FOLDER).resolve()
     for folder in path.parents:
         if folder == default or (
-            folder.name == NETWORKS_FOLDER
-            and folder.joinpath(_CACHEDIR_TAG_NAME).is_file()
+            folder.name == NETWORKS_FOLDER and has_cache_tag(folder)
         ):
             raise ValueError(
                 f"{filename} is in scgraph's cache ({folder}); save it elsewhere"

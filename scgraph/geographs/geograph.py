@@ -72,7 +72,12 @@ from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Sequence
 from scgraph.search.graph_backend import Graph
 from scgraph.infrastructure.argument_checks import check_is_not_string
+from scgraph.infrastructure.build_lock import BuildLock
 from scgraph.infrastructure.deprecations import warn_deprecated
+from scgraph.infrastructure.read_only_values import (
+    ReadOnlyList,
+    build_read_only_table,
+)
 from scgraph.search.graph_utils import read_target_names
 from scgraph.geometry.distances import check_units
 
@@ -148,7 +153,7 @@ class GeoGraph(
             - Type: list of lists of ints or floats
             - What: A list of lists where the values are coordinates (latitude then longitude)
             - Note: The length of the nodes list must be the same as that of the graph list
-            - Note: Kept without copying and may be modified by the GeoGraph; do not modify it afterwards
+            - Note: The geograph keeps a list of its own. Each point is read-only: `nodes[i] = [latitude, longitude]` moves a node
             - Example:
             ```
                 [
@@ -177,7 +182,7 @@ class GeoGraph(
             - Type: list of dicts of lists of [float, float]
             - What: One dict per node, {destination: [[latitude, longitude], ...]}: the coordinates of each edge's shape, between its two nodes (not repeated), from origin to destination
             - Note: Allows for more detailed path plotting along edges without needing to increase the number of nodes in the graph
-            - Note: The attribute `intermediate_nodes` gives this list back
+            - Note: The attribute `intermediate_nodes` gives the same shapes, with read-only points
             - Default: None
         - `external_node_ids`
             - Type: list of ints | None
@@ -249,6 +254,18 @@ class GeoGraph(
             self.graph_object = graph
         else:
             self.graph_object = Graph(graph=graph, validate=validate)
+        # A route gives the points of `nodes` and of `shapes` without a copy, so the
+        # points are read-only. A view of a network file gives new points.
+        if isinstance(nodes, list):
+            nodes = list(map(ReadOnlyList, nodes))
+        if isinstance(shapes, list):
+            shapes = [
+                {
+                    destination_id: list(map(ReadOnlyList, shape))
+                    for destination_id, shape in row.items()
+                }
+                for row in shapes
+            ]
         self.nodes = nodes
         if external_node_ids is not None and len(external_node_ids) != len(
             nodes
@@ -279,6 +296,9 @@ class GeoGraph(
         # id None is for the searches on every edge
         # (`scgraph/geographs/travel_profile_network.py`).
         self._travel_profile_networks = {None: TravelProfileNetwork(None)}
+        # Two threads can send the first query at the same time. One of them builds
+        # the reduction and the graph of the metric, and the other waits.
+        self._build_lock = BuildLock()
         # Saved CH and TNR hierarchy settings per metric name
         # (`scgraph/geographs/geograph_hierarchies.py`).
         self._ch_settings_of_metrics = {}
@@ -317,13 +337,11 @@ class GeoGraph(
         # The travel profiles of the network
         # (`scgraph/network_model/travel_profile_access.py`). Only a network file
         # gives them, so `_from_network_arrays` sets them.
-        self.travel_profile_table = []
+        self.travel_profile_table = ReadOnlyList()
         # The name of the travel profile that a call without `travel_profile` uses
         self.default_travel_profile = None
-        self.node_mode_table = (
-            [dict(mode) for mode in node_mode_table]
-            if node_mode_table
-            else get_default_node_mode_table()
+        self.node_mode_table = build_read_only_table(
+            node_mode_table or get_default_node_mode_table()
         )
         self.node_mode_ids = array(
             "B", bytes(len(nodes) if node_mode_ids is None else node_mode_ids)
@@ -913,13 +931,19 @@ class LazyGeoGraph(GeoGraph):
     def __init__(self, loader_fn) -> None:
         object.__setattr__(self, "_loader_fn", loader_fn)
         object.__setattr__(self, "_initialized", False)
+        object.__setattr__(self, "_load_lock", BuildLock())
 
     def _load(self) -> "GeoGraph":
-        if not object.__getattribute__(self, "_initialized"):
-            loader_fn = object.__getattribute__(self, "_loader_fn")
-            real_geo = loader_fn()
-            object.__setattr__(self, "_initialized", True)
-            object.__getattribute__(self, "__dict__").update(real_geo.__dict__)
+        with object.__getattribute__(self, "_load_lock"):
+            if not object.__getattribute__(self, "_initialized"):
+                loader_fn = object.__getattribute__(self, "_loader_fn")
+                real_geo = loader_fn()
+                object.__getattribute__(self, "__dict__").update(
+                    real_geo.__dict__
+                )
+                # Another thread reads the attributes without the lock as soon as
+                # this flag is True, so the flag comes last.
+                object.__setattr__(self, "_initialized", True)
         return self
 
     def load(self) -> "GeoGraph":

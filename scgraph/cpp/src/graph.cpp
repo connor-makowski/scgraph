@@ -1124,10 +1124,21 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
 
     input_check(origin_id, destination_id);
     const auto destination_entries = get_node_entries(destination_id);
-    auto estimate_to_destination = [&heuristic_fn, &destination_entries](int node) -> double {
+    // Python can run another thread during a call of heuristic_fn. If this thread changes the
+    // graph, it frees the arrays that the search reads. So the search stops after such a call.
+    // The count is read at the first estimate, because the search may first build the reduction.
+    std::optional<int64_t> change_count_of_search;
+    auto estimate_to_destination = [&](int node) -> double {
+        if (!change_count_of_search) {
+            change_count_of_search = get_change_count();
+        }
         double smallest_estimate = std::numeric_limits<double>::infinity();
         for (const auto& [did, ddist] : destination_entries) {
             smallest_estimate = std::min(smallest_estimate, heuristic_fn(node, did) + ddist);
+            if (get_change_count() != *change_count_of_search) {
+                throw std::runtime_error("The graph changed during the search. Do not edit a graph "
+                                         "or reset its cache while a search calls heuristic_fn.");
+            }
         }
         return smallest_estimate;
     };

@@ -51,6 +51,7 @@ except ImportError:
 
 from scgraph.geometry.coordinates import encode_coordinates
 from scgraph.geometry.distances import haversine
+from scgraph.infrastructure.read_only_values import ReadOnlyDict
 
 # The length in km at which a read cuts a way, at the next point, when its caller
 # gives no length. With nodes this close, the origin and the destination of a route
@@ -134,8 +135,11 @@ class PieceArrays:
     """
 
     BATCH = 10_000
-    COLUMNS = dict(origins="q", destinations="q", ends="i", km="d")
-    COLUMNS.update(
+    COLUMNS = ReadOnlyDict(
+        origins="q",
+        destinations="q",
+        ends="i",
+        km="d",
         directions="b",
         points="i",
         piece_first_shape_point_ids="q",

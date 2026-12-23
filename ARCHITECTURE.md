@@ -74,7 +74,7 @@ The modules of `scgraph/` are in folders, one folder for each domain. A domain i
 
 | Folder | What it holds | May also import |
 |---|---|---|
-| `infrastructure` | Files and downloads, the logs of the steps, the deprecation warnings, the checks of arguments and arrays | Nothing else |
+| `infrastructure` | Files and downloads, the logs of the steps, the deprecation warnings, the locks, the checks of arguments and arrays, the read-only lists and dicts | Nothing else |
 | `geometry` | The storage of coordinates, the distances, the Hilbert order, the index of near nodes, the simplification of lines | Nothing else |
 | `search` | `Graph`, `CHGraph`, `TNRGraph`, `GridGraph`, the reductions and the Pareto paths. These modules know node ids only, and no point | Nothing else |
 | `network_model` | What a network holds: the node modes, the classes, the shapes, the turn restrictions, the elevations and the network file | `geometry`, `search` |
@@ -628,13 +628,14 @@ scgraph keeps the networks that it builds or downloads in a cache directory (def
 * **Built networks**: `networks/<name>/<region>/<content_sha256>.scgraph` next to a `cache.json` that names the file and gives the download time. A build of several regions has the folder `regions_<digest of the regions>` in place of `<region>`. A build with options has one more folder, `options_<digest of the options>`, and the header of its file holds the options. The folder `networks/` holds a `CACHEDIR.TAG` file, so a backup tool can leave it out. A save also reads this tag: `save_as_scgraph` and `save_as_graphjson` refuse a file under a folder `networks/` that holds it.
 * **Built-in networks**: `<name>.graphjson` is a built-in network of release 3.6.0 that `load_geograph` downloaded. `<name>.scgraph` is its conversion, which the first load writes and later loads read. A damaged conversion is made again from the `.graphjson`.
 * **Network Releases**: `releases/<tag>/<name>.scgraph` is a network file that `load_geograph` downloaded from the network release `<tag>`, and `<name>.no_shapes.scgraph` is the same network without edge shapes. A file gets this name only after its content is checked, so a later load does not check it again. The guide [scgraph/pipelines/README.md](scgraph/pipelines/README.md), Part 4, shows the steps of a load.
-* **Atomic Writes**: A build writes into its work folder: `.work/<name>/<region>` of the cache directory, or the `work_dir` of the caller. A build with options has the same folder `options_<digest of the options>` in `.work/` as in `networks/`. It then moves the finished `.scgraph` file into the cache.
+* **Atomic Writes**: A build writes into its work folder: `.work/<name>.<region>` of the cache directory, or the `work_dir` of the caller. The name of this folder is the path of the network in `networks/`, with a dot between its parts, also for a build with options. It then moves the finished `.scgraph` file into the cache.
   * The file arrives beside its final place and takes its name in one step. `cache.json` is written the same way, after the file. `cache.json` therefore always names a whole file.
   * A build that succeeds removes its work folder. A build that fails keeps its work folder, with the downloaded sources. The next build resumes from it, and `rebuild=True` empties it first.
-  * The work folder holds `scgraph_work.json`: the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When `scgraph_work.json` gives other values, a build does not reuse the files, which may follow old rules. It empties its own folder first, and it refuses a folder that the caller gave until the caller passes `rebuild=True`. The other files of the folder are the downloaded sources (`sources/`) and the files of the steps, such as `ways.done` of the OpenStreetMap pipelines.
+  * One build of a network runs at a time. The build locks the file `networks/.<name>.<region>.lock`, and a second build of the same network raises a `RuntimeError`. A build in a `work_dir` of the caller also locks the file `scgraph_work.lock` of this folder. The system frees the lock of a process that dies.
+  * The work folder holds `scgraph_work.json`: the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When `scgraph_work.json` gives other values, a build does not reuse the files, which may follow old rules. It empties its own folder first, and it refuses a folder that the caller gave until the caller passes `rebuild=True`. It always refuses a folder of the caller that holds files but no `scgraph_work.json`. The other files of the folder are the downloaded sources (`sources/`) and the files of the steps, such as `ways.done` of the OpenStreetMap pipelines.
 * **Elevation tiles**: `elevation/skadi/<tile>.hgt.gz` is an elevation tile that `add_elevations` downloaded, such as `N19W100.hgt.gz`. A later call reads it from there. `clear_geograph_cache()` keeps it.
 * **Offline Operation**: With `SCGRAPH_OFFLINE=1` or `offline=True`, scgraph makes no network request. It loads only what the cache holds.
-* **Cache Management**: `GeoGraph.clear_geograph_cache()` removes the cached networks. It leaves every other file of the directory in place.
+* **Cache Management**: `GeoGraph.clear_geograph_cache()` removes the cached networks and the work folders. scgraph puts a `CACHEDIR.TAG` in the folders `networks/` and `releases/` when it creates them. A folder without this tag belongs to the user, and the method removes nothing in it. Every other file of the directory stays too.
 
 ---
 
@@ -847,7 +848,7 @@ shape_points (4): [495300000, 4500000, 495200000, 8000000]
 
 A mapped read does not check the values; the C++ graph checks node_first_edge_ids and edge_destination_node_ids when built. The read of a shape checks each edge with a reversed shape: it must have no shape point of its own, and its reverse edge must have some. Otherwise the read raises a `ValueError`.
 
-`read` does not check the weights. `GeoGraph._from_network_arrays` calls `metric.check_weights` for each metric other than `length`. This function refuses a weight below zero or not a number, with the kernel `check_edge_weights` (`metric_weights.hpp`). It reads each weight once, also in a mapped file. `read` does not check the digest (`content_sha256`), which names a cached file. `network_file.check_content` computes it again, to find a file cut or changed after its writing; `load_geograph` calls it after a download.
+`read` does not check the weights. `GeoGraph._from_network_arrays` calls `metric.check_weights` for each metric other than `length`, and `load_from_scgraph` calls it for `length`. This function refuses a weight below zero or not a number, with the kernel `check_edge_weights` (`metric_weights.hpp`). It reads each weight once, also in a mapped file. `read` does not check the digest (`content_sha256`), which names a cached file. `network_file.check_content` computes it again, to find a file cut or changed after its writing. `load_geograph` calls it after a download, and a user calls it with `GeoGraph.check_scgraph_file`.
 
 ### Node Mode Counts and Edge Class Ids
 

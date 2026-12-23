@@ -63,6 +63,11 @@ from scgraph.search.graph_utils import _active_kept_search, check_node_input
 _solver_entry_of_graph = weakref.WeakKeyDictionary()
 
 
+# bmsspy counts a distance in units of 1e-6, in a signed 64-bit integer. The largest
+# count is 2**63 - 1, which is a distance of 9.22e12.
+_MAX_DISTANCE = 9.2e12
+
+
 def drop_solver_of(graph: object) -> None:
     """Drop the solver of `graph`. The pure-Python `Graph` calls this function in
     `reset_cache()`: it has no count of its changes."""
@@ -118,6 +123,24 @@ def _read_graph_with_finite_weights(
     return graph_with_finite_weights, node_count
 
 
+def _check_largest_distance(graph_with_finite_weights: list[dict]) -> None:
+    # A shortest route leaves each node at most once. So no distance is above the
+    # sum of the largest weight of each node.
+    if (
+        sum(
+            max(edges.values(), default=0)
+            for edges in graph_with_finite_weights
+        )
+        > _MAX_DISTANCE
+    ):
+        raise ValueError(
+            "Graph.bmssp needs a graph without a very large weight: the largest"
+            " weight of the edges of each node, summed over the nodes, must be"
+            f" {_MAX_DISTANCE:g} or less. To close an edge, give it an infinite"
+            " weight."
+        )
+
+
 def _get_or_build_solver(
     graph: object,
     caller_graph: object,
@@ -141,6 +164,7 @@ def _get_or_build_solver(
         graph_with_finite_weights, node_count = _read_graph_with_finite_weights(
             graph, is_kept_search
         )
+        _check_largest_distance(graph_with_finite_weights)
         # bmsspy defines `BmsspC` without its compiled extension too, as a
         # class that raises when it is created.
         solver_class = (
@@ -190,8 +214,10 @@ def _search_with_bmsspy(
             for node_id, distance in start_distances.items()
             if isfinite(distance)
         }
+        graph_with_source = graph_with_finite_weights + [source_edges]
+        _check_largest_distance(graph_with_source)
         solver = type(solver)(
-            graph=graph_with_finite_weights + [source_edges],
+            graph=graph_with_source,
             use_constant_degree_graph=use_constant_degree_graph,
         )
         start_distance = 0
@@ -247,6 +273,7 @@ def bmssp(
         - Both builds of scgraph use the compiled solver of bmsspy (`BmsspC`) when bmsspy has its C++ extension, and its pure-Python solver (`Bmssp`) otherwise
         - The first call builds a solver, which holds its own copy of the graph (of the kept graph on a reduced graph). The graph keeps the solver, and its memory, until the next call after a change of the graph, or until the graph is deleted. `reset_cache()` drops it in the pure-Python build, but not in the C++ build
         - bmsspy rounds each weight and each distance to 6 decimals. So a weight of a path can differ from the weight that `dijkstra` gives by up to 5e-7 for each edge of the path, and a weight below 5e-7 counts as 0
+        - bmsspy cannot count a distance above 9.2e12. So this method raises a `ValueError` when the largest weight of the edges of each node, summed over the nodes, is above this limit. With several origin nodes, the largest start distance counts too. An infinite weight does not count: it closes its edge
         - With several origin nodes, the call builds one more solver for itself only, from a copy of the graph, because the pure-Python solver of bmsspy does not handle several origin nodes
 
     - Return a dictionary of various path information including:

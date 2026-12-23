@@ -18,6 +18,7 @@
 #include <string>
 #include <stdexcept>
 #include <memory>
+#include <numeric>
 #include <type_traits>
 #include <typeinfo>
 #include <tuple>
@@ -927,11 +928,15 @@ NB_MODULE(cpp, m) {
             if (new_cache.size() != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("Cache must be the same length as the graph");
             }
+            std::vector<int> node_ids(new_cache.size());
+            std::iota(node_ids.begin(), node_ids.end(), 0);
             std::unordered_map<int, TreeData> cache_map;
             for (size_t i = 0; i < new_cache.size(); ++i) {
                 const auto& item = new_cache[i];
                 if (!item.is_none() && !nb::isinstance<nb::int_>(item)) {
-                    cache_map[static_cast<int>(i)] = dict_to_tree_data(nb::cast<nb::dict>(item));
+                    TreeData tree = dict_to_tree_data(nb::cast<nb::dict>(item));
+                    check_paths_in_tree(tree, self.size(), node_ids);
+                    cache_map[static_cast<int>(i)] = std::move(tree);
                 }
             }
             self.set_cache(std::move(cache_map));
@@ -956,7 +961,6 @@ NB_MODULE(cpp, m) {
              nb::arg("weight"), nb::arg("symmetric") = false,
              "Add an edge to the graph")
         .def("remove_node", &Graph::remove_node,
-             nb::arg("symmetric_node") = false,
              "Remove the last node from the graph")
         .def("remove_edge", &Graph::remove_edge,
              nb::arg("origin_id"), nb::arg("destination_id"),
@@ -974,9 +978,14 @@ NB_MODULE(cpp, m) {
         // get_tree_path: accepts a dict (as returned by get_shortest_path_tree) and returns a dict
         .def("get_tree_path", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                   const nb::dict& tree_data, bool weight_only) -> nb::dict {
-            return graph_result_to_dict(
-                self.get_tree_path(origin_id, destination_id, dict_to_tree_data(tree_data), weight_only)
-            );
+            check_node_input(origin_id, self.size(), "Origin");
+            std::vector<int> destination_ids;
+            for (const auto& [node_id, exit_distance] : check_node_input(destination_id, self.size(), "Destination")) {
+                destination_ids.push_back(node_id);
+            }
+            const TreeData tree = dict_to_tree_data(tree_data);
+            check_paths_in_tree(tree, self.size(), destination_ids);
+            return graph_result_to_dict(self.get_tree_path(origin_id, destination_id, tree, weight_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("tree_data"), nb::arg("weight_only") = false,
            "Get the path from origin to destination using tree data")

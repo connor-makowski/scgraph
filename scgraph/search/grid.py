@@ -16,12 +16,29 @@ from scgraph.search.graph_utils import (
     list_graph_algorithms,
     supports_weight_only,
 )
-from math import ceil
+from math import ceil, floor
+import io
 import json
 import operator
 import os
 import pickle
 import zlib
+
+
+class _GridFileUnpickler(pickle.Unpickler):
+    """Reads the pickle of a grid file without running code of the file.
+
+    A pickle can name any function of Python, and `pickle.loads` calls it. A grid
+    file holds lists, tuples, dicts, texts and numbers only. The pickle format
+    writes them without a name, except `list`: the C++ `graph` is saved with it.
+    """
+
+    def find_class(self, module: str, name: str) -> type:
+        if (module, name) == ("builtins", "list"):
+            return list
+        raise pickle.UnpicklingError(
+            f"the file names {module}.{name}, which no grid holds"
+        )
 
 
 class GridGraph:
@@ -215,14 +232,10 @@ class GridGraph:
 
         # Calculate the 1d overlaps in x and y directions
         x_cells = list(
-            range(
-                int(min(xs) + min(0, x_off)), int(ceil(max(xs) + max(0, x_off)))
-            )
+            range(floor(min(xs) + min(0, x_off)), ceil(max(xs) + max(0, x_off)))
         )
         y_cells = list(
-            range(
-                int(min(ys) + min(0, y_off)), int(ceil(max(ys) + max(0, y_off)))
-            )
+            range(floor(min(ys) + min(0, y_off)), ceil(max(ys) + max(0, y_off)))
         )
 
         # Combine to get 2D cell overlaps
@@ -599,6 +612,12 @@ class GridGraph:
         algorithm_kwargs = (
             dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
         )
+        if algorithm_kwargs.get("weight_only") and not length_only:
+            # The search would give no path, and the result needs one
+            raise ValueError(
+                "algorithm_kwargs cannot hold weight_only=True: pass "
+                "length_only=True to get_route"
+            )
         raw_algorithm_fn = algorithm_fn
         if getattr(algorithm_fn, "_is_graph_algorithm", False):
             # A function of `@Graph.algorithm` takes the graph as `self`.
@@ -728,7 +747,7 @@ class GridGraph:
         Function:
 
         - Save the graph in a file, which `load_from_gridgraph` reads
-        - The file is a compressed pickle. Load only a file that you trust (see `load_from_gridgraph`)
+        - The file is a compressed pickle of lists, tuples, dicts, texts and numbers. `load_from_gridgraph` refuses a file with another type, such as a NumPy number in `shape`, `conn_data` or `blocks`
 
         Arguments:
 
@@ -765,7 +784,18 @@ class GridGraph:
                 "add_exterior_walls": self.add_exterior_walls,
                 "conn_data": self.conn_data,
             },
-            "graph_cache": self.graph_object.get_cache(),
+            # Plain dicts and lists, which every release can read
+            "graph_cache": [
+                (
+                    {
+                        key: list(value) if isinstance(value, list) else value
+                        for key, value in tree.items()
+                    }
+                    if isinstance(tree, dict)
+                    else tree
+                )
+                for tree in self.graph_object.get_cache()
+            ],
             "export_version": 1,
         }
         if include_blocks:
@@ -823,7 +853,7 @@ class GridGraph:
         Function:
 
         - A staticmethod to load the graph from a file that `save_as_gridgraph` wrote
-        - The file is a compressed pickle. Never load a file from an unknown source: loading a pickle runs the code that the file holds
+        - The file is a compressed pickle. The load reads only lists, tuples, dicts, texts and numbers, and runs no code of the file
 
         Arguments:
 
@@ -837,6 +867,10 @@ class GridGraph:
         - `GridGraph`
             - Type: GridGraph
             - What: The loaded graph object
+
+        Raises:
+
+        - `ValueError`: The file holds a type that no grid holds
         """
         if filename == "":
             raise ValueError("filename must be specified to load the graph")
@@ -846,7 +880,13 @@ class GridGraph:
             else filename + ".gridgraph"
         )
         with open(filename, "rb") as f:
-            import_data = pickle.loads(zlib.decompress(f.read()))
+            pickled_grid = io.BytesIO(zlib.decompress(f.read()))
+        try:
+            import_data = _GridFileUnpickler(pickled_grid).load()
+        except pickle.UnpicklingError as error:
+            raise ValueError(
+                f"{filename} is not a file of save_as_gridgraph: {error}"
+            ) from error
 
         # Check the version of the export
         if import_data["export_version"] != 1:

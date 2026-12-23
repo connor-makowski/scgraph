@@ -84,12 +84,15 @@ jobs:
       # A build that fails keeps its work folder, and the next build resumes from
       # it: it does not read the planet again. The runner is gone after a run, so a
       # failed run keeps the folder as the artifact `world-work`. A new run of the
-      # same tag starts from this artifact.
+      # same tag starts from this artifact. A pull request of a fork can upload an
+      # artifact of this name from a branch named as the tag. So the step takes only
+      # an artifact of a run on a branch of this repository.
       - name: Find the work of a failed run of this tag
         id: work
         run: |
           run_id=$(gh api "repos/$GH_REPO/actions/artifacts?name=world-work" -q \
-            "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$TAG\")]
+            "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$TAG\")
+              | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
              | sort_by(.created_at) | last | .workflow_run.id // \"\"")
           echo "work of a failed run: ${run_id:-none}"
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"

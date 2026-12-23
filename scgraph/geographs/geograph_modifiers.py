@@ -10,6 +10,10 @@ from scgraph.infrastructure.deprecations import (
     warn_deprecated,
     warn_deprecated_parameter,
 )
+from scgraph.infrastructure.read_only_values import (
+    ReadOnlyList,
+    build_read_only_table,
+)
 from scgraph.snapping.node_snapping import (
     LazyEveryNodeSnapIndex,
     get_connected_node_distances,
@@ -73,21 +77,12 @@ class GeoGraphModifiers:
             self._edge_classes.set_class(new_edges, edge_class)
             self._invalidate_metrics_on_edit()
 
-    def remove_node(
-        self, symmetric_node: bool = False
-    ) -> dict[int, int | float]:
+    def remove_node(self) -> dict[int, int | float]:
         """
         Function:
 
         - Remove the last node of the geograph: its edges, its point and its node mode
         - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
-
-        Optional Arguments:
-
-        - `symmetric_node`
-            - Type: bool
-            - What: Whether each edge to this node has an edge back from this node; if True, the removal reads the edges of this node only
-            - Default: False
 
         Returns:
 
@@ -97,9 +92,7 @@ class GeoGraphModifiers:
 
         - `RuntimeError`: The geograph has no node
         """
-        removed_edges = self.graph_object.remove_node(
-            symmetric_node=symmetric_node
-        )
+        removed_edges = self.graph_object.remove_node()
         self.nodes.pop()
         self.external_node_ids.forget_removed_nodes()
         self._edge_classes.forget_node(len(self.nodes))
@@ -204,6 +197,7 @@ class GeoGraphModifiers:
                 haversine(
                     self.nodes[closest_origin_idx],
                     self.nodes[closest_destination_idx],
+                    units=self.geograph_units,
                 )
                 * circuity
             )
@@ -341,7 +335,7 @@ class GeoGraphModifiers:
             edge_class,
         )
         self._invalidate_metrics_on_edit()
-        self.nodes.append(node)
+        self.nodes.append(ReadOnlyList(node))
         self.node_mode_ids.append(node_mode_id)
         self.snap_index = None
         return new_node_id
@@ -352,7 +346,9 @@ class GeoGraphModifiers:
             if node_mode.get("name") == name:
                 return node_mode_id
         check_node_mode_count(len(self.node_mode_table) + 1)
-        self.node_mode_table.append({"name": name})
+        self.node_mode_table = build_read_only_table(
+            [*self.node_mode_table, {"name": name}]
+        )
         return len(self.node_mode_table) - 1
 
     def remove_coord_node(self) -> None:
@@ -409,7 +405,11 @@ class GeoGraphModifiers:
         self.add_edge(
             origin_id=origin_id,
             destination_id=destination_id,
-            length=haversine(self.nodes[origin_id], self.nodes[destination_id]),
+            length=haversine(
+                self.nodes[origin_id],
+                self.nodes[destination_id],
+                units=self.geograph_units,
+            ),
             symmetric=symmetric,
             edge_class=edge_class,
         )

@@ -8,6 +8,7 @@ removes nodes and edges (`add_node`, `add_edge`, `remove_node`, `remove_edge`).
 `normalize_node_input` turns an origin or a destination into a dict of node ids and
 distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
+`check_paths_in_tree` checks a shortest path tree that the caller gives.
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
 builds. `check_hierarchy_options` checks the options of CH and TNR hierarchies
 for both builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
@@ -31,6 +32,7 @@ import operator
 
 from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.infrastructure.deprecations import warn_deprecated
+from scgraph.infrastructure.read_only_values import ReadOnlyDict, ReadOnlyList
 from scgraph.search.errors import NegativeCycleError
 from scgraph.search.graph_reduction import RoutesToTheBoundary
 from scgraph.search.reduction_rules import (
@@ -715,6 +717,58 @@ def check_node_input(
     return {check_node_id(node_input, node_count, node_name): 0.0}
 
 
+def check_paths_in_tree(
+    tree_data: dict, node_count: int, destination_ids: Iterable[int]
+) -> None:
+    """Check that a shortest path tree of the caller gives a path to each
+    destination.
+
+    Args:
+        tree_data: A tree, as `get_shortest_path_tree` returns it.
+        node_count: The number of nodes of the graph.
+        destination_ids: The node ids whose paths the check follows. A node of
+            two paths is read once.
+
+    Raises:
+        TypeError: A predecessor is not an integer.
+        ValueError: The tree does not have one predecessor and one weight for
+            each node, a predecessor is not in the graph, or the predecessors
+            form a cycle.
+    """
+    predecessors = tree_data["predecessors"]
+    if not len(predecessors) == len(tree_data["weights"]) == node_count:
+        raise ValueError(
+            "The tree must have one predecessor and one weight for each node "
+            "of the graph"
+        )
+    # The destination of the path that first reached each node. A path that
+    # comes back to a node of its own is a cycle.
+    destination_id_of_node = {}
+    for destination_id in destination_ids:
+        node_id = destination_id
+        while node_id != -1 and node_id not in destination_id_of_node:
+            destination_id_of_node[node_id] = destination_id
+            node_id = predecessors[node_id]
+            if node_id != -1:
+                check_node_id(node_id, node_count, "Predecessor")
+        if destination_id_of_node.get(node_id) == destination_id:
+            raise ValueError(
+                f"The predecessors of the tree form a cycle at node {node_id}"
+            )
+
+
+def build_read_only_tree(tree_data: dict) -> ReadOnlyDict:
+    """Return a shortest path tree that refuses every change, for the cache of a graph:
+    `get_cache` gives the trees of the cache to the caller."""
+    return ReadOnlyDict(
+        {
+            **tree_data,
+            "predecessors": ReadOnlyList(tree_data["predecessors"]),
+            "weights": ReadOnlyList(tree_data["weights"]),
+        }
+    )
+
+
 class GraphUtils:
     @property
     def graph(self) -> list[dict[int, int | float]]:
@@ -850,7 +904,14 @@ class GraphUtils:
         Returns:
 
         - The total weight of the path as an int or float
+
+        Raises:
+
+        - `TypeError`: A node id of `path` is not an integer
+        - `ValueError`: A node id of `path` is not in the graph, or the graph has no edge between two nodes that follow each other
         """
+        for node_id in path:
+            check_node_id(node_id, len(self._graph), "Path node")
         total = 0
         for origin, destination in zip(path, path[1:]):
             try:
@@ -915,15 +976,16 @@ class GraphUtils:
 
         - None
         """
+        # A walk without a cycle ends after at most one step for each node. The
+        # walk can enter a cycle that does not hold its first node.
         cycle_id = node_id
-        while True:
+        for _ in predecessor_matrix:
             cycle_id = predecessor_matrix[cycle_id]
             if cycle_id == -1:
                 return
-            if cycle_id == node_id:
-                raise NegativeCycleError(
-                    f"Cycle detected in the graph at node {node_id}"
-                )
+        raise NegativeCycleError(
+            f"Cycle detected in the graph at node {cycle_id}"
+        )
 
     def _ensure_inverse_graph(self) -> None:
         """
@@ -934,10 +996,13 @@ class GraphUtils:
             - This is useful for checking the connectivity of the graph and for algorithms that require the inverse graph
         """
         if getattr(self, "_inverse_graph", None) is None:
-            self._inverse_graph = [dict() for _ in range(len(self._graph))]
+            # The graph gets the inverse graph when it is complete: Ctrl+C or
+            # another thread can come in the middle of the loop.
+            inverse_graph = [dict() for _ in range(len(self._graph))]
             for origin_id, origin_dict in enumerate(self._graph):
                 for destination_id, distance in origin_dict.items():
-                    self._inverse_graph[destination_id][origin_id] = distance
+                    inverse_graph[destination_id][origin_id] = distance
+            self._inverse_graph = inverse_graph
 
     def _connected_check(self, origin_id: int = 0) -> bool:
         """
@@ -1063,8 +1128,9 @@ class GraphUtils:
 
         - A list of cached shortest path trees, where each tree is represented as a dictionary
             - If a tree is not cached for a specific node, the corresponding entry in the list will be 0
+            - The trees are read-only in pure Python, because the graph uses them. The C++ graph gives copies
         """
-        return self._cache
+        return list(self._cache)
 
     def set_cache(self, new_cache: list[dict | Literal[0]]) -> None:
         """
@@ -1083,13 +1149,21 @@ class GraphUtils:
         Raises:
 
         - `TypeError`: The cache is not a list
-        - `ValueError`: The cache does not have one entry per node of the graph
+        - `ValueError`: The cache does not have one entry per node of the graph, or a tree is not a tree of a graph with this count of nodes
         """
         if not isinstance(new_cache, list):
             raise TypeError("Cache must be a list")
         if len(new_cache) != len(self._graph):
             raise ValueError("Cache must be the same length as the graph")
-        self._cache = new_cache
+        for tree in new_cache:
+            if isinstance(tree, dict):
+                check_paths_in_tree(
+                    tree, len(self._graph), range(len(self._graph))
+                )
+        self._cache = [
+            build_read_only_tree(tree) if isinstance(tree, dict) else 0
+            for tree in new_cache
+        ]
 
     def get(self, node_id: int) -> dict[int, int | float]:
         """
@@ -1215,22 +1289,11 @@ class GraphModifiers:
             self._graph[destination_id][origin_id] = weight
         self._record_edit()
 
-    def remove_node(
-        self, symmetric_node: bool = False
-    ) -> dict[int, int | float]:
+    def remove_node(self) -> dict[int, int | float]:
         """
         Function:
 
         - Removes the last node from the graph
-
-        Optional Arguments:
-
-        - `symmetric_node`:
-            - Type: bool
-            - What: Whether the node being removed has symmetric edges
-                - Specifically: This should be True only if all inbound edges to this node are also outbound edges from this node
-            - Default: False
-            - If True, only uses outbound edges from this node to identify inbound edges to remove from other nodes.
 
         Returns:
 
@@ -1243,13 +1306,9 @@ class GraphModifiers:
         if len(self._graph) == 0:
             raise RuntimeError("Graph is empty, cannot remove node")
         node_id = len(self._graph) - 1
-        if symmetric_node:
-            for dest_id in self._graph[node_id].keys():
-                self._graph[dest_id].pop(node_id, None)
-        else:
-            for origin_dict in self._graph:
-                if node_id in origin_dict:
-                    origin_dict.pop(node_id)
+        for origin_dict in self._graph:
+            if node_id in origin_dict:
+                origin_dict.pop(node_id)
         removed_node = self._graph.pop()
         self._record_edit()
         return removed_node

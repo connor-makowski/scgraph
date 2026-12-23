@@ -21,6 +21,7 @@ from scgraph.network_distribution import (
 )
 from scgraph.network_distribution.cache_directory import (
     RELEASES_FOLDER,
+    create_cache_folder,
     get_released_file_name,
 )
 from scgraph.network_model import network_file
@@ -95,7 +96,7 @@ def fetch_released_file(
             )
         url = f"{_RELEASE_URL}/{tag}/{stem}.scgraph.gz"
         releases = cache_path.joinpath(RELEASES_FOLDER)
-        releases.mkdir(parents=True, exist_ok=True)
+        create_cache_folder(releases)
         compressed = None
         try:
             with files.write_atomically(

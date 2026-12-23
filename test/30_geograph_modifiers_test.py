@@ -88,7 +88,7 @@ def test_graph_drops_an_edge_and_a_node_removed_from_the_geograph():
     graph = g.graph
     graph[0]  # noqa: B018
     g.remove_edge(origin_id=0, destination_id=1)
-    g.remove_node(symmetric_node=True)
+    g.remove_node()
 
     assert graph == [{2: 200}, {0: 100}, {0: 200}]
 
@@ -179,7 +179,7 @@ def test_remove_coord_node_refuses_a_node_that_add_coord_node_did_not_add():
 # the id 3 of the removed node.
 def test_a_coord_node_added_after_remove_node_gets_a_new_external_id():
     g = _fresh()
-    g.remove_node(symmetric_node=True)
+    g.remove_node()
 
     g.add_coord_node(
         coord_dict={"latitude": 0.5, "longitude": 0.5}, auto_edge=False
@@ -190,7 +190,7 @@ def test_a_coord_node_added_after_remove_node_gets_a_new_external_id():
 
 def test_remove_coord_node_removes_a_node_added_after_remove_node():
     g = _fresh()
-    g.remove_node(symmetric_node=True)
+    g.remove_node()
     g.add_coord_node(
         coord_dict={"latitude": 0.5, "longitude": 0.5}, auto_edge=False
     )
@@ -222,7 +222,7 @@ def test_remove_coord_node_removes_a_node_added_before_a_copy(copy_geograph):
 def test_remove_node_removes_the_point_of_the_node():
     g = _fresh()
 
-    g.remove_node(symmetric_node=True)
+    g.remove_node()
 
     assert g.nodes == [[0, 0], [0, 1], [1, 0]]
 
@@ -283,6 +283,33 @@ def test_add_haversine_edge():
             "coordinate_path": [[0, 0], [0, 0], [1, 1], [1, 1]],
             "length": expected_dist,
         },
+    )
+
+
+@pytest.mark.parametrize(
+    "add_edge_without_length",
+    [
+        pytest.param(
+            lambda geograph: geograph.add_haversine_edge(0, 3),
+            id="add_haversine_edge",
+        ),
+        pytest.param(
+            lambda geograph: geograph.add_coord_edge(_ORIGIN, _DEST),
+            id="add_coord_edge",
+        ),
+    ],
+)
+def test_an_edge_added_without_a_length_has_its_length_in_the_units_of_the_geograph(
+    add_edge_without_length,
+):
+    geograph = GeoGraph(
+        nodes=deepcopy(_NODES), graph=deepcopy(_GRAPH), geograph_units="mi"
+    )
+
+    add_edge_without_length(geograph)
+
+    assert geograph.graph[0][3] == pytest.approx(
+        haversine(_NODES[0], _NODES[3], units="mi")
     )
 
 

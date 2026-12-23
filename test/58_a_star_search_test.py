@@ -1,3 +1,7 @@
+import pytest
+
+from helpers import CppGraph, needs_the_cpp_extension
+
 # A square lattice of 12 x 12 nodes; each node is linked to its neighbors in
 # its row and in its column by edges of length 1. The node at (row, column) has
 # the id `row * 12 + column`.
@@ -152,3 +156,22 @@ def test_a_star_returns_the_shortest_path_when_its_heuristic_calls_a_star(
         "path": [0, 1, 3, 4, 5],
         "weight": 4.0,
     }
+
+
+@needs_the_cpp_extension
+def test_a_star_raises_when_its_heuristic_changes_the_graph():
+    # A line of 9 nodes. The edit drops the reduction that the search reads.
+    line = CppGraph(
+        [{1: 1.0}]
+        + [{node - 1: 1.0, node + 1: 1.0} for node in range(1, 8)]
+        + [{7: 1.0}]
+    )
+    line.create_reduction(max_node_count_of_chain=2)
+
+    def heuristic_that_adds_an_edge(node, destination):
+        line.add_edge(0, 8, 1.0)
+        return 0.0
+
+    with pytest.raises(RuntimeError, match="changed during the search"):
+        line.a_star(0, 8, heuristic_fn=heuristic_that_adds_an_edge)
+    assert line.a_star(0, 8)["path"] == [0, 8]

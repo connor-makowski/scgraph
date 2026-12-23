@@ -1,4 +1,5 @@
 import random
+from contextlib import suppress
 
 import pytest
 from copy import deepcopy
@@ -225,11 +226,59 @@ def test_set_cache_loads_what_get_cache_returned(sample_graph, graph_class):
     assert fresh.get_cache() == cache
 
 
+def test_a_change_of_a_tree_of_get_cache_changes_no_later_route(
+    sample_graph, graph_class
+):
+    """The C++ graph gives a copy of the tree, and the pure-Python graph gives a
+    read-only tree."""
+    g = graph_class(sample_graph)
+    route = g.cached_shortest_path(origin_id=4, destination_id=3)
+
+    with suppress(TypeError):
+        g.get_cache()[4]["weights"][3] = 99.0
+
+    assert g.cached_shortest_path(origin_id=4, destination_id=3) == route
+
+
 def test_set_cache_refuses_a_cache_of_another_length(sample_graph, graph_class):
     """A cache has one entry per node: a longer cache belongs to another graph."""
     g = graph_class(sample_graph)
     with pytest.raises(ValueError):
         g.set_cache(g.get_cache() + [0])
+
+
+def test_set_cache_takes_none_for_a_node_without_a_tree(
+    sample_graph, graph_class
+):
+    g = graph_class(sample_graph)
+
+    g.set_cache([None] * 6)
+
+    assert g.cached_shortest_path(0, 3)["path"] == [0, 1, 2, 3]
+
+
+# The tree of the node 0 of the graph 0 -> 1 -> 2 has the predecessors
+# [-1, 0, 1]. Each list below is not a tree of a graph of three nodes.
+@pytest.mark.parametrize(
+    "predecessors",
+    [
+        pytest.param([-1, 0], id="a node without a predecessor"),
+        pytest.param([-1, 0, 3], id="a predecessor that is not in the graph"),
+        pytest.param([-1, 2, 1], id="a cycle"),
+    ],
+)
+def test_set_cache_refuses_a_tree_that_does_not_fit_the_graph(
+    graph_class, predecessors
+):
+    g = graph_class([{1: 1.0}, {2: 1.0}, {}])
+    tree = {
+        "origin_id": 0,
+        "predecessors": predecessors,
+        "weights": [0.0, 1.0, 2.0],
+    }
+
+    with pytest.raises(ValueError):
+        g.set_cache([tree, 0, 0])
 
 
 def test_set_cache_refuses_a_cache_that_is_not_a_list(

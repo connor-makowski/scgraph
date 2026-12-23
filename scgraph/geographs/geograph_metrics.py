@@ -10,6 +10,7 @@ of each metric reads.
 
 from dataclasses import replace
 from scgraph.infrastructure.argument_checks import check_is_bool
+from scgraph.infrastructure.build_lock import run_under_build_lock
 from scgraph.geometry.distances import get_units_per_km
 from scgraph.metrics.metric import (
     Metric,
@@ -1052,7 +1053,16 @@ class GeoGraphMetrics:
                     and not graph._has_reduction_settings
                 )
             ):
+                # Nothing is left to build, so the query needs no lock:
+                # `_build_reduction` sets the reduction of the geograph last.
                 return graph
+        return self._get_or_build_graph_object(metric, travel_profile_id)
+
+    @run_under_build_lock
+    def _get_or_build_graph_object(
+        self, metric: str, travel_profile_id: int | None
+    ) -> Graph:
+        # `_get_graph_object`, when the graph or its reduction may not be built
         metric_record = self._read_metric(
             metric, travel_profile_id=travel_profile_id
         )

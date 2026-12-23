@@ -1,4 +1,8 @@
 import json
+import os
+import pickle
+import zlib
+
 import pytest
 from scgraph import GridGraph
 
@@ -124,3 +128,17 @@ def test_grid_save_as_geojson_writes_each_edge_from_x_y_to_x_y(tmp_path):
         "properties": {"origin_idx": 0, "destination_idx": 1, "distance": 1.0},
         "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 0]]},
     }
+
+
+def test_load_from_gridgraph_refuses_a_file_that_runs_code(tmp_path):
+    class Hostile:
+        # The load of a pickle calls the function that __reduce__ gives.
+        def __reduce__(self):
+            return os.mkdir, (str(tmp_path / "made by the file"),)
+
+    hostile_file = tmp_path / "hostile.gridgraph"
+    hostile_file.write_bytes(zlib.compress(pickle.dumps(Hostile())))
+
+    with pytest.raises(ValueError, match="hostile.gridgraph"):
+        GridGraph.load_from_gridgraph(str(hostile_file))
+    assert not (tmp_path / "made by the file").exists()

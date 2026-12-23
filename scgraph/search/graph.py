@@ -127,6 +127,7 @@ from functools import partial
 from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin, sqrt
 from scgraph.infrastructure.array_checks import is_sorted_from_zero
+from scgraph.infrastructure.build_lock import BuildLock
 from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.search.errors import (
     NOT_CONNECTED_MESSAGE,
@@ -144,7 +145,9 @@ from scgraph.search.graph_utils import (
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
+    build_read_only_tree,
     check_hierarchy_options,
+    check_paths_in_tree,
     normalize_node_input,
     read_target_names,
 )
@@ -341,7 +344,25 @@ class GraphTrees:
         - A dictionary with the following keys:
             - `path`: A list of node ids in the order they are visited from the origin node to the destination node
             - `weight`: The weight of the path from the origin node to the destination node: the sum of the weights of its edges, plus the start and exit distances
+
+        Raises:
+
+        - `ValueError`: The origin or the destination is not in the graph, or `tree_data` is not a tree of a graph with this count of nodes
         """
+        _, dest_dict = self._input_check(origin_id, destination_id)
+        check_paths_in_tree(tree_data, len(self.graph), dest_dict)
+        return self._get_tree_path(
+            origin_id, destination_id, tree_data, weight_only
+        )
+
+    def _get_tree_path(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        tree_data: dict,
+        weight_only: bool = False,
+    ) -> dict:
+        """The path of `get_tree_path`, in a tree that needs no check."""
         origin_dict = normalize_node_input(origin_id)
         tree_orig_dict = normalize_node_input(tree_data["origin_id"])
 
@@ -1547,10 +1568,10 @@ class GraphAlgorithms:
                     max_descent_levels=0,
                 )
             if self._cache[orig_node] == 0:
-                self._cache[orig_node] = self._get_shortest_path_tree(
-                    self.search_graph, orig_node
+                self._cache[orig_node] = build_read_only_tree(
+                    self._get_shortest_path_tree(self.search_graph, orig_node)
                 )
-            return self.get_tree_path(
+            return self._get_tree_path(
                 origin_id=origin_id,
                 destination_id=destination_id,
                 tree_data=self._cache[orig_node],
@@ -1627,7 +1648,7 @@ class GraphAlgorithms:
         self._ensure_reduction()
         if self._reduction is None:
             tree = self._get_shortest_path_tree(self.search_graph, origin_id)
-            find_route = partial(self.get_tree_path, tree_data=tree)
+            find_route = partial(self._get_tree_path, tree_data=tree)
         else:
             # The call frees its tree when it returns, so the tree is on the
             # kept graph of the last level, where its build takes the least
@@ -1757,6 +1778,9 @@ class GraphAlgorithms:
         settings = self._ch_settings
         try:
             owner, level = self._select_hierarchy_owner()
+            # The level comes before the hierarchy, because another thread can
+            # read the hierarchy as soon as it is set
+            self._ch_hierarchy_level = level
             if owner is not None:
                 self._ch_graph = CHGraph(
                     graph=owner._kept_graph,
@@ -1764,9 +1788,7 @@ class GraphAlgorithms:
                     # The heuristic gets the id of a node in the hierarchy.
                     heuristic_fn=settings.heuristic_fn,
                 )
-                self._ch_hierarchy_level = level
                 return self._ch_graph
-            self._ch_hierarchy_level = 0
             self._ch_graph = CHGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1787,6 +1809,7 @@ class GraphAlgorithms:
         settings = self._tnr_settings
         try:
             owner, level = self._select_hierarchy_owner()
+            self._tnr_hierarchy_level = level
             if owner is not None:
                 n_transit = min(
                     settings.num_transit_nodes,
@@ -1799,9 +1822,7 @@ class GraphAlgorithms:
                     # The heuristic gets the id of a node in the hierarchy.
                     heuristic_fn=settings.heuristic_fn,
                 )
-                self._tnr_hierarchy_level = level
                 return self._tnr_graph
-            self._tnr_hierarchy_level = 0
             self._tnr_graph = TNRGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -2189,6 +2210,7 @@ class Graph(
         self._reduction_settings = None
         self._ch_settings = None
         self._tnr_settings = None
+        self._build_lock = BuildLock()
         self.reset_cache()
         if validate:
             self.validate()
@@ -2351,7 +2373,7 @@ class Graph(
         """Return the cached shortest path trees. On a reduced graph, the call
         expands each tree of the kept nodes of level 1 to a tree with one entry
         for each node of the graph, without changing the cache."""
-        result = list(super().get_cache())
+        result = super().get_cache()
         if self._kept_cache and self._reduction is not None:
             # The trees hold the kept ids of level 1.
             kept_ids = self._kept_node_ids

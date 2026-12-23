@@ -15,9 +15,11 @@ import os
 import re
 import shutil
 import string
+import sys
 import types
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -39,7 +41,7 @@ from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
     NETWORKS_FOLDER,
     WORK_FOLDER,
-    create_networks_folder,
+    create_cache_folder,
     find_cached_file,
     get_build_folder,
     resolve_cache_dir,
@@ -635,11 +637,13 @@ def build_network_file(
             a pipeline with regions, given to another pipeline, not valid, or one has
             no source. Several regions are given to a pipeline whose download takes
             one URL. An option is unknown to the pipeline, or a required one is
-            missing. With `offline`: `rebuild` is true, or scgraph cannot
-            read the cached file.
+            missing. `work_dir` holds the cache directory. With `offline`: `rebuild`
+            is true, or scgraph cannot read the cached file.
         FileNotFoundError: The network is not in the cache, with `offline`.
         RuntimeError: `work_dir` holds the files of a build of another version, and
-            `rebuild` is false.
+            `rebuild` is false. `work_dir` holds files but no `scgraph_work.json`.
+            Another call builds the same network, or uses the same `work_dir`, at the
+            same time.
         Exception: The error that `check_built_file_fn` raises.
         requests.HTTPError: A source cannot be downloaded.
     """
@@ -648,6 +652,14 @@ def build_network_file(
     regions = _resolve_regions(pipeline, name, regions)
     options, build_options = _resolve_options(pipeline, name, pipeline_options)
     cache = resolve_cache_dir(cache_dir)
+    if work_dir:
+        # A link to another disk stays: the build empties the folder behind it
+        work_dir = Path(work_dir).resolve()
+        if cache.resolve().is_relative_to(work_dir):
+            raise ValueError(
+                f"work_dir ({work_dir}) holds the cache directory ({cache}), and a "
+                "build may empty its work folder. Give another folder as work_dir"
+            )
     build_folder = get_build_folder(name, regions, options)
     folder = cache.joinpath(NETWORKS_FOLDER, build_folder)
     # cache.json names the network file, which is named by its content
@@ -657,20 +669,104 @@ def build_network_file(
             check_built_file_fn(str(cached_file))
         return str(cached_file)
 
-    create_networks_folder(cache)
+    create_cache_folder(cache.joinpath(NETWORKS_FOLDER))
+    work_lock = nullcontext()
+    if work_dir:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        names = {path.name for path in work_dir.iterdir()} - {_WORK_LOCK}
+        if names and _WORK_JSON not in names:
+            raise RuntimeError(
+                f"{work_dir} holds files, but no {_WORK_JSON} of an earlier build. "
+                "Give an empty folder as work_dir"
+            )
+        work_lock = _lock_file(
+            work_dir.joinpath(_WORK_LOCK),
+            "Another build uses this work_dir now. Wait for its end, or give "
+            "another work_dir",
+        )
+    lock_name = f".{'.'.join(build_folder.parts)}.lock"
+    network_lock = _lock_file(
+        cache.joinpath(NETWORKS_FOLDER, lock_name),
+        "Another call builds this network now. Wait for its end, then call again: "
+        "the cache then holds the network",
+    )
+    with network_lock, work_lock:
+        return _build_into_cache(
+            pipeline,
+            name,
+            regions,
+            options,
+            build_options,
+            cache,
+            build_folder,
+            cached_file,
+            work_dir,
+            rebuild,
+            offline,
+            check_built_file_fn,
+        )
+
+
+# The file that says which build left a work folder, and the file that the running
+# build locks in a `work_dir` of the caller
+_WORK_JSON = "scgraph_work.json"
+_WORK_LOCK = "scgraph_work.lock"
+
+
+@contextmanager
+def _lock_file(path: Path, refusal: str) -> Iterator[None]:
+    """Hold the lock of a file during a build. The system frees the lock of a process
+    that dies. The empty file stays, because another call may have opened it.
+
+    Args:
+        path: The path of the file. The function creates it.
+        refusal: The message of the error.
+
+    Raises:
+        RuntimeError: Another call holds the lock.
+    """
+    with open(path, "ab") as file:
+        try:
+            # Each of the two modules exists on one platform only
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):  # Linux and Mac, Windows
+            raise RuntimeError(f"{refusal} (lock: {path})") from None
+        yield
+
+
+def _build_into_cache(
+    pipeline: types.ModuleType,
+    name: str,
+    regions: list[str] | None,
+    options: dict,
+    build_options: dict,
+    cache: Path,
+    build_folder: Path,
+    cached_file: Path | None,
+    work_dir: Path | None,
+    rebuild: bool,
+    offline: bool,
+    check_built_file_fn: Callable[[str], None] | None,
+) -> str:
+    """Build a network and store it in the cache, for `build_network_file`, which
+    resolves the arguments and holds the lock of the network."""
     # The time of the download is the only clock time of a build. It goes into
     # cache.json, not into the network file.
     downloaded = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    work = (
-        Path(work_dir)
-        if work_dir
-        else cache.joinpath(WORK_FOLDER, build_folder)
-    )
+    # One folder for each build, never inside the folder of another build
+    work = work_dir or cache.joinpath(WORK_FOLDER, ".".join(build_folder.parts))
     # A work folder serves one pipeline, version, list of regions, set of options and
     # scgraph version. After an upgrade, its files may follow old rules, so the
     # build does not resume from them. It empties its own folder. A folder of the
     # caller may hold other files: the caller empties it with `rebuild`.
-    stamp = work.joinpath("scgraph_work.json")
+    stamp = work.joinpath(_WORK_JSON)
     built_by = pipelines.build_metadata(
         name, regions, pipeline.PIPELINE_VERSION, [], options=options
     )
@@ -681,15 +777,21 @@ def build_network_file(
     try:
         is_stale = json.loads(stamp.read_text()) != built_by
     except (OSError, ValueError):
-        is_stale = False
+        # An empty `work_dir` has no stamp yet
+        is_stale = work_dir is None or stamp.exists()
     if is_stale and work_dir and not rebuild:
         raise RuntimeError(
             f"{work} holds the files of another build (see {stamp.name}). Pass "
             "rebuild=True to empty this folder, or give another work_dir"
         )
-    if rebuild or is_stale:
-        shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True, exist_ok=True)
+    if rebuild or is_stale:
+        # The folder itself stays: it can be the root of a disk
+        for path in list(work.iterdir()):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            elif path.name != _WORK_LOCK:
+                path.unlink()
     stamp.write_text(json.dumps(built_by))
     building = work.joinpath(f"{name}.scgraph")
     try:
@@ -720,7 +822,11 @@ def build_network_file(
         if check_built_file_fn:
             check_built_file_fn(str(building))
         built_file = _move_into_cache(
-            building, digest, folder, downloaded, cached_file
+            building,
+            digest,
+            cache.joinpath(NETWORKS_FOLDER, build_folder),
+            downloaded,
+            cached_file,
         )
         logger.info(
             "Built %s. Credit: %s (%s)",

@@ -306,7 +306,7 @@ def test_the_pinned_network_release_refuses_a_file_that_scgraph_does_not_record(
     with pytest.raises(ValueError, match="content_sha256"):
         GeoGraph.load_geograph("europe", cache_dir=str(cache))
 
-    assert list_files(cache) == set()
+    assert list_files(cache) == {"releases/CACHEDIR.TAG"}
 
 
 def _cut_short(compressed):
@@ -326,7 +326,7 @@ def _replace_by_a_web_page(compressed):
 @pytest.mark.parametrize(
     "damage", [_cut_short, _change_one_byte, _replace_by_a_web_page]
 )
-def test_a_damaged_download_is_refused_and_leaves_no_file_in_the_cache(
+def test_a_damaged_download_is_refused_and_leaves_no_network_in_the_cache(
     releases, cache, tmp_path, damage
 ):
     releases.files[EUROPE_FILE] = damage(_compress_small_network(tmp_path))
@@ -336,7 +336,7 @@ def test_a_damaged_download_is_refused_and_leaves_no_file_in_the_cache(
             "europe", cache_dir=str(cache), network_release=OTHER_TAG
         )
 
-    assert list_files(cache) == set()
+    assert list_files(cache) == {"releases/CACHEDIR.TAG"}
 
 
 def test_offline_refuses_a_network_that_is_not_in_the_cache(
