@@ -8,6 +8,7 @@ geograph with `_from_network_arrays`, and every save writes the arrays that
 `_get_network_arrays` gives.
 """
 
+import warnings
 from array import array
 from math import isfinite
 from typing import TYPE_CHECKING, Literal, cast
@@ -141,10 +142,14 @@ class GeoGraphArrays:
                 *edge_arrays[:2],
                 **values_of_edges,
             )
+        names_of_metrics_left_out = []
         for row in metric_table[1:]:
             name = row["name"]
             if "definition" in row:
-                geograph._create_metric_of_header(row)
+                if not geograph._try_to_create_metric_of_header(
+                    row, names_of_metrics_left_out
+                ):
+                    names_of_metrics_left_out.append(name)
                 continue
             weights = arrays[f"metric_{name}"]
             check_weights(name, weights, *edge_arrays[:2])
@@ -154,6 +159,13 @@ class GeoGraphArrays:
                 row.get("description"),
                 weights,
                 row["off_graph_weight_per_km"],
+            )
+        if names_of_metrics_left_out:
+            warnings.warn(
+                f"The load left out the metrics {names_of_metrics_left_out} of the file: "
+                "this version of scgraph does not know an argument of their "
+                "definition. Upgrade scgraph to use them",
+                stacklevel=3,
             )
         geograph._length_description = metric_table[0].get("description")
         geograph.metadata = {

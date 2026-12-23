@@ -255,6 +255,14 @@ def test_the_travel_times_of_an_osmnx_graph_are_the_metric_travel_time(
     ]
 
 
+@pytest.mark.parametrize("length", [-5, float("nan")])
+def test_an_osmnx_edge_without_a_valid_length_is_refused(length):
+    graph = _OSMnxGraph(PLACES, [(WEST, EAST, {"length": length})])
+
+    with pytest.raises(ValueError, match="edge from 1 to 2"):
+        GeoGraph.load_from_osmnx_graph(graph)
+
+
 def test_a_route_by_travel_time_is_the_fastest_and_has_its_km_as_length():
     town = GeoGraph.load_from_osmnx_graph(TOWN)
 

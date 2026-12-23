@@ -139,6 +139,11 @@ def read_edge_pieces(
         )
         total_km = sum(km for _, _, km, _, _ in edge_pieces)
         weights = [float(data["length"]) / METERS_PER_KM]
+        if not weights[0] >= 0:  # also refuses NaN
+            raise ValueError(
+                f"The edge from {origin} to {destination} must have a length of 0 "
+                f"or more, not {data['length']!r}"
+            )
         if has_travel_times:
             weights.append(float(data["travel_time"]))
         point_of_vertex = dict(vertices)

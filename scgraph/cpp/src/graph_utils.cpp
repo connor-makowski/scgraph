@@ -254,11 +254,20 @@ const CsrGraph& GraphUtils::get_inverse_graph() {
     return inverse_graph;
 }
 
+static void check_weight(double weight) {
+    if (std::isnan(weight)) {
+        throw std::invalid_argument("weight must not be NaN");
+    }
+}
+
 int GraphUtils::add_node(const std::vector<int32_t>& edge_destination_node_ids, const std::vector<double>& weights,
                          bool symmetric) {
-    // Every key is checked before the graph changes, so a wrong key leaves it whole
+    // Every edge is checked before the graph changes, so a wrong edge leaves it whole
     for (int32_t destination_id : edge_destination_node_ids) {
         check_node_id(destination_id, size(), "Destination node");
+    }
+    for (double weight : weights) {
+        check_weight(weight);
     }
     std::vector<std::pair<int, double>> edges;
     edges.reserve(edge_destination_node_ids.size());
@@ -283,9 +292,7 @@ int GraphUtils::add_node(const std::vector<int32_t>& edge_destination_node_ids, 
 void GraphUtils::add_edge(int origin_id, int destination_id, double weight, bool symmetric) {
     check_node_id(origin_id, size(), "Origin node");
     check_node_id(destination_id, size(), "Destination node");
-    if (std::isnan(weight)) {
-        throw std::invalid_argument("weight must not be NaN");
-    }
+    check_weight(weight);
     if (origin_id == destination_id) {
         return;
     }
