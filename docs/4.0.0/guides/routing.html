@@ -1,0 +1,1156 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="generator" content="pdoc 16.0.0"/>
+    <title>guides.routing API documentation</title>
+
+    <style>/*! * Bootstrap Reboot v5.0.0 (https://getbootstrap.com/) * Copyright 2011-2021 The Bootstrap Authors * Copyright 2011-2021 Twitter, Inc. * Licensed under MIT (https://github.com/twbs/bootstrap/blob/main/LICENSE) * Forked from Normalize.css, licensed MIT (https://github.com/necolas/normalize.css/blob/master/LICENSE.md) */*,::after,::before{box-sizing:border-box}@media (prefers-reduced-motion:no-preference){:root{scroll-behavior:smooth}}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans","Liberation Sans",sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:1rem;font-weight:400;line-height:1.5;color:#212529;background-color:#fff;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}hr{margin:1rem 0;color:inherit;background-color:currentColor;border:0;opacity:.25}hr:not([size]){height:1px}h1,h2,h3,h4,h5,h6{margin-top:0;margin-bottom:.5rem;font-weight:500;line-height:1.2}h1{font-size:calc(1.375rem + 1.5vw)}@media (min-width:1200px){h1{font-size:2.5rem}}h2{font-size:calc(1.325rem + .9vw)}@media (min-width:1200px){h2{font-size:2rem}}h3{font-size:calc(1.3rem + .6vw)}@media (min-width:1200px){h3{font-size:1.75rem}}h4{font-size:calc(1.275rem + .3vw)}@media (min-width:1200px){h4{font-size:1.5rem}}h5{font-size:1.25rem}h6{font-size:1rem}p{margin-top:0;margin-bottom:1rem}abbr[data-bs-original-title],abbr[title]{-webkit-text-decoration:underline dotted;text-decoration:underline dotted;cursor:help;-webkit-text-decoration-skip-ink:none;text-decoration-skip-ink:none}address{margin-bottom:1rem;font-style:normal;line-height:inherit}ol,ul{padding-left:2rem}dl,ol,ul{margin-top:0;margin-bottom:1rem}ol ol,ol ul,ul ol,ul ul{margin-bottom:0}dt{font-weight:700}dd{margin-bottom:.5rem;margin-left:0}blockquote{margin:0 0 1rem}b,strong{font-weight:bolder}small{font-size:.875em}mark{padding:.2em;background-color:#fcf8e3}sub,sup{position:relative;font-size:.75em;line-height:0;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}a{color:#0d6efd;text-decoration:underline}a:hover{color:#0a58ca}a:not([href]):not([class]),a:not([href]):not([class]):hover{color:inherit;text-decoration:none}code,kbd,pre,samp{font-family:SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;font-size:1em;direction:ltr;unicode-bidi:bidi-override}pre{display:block;margin-top:0;margin-bottom:1rem;overflow:auto;font-size:.875em}pre code{font-size:inherit;color:inherit;word-break:normal}code{font-size:.875em;color:#d63384;word-wrap:break-word}a>code{color:inherit}kbd{padding:.2rem .4rem;font-size:.875em;color:#fff;background-color:#212529;border-radius:.2rem}kbd kbd{padding:0;font-size:1em;font-weight:700}figure{margin:0 0 1rem}img,svg{vertical-align:middle}table{caption-side:bottom;border-collapse:collapse}caption{padding-top:.5rem;padding-bottom:.5rem;color:#6c757d;text-align:left}th{text-align:inherit;text-align:-webkit-match-parent}tbody,td,tfoot,th,thead,tr{border-color:inherit;border-style:solid;border-width:0}label{display:inline-block}button{border-radius:0}button:focus:not(:focus-visible){outline:0}button,input,optgroup,select,textarea{margin:0;font-family:inherit;font-size:inherit;line-height:inherit}button,select{text-transform:none}[role=button]{cursor:pointer}select{word-wrap:normal}select:disabled{opacity:1}[list]::-webkit-calendar-picker-indicator{display:none}[type=button],[type=reset],[type=submit],button{-webkit-appearance:button}[type=button]:not(:disabled),[type=reset]:not(:disabled),[type=submit]:not(:disabled),button:not(:disabled){cursor:pointer}::-moz-focus-inner{padding:0;border-style:none}textarea{resize:vertical}fieldset{min-width:0;padding:0;margin:0;border:0}legend{float:left;width:100%;padding:0;margin-bottom:.5rem;font-size:calc(1.275rem + .3vw);line-height:inherit}@media (min-width:1200px){legend{font-size:1.5rem}}legend+*{clear:left}::-webkit-datetime-edit-day-field,::-webkit-datetime-edit-fields-wrapper,::-webkit-datetime-edit-hour-field,::-webkit-datetime-edit-minute,::-webkit-datetime-edit-month-field,::-webkit-datetime-edit-text,::-webkit-datetime-edit-year-field{padding:0}::-webkit-inner-spin-button{height:auto}[type=search]{outline-offset:-2px;-webkit-appearance:textfield}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-color-swatch-wrapper{padding:0}::file-selector-button{font:inherit}::-webkit-file-upload-button{font:inherit;-webkit-appearance:button}output{display:inline-block}iframe{border:0}summary{display:list-item;cursor:pointer}progress{vertical-align:baseline}[hidden]{display:none!important}</style>
+    <style>/*! syntax-highlighting.css */pre{line-height:125%;}span.linenos{color:inherit; background-color:transparent; padding-left:5px; padding-right:20px;}.pdoc-code .hll{background-color:#ffffcc}.pdoc-code{background:#f8f8f8;}.pdoc-code .c{color:#3D7B7B; font-style:italic}.pdoc-code .err{border:1px solid #FF0000}.pdoc-code .k{color:#008000; font-weight:bold}.pdoc-code .o{color:#666666}.pdoc-code .ch{color:#3D7B7B; font-style:italic}.pdoc-code .cm{color:#3D7B7B; font-style:italic}.pdoc-code .cp{color:#9C6500}.pdoc-code .cpf{color:#3D7B7B; font-style:italic}.pdoc-code .c1{color:#3D7B7B; font-style:italic}.pdoc-code .cs{color:#3D7B7B; font-style:italic}.pdoc-code .gd{color:#A00000}.pdoc-code .ge{font-style:italic}.pdoc-code .gr{color:#E40000}.pdoc-code .gh{color:#000080; font-weight:bold}.pdoc-code .gi{color:#008400}.pdoc-code .go{color:#717171}.pdoc-code .gp{color:#000080; font-weight:bold}.pdoc-code .gs{font-weight:bold}.pdoc-code .gu{color:#800080; font-weight:bold}.pdoc-code .gt{color:#0044DD}.pdoc-code .kc{color:#008000; font-weight:bold}.pdoc-code .kd{color:#008000; font-weight:bold}.pdoc-code .kn{color:#008000; font-weight:bold}.pdoc-code .kp{color:#008000}.pdoc-code .kr{color:#008000; font-weight:bold}.pdoc-code .kt{color:#B00040}.pdoc-code .m{color:#666666}.pdoc-code .s{color:#BA2121}.pdoc-code .na{color:#687822}.pdoc-code .nb{color:#008000}.pdoc-code .nc{color:#0000FF; font-weight:bold}.pdoc-code .no{color:#880000}.pdoc-code .nd{color:#AA22FF}.pdoc-code .ni{color:#717171; font-weight:bold}.pdoc-code .ne{color:#CB3F38; font-weight:bold}.pdoc-code .nf{color:#0000FF}.pdoc-code .nl{color:#767600}.pdoc-code .nn{color:#0000FF; font-weight:bold}.pdoc-code .nt{color:#008000; font-weight:bold}.pdoc-code .nv{color:#19177C}.pdoc-code .ow{color:#AA22FF; font-weight:bold}.pdoc-code .w{color:#bbbbbb}.pdoc-code .mb{color:#666666}.pdoc-code .mf{color:#666666}.pdoc-code .mh{color:#666666}.pdoc-code .mi{color:#666666}.pdoc-code .mo{color:#666666}.pdoc-code .sa{color:#BA2121}.pdoc-code .sb{color:#BA2121}.pdoc-code .sc{color:#BA2121}.pdoc-code .dl{color:#BA2121}.pdoc-code .sd{color:#BA2121; font-style:italic}.pdoc-code .s2{color:#BA2121}.pdoc-code .se{color:#AA5D1F; font-weight:bold}.pdoc-code .sh{color:#BA2121}.pdoc-code .si{color:#A45A77; font-weight:bold}.pdoc-code .sx{color:#008000}.pdoc-code .sr{color:#A45A77}.pdoc-code .s1{color:#BA2121}.pdoc-code .ss{color:#19177C}.pdoc-code .bp{color:#008000}.pdoc-code .fm{color:#0000FF}.pdoc-code .vc{color:#19177C}.pdoc-code .vg{color:#19177C}.pdoc-code .vi{color:#19177C}.pdoc-code .vm{color:#19177C}.pdoc-code .il{color:#666666}</style>
+    <style>/*! theme.css */:root{--pdoc-background:#fff;}.pdoc{--text:#212529;--muted:#6c757d;--link:#3660a5;--link-hover:#1659c5;--code:#f8f8f8;--active:#fff598;--accent:#eee;--accent2:#c1c1c1;--nav-hover:rgba(255, 255, 255, 0.5);--name:#0066BB;--def:#008800;--annotation:#007020;}</style>
+    <style>/*! layout.css */html, body{width:100%;height:100%;}html, main{scroll-behavior:smooth;}body{background-color:var(--pdoc-background);}@media (max-width:769px){#navtoggle{cursor:pointer;position:absolute;width:50px;height:40px;top:1rem;right:1rem;border-color:var(--text);color:var(--text);display:flex;opacity:0.8;z-index:999;}#navtoggle:hover{opacity:1;}#togglestate + div{display:none;}#togglestate:checked + div{display:inherit;}main, header{padding:2rem 3vw;}header + main{margin-top:-3rem;}.git-button{display:none !important;}nav input[type="search"]{max-width:77%;}nav input[type="search"]:first-child{margin-top:-6px;}nav input[type="search"]:valid ~ *{display:none !important;}}@media (min-width:770px){:root{--sidebar-width:clamp(12.5rem, 28vw, 22rem);}nav{position:fixed;overflow:auto;height:100vh;width:var(--sidebar-width);}main, header{padding:3rem 2rem 3rem calc(var(--sidebar-width) + 3rem);width:calc(54rem + var(--sidebar-width));max-width:100%;}header + main{margin-top:-4rem;}#navtoggle{display:none;}}#togglestate{position:absolute;height:0;opacity:0;}nav.pdoc{--pad:clamp(0.5rem, 2vw, 1.75rem);--indent:1.5rem;background-color:var(--accent);border-right:1px solid var(--accent2);box-shadow:0 0 20px rgba(50, 50, 50, .2) inset;padding:0 0 0 var(--pad);overflow-wrap:anywhere;scrollbar-width:thin; scrollbar-color:var(--accent2) transparent; z-index:1}nav.pdoc::-webkit-scrollbar{width:.4rem; }nav.pdoc::-webkit-scrollbar-thumb{background-color:var(--accent2); }nav.pdoc > div{padding:var(--pad) 0;}nav.pdoc .module-list-button{display:inline-flex;align-items:center;color:var(--text);border-color:var(--muted);margin-bottom:1rem;}nav.pdoc .module-list-button:hover{border-color:var(--text);}nav.pdoc input[type=search]{display:block;outline-offset:0;width:calc(100% - var(--pad));}nav.pdoc .logo{max-width:calc(100% - var(--pad));max-height:35vh;display:block;margin:0 auto 1rem;transform:translate(calc(-.5 * var(--pad)), 0);}nav.pdoc ul{list-style:none;padding-left:0;}nav.pdoc > div > ul{margin-left:calc(0px - var(--pad));}nav.pdoc li a{padding:.2rem 0 .2rem calc(var(--pad) + var(--indent));}nav.pdoc > div > ul > li > a{padding-left:var(--pad);}nav.pdoc li{transition:all 100ms;}nav.pdoc li:hover{background-color:var(--nav-hover);}nav.pdoc a, nav.pdoc a:hover{color:var(--text);}nav.pdoc a{display:block;}nav.pdoc > h2:first-of-type{margin-top:1.5rem;}nav.pdoc .class:before{content:"class ";color:var(--muted);}nav.pdoc .function:after{content:"()";color:var(--muted);}nav.pdoc footer:before{content:"";display:block;width:calc(100% - var(--pad));border-top:solid var(--accent2) 1px;margin-top:1.5rem;padding-top:.5rem;}nav.pdoc footer{font-size:small;}</style>
+    <style>/*! content.css */.pdoc{color:var(--text);box-sizing:border-box;line-height:1.5;background:none;}.pdoc .pdoc-button{cursor:pointer;display:inline-block;border:solid black 1px;border-radius:2px;font-size:.75rem;padding:calc(0.5em - 1px) 1em;transition:100ms all;}.pdoc .alert{padding:1rem 1rem 1rem calc(1.5rem + 24px);border:1px solid transparent;border-radius:.25rem;background-repeat:no-repeat;background-position:.75rem center;margin-bottom:1rem;}.pdoc .alert > em{display:none;}.pdoc .alert > *:last-child{margin-bottom:0;}.pdoc .alert.note{color:#084298;background-color:#cfe2ff;border-color:#b6d4fe;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23084298%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M8%2016A8%208%200%201%200%208%200a8%208%200%200%200%200%2016zm.93-9.412-1%204.705c-.07.34.029.533.304.533.194%200%20.487-.07.686-.246l-.088.416c-.287.346-.92.598-1.465.598-.703%200-1.002-.422-.808-1.319l.738-3.468c.064-.293.006-.399-.287-.47l-.451-.081.082-.381%202.29-.287zM8%205.5a1%201%200%201%201%200-2%201%201%200%200%201%200%202z%22/%3E%3C/svg%3E");}.pdoc .alert.tip{color:#0a3622;background-color:#d1e7dd;border-color:#a3cfbb;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%230a3622%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M2%206a6%206%200%201%201%2010.174%204.31c-.203.196-.359.4-.453.619l-.762%201.769A.5.5%200%200%201%2010.5%2013a.5.5%200%200%201%200%201%20.5.5%200%200%201%200%201l-.224.447a1%201%200%200%201-.894.553H6.618a1%201%200%200%201-.894-.553L5.5%2015a.5.5%200%200%201%200-1%20.5.5%200%200%201%200-1%20.5.5%200%200%201-.46-.302l-.761-1.77a2%202%200%200%200-.453-.618A5.98%205.98%200%200%201%202%206m6-5a5%205%200%200%200-3.479%208.592c.263.254.514.564.676.941L5.83%2012h4.342l.632-1.467c.162-.377.413-.687.676-.941A5%205%200%200%200%208%201%22/%3E%3C/svg%3E");}.pdoc .alert.important{color:#055160;background-color:#cff4fc;border-color:#9eeaf9;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23055160%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M2%200a2%202%200%200%200-2%202v12a2%202%200%200%200%202%202h12a2%202%200%200%200%202-2V2a2%202%200%200%200-2-2zm6%204c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%204.995A.905.905%200%200%201%208%204m.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2%22/%3E%3C/svg%3E");}.pdoc .alert.warning{color:#664d03;background-color:#fff3cd;border-color:#ffecb5;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23664d03%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M8.982%201.566a1.13%201.13%200%200%200-1.96%200L.165%2013.233c-.457.778.091%201.767.98%201.767h13.713c.889%200%201.438-.99.98-1.767L8.982%201.566zM8%205c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%205.995A.905.905%200%200%201%208%205zm.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2z%22/%3E%3C/svg%3E");}.pdoc .alert.caution{color:#842029;background-color:#f8d7da;border-color:#f5c2c7;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23842029%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M11.46.146A.5.5%200%200%200%2011.107%200H4.893a.5.5%200%200%200-.353.146L.146%204.54A.5.5%200%200%200%200%204.893v6.214a.5.5%200%200%200%20.146.353l4.394%204.394a.5.5%200%200%200%20.353.146h6.214a.5.5%200%200%200%20.353-.146l4.394-4.394a.5.5%200%200%200%20.146-.353V4.893a.5.5%200%200%200-.146-.353zM8%204c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%204.995A.905.905%200%200%201%208%204m.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2%22/%3E%3C/svg%3E");}.pdoc .alert.danger{color:#842029;background-color:#f8d7da;border-color:#f5c2c7;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23842029%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M5.52.359A.5.5%200%200%201%206%200h4a.5.5%200%200%201%20.474.658L8.694%206H12.5a.5.5%200%200%201%20.395.807l-7%209a.5.5%200%200%201-.873-.454L6.823%209.5H3.5a.5.5%200%200%201-.48-.641l2.5-8.5z%22/%3E%3C/svg%3E");}.pdoc .visually-hidden{position:absolute !important;width:1px !important;height:1px !important;padding:0 !important;margin:-1px !important;overflow:hidden !important;clip:rect(0, 0, 0, 0) !important;white-space:nowrap !important;border:0 !important;}.pdoc h1, .pdoc h2, .pdoc h3{font-weight:300;margin:.3em 0;padding:.2em 0;}.pdoc > section:not(.module-info) h1{font-size:1.5rem;font-weight:500;}.pdoc > section:not(.module-info) h2{font-size:1.4rem;font-weight:500;}.pdoc > section:not(.module-info) h3{font-size:1.3rem;font-weight:500;}.pdoc > section:not(.module-info) h4{font-size:1.2rem;}.pdoc > section:not(.module-info) h5{font-size:1.1rem;}.pdoc a{text-decoration:none;color:var(--link);}.pdoc a:hover{color:var(--link-hover);}.pdoc blockquote{margin-left:2rem;}.pdoc pre{border-top:1px solid var(--accent2);border-bottom:1px solid var(--accent2);margin-top:0;margin-bottom:1em;padding:.5rem 0 .5rem .5rem;overflow-x:auto;background-color:var(--code);}.pdoc code{color:var(--text);padding:.2em .4em;margin:0;font-size:85%;background-color:var(--accent);border-radius:6px;}.pdoc a > code{color:inherit;}.pdoc pre > code{display:inline-block;font-size:inherit;background:none;border:none;padding:0;}.pdoc > section:not(.module-info){margin-bottom:1.5rem;}.pdoc .modulename{margin-top:0;font-weight:bold;}.pdoc .modulename a{color:var(--link);transition:100ms all;}.pdoc .git-button{float:right;border:solid var(--link) 1px;}.pdoc .git-button:hover{background-color:var(--link);color:var(--pdoc-background);}.view-source-toggle-state,.view-source-toggle-state ~ .pdoc-code{display:none;}.view-source-toggle-state:checked ~ .pdoc-code{display:block;}.view-source-button{display:inline-block;float:right;font-size:.75rem;line-height:1.5rem;color:var(--muted);padding:0 .4rem 0 1.3rem;cursor:pointer;text-indent:-2px;}.view-source-button > span{visibility:hidden;}.module-info .view-source-button{float:none;display:flex;justify-content:flex-end;margin:-1.2rem .4rem -.2rem 0;}.view-source-button::before{position:absolute;content:"View Source";display:list-item;list-style-type:disclosure-closed;}.view-source-toggle-state:checked ~ .attr .view-source-button::before,.view-source-toggle-state:checked ~ .view-source-button::before{list-style-type:disclosure-open;}.pdoc .docstring{margin-bottom:1.5rem;}.pdoc section:not(.module-info) .docstring{margin-left:clamp(0rem, 5vw - 2rem, 1rem);}.pdoc .docstring .pdoc-code{margin-left:1em;margin-right:1em;}.pdoc h1:target,.pdoc h2:target,.pdoc h3:target,.pdoc h4:target,.pdoc h5:target,.pdoc h6:target,.pdoc .pdoc-code > pre > span:target{background-color:var(--active);box-shadow:-1rem 0 0 0 var(--active);}.pdoc .pdoc-code > pre > span:target{display:block;}.pdoc div:target > .attr,.pdoc section:target > .attr,.pdoc dd:target > a{background-color:var(--active);}.pdoc *{scroll-margin:2rem;}.pdoc .pdoc-code .linenos{user-select:none;}.pdoc .attr:hover{filter:contrast(0.95);}.pdoc section, .pdoc .classattr{position:relative;}.pdoc .headerlink{--width:clamp(1rem, 3vw, 2rem);position:absolute;top:0;left:calc(0rem - var(--width));transition:all 100ms ease-in-out;opacity:0;}.pdoc .headerlink::before{content:"#";display:block;text-align:center;width:var(--width);height:2.3rem;line-height:2.3rem;font-size:1.5rem;}.pdoc .attr:hover ~ .headerlink,.pdoc *:target > .headerlink,.pdoc .headerlink:hover{opacity:1;}.pdoc .attr{display:block;margin:.5rem 0 .5rem;padding:.4rem .4rem .4rem 1rem;background-color:var(--accent);overflow-x:auto;}.pdoc .classattr{margin-left:2rem;}.pdoc .decorator-deprecated{color:#842029;}.pdoc .decorator-deprecated ~ span{filter:grayscale(1) opacity(0.8);}.pdoc .name{color:var(--name);font-weight:bold;}.pdoc .def{color:var(--def);font-weight:bold;}.pdoc .signature{background-color:transparent;}.pdoc .param, .pdoc .return-annotation{white-space:pre;}.pdoc .signature.multiline .param{display:block;}.pdoc .signature.condensed .param{display:inline-block;}.pdoc .annotation{color:var(--annotation);}.pdoc .view-value-toggle-state,.pdoc .view-value-toggle-state ~ .default_value{display:none;}.pdoc .view-value-toggle-state:checked ~ .default_value{display:inherit;}.pdoc .view-value-button{font-size:.5rem;vertical-align:middle;border-style:dashed;margin-top:-0.1rem;}.pdoc .view-value-button:hover{background:white;}.pdoc .view-value-button::before{content:"show";text-align:center;width:2.2em;display:inline-block;}.pdoc .view-value-toggle-state:checked ~ .view-value-button::before{content:"hide";}.pdoc .inherited{margin-left:2rem;}.pdoc .inherited dt{font-weight:700;}.pdoc .inherited dt, .pdoc .inherited dd{display:inline;margin-left:0;margin-bottom:.5rem;}.pdoc .inherited dd:not(:last-child):after{content:", ";}.pdoc .inherited .class:before{content:"class ";}.pdoc .inherited .function a:after{content:"()";}.pdoc .search-result .docstring{overflow:auto;max-height:25vh;}.pdoc .search-result.focused > .attr{background-color:var(--active);}.pdoc .attribution{margin-top:2rem;display:block;opacity:0.5;transition:all 200ms;filter:grayscale(100%);}.pdoc .attribution:hover{opacity:1;filter:grayscale(0%);}.pdoc .attribution img{margin-left:5px;height:27px;vertical-align:bottom;width:50px;transition:all 200ms;}.pdoc table{display:block;width:max-content;max-width:100%;overflow:auto;margin-bottom:1rem;}.pdoc table th{font-weight:600;}.pdoc table th, .pdoc table td{padding:6px 13px;border:1px solid var(--accent2);}</style>
+    <style>/*! custom.css */</style></head>
+<body>
+    <nav class="pdoc">
+        <label id="navtoggle" for="togglestate" class="pdoc-button"><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'><path stroke-linecap='round' stroke="currentColor" stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/></svg></label>
+        <input id="togglestate" type="checkbox" aria-hidden="true" tabindex="-1">
+        <div>            <a class="pdoc-button module-list-button" href="../guides.html">
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-box-arrow-in-left" viewBox="0 0 16 16">
+  <path fill-rule="evenodd" d="M10 3.5a.5.5 0 0 0-.5-.5h-8a.5.5 0 0 0-.5.5v9a.5.5 0 0 0 .5.5h8a.5.5 0 0 0 .5-.5v-2a.5.5 0 0 1 1 0v2A1.5 1.5 0 0 1 9.5 14h-8A1.5 1.5 0 0 1 0 12.5v-9A1.5 1.5 0 0 1 1.5 2h8A1.5 1.5 0 0 1 11 3.5v2a.5.5 0 0 1-1 0v-2z"/>
+  <path fill-rule="evenodd" d="M4.146 8.354a.5.5 0 0 1 0-.708l3-3a.5.5 0 1 1 .708.708L5.707 7.5H14.5a.5.5 0 0 1 0 1H5.707l2.147 2.146a.5.5 0 0 1-.708.708l-3-3z"/>
+</svg>                &nbsp;guides</a>
+
+
+            <input type="search" placeholder="Search..." role="searchbox" aria-label="search"
+                   pattern=".+" required>
+
+            <h2>Contents</h2>
+            <ul>
+  <li><a href="#routing-on-a-network">Routing on a Network</a>
+  <ul>
+    <li><a href="#routing-options-and-result-keys">Routing Options and Result Keys</a></li>
+    <li><a href="#where-a-query-point-snaps">Where a Query Point Snaps</a></li>
+    <li><a href="#the-travel-profile-of-a-query">The Travel Profile of a Query</a></li>
+    <li><a href="#choosing-an-algorithm">Choosing an Algorithm</a></li>
+    <li><a href="#making-many-queries-fast">Making Many Queries Fast</a></li>
+    <li><a href="#a-heuristics">A* Heuristics</a></li>
+    <li><a href="#distance-utilities">Distance Utilities</a></li>
+    <li><a href="#logging">Logging</a></li>
+  </ul></li>
+</ul>
+
+
+
+
+<footer>
+<select id="version-selector">
+    <option value="latest">latest</option>
+</select>
+<script>
+    var split_at = "/docs/";
+    if (window.location.href.includes('github.io')) {
+        split_at = "github.io/scgraph/";
+    }
+    var base_url = window.location.href.split(split_at)[0] + split_at;
+
+    // Set the currently selected option to be equivalent to that of the url version.
+    var version = 'latest';
+    var version_path = window.location.href.split(split_at)[1];
+    if (version_path && version_path.includes('/')) {
+        var potential_version = version_path.split('/')[0];
+        if (potential_version.match(/^\d+\.\d+\.\d+$/)) {
+            version = potential_version;
+        }
+    }
+
+    var selector = document.getElementById('version-selector');
+
+    function populateVersions(versions) {
+        selector.innerHTML = '<option value="latest">latest</option>';
+        versions.forEach(function(v) {
+            var opt = document.createElement('option');
+            opt.value = v;
+            opt.textContent = v;
+            selector.appendChild(opt);
+        });
+        selector.value = version;
+    }
+
+    // Load versions.js via script tag (works seamlessly across file://, localhost, and GitHub Pages with zero CORS restrictions)
+    var script = document.createElement('script');
+    script.src = base_url + 'versions.js';
+    script.onload = function() {
+        if (window.DOC_VERSIONS) {
+            populateVersions(window.DOC_VERSIONS);
+        }
+    };
+    script.onerror = function() {
+        // Fallback to fetch versions.json if versions.js is not loaded
+        fetch(base_url + 'versions.json')
+            .then(function(r) { return r.json(); })
+            .then(populateVersions)
+            .catch(function(e) { console.warn('Could not load doc versions:', e); });
+    };
+    document.head.appendChild(script);
+
+    selector.onchange = function() {
+        var selectedVersion = this.value;
+        var new_url = (selectedVersion === 'latest') ? '' : selectedVersion + '/';
+        var url = window.location.href.split(split_at)[0] + split_at + new_url + 'index.html';
+        window.location.href = url;
+    };
+</script>
+</footer>
+
+        <a class="attribution" title="pdoc: Python API documentation generator" href="https://pdoc.dev" target="_blank">
+            built with <span class="visually-hidden">pdoc</span><img
+                alt="pdoc logo"
+                src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20role%3D%22img%22%20aria-label%3D%22pdoc%20logo%22%20width%3D%22300%22%20height%3D%22160%22%20viewBox%3D%220%200%20150%2080%22%3E%3Ctitle%3Epdoc%3C/title%3E%3Cpath%20d%3D%22M132.316%2048.886c.276-4.679%202.342-6.698%204.409-7.982s4.27-1.165%206.751-1.055c1.586.07%203.044.156%204.222-.482%201.142-.619%202.026-1.932%202.162-3.739.268-3.576-1.929-5.368-5.006-5.551s-7.599.524-10.517%201.606c-4.455%201.652-8.588%206.606-9.552%208.992s-2.342%206.193-1.745%2010.873%202.664%209.221%205.878%2011.79%205.878%203.808%2010.103%204.312%203.444.229%206.062.229%205.006-2.202%204.914-4.909-2.296-5.001-4.501-4.863-3.077.505-5.281.229-7.715-2.064-7.899-9.451z%22%20fill%3D%22%23198754%22/%3E%3Ccircle%20cx%3D%22101.504%22%20cy%3D%2248.943%22%20r%3D%2214.208%22%20fill%3D%22none%22%20stroke%3D%22%23198754%22%20stroke-width%3D%229.354%22/%3E%3Cpath%20d%3D%22M87.81.002c-3.637.065-5.001.454-7.014%201.232s-3.443%201.363-6.3%204.282c-1.723%201.76-3.148%205.019-3.776%207.329-.413%201.521-.316%202.63-.316%202.63l-.195%2034.612c.065%205.774-6.755%208.305-9.612%208.37s-9.678-1.038-9.743-9.408%207.128-9.521%208.362-9.521c1.413-.13%202.526-.021%203.718-.016%202.071.009%204.157-.778%204.092-4.671s-4.157-4.736-4.157-4.736c-6.3-.843-11.43%202.206-11.43%202.206S40.917%2038.15%2041.372%2049.634%2051.568%2068.19%2061.311%2068.125s18.316-7.007%2018.445-17.193l.13-22.772c.046-2.291%202.683-3.644%204.476-4.203.745-.232%201.694-.274%201.694-.274l10.457-.13s4.871-.324%207.729-3.114%204.352-6.294%204.352-6.294.974-3.049.13-4.606-.195-1.233-2.792-3.309-8.573-4.477-8.573-4.477S91.447-.063%2087.81.002zM0%2047.169l.065%2028.417S0%2080.127%204.481%2079.997s5.072-3.866%205.049-4.152l-.113-28.482s1.624-7.656%209.937-7.721%2010.002%206.942%2010.002%208.499-.909%2010.51-9.093%2010.51c-.948%200-2.99-.567-4.145-.272-3.919%201-3.194%204.554-3.194%204.554s.065%205.061%207.404%204.996%2018.575-6.034%2018.575-19.074S26.953%2030.04%2019.549%2029.91%201.234%2035.296%200%2047.169z%22%20fill%3D%22%23198754%22/%3E%3Cg%20transform%3D%22matrix%28.325601%200%200%20.325256%20-10.32669%20-45.802786%29%22%3E%3Ccircle%20cx%3D%22297.554%22%20cy%3D%22172.286%22%20r%3D%2216.5%22%20fill%3D%22%23fff%22/%3E%3Cellipse%20cx%3D%22297.709%22%20cy%3D%22172.642%22%20rx%3D%2211.071%22%20ry%3D%2210.871%22%20fill%3D%22%23105a48%22/%3E%3Ccircle%20cx%3D%22304.104%22%20cy%3D%22167.667%22%20r%3D%224.5%22%20fill%3D%22%23fff%22/%3E%3C/g%3E%3Cpath%20d%3D%22M94.661%2017.032l.893-1.476s.99.714%201.916.925%201.575.114%202.955.114l14.565-.162c1.283-.032%203.085-.762%203.02-3.293s-.373-3.503-.373-3.503l1.283-.487s.52.503.877%201.573.309%201.995.292%202.66-.227%201.541-.227%201.541%201.564-.308%202.359-1.038.823-.779%201.489-1.508.812-.86.812-.86.552-.13.877.26.341.957.065%201.46-1.672%202.206-3.247%203.066-2.76%201.427-3.929%201.768-3.848.73-7.063.714l-10.944-.114s-2.143-.081-3.02-.373-2.241-.973-2.598-1.265z%22%20fill%3D%22%23d36d49%22/%3E%3Cg%20fill%3D%22%23105a48%22%3E%3Cellipse%20cx%3D%2293.052%22%20cy%3D%2243.567%22%20rx%3D%22.869%22%20ry%3D%221.014%22%20transform%3D%22rotate%28341.022%29%22/%3E%3Cellipse%20cx%3D%22104.3%22%20cy%3D%22-16.184%22%20rx%3D%22.865%22%20ry%3D%221.009%22%20transform%3D%22rotate%2814.786%29%22/%3E%3C/g%3E%3C/svg%3E"/>
+        </a>
+</div>
+    </nav>
+    <main class="pdoc">
+            <section class="module-info">
+                    <h1 class="modulename">
+<a href="./../guides.html">guides</a><wbr>.routing    </h1>
+
+                        <div class="docstring"><h1 id="routing-on-a-network">Routing on a Network</h1>
+
+<p>This guide shows how to query a network that you already have. It covers the options of a query, the keys of its result, and ways to make many queries fast.</p>
+
+<p>The guide <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md">Networks</a> explains how to get a network. The <a href="https://connor-makowski.github.io/scgraph/scgraph.html">API documentation</a> gives every parameter of each method.</p>
+
+<h2 id="routing-options-and-result-keys">Routing Options and Result Keys</h2>
+
+<p>A <strong>geograph</strong> is a <code>GeoGraph</code> object: a graph with a point for each node. <code>get_route</code> takes two points and returns the shortest route between them:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">scgraph</span><span class="w"> </span><span class="kn">import</span> <span class="n">GeoGraph</span>
+
+<span class="n">world_sea</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"world_sea"</span><span class="p">)</span>
+
+<span class="n">route</span> <span class="o">=</span> <span class="n">world_sea</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">31.23</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">121.47</span><span class="p">},</span>       <span class="c1"># Shanghai</span>
+    <span class="n">destination</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">32.08</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">81.09</span><span class="p">},</span>  <span class="c1"># Savannah, GA</span>
+    <span class="n">output_length_units</span><span class="o">=</span><span class="s2">"mi"</span><span class="p">,</span>  <span class="c1"># km (the default), m, mi or ft</span>
+    <span class="n">output_path</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">route</span><span class="p">[</span><span class="s2">"length"</span><span class="p">]</span>           <span class="c1"># the miles of the route</span>
+<span class="n">route</span><span class="p">[</span><span class="s2">"coordinate_path"</span><span class="p">]</span>  <span class="c1"># [(31.23, 121.47), ..., (32.08, -81.09)]</span>
+<span class="n">route</span><span class="p">[</span><span class="s2">"path"</span><span class="p">]</span>             <span class="c1"># the node ids of the route</span>
+</code></pre>
+</div>
+
+<p>The result is a dictionary. It always has three keys:</p>
+
+<ul>
+<li><code>length</code>: the length of the route, in <code>output_length_units</code>.</li>
+<li><code>coordinate_path</code>: the points of the route, as <code>(latitude, longitude)</code> tuples. <code>output_coordinate_path</code> chooses another form, such as <code>"list_of_lists"</code> for points that you can change.</li>
+<li><code>metric_weights</code>: the <strong>weight</strong> of the route in each metric, <code>length</code> among them. A <strong>metric</strong> gives each edge a weight under a name, such as its hours. The weight of the route is the sum of these weights along the route.</li>
+</ul>
+
+<p><code>weight_only=True</code> returns only <code>{"metric_weights": {metric: weight}}</code>. The searches of <code>Graph</code> have a <code>weight_only</code> too (<a href="#choosing-an-algorithm">Choosing an Algorithm</a>).</p>
+
+<p>A query can add these keys:</p>
+
+<ul>
+<li><code>path</code>, with <code>output_path=True</code>: the node ids of the route.</li>
+<li><code>legs</code> and <code>transfers</code>, with <code>output_legs=True</code>. A <strong>leg</strong> is a part of a route by road, by rail, by sea or by air. A <strong>transfer</strong> is a node where the route goes from one of these four to another, such as a port.</li>
+</ul>
+
+<p>The guide <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md">Routes by Time, Cost and CO2</a> shows metrics, legs and transfers. Pass <code>metric=name</code> with any option to route by a metric.</p>
+
+<h2 id="where-a-query-point-snaps">Where a Query Point Snaps</h2>
+
+<p>A <strong>query point</strong> is the origin or the destination of a query. Write it as <code>{"latitude": 48.85, "longitude": 2.35}</code>, or as the pair <code>(48.85, 2.35)</code> with the latitude first. So a point of <code>nodes</code>, or of a <code>coordinate_path</code> in its default format, can start a query. Each query point <strong>snaps</strong> to a node of the network: the route starts or ends at this node. An <strong>off-graph leg</strong> is the straight line from a query point to its node.</p>
+
+<p>The <strong>node mode</strong> of a node is the kind of place where the node is: <code>road</code>, <code>rail</code>, <code>sea</code>, <code>port</code>, <code>airport</code> or <code>rail_terminal</code>. <code>geograph.node_modes</code> lists the names of the node modes of a geograph. The rule is the same for every metric:</p>
+
+<table>
+<thead>
+<tr>
+  <th>Geograph</th>
+  <th><code>snap_to_node_modes</code></th>
+  <th>A query point snaps to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Has road nodes</td>
+  <td>Not given</td>
+  <td>The closest road node at any distance, or a node that <code>add_coord_node</code> added without <code>node_mode</code></td>
+</tr>
+<tr>
+  <td>Has no road node</td>
+  <td>Not given</td>
+  <td>The closest node</td>
+</tr>
+<tr>
+  <td>Any</td>
+  <td>A list of node modes, for example <code>["sea", "port"]</code></td>
+  <td>The closest node of these node modes</td>
+</tr>
+<tr>
+  <td>Any</td>
+  <td>An empty list, or a node mode that no node has</td>
+  <td>No node: the query raises <code>ValueError</code></td>
+</tr>
+</tbody>
+</table>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">oceania</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"oceania"</span><span class="p">)</span>
+
+<span class="c1"># Two points at sea: each one snaps to its closest sea node or port</span>
+<span class="n">route</span> <span class="o">=</span> <span class="n">oceania</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">34.0</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">152.0</span><span class="p">},</span>       <span class="c1"># off Sydney</span>
+    <span class="n">destination</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">41.5</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">174.5</span><span class="p">},</span>  <span class="c1"># in Cook Strait</span>
+    <span class="n">snap_to_node_modes</span><span class="o">=</span><span class="p">[</span><span class="s2">"sea"</span><span class="p">,</span> <span class="s2">"port"</span><span class="p">],</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p><code>snap_to_node_modes</code> chooses only the two nodes where the route starts and ends. Between them, the route can take any edge: here it takes a flight.</p>
+
+<p><strong>A trip that leaves the region of a network.</strong> A regional network, such as <code>oceania</code>, holds the roads of its region, and the ports, the airports and the sea lanes of the whole world. A point outside the region still snaps to a road of the region, at any distance. Name the node modes of such a trip:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># Rotterdam is far from the roads of oceania, and close to a port</span>
+<span class="n">route</span> <span class="o">=</span> <span class="n">oceania</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">33.87</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">151.21</span><span class="p">},</span>     <span class="c1"># Sydney</span>
+    <span class="n">destination</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">51.95</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">4.05</span><span class="p">},</span>  <span class="c1"># Rotterdam</span>
+    <span class="n">snap_to_node_modes</span><span class="o">=</span><span class="p">[</span><span class="s2">"road"</span><span class="p">,</span> <span class="s2">"port"</span><span class="p">],</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p>Without <code>snap_to_node_modes</code>, <code>get_route</code> gives a <code>UserWarning</code> when a port, an airport or a rail terminal is closer to a point than the closest road, by more than 20 km. The warning gives the list to write. A built network joins each of these places to a road within 20 km, if there is one. So the network has no road near this place. <code>get_route</code> with <code>weight_only=True</code>, <code>get_weight_matrix</code>, <code>get_weight_matrices</code> and <code>get_pareto_routes</code> do not give it.</p>
+
+<p><code>origin_snap_type</code> chooses the candidate nodes of the origin, among the nodes of these node modes. The search links the origin to each candidate by an off-graph leg, and the route starts at one of them. <code>destination_snap_type</code> does the same for the destination:</p>
+
+<ul>
+<li><code>'closest'</code>, the default: the closest node.</li>
+<li><code>'quadrant'</code>: the closest node in each of the four quadrants around the point (NE, NW, SE, SW).</li>
+<li><code>'all'</code>: every node within <code>snap_lat_lon_bound</code> degrees of the point. The default, <code>'auto'</code>, is about the distance between the two query points in degrees, and at most <code>max_auto_snap_lat_lon_bound</code> (2).</li>
+</ul>
+
+<p><a href="https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#3-answering-a-geographic-query">ARCHITECTURE.md</a> explains the weight of the off-graph legs in a search, when a point has several nodes.</p>
+
+<p><code>get_closest_node_id</code> gives the id of the node that a point snaps to with the default <code>origin_snap_type</code>, <code>'closest'</code>. It takes the same node modes as <code>snap_to_node_modes</code>. With this id, you can read the data of the node, or search <code>get_graph_object()</code> from it.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># The road node closest to the port of Wellington, and its elevation in metres</span>
+<span class="n">node_id</span> <span class="o">=</span> <span class="n">oceania</span><span class="o">.</span><span class="n">get_closest_node_id</span><span class="p">({</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">41.28</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">174.78</span><span class="p">},</span> <span class="n">node_modes</span><span class="o">=</span><span class="p">[</span><span class="s2">"road"</span><span class="p">])</span>
+<span class="n">elevation_m</span> <span class="o">=</span> <span class="n">oceania</span><span class="o">.</span><span class="n">get_node_elevations</span><span class="p">([</span><span class="n">node_id</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span>
+</code></pre>
+</div>
+
+<p>On a network of two travel profiles or more, both calls use the default travel profile. To use another one, give the same <code>travel_profile</code> to both calls.</p>
+
+<h2 id="the-travel-profile-of-a-query">The Travel Profile of a Query</h2>
+
+<p><a href="https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles">Networks</a> defines a travel profile. A network of several travel profiles holds the ways of each one. A query on such a network takes <code>car</code> by default, or the travel profile that it names:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">streets</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"monaco-latest.osm.pbf"</span><span class="p">,</span> <span class="n">travel_profiles</span><span class="o">=</span><span class="p">[</span><span class="s2">"car"</span><span class="p">,</span> <span class="s2">"foot"</span><span class="p">])</span>
+<span class="n">by_car</span> <span class="o">=</span> <span class="n">streets</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">destination</span><span class="p">)</span>
+<span class="n">on_foot</span> <span class="o">=</span> <span class="n">streets</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">destination</span><span class="p">,</span> <span class="n">travel_profile</span><span class="o">=</span><span class="s2">"foot"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<ul>
+<li>The route takes only the edges that its travel profile may take, in their direction.</li>
+<li>Each query point snaps to a node with an edge that leaves it and is open to the travel profile. So a query of a car snaps to a road, also when a footway is closer to the point.</li>
+<li><code>get_route</code>, <code>get_weight_matrix</code>, <code>get_weight_matrices</code>, <code>get_path_weight</code>, <code>get_graph_object</code> and <code>get_closest_node_id</code> take <code>travel_profile</code>, and use <code>default_travel_profile</code> when it is omitted. <code>create_contraction_hierarchy</code> and <code>create_tnr_hierarchy</code> take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.</li>
+<li><code>get_edges</code> and <code>get_path_edges</code> also take <code>travel_profile</code>. Without it, they keep every edge and leave metrics by travel profile out. With <code>travel_profile="bike"</code>, <code>get_edges</code> returns only the edges open to a bike. <code>get_path_edges</code> keeps every edge of the path, with infinity on edges closed to a bike. Both methods include the bike weights of every metric in <code>metric_weights</code>.</li>
+<li><code>get_pareto_routes</code> takes a list with the name of one travel profile: <code>get_pareto_routes(origin, destination, ["hours", "length"], travel_profiles=["bike"])</code>.</li>
+<li><code>geograph.default_travel_profile</code> is the travel profile of a query without <code>travel_profile</code>. After a load, it is <code>car</code> when the network has it. Otherwise, it is the only travel profile of the network, or None. Set it to change the default: <code>streets.default_travel_profile = "foot"</code>.</li>
+<li>When the default is None on a network of two travel profiles or more, a query without <code>travel_profile</code> raises a <code>ValueError</code> that lists the travel profiles. An unknown name raises it too.</li>
+<li>On a network of two travel profiles or more, the result of <code>get_route</code> gives its travel profile under the key <code>travel_profile</code>. Each route of <code>get_pareto_routes</code> gives it in a list under the key <code>travel_profiles</code>. Each road leg and each off-graph leg of a route has the key <code>travel_profile</code>.</li>
+<li>An edge keeps its weight in each metric for each travel profile that may take it. So the route has the weight of the route on <code>select(travel_profiles=[name])</code>, when the two networks have the same components.</li>
+<li>The first query of a travel profile builds its weights, its reduction and its snapping index. <code>prepare()</code> builds them for the default travel profile, and <code>prepare(travel_profiles=["car", "foot"])</code> builds them for these two. <a href="https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> (section 2) gives their memory.</li>
+<li><code>graph_object</code> holds the edges of every travel profile. A search on it can give a route that no travel profile may take. Search <code>get_graph_object(travel_profile="car")</code> instead.</li>
+</ul>
+
+<h3 id="a-metric-by-travel-profile">A Metric by Travel Profile</h3>
+
+<p>A car and a bike do not have the same speed on a street. In <code>create_metric</code>, a weight per km may be a dictionary that gives the weight of each travel profile:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">streets</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"monaco-latest.osm.pbf"</span><span class="p">,</span> <span class="n">travel_profiles</span><span class="o">=</span><span class="p">[</span><span class="s2">"car"</span><span class="p">,</span> <span class="s2">"bike"</span><span class="p">])</span>
+<span class="n">streets</span><span class="o">.</span><span class="n">create_metric</span><span class="p">(</span>
+    <span class="s2">"hours"</span><span class="p">,</span>
+    <span class="n">weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"road"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"car"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">60</span><span class="p">,</span> <span class="s2">"bike"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">15</span><span class="p">}},</span>
+    <span class="n">class_weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"motorway"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"car"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">110</span><span class="p">,</span> <span class="s2">"bike"</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="s2">"inf"</span><span class="p">)},</span> <span class="s2">"ferry"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">35</span><span class="p">},</span>
+    <span class="n">off_graph_weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"car"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">30</span><span class="p">,</span> <span class="s2">"bike"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">15</span><span class="p">},</span>
+    <span class="n">units</span><span class="o">=</span><span class="s2">"h"</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">hours_by_bike</span> <span class="o">=</span> <span class="n">streets</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">destination</span><span class="p">,</span> <span class="n">metric</span><span class="o">=</span><span class="s2">"hours"</span><span class="p">,</span> <span class="n">travel_profile</span><span class="o">=</span><span class="s2">"bike"</span>
+<span class="p">)[</span><span class="s2">"metric_weights"</span><span class="p">][</span><span class="s2">"hours"</span><span class="p">]</span>
+</code></pre>
+</div>
+
+<ul>
+<li>The edge mode of a ferry that carries cars or bikes is <code>road</code>. Without a weight for the class <code>ferry</code>, a bike on board has a speed of 15 km/h. One number gives the ferry the same speed for every travel profile.</li>
+<li>Each dictionary has a weight for every travel profile of the network. Infinity closes the edges to a travel profile.</li>
+<li>A <code>weighted_sum_of</code> that names <code>hours</code>, such as a cost, is also by travel profile.</li>
+<li>Without <code>travel_profile</code>, <code>get_edges</code> and <code>get_path_edges</code> leave these metrics out, because an edge has one weight for each travel profile. Pass <code>travel_profile="bike"</code> to read the weights of a bike in <code>metric_weights</code>.</li>
+</ul>
+
+<h2 id="choosing-an-algorithm">Choosing an Algorithm</h2>
+
+<p><code>algorithm_fn</code> names the algorithm of a query. The default, <code>'bidirectional_buckets'</code>, is adapted to a single query on a geographic network.</p>
+
+<p>A <strong>bucket</strong> holds the nodes whose distance from the origin is in one range. A bucket search scans the buckets in the order of their distances. By default, <code>bidirectional_buckets</code> and <code>dijkstra_buckets</code> give a bucket the range of 8 times the median of the edge weights that are not infinite, divided by the number of edges per node. When this number is below 2, the rule uses 2. After a reduction, both numbers come from the reduced graph. <code>n</code> is the number of nodes, <code>m</code> the number of edges, <code>W</code> the number of buckets that the search scans, and <code>k</code> the number of nodes that a query in a hierarchy visits.</p>
+
+<table>
+<thead>
+<tr>
+  <th><code>algorithm_fn</code></th>
+  <th>Use it for</th>
+  <th>Time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>'bidirectional_buckets'</code></td>
+  <td>A single query, with weights of zero or more. Bidirectional Dijkstra with buckets (Dial's algorithm)</td>
+  <td>O(n+m+W)</td>
+</tr>
+<tr>
+  <td><code>'dijkstra'</code></td>
+  <td>A single query, with weights of zero or more. Standard Dijkstra</td>
+  <td>O((n+m) log n)</td>
+</tr>
+<tr>
+  <td><code>'bidirectional_dijkstra'</code></td>
+  <td>A single query. The search runs from the origin and from the destination at the same time</td>
+  <td>O((n+m) log n)</td>
+</tr>
+<tr>
+  <td><code>'dijkstra_buckets'</code></td>
+  <td>A search in one direction, with weights of zero or more</td>
+  <td>O(n+m+W)</td>
+</tr>
+<tr>
+  <td><code>'a_star'</code></td>
+  <td>A single query with a good heuristic (<a href="#a-heuristics">A* Heuristics</a>)</td>
+  <td>O((n+m) log n)</td>
+</tr>
+<tr>
+  <td><code>'dijkstra_negative'</code></td>
+  <td>A graph with negative weights. Dijkstra with cycle detection</td>
+  <td>Exponential in the worst case. <code>'bellman_ford'</code> has the bound O(n·m)</td>
+</tr>
+<tr>
+  <td><code>'bellman_ford'</code></td>
+  <td>A graph with negative weights. Slower than Dijkstra</td>
+  <td>O(n·m)</td>
+</tr>
+<tr>
+  <td><code>'bmssp'</code></td>
+  <td>The <a href="https://arxiv.org/pdf/2504.17033">BMSSP algorithm</a> of the library <a href="https://github.com/connor-makowski/bmsspy">bmsspy</a>. It needs <code>pip install "scgraph[bmssp]"</code></td>
+  <td>O(m log^(2/3)(n)) with <code>use_constant_degree_graph=True</code></td>
+</tr>
+<tr>
+  <td><code>'cached_shortest_path'</code></td>
+  <td>Many queries from one origin. It keeps the <strong>shortest path tree</strong> of the origin: the shortest path from the origin to every node</td>
+  <td>O((n+m) log n) first, O(path length) after</td>
+</tr>
+<tr>
+  <td><code>'contraction_hierarchy'</code></td>
+  <td>Many queries between any points of a fixed graph with weights of zero or more, after a preprocessing</td>
+  <td>O(k log k) per query</td>
+</tr>
+<tr>
+  <td><code>'tnr'</code></td>
+  <td>The same need, for long routes: <a href="https://en.wikipedia.org/wiki/Transit_node_routing">Transit Node Routing</a></td>
+  <td>O(1) per long query</td>
+</tr>
+</tbody>
+</table>
+
+<p>Each algorithm minimises one metric. <code>get_pareto_routes</code> finds every best trade-off between two metrics or more, such as hours and CO2: <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#every-best-trade-off-pareto-routes">Every Best Trade-Off: Pareto Routes</a>.</p>
+
+<p><code>algorithm_fn</code> also takes an algorithm of your own, in one of two forms:</p>
+
+<table>
+<thead>
+<tr>
+  <th>Form</th>
+  <th>What the function gets</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A function of <code>@Graph.algorithm</code>, passed by itself, or by the name that <code>name=</code> gives it</td>
+  <td>The graph of the metric as <code>self</code>. It searches the reduced graph, as the algorithms of scgraph do</td>
+</tr>
+<tr>
+  <td>Another function, with the keyword arguments <code>origin_id</code>, <code>destination_id</code> and <code>graph</code></td>
+  <td>The edges of the graph as <code>graph</code>: <code>graph[u]</code> is a dict {v: weight}. This graph is not reduced</td>
+</tr>
+</tbody>
+</table>
+
+<p><code>algorithm_kwargs</code> passes keyword arguments to the algorithm. <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#custom-graph">Your Own Graphs and Grids</a> shows how to write an algorithm of <code>@Graph.algorithm</code>.</p>
+
+<p>A search of <code>Graph</code> returns <code>{"path": [...], "weight": ...}</code>. The weight is the sum of the weights of the edges of the route. With <code>weight_only=True</code>, each search of <code>Graph</code> builds no path, and returns the weight with an empty <code>path</code>. Use it when you need the weight alone, as in <code>world_sea.graph_object.dijkstra(origin_id=0, destination_id=5, weight_only=True)</code>. <code>graph_object</code> is the <code>Graph</code> of a geograph.</p>
+
+<p>In every algorithm, a weight of infinity (<code>float("inf")</code>) closes its edge: no route takes this edge. When every route between two nodes needs a closed edge, the query raises <code>PathNotFoundError</code>.</p>
+
+<h2 id="making-many-queries-fast">Making Many Queries Fast</h2>
+
+<p>One query needs no preparation. For many queries, choose a way by the form of your queries. A <strong>sparse network</strong> has long chains of nodes with only two neighbors, such as roads, railways and sea lanes:</p>
+
+<table>
+<thead>
+<tr>
+  <th>Your queries</th>
+  <th>Way</th>
+  <th>The work that it needs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Many destinations from one origin</td>
+  <td><code>algorithm_fn='cached_shortest_path'</code></td>
+  <td>The first query from an origin computes the tree of this origin</td>
+</tr>
+<tr>
+  <td>Every pair of a list of places</td>
+  <td><code>get_weight_matrix</code>, <code>get_weight_matrices</code></td>
+  <td>One tree for each origin</td>
+</tr>
+<tr>
+  <td>Any queries on a sparse network: roads, railways, sea lanes</td>
+  <td>The reduction of the network</td>
+  <td>Nothing: the first query builds it, for a loaded network and for a geograph that you create. An edit rebuilds it lazily. The lengths stay exact</td>
+</tr>
+<tr>
+  <td>Very many queries between any points of a large network</td>
+  <td>A hierarchy: <code>'contraction_hierarchy'</code> or <code>'tnr'</code></td>
+  <td>A preprocessing of seconds to minutes. An edit drops the built hierarchy and rebuilds it lazily with the same settings</td>
+</tr>
+<tr>
+  <td>A program that names several networks and uses only some of them</td>
+  <td><code>lazy=True</code> at the load</td>
+  <td>Nothing before the first use</td>
+</tr>
+</tbody>
+</table>
+
+<h3 id="cached-queries-from-one-origin">Cached Queries from One Origin</h3>
+
+<p>Use <code>cached_shortest_path</code> for many queries from the same origin. The first call computes the shortest path tree of the origin and keeps it:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">shanghai</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">31.23</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">121.47</span><span class="p">}</span>
+
+<span class="c1"># The first call computes the tree: about the cost of one Dijkstra search that visits every node</span>
+<span class="n">to_savannah</span> <span class="o">=</span> <span class="n">world_sea</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="n">shanghai</span><span class="p">,</span>
+    <span class="n">destination</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">32.08</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">81.09</span><span class="p">},</span>
+    <span class="n">algorithm_fn</span><span class="o">=</span><span class="s2">"cached_shortest_path"</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="c1"># A later call from the same origin reads the tree</span>
+<span class="n">to_london</span> <span class="o">=</span> <span class="n">world_sea</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="n">shanghai</span><span class="p">,</span>
+    <span class="n">destination</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">51.50</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">0.13</span><span class="p">},</span>
+    <span class="n">algorithm_fn</span><span class="o">=</span><span class="s2">"cached_shortest_path"</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p>The first call from an origin takes longer than a query of <code>dijkstra</code>. So <code>cached_shortest_path</code> saves time only when an origin has many destinations. The geograph keeps one tree for each origin, each metric and each travel profile, and no limit bounds this memory. An edit of the network or <code>reset_cache(["shortest_path_trees"])</code> frees the trees. On a reduced network, a tree holds one weight for each node that the first level of the reduction keeps.</p>
+
+<h3 id="weight-matrix">Weight Matrix</h3>
+
+<p>Use <code>get_weight_matrix</code> for the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names a metric. The call computes one shortest path tree for each origin, and keeps no tree when it returns:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">north_america</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"north_america"</span><span class="p">)</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">node_modes</span><span class="o">=</span><span class="p">[</span><span class="s2">"road"</span><span class="p">])</span>
+
+<span class="n">cities</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">34.0522</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">118.2437</span><span class="p">},</span>  <span class="c1"># Los Angeles</span>
+    <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">40.7128</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">74.0060</span><span class="p">},</span>   <span class="c1"># New York City</span>
+    <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">41.8781</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">87.6298</span><span class="p">},</span>   <span class="c1"># Chicago</span>
+    <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">29.7604</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">95.3698</span><span class="p">},</span>   <span class="c1"># Houston</span>
+<span class="p">]</span>
+
+<span class="n">matrix</span> <span class="o">=</span> <span class="n">north_america</span><span class="o">.</span><span class="n">get_weight_matrix</span><span class="p">(</span><span class="n">cities</span><span class="p">,</span> <span class="n">output_length_units</span><span class="o">=</span><span class="s2">"km"</span><span class="p">)</span>
+<span class="n">matrix</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">1</span><span class="p">]</span>  <span class="c1"># the km from Los Angeles to New York City</span>
+</code></pre>
+</div>
+
+<p>The two directions of a pair can differ a little: a one-way road is followed in its direction. A pair without a route has the weight <code>None</code>.</p>
+
+<p>Give <code>destinations</code>, by position or by keyword, when the routes start and end at different places. The matrix then has one row for each origin and one value for each destination:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">warehouses</span> <span class="o">=</span> <span class="n">cities</span><span class="p">[:</span><span class="mi">1</span><span class="p">]</span>
+<span class="n">km_from_each_warehouse</span> <span class="o">=</span> <span class="n">north_america</span><span class="o">.</span><span class="n">get_weight_matrix</span><span class="p">(</span><span class="n">warehouses</span><span class="p">,</span> <span class="n">cities</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>
+<span class="n">km_from_each_warehouse</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">2</span><span class="p">]</span>  <span class="c1"># the km from Los Angeles to Houston</span>
+</code></pre>
+</div>
+
+<p>With a metric, <code>get_weight_matrix</code> returns the weights in that metric. Call <code>get_weight_matrices</code> to read several metrics of the same routes in one call. By default, it returns one matrix for every metric of the geograph. Pass <code>output_metrics</code> to choose a subset:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">north_america</span><span class="o">.</span><span class="n">create_metric</span><span class="p">(</span><span class="s2">"hours"</span><span class="p">,</span> <span class="n">weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"road"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">80</span><span class="p">},</span> <span class="n">off_graph_weight_per_km</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">30</span><span class="p">)</span>
+<span class="n">fastest</span> <span class="o">=</span> <span class="n">north_america</span><span class="o">.</span><span class="n">get_weight_matrices</span><span class="p">(</span><span class="n">cities</span><span class="p">,</span> <span class="n">metric</span><span class="o">=</span><span class="s2">"hours"</span><span class="p">)</span>
+<span class="n">hours</span> <span class="o">=</span> <span class="n">fastest</span><span class="p">[</span><span class="s2">"hours"</span><span class="p">]</span>
+<span class="n">km_of_the_fastest_routes</span> <span class="o">=</span> <span class="n">fastest</span><span class="p">[</span><span class="s2">"length"</span><span class="p">]</span>
+</code></pre>
+</div>
+
+<h3 id="graph-reduction">Graph Reduction</h3>
+
+<p>A loaded network is already reduced: every loader reduces the network that it loads. The first query builds the reduction, so the load itself stays fast. The reduction hides the nodes that a search can skip, such as the nodes along a road between two junctions, and joins the other nodes by direct edges. A search then visits fewer nodes, and every route keeps its exact length and its full path:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># north_america was loaded above, so it is reduced. Every algorithm searches</span>
+<span class="c1"># the reduced graph, and returns the path on the original nodes</span>
+<span class="n">route</span> <span class="o">=</span> <span class="n">north_america</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">34.05</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">118.24</span><span class="p">},</span>      <span class="c1"># Los Angeles</span>
+    <span class="n">destination</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">40.71</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">74.01</span><span class="p">},</span>  <span class="c1"># New York City</span>
+    <span class="n">algorithm_fn</span><span class="o">=</span><span class="s2">"bidirectional_dijkstra"</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p>Call <code>remove_reduction()</code> after a load to use the network with no reduction. A load only records the settings of the reduction, and the first query builds it. So this call costs no time. Use it when the reduction costs more time than it saves: for a few queries on a network, or for a large network when time or memory is short, above all with the pure-Python build.</p>
+
+<p>A loader takes no setting of the reduction. Call <code>create_reduction()</code> after the load to choose the settings. This call builds the reduction at once.</p>
+
+<p>A geograph that you create with <code>GeoGraph(...)</code> records the same default settings as a loader, and its first query builds the reduction. An edit of a geograph, such as <code>add_edge</code>, drops its built reduction in O(1) while keeping its reduction settings, and the next query or <code>prepare()</code> builds it again lazily. Before a loop that alternates edits and queries on a large network, call <code>remove_reduction()</code>, and call <code>create_reduction()</code> after the loop.</p>
+
+<p>Most users need no option. This table gives the calls to add for each use:</p>
+
+<table>
+<thead>
+<tr>
+  <th>What you do</th>
+  <th>What to call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>You load a released network and ask a few routes, or one weight matrix</td>
+  <td>Nothing. The first query builds a reduction with one level</td>
+</tr>
+<tr>
+  <td>You ask thousands of routes on one network in one process</td>
+  <td><code>geograph.create_reduction(level_count="auto")</code> after the load, then <code>geograph.prepare()</code> before the first route. Or a hierarchy (<a href="#hierarchies-ch-and-tnr">Hierarchies: CH and TNR</a>)</td>
+</tr>
+<tr>
+  <td>You run a server for days with a memory limit</td>
+  <td>The calls of the line above. When the memory is short, add <code>routes_to_the_boundary="searched"</code> for the least memory, and free a structure with <code>reset_cache(targets)</code> (<a href="#preparing-upfront-and-clearing-caches">Preparing Upfront and Clearing Caches</a>)</td>
+</tr>
+<tr>
+  <td>You create several metrics and ask for Pareto routes</td>
+  <td>Nothing. One reduction serves every metric</td>
+</tr>
+<tr>
+  <td>You add and remove nodes and edges between queries</td>
+  <td>Nothing: the next query builds the reduction again. Before a long loop of edits and queries, call <code>remove_reduction()</code></td>
+</tr>
+<tr>
+  <td>You use the pure-Python build</td>
+  <td>Nothing. The results are the same. The routes to the boundary are always stored</td>
+</tr>
+</tbody>
+</table>
+
+<p>Each option of <code>create_reduction()</code> exchanges build time, memory and search time:</p>
+
+<table>
+<thead>
+<tr>
+  <th>Option</th>
+  <th>Default</th>
+  <th>Time of <code>create_reduction()</code></th>
+  <th>Time of a search</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>iterations</code></td>
+  <td><code>-1</code>: passes until a pass hides no node</td>
+  <td><code>iterations=1</code> runs one pass of each of the two stages, so <code>create_reduction()</code> takes less time</td>
+  <td>Fewer nodes are hidden, so each search visits more nodes</td>
+</tr>
+<tr>
+  <td><code>reduction_rule</code></td>
+  <td><code>"star_mesh"</code></td>
+  <td><code>"star_triangle"</code> and <code>"pass_through"</code> take less time on a small network, on one or two processors and in pure Python</td>
+  <td><code>"star_triangle"</code> and <code>"pass_through"</code> hide fewer nodes, so each search visits more nodes</td>
+</tr>
+<tr>
+  <td><code>level_count</code></td>
+  <td><code>1</code>. An integer from 1 to 16, or <code>"auto"</code></td>
+  <td>Each level after the first reduces the kept nodes of the level below once more. <code>create_reduction()</code> takes more time, and the reduction uses more memory</td>
+  <td>With more levels, a search visits fewer nodes, so it takes less time</td>
+</tr>
+<tr>
+  <td><code>max_node_count_of_chain</code></td>
+  <td><code>"auto"</code>: the largest node count of a chain of hidden nodes at each level, from the count of levels (below). One value, or a list with one value for each level</td>
+  <td>A larger limit, or <code>None</code> for no limit, makes <code>create_reduction()</code> take more time, because a chain then holds more routes. Only the first level accepts <code>None</code></td>
+  <td>A smaller limit hides fewer nodes, so each search visits more nodes</td>
+</tr>
+<tr>
+  <td><code>routes_to_the_boundary</code></td>
+  <td><code>"auto"</code>: scgraph chooses for each level. One value, or a list with one value for each level</td>
+  <td>With <code>"searched"</code>, a level stores no route from a reduced node to the kept nodes next to its chain. The reduction then uses less memory, and its build takes less time. The pure-Python build always stores these routes</td>
+  <td>With <code>"searched"</code>, a query searches the chain of a reduced origin or destination, and the chain of each contracted edge of its path. So a search takes more time</td>
+</tr>
+<tr>
+  <td><code>max_edge_count_of_node_to_remove_beaten_edges</code></td>
+  <td><code>"auto"</code>: <code>0</code> at the first level, <code>256</code> at every higher level. One value, or a list with one value for each level</td>
+  <td>A beaten edge joins two kept nodes, and a route of two edges through another kept node is shorter. A larger limit, or <code>None</code> for no limit, removes more beaten edges and makes <code>create_reduction()</code> take more time</td>
+  <td>A smaller limit, or <code>0</code>, keeps more beaten edges, so each search reads more edges</td>
+</tr>
+<tr>
+  <td><code>lazy</code></td>
+  <td><code>False</code>: builds the reduction at the call, for example at the start of a server</td>
+  <td><code>lazy=True</code> records the settings and builds nothing, as the loaders do</td>
+  <td>The first query or <code>prepare()</code> that needs the reduction builds it</td>
+</tr>
+</tbody>
+</table>
+
+<p>One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After <code>create_reduction()</code>, a metric that you create makes the next query or <code>prepare()</code> build the reduction again, with the same hidden nodes. A metric made with <code>weighted_sum_of</code> and without <code>edge_weights</code> needs no new reduction.</p>
+
+<p>A <strong>reduction rule</strong> marks the nodes that <code>create_reduction()</code> hides. <code>reduction_rule</code> chooses it:</p>
+
+<table>
+<thead>
+<tr>
+  <th><code>reduction_rule</code></th>
+  <th>The nodes that it hides</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>"star_mesh"</code>, the default</td>
+  <td>A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge</td>
+</tr>
+<tr>
+  <td><code>"star_triangle"</code></td>
+  <td>A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference</td>
+</tr>
+<tr>
+  <td><code>"pass_through"</code></td>
+  <td>A node that a route can only pass through. On a two-way network, it is a node with one or two neighbors. Release 3.6 hid these nodes, in another order</td>
+</tr>
+</tbody>
+</table>
+
+<p>Of these reduction rules, <code>"star_mesh"</code> usually hides the most nodes, and <code>"pass_through"</code> the fewest. With the C++ extension, each reduction rule runs on several threads (<a href="#threads">Threads</a>).</p>
+
+<p><code>level_count</code> gives the largest count of levels. The first level is the reduction of <code>reduction_rule</code>. Each higher level reduces the kept nodes of the level below once more, with tests that accept more new edges. <code>create_reduction()</code> adds a level only when the level below keeps more nodes than <code>max_node_count_of_chain</code> of the new level, and when the tests hide at least one node:</p>
+
+<table>
+<thead>
+<tr>
+  <th><code>level_count</code></th>
+  <th>The levels that <code>create_reduction()</code> builds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>An integer from 1 to 16</td>
+  <td>Levels until this count, or until it cannot add a level</td>
+</tr>
+<tr>
+  <td><code>"auto"</code></td>
+  <td>The same, and it also stops when a new level hides less than 30 % of the nodes of its graph, or when its graph has 3 times its chain limit or fewer nodes. It builds 16 levels at most</td>
+</tr>
+</tbody>
+</table>
+
+<p>A higher level needs a chain limit, so <code>max_node_count_of_chain=None</code> raises a <code>ValueError</code> for any level after the first. At a higher level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. <code>iterations</code> counts the passes of each stage and of each later test.</p>
+
+<p>Choose more levels when the searches between two edits save more time than <code>create_reduction()</code> adds. Example: <code>create_reduction()</code> takes 3 s more and each search takes 1 ms less, so the levels pay back after 3,000 searches. After a load, call <code>geograph.create_reduction(level_count="auto")</code>. Give an integer in place of <code>"auto"</code> to limit the build time and the memory of the reduction. <code>get_weight_matrix</code> and <code>get_weight_matrices</code> build their trees on the last level, so each tree takes less time. <code>cached_shortest_path</code> builds its trees on the first level, so more levels do not change its time. <code>get_pareto_routes</code> searches the first level, so its time does not change. <code>contraction_hierarchy</code> and <code>tnr</code> build their hierarchy on the deepest level that keeps 32 nodes or more. When the first level keeps about <code>max_node_count_of_chain</code> nodes, more levels make no search faster.</p>
+
+<p><code>max_node_count_of_chain="auto"</code> gives each level a chain limit from the count of levels:</p>
+
+<table>
+<thead>
+<tr>
+  <th><code>level_count</code></th>
+  <th>The limit of each level</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>1 or 2</td>
+  <td>256</td>
+</tr>
+<tr>
+  <td>3</td>
+  <td>64, then 128 and 128</td>
+</tr>
+<tr>
+  <td>4 to 16, or <code>"auto"</code></td>
+  <td>64</td>
+</tr>
+</tbody>
+</table>
+
+<p>Keep <code>"auto"</code> unless you compare the build time and the search time of other limits on your network. A larger limit hides more nodes at each level, so a search visits fewer nodes, and <code>create_reduction()</code> takes more time.</p>
+
+<p><code>routes_to_the_boundary</code> chooses, for each level, whether the level stores its routes to the boundary or a search finds them. A route to the boundary joins a reduced node to a kept node next to its chain. The docstring of <code>Graph.create_reduction</code> gives the rule of <code>"auto"</code>, and when to choose each value. With <code>"auto"</code>, every higher level stores its routes. <code>"searched"</code> uses the least memory.</p>
+
+<p><code>reduction_level_statistics</code> shows what the reduction has built. It has one row for each level. A read builds nothing, so call <code>prepare()</code> first:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">north_america</span><span class="o">.</span><span class="n">create_reduction</span><span class="p">(</span><span class="n">level_count</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<span class="n">north_america</span><span class="o">.</span><span class="n">prepare</span><span class="p">([</span><span class="s2">"reduction"</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">north_america</span><span class="o">.</span><span class="n">reduction_level_statistics</span><span class="p">)</span>
+<span class="c1"># [{'name': 'first level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': ...},</span>
+<span class="c1">#  {'name': 'second level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': 'stored'},</span>
+<span class="c1">#  ...]</span>
+</code></pre>
+</div>
+
+<p>No value changes a length. On a level that searches its routes, the first read of <code>reduced_graph_connections</code> builds a second reduction with stored routes. The graph then uses more memory.</p>
+
+<p>On a small network, on one or two processors and in pure Python, a script that loads a network and answers ten queries takes less time with <code>"star_triangle"</code>. After a load, call <code>geograph.create_reduction(reduction_rule="star_triangle")</code>.</p>
+
+<p>Route lengths are the same with every reduction rule, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with <code>math.isclose</code>, and not with <code>==</code> or <code>&gt;</code>.</p>
+
+<p><a href="https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction">ARCHITECTURE.md</a> explains the reduction.</p>
+
+<h3 id="lazy-loading">Lazy Loading</h3>
+
+<p>Use <code>lazy=True</code> when a program names several networks and may not use them all. The loader then returns immediately, and downloads nothing:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">europe</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"europe"</span><span class="p">,</span> <span class="n">lazy</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>  <span class="c1"># a LazyGeoGraph: nothing is loaded yet</span>
+
+<span class="n">europe</span><span class="o">.</span><span class="n">load</span><span class="p">()</span>  <span class="c1"># loads the network now; without this call, the first query loads it</span>
+</code></pre>
+</div>
+
+<h3 id="hierarchies-ch-and-tnr">Hierarchies: CH and TNR</h3>
+
+<p>Use a contraction hierarchy (CH) for very many queries between any points of one large graph. The query of a long route is then much faster than with Dijkstra. For many queries from one origin, a cached tree is still faster.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">oceania_roads</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"oceania"</span><span class="p">)</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">node_modes</span><span class="o">=</span><span class="p">[</span><span class="s2">"road"</span><span class="p">])</span>
+
+<span class="c1"># The preprocessing: once for each metric. Options are passed by keyword (metric, settled_limit, heuristic_fn, lazy)</span>
+<span class="n">oceania_roads</span><span class="o">.</span><span class="n">create_contraction_hierarchy</span><span class="p">()</span>
+
+<span class="n">route</span> <span class="o">=</span> <span class="n">oceania_roads</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">33.87</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">151.21</span><span class="p">},</span>       <span class="c1"># Sydney</span>
+    <span class="n">destination</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">31.95</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">115.86</span><span class="p">},</span>  <span class="c1"># Perth</span>
+    <span class="n">algorithm_fn</span><span class="o">=</span><span class="s2">"contraction_hierarchy"</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p>A hierarchy belongs to one metric. By default, <code>create_contraction_hierarchy()</code> and <code>create_tnr_hierarchy()</code> configure <code>default_metric</code>. Pass <code>metric="hours"</code> to build a hierarchy for another metric. <code>GeoGraph</code> keeps these settings across edits, <code>reset_cache()</code>, and reduction rebuilds, and rebuilds each hierarchy lazily on the next query or <code>prepare()</code>. Call <code>remove_contraction_hierarchy(metric=...)</code> or <code>remove_tnr_hierarchy(metric=...)</code> to drop a hierarchy and forget its settings.</p>
+
+<p><code>CHGraph</code> and <code>TNRGraph</code> are read-only snapshots. Edit the <code>Graph</code> or <code>GeoGraph</code> instead: it invalidates built hierarchies in O(1) and rebuilds them lazily when needed.</p>
+
+<p>With the C++ extension, the build of a <code>TNRGraph</code> runs on several threads (<a href="#threads">Threads</a>).</p>
+
+<p>A hierarchy can be saved, and loaded again in place of a new preprocessing. A hierarchy with transit nodes (<code>algorithm_fn='tnr'</code>) is built and saved the same way:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">scgraph</span><span class="w"> </span><span class="kn">import</span> <span class="n">CHGraph</span><span class="p">,</span> <span class="n">TNRGraph</span>
+
+<span class="n">ch</span> <span class="o">=</span> <span class="n">oceania_roads</span><span class="o">.</span><span class="n">create_contraction_hierarchy</span><span class="p">()</span>
+<span class="n">ch</span><span class="o">.</span><span class="n">save_as_chjson</span><span class="p">(</span><span class="s2">"oceania_roads.chjson"</span><span class="p">)</span>
+<span class="n">ch</span> <span class="o">=</span> <span class="n">CHGraph</span><span class="o">.</span><span class="n">load_from_chjson</span><span class="p">(</span><span class="s2">"oceania_roads.chjson"</span><span class="p">)</span>
+<span class="c1"># A hierarchy answers a query between two of its node ids: ch.get_shortest_path(origin_id, destination_id)</span>
+
+<span class="n">tnr</span> <span class="o">=</span> <span class="n">oceania_roads</span><span class="o">.</span><span class="n">create_tnr_hierarchy</span><span class="p">()</span>
+<span class="n">tnr</span><span class="o">.</span><span class="n">save_as_tnrjson</span><span class="p">(</span><span class="s2">"oceania_roads.tnrjson"</span><span class="p">)</span>
+<span class="n">tnr</span> <span class="o">=</span> <span class="n">TNRGraph</span><span class="o">.</span><span class="n">load_from_tnrjson</span><span class="p">(</span><span class="s2">"oceania_roads.tnrjson"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p>On a reduced graph, such as a loaded network, the returned hierarchy holds the kept nodes only, numbered from 0 in the order of their node ids. To query between two points, use <code>get_route(..., algorithm_fn="contraction_hierarchy")</code>. To query the hierarchy with the node ids of the graph, call <code>remove_reduction()</code> before you create the hierarchy.</p>
+
+<p><a href="https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#trees-and-hierarchies">ARCHITECTURE.md</a> explains how a tree and a hierarchy answer a query.</p>
+
+<h3 id="preparing-upfront-and-clearing-caches">Preparing Upfront and Clearing Caches</h3>
+
+<p>Derived structures (lazy metrics, reductions, hierarchies, and snapping indexes) build on demand at the first query. To pay that cost once at startup, call <code>prepare()</code>:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">oceania_roads</span><span class="o">.</span><span class="n">create_metric</span><span class="p">(</span><span class="s2">"hours"</span><span class="p">,</span> <span class="n">weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"road"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">80</span><span class="p">},</span> <span class="n">off_graph_weight_per_km</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">30</span><span class="p">,</span> <span class="n">lazy</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">oceania_roads</span><span class="o">.</span><span class="n">create_contraction_hierarchy</span><span class="p">(</span><span class="n">metric</span><span class="o">=</span><span class="s2">"hours"</span><span class="p">,</span> <span class="n">lazy</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+<span class="c1"># Build every configured derived structure in dependency order (metrics -&gt; reduction -&gt; hierarchy)</span>
+<span class="n">oceania_roads</span><span class="o">.</span><span class="n">prepare</span><span class="p">()</span>
+
+<span class="c1"># Or prepare only a subset: {"metrics", "reduction", "hierarchy", "snap_index"} on GeoGraph,</span>
+<span class="c1"># and {"reduction", "hierarchy"} on Graph</span>
+<span class="n">oceania_roads</span><span class="o">.</span><span class="n">prepare</span><span class="p">([</span><span class="s2">"metrics"</span><span class="p">,</span> <span class="s2">"reduction"</span><span class="p">])</span>
+</code></pre>
+</div>
+
+<p>Call <code>reset_cache()</code> on a <code>Graph</code> or <code>GeoGraph</code> to free built caches in memory. It keeps configured settings (reduction settings, metric definitions, and hierarchy settings) and raw input data. The next query or <code>prepare()</code> rebuilds what it needs:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># Free every built cache in memory</span>
+<span class="n">oceania_roads</span><span class="o">.</span><span class="n">reset_cache</span><span class="p">()</span>
+
+<span class="c1"># Or free only a subset: {"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}</span>
+<span class="c1"># on GeoGraph, and {"reduction", "hierarchy", "shortest_path_trees"} on Graph</span>
+<span class="n">oceania_roads</span><span class="o">.</span><span class="n">reset_cache</span><span class="p">([</span><span class="s2">"shortest_path_trees"</span><span class="p">])</span>
+</code></pre>
+</div>
+
+<p>Clearing an upstream target also clears caches built on top of it. Clearing <code>"metrics"</code> also clears <code>"reduction"</code>, <code>"hierarchy"</code>, and <code>"shortest_path_trees"</code>. Clearing <code>"reduction"</code> also clears <code>"hierarchy"</code> and <code>"shortest_path_trees"</code>.</p>
+
+<p><a href="https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#6-caches-and-invalidation">ARCHITECTURE.md</a> lists every in-memory cache and when it is dropped.</p>
+
+<h3 id="threads">Threads</h3>
+
+<p>With the C++ extension, <code>create_reduction()</code>, <code>get_weight_matrix</code> and the build of a <code>TNRGraph</code> use one thread for each processor that the process may use. <code>get_weight_matrices</code> does the same when it returns only <code>metric</code>, and uses one thread when it returns another metric. The result does not depend on the count of threads.</p>
+
+<p>Set the environment variable <code>SCGRAPH_MAX_THREADS</code> to a smaller count on a machine that you share, or in a container that limits the processor time. A value that is not a whole number of 1 or more raises a <code>ValueError</code>. The pure-Python build runs on one thread and does not read this variable.</p>
+
+<p>Your own threads can send queries to the same geograph. Call <code>geograph.prepare()</code> before you start them, so that the first queries do not wait for the reduction. Do not change the geograph during the queries: an edit, <code>create_metric</code> or <code>reset_cache</code> in another thread can make a query fail. In the C++ build, <code>a_star</code> with a heuristic written in Python then raises a <code>RuntimeError</code>.</p>
+
+<h2 id="a-heuristics">A* Heuristics</h2>
+
+<p>A* needs a heuristic: a function that gives a lower bound of the distance left to the destination. A geograph has two heuristics, in its own units (<code>geograph_units</code>):</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">route</span> <span class="o">=</span> <span class="n">world_sea</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span>
+    <span class="n">origin</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">31.23</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">121.47</span><span class="p">},</span>
+    <span class="n">destination</span><span class="o">=</span><span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">32.08</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">81.09</span><span class="p">},</span>
+    <span class="n">algorithm_fn</span><span class="o">=</span><span class="s2">"a_star"</span><span class="p">,</span>
+    <span class="n">algorithm_kwargs</span><span class="o">=</span><span class="p">{</span><span class="s2">"heuristic_fn"</span><span class="p">:</span> <span class="n">world_sea</span><span class="o">.</span><span class="n">haversine</span><span class="p">},</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<ul>
+<li><code>geograph.haversine</code>: the great-circle distance. It is a lower bound, and the C++ build computes it inside the search.</li>
+<li><code>geograph.cheap_ruler</code>: a fast approximate distance (the method of Mapbox). Over thousands of kilometers, it can exceed the great-circle distance. The route is then not always the shortest: use <code>geograph.haversine</code> for long routes.</li>
+</ul>
+
+<p>With any metric, scgraph scales its two heuristics to the weights of the metric. It does not scale a function of your own. Such a function must never exceed the weight in the metric that is left to the destination.</p>
+
+<p>A function of your own receives two node ids: a node that the search reaches, and one of the destination nodes of the query, also on a reduced graph. The search calls it once for each such pair.</p>
+
+<p><a href="https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#3-shortest-path-search">ARCHITECTURE.md</a> gives the rule of the scale, and the case where A* computes no lower bound.</p>
+
+<h2 id="distance-utilities">Distance Utilities</h2>
+
+<p><code>scgraph.utils</code> computes a distance between two points without a network:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">scgraph.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">haversine</span><span class="p">,</span> <span class="n">cheap_ruler</span><span class="p">,</span> <span class="n">distance_converter</span>
+
+<span class="n">dist_km</span> <span class="o">=</span> <span class="n">haversine</span><span class="p">([</span><span class="mf">31.23</span><span class="p">,</span> <span class="mf">121.47</span><span class="p">],</span> <span class="p">[</span><span class="mf">32.08</span><span class="p">,</span> <span class="o">-</span><span class="mf">81.09</span><span class="p">],</span> <span class="n">units</span><span class="o">=</span><span class="s2">"km"</span><span class="p">)</span>    <span class="c1"># great-circle distance</span>
+<span class="n">dist_km</span> <span class="o">=</span> <span class="n">cheap_ruler</span><span class="p">([</span><span class="mf">31.23</span><span class="p">,</span> <span class="mf">121.47</span><span class="p">],</span> <span class="p">[</span><span class="mf">32.08</span><span class="p">,</span> <span class="o">-</span><span class="mf">81.09</span><span class="p">],</span> <span class="n">units</span><span class="o">=</span><span class="s2">"km"</span><span class="p">)</span>  <span class="c1"># fast and approximate</span>
+<span class="n">dist_mi</span> <span class="o">=</span> <span class="n">distance_converter</span><span class="p">(</span><span class="n">dist_km</span><span class="p">,</span> <span class="n">input_units</span><span class="o">=</span><span class="s2">"km"</span><span class="p">,</span> <span class="n">output_units</span><span class="o">=</span><span class="s2">"mi"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p>Each conversion uses 1 mile = 1.609344 km and 1 foot = 0.3048 m.</p>
+
+<h2 id="logging">Logging</h2>
+
+<p>scgraph reports through the <code>logging</code> module of Python, on the logger <code><a href="../scgraph.html">scgraph</a></code>. One message shows with no setup of logging. It is the WARNING at the import of scgraph, when the C++ extension is missing (README, <em>Installation</em>).</p>
+
+<p>Show the INFO messages to see the progress of a long call. Four calls can be long: the first load of a released network, <code>build_geograph</code>, <code>load_from_geojson</code> and <code>get_multi_path_geojson</code>. A download then logs its progress at each tenth of its size. A build of the reduction also logs one line, with its duration. The first query or <code>prepare()</code> after a load or after <code>create_reduction(lazy=True)</code> builds the reduction, and the first query or <code>prepare()</code> after a change of the metrics builds it again:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+
+<span class="n">logging</span><span class="o">.</span><span class="n">basicConfig</span><span class="p">()</span>  <span class="c1"># send log messages to the console</span>
+<span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="s2">"scgraph"</span><span class="p">)</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">INFO</span><span class="p">)</span>
+<span class="n">world_sea</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"world_sea"</span><span class="p">)</span>
+<span class="n">world_sea</span><span class="o">.</span><span class="n">get_route</span><span class="p">({</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">31.23</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">121.47</span><span class="p">},</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">32.08</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">81.09</span><span class="p">})</span>
+<span class="c1"># INFO:scgraph.geographs.geograph_reduction:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'metrics': 1, 'nodes': ..., 'levels': [...], 'duration_ms': ...}</span>
+</code></pre>
+</div>
+
+<p>Show the DEBUG messages to see how much work a load or a query did. Each step then logs one line:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="s2">"scgraph"</span><span class="p">)</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">DEBUG</span><span class="p">)</span>
+<span class="n">world_sea</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"world_sea"</span><span class="p">)</span>
+<span class="n">world_sea</span><span class="o">.</span><span class="n">get_route</span><span class="p">({</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">31.23</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">121.47</span><span class="p">},</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">32.08</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">81.09</span><span class="p">})</span>
+<span class="c1"># DEBUG:scgraph.geographs.geograph_io:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}</span>
+<span class="c1"># DEBUG:scgraph.snapping.node_snapping:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}</span>
+<span class="c1"># INFO:scgraph.geographs.geograph_reduction:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'metrics': 1, ...}</span>
+<span class="c1"># DEBUG:scgraph.geographs.geograph_routing:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}</span>
+</code></pre>
+</div>
+
+<ul>
+<li><code>node_scans</code> is the size of the search: the number of times that the search read the edges of a node. Dijkstra, bidirectional Dijkstra, A* and the bucket searches report it.</li>
+<li><code>origin_snap_distance</code> and <code>destination_snap_distance</code> are the distances from each query point to the closest node that it snaps to, in <code>distance_units</code>.</li>
+<li><code>metrics</code> is the number of metrics that the reduction holds, and <code>levels</code> gives the rows of <code>reduction_level_statistics</code> for each level built. <code>edges</code> is the number of edges read from a network file.</li>
+<li><code>get_pareto_routes</code> on a reduced geograph searches the graph of the kept nodes of the reduction. <code>kept_nodes</code> is its count of kept nodes, and <code>kept_node_graph_edges</code> is the number of its edges.</li>
+<li><code>mapped</code> is true when the load maps the file and reads it in place. <code>sorted_for_the_index</code> is true when scgraph had to sort a copy of the nodes.</li>
+</ul>
+
+<table>
+<thead>
+<tr>
+  <th>Step</th>
+  <th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>read the network file</code></td>
+  <td><code>file</code>, <code>mapped</code>, <code>nodes</code>, <code>edges</code>, <code>duration_ms</code></td>
+</tr>
+<tr>
+  <td><code>convert the built-in network</code></td>
+  <td><code>name</code>, <code>duration_ms</code></td>
+</tr>
+<tr>
+  <td><code>build the snapping index</code></td>
+  <td><code>nodes</code>, <code>node_mode</code> (the name of the node mode, only for the index of one node mode), <code>sorted_for_the_index</code>, <code>duration_ms</code></td>
+</tr>
+<tr>
+  <td><code>reduce the graph</code> (at INFO, at <code>create_reduction()</code>, at <code>prepare()</code>, or at the first query after a load, after <code>create_reduction(lazy=True)</code> or after an edit)</td>
+  <td><code>iterations</code>, <code>reduction_rule</code>, <code>level_count</code>, <code>max_node_count_of_chain</code>, <code>travel_profile</code> (on a network of two travel profiles or more), <code>metrics</code>, <code>nodes</code>, <code>levels</code>, <code>duration_ms</code>. <code>levels</code> holds the rows of <code>reduction_level_statistics</code>: one row for each level that the build made</td>
+</tr>
+<tr>
+  <td><code>build the reduction again</code> (at INFO, at <code>prepare()</code> or at the first query after a change of the metrics)</td>
+  <td><code>travel_profile</code> (on a network of two travel profiles or more), <code>metrics</code>, <code>nodes</code>, <code>levels</code>, <code>duration_ms</code></td>
+</tr>
+<tr>
+  <td><code>build the graph of the kept nodes</code> (at the first <code>get_pareto_routes</code> after a build of the reduction)</td>
+  <td><code>nodes</code>, <code>kept_nodes</code>, <code>kept_node_graph_edges</code>, <code>duration_ms</code></td>
+</tr>
+<tr>
+  <td><code>find the shortest path</code></td>
+  <td><code>algorithm</code>, <code>distance_units</code>, <code>origin_snap_distance</code>, <code>destination_snap_distance</code>, <code>node_scans</code></td>
+</tr>
+</tbody>
+</table>
+
+<p><code>build_geograph</code> also logs one line for each step of the OSM pipelines, with its counts and <code>duration_ms</code>. A step that removes nodes logs the counts that it received and the counts that it kept (<code>kept_nodes</code>, <code>kept_edges</code>).</p>
+
+<p>A program gets the same values as a dict, in the attribute <code><a href="../scgraph.html">scgraph</a></code> of each log record. The key <code>step</code> of the dict names the step. The names of the values may change between versions.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">Collector</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">Handler</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">records</span> <span class="o">=</span> <span class="p">[]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">emit</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">record</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">record</span><span class="p">,</span> <span class="s2">"scgraph"</span><span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">records</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">record</span><span class="o">.</span><span class="n">scgraph</span><span class="p">)</span>
+
+<span class="n">collector</span> <span class="o">=</span> <span class="n">Collector</span><span class="p">()</span>
+<span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="s2">"scgraph"</span><span class="p">)</span><span class="o">.</span><span class="n">addHandler</span><span class="p">(</span><span class="n">collector</span><span class="p">)</span>
+<span class="c1"># After a query, collector.records[-1]["node_scans"] is its number of node scans</span>
+</code></pre>
+</div>
+</div>
+
+                        <input id="mod-routing-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+
+                        <label class="view-source-button" for="mod-routing-view-source"><span>View Source</span></label>
+
+                        <div class="pdoc-code codehilite"><pre><span></span><span id="L-1"><a href="#L-1"><span class="linenos">1</span></a><span class="sd">"""</span>
+</span><span id="L-2"><a href="#L-2"><span class="linenos">2</span></a><span class="sd">.. include:: routing.md</span>
+</span><span id="L-3"><a href="#L-3"><span class="linenos">3</span></a><span class="sd">"""</span>
+</span></pre></div>
+
+
+            </section>
+    </main>
+<script>
+    function escapeHTML(html) {
+        return document.createElement('div').appendChild(document.createTextNode(html)).parentNode.innerHTML;
+    }
+
+    const originalContent = document.querySelector("main.pdoc");
+    let currentContent = originalContent;
+
+    function setContent(innerHTML) {
+        let elem;
+        if (innerHTML) {
+            elem = document.createElement("main");
+            elem.classList.add("pdoc");
+            elem.innerHTML = innerHTML;
+        } else {
+            elem = originalContent;
+        }
+        if (currentContent !== elem) {
+            currentContent.replaceWith(elem);
+            currentContent = elem;
+        }
+    }
+
+    function getSearchTerm() {
+        return (new URL(window.location)).searchParams.get("search");
+    }
+
+    const searchBox = document.querySelector(".pdoc input[type=search]");
+    searchBox.addEventListener("input", function () {
+        let url = new URL(window.location);
+        if (searchBox.value.trim()) {
+            url.hash = "";
+            url.searchParams.set("search", searchBox.value);
+        } else {
+            url.searchParams.delete("search");
+        }
+        history.replaceState("", "", url.toString());
+        onInput();
+    });
+    window.addEventListener("popstate", onInput);
+
+
+    let search, searchErr;
+
+    async function initialize() {
+        try {
+            search = await new Promise((resolve, reject) => {
+                const script = document.createElement("script");
+                script.type = "text/javascript";
+                script.async = true;
+                script.onload = () => resolve(window.pdocSearch);
+                script.onerror = (e) => reject(e);
+                script.src = "../search.js";
+                document.getElementsByTagName("head")[0].appendChild(script);
+            });
+        } catch (e) {
+            console.error("Cannot fetch pdoc search index");
+            searchErr = "Cannot fetch search index.";
+        }
+        onInput();
+
+        document.querySelector("nav.pdoc").addEventListener("click", e => {
+            if (e.target.hash) {
+                searchBox.value = "";
+                searchBox.dispatchEvent(new Event("input"));
+            }
+        });
+    }
+
+    function onInput() {
+        setContent((() => {
+            const term = getSearchTerm();
+            if (!term) {
+                return null
+            }
+            if (searchErr) {
+                return `<h3>Error: ${searchErr}</h3>`
+            }
+            if (!search) {
+                return "<h3>Searching...</h3>"
+            }
+
+            window.scrollTo({top: 0, left: 0, behavior: 'auto'});
+
+            const results = search(term);
+
+            let html;
+            if (results.length === 0) {
+                html = `No search results for '${escapeHTML(term)}'.`
+            } else {
+                html = `<h4>${results.length} search result${results.length > 1 ? "s" : ""} for '${escapeHTML(term)}'.</h4>`;
+            }
+            for (let result of results.slice(0, 10)) {
+                let doc = result.doc;
+                let url = `../${doc.modulename.replaceAll(".", "/")}.html`;
+                if (doc.qualname) {
+                    url += `#${doc.qualname}`;
+                }
+
+                let heading;
+                switch (result.doc.kind) {
+                    case "function":
+                        if (doc.fullname.endsWith(".__init__")) {
+                            heading = `<span class="name">${doc.fullname.replace(/\.__init__$/, "")}</span>${doc.signature}`;
+                        } else {
+                            heading = `<span class="def">${doc.funcdef}</span> <span class="name">${doc.fullname}</span>${doc.signature}`;
+                        }
+                        break;
+                    case "class":
+                        heading = `<span class="def">class</span> <span class="name">${doc.fullname}</span>`;
+                        if (doc.bases)
+                            heading += `<wbr>(<span class="base">${doc.bases}</span>)`;
+                        heading += `:`;
+                        break;
+                    case "variable":
+                        heading = `<span class="name">${doc.fullname}</span>`;
+                        if (doc.annotation)
+                            heading += `<span class="annotation">${doc.annotation}</span>`;
+                        if (doc.default_value)
+                            heading += `<span class="default_value"> = ${doc.default_value}</span>`;
+                        break;
+                    default:
+                        heading = `<span class="name">${doc.fullname}</span>`;
+                        break;
+                }
+                html += `
+                        <section class="search-result">
+                        <a href="${url}" class="attr ${doc.kind}">${heading}</a>
+                        <div class="docstring">${doc.doc}</div>
+                        </section>
+                    `;
+
+            }
+            return html;
+        })());
+    }
+
+    if (getSearchTerm()) {
+        initialize();
+        searchBox.value = getSearchTerm();
+        onInput();
+    } else {
+        searchBox.addEventListener("focus", initialize, {once: true});
+    }
+
+    searchBox.addEventListener("keydown", e => {
+        if (["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) {
+            let focused = currentContent.querySelector(".search-result.focused");
+            if (!focused) {
+                currentContent.querySelector(".search-result").classList.add("focused");
+            } else if (
+                e.key === "ArrowDown"
+                && focused.nextElementSibling
+                && focused.nextElementSibling.classList.contains("search-result")
+            ) {
+                focused.classList.remove("focused");
+                focused.nextElementSibling.classList.add("focused");
+                focused.nextElementSibling.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                    inline: "nearest"
+                });
+            } else if (
+                e.key === "ArrowUp"
+                && focused.previousElementSibling
+                && focused.previousElementSibling.classList.contains("search-result")
+            ) {
+                focused.classList.remove("focused");
+                focused.previousElementSibling.classList.add("focused");
+                focused.previousElementSibling.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                    inline: "nearest"
+                });
+            } else if (
+                e.key === "Enter"
+            ) {
+                focused.querySelector("a").click();
+            }
+        }
+    });
+</script></body>
+</html>
