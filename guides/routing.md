@@ -145,7 +145,7 @@ hours_by_bike = streets.get_route(
 
 `algorithm_fn` names the algorithm of a query. The default, `'bidirectional_buckets'`, is adapted to a single query on a geographic network.
 
-A **bucket** holds the nodes whose distance from the origin is in one range. A bucket search scans the buckets in the order of their distances. By default, `bidirectional_buckets` and `dijkstra_buckets` give a bucket the range of 8 times the median of the edge weights that are not infinite, divided by the number of edges per node (2 or more). `n` is the number of nodes, `m` the number of edges, `W` the number of buckets that the search scans, and `k` the number of nodes that a query in a hierarchy visits.
+A **bucket** holds the nodes whose distance from the origin is in one range. A bucket search scans the buckets in the order of their distances. By default, `bidirectional_buckets` and `dijkstra_buckets` give a bucket the range of 8 times the median of the edge weights that are not infinite, divided by the number of edges per node. When this number is below 2, the rule uses 2. After a reduction, both numbers come from the reduced graph. `n` is the number of nodes, `m` the number of edges, `W` the number of buckets that the search scans, and `k` the number of nodes that a query in a hierarchy visits.
 
 | `algorithm_fn` | Use it for | Time |
 |---|---|---|

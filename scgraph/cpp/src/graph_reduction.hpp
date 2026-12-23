@@ -68,9 +68,6 @@
 //         then the edge of the row of the nearest hidden node to the same kept node.
 //   - A row is sorted by the ascending id of the kept node, then by the ascending weights,
 //     metric after metric. So a search finds an edge to a kept node with a binary search.
-//   - The reduction stores the largest finite weight and the median finite weight of
-//     reduced_graph for each metric. The searches with buckets need them, and a graph that
-//     starts to read a reduction must not read every weight.
 //   Example: reduced_graph has the rows
 //     node_first_edge_ids           [0, 2, 2, 3, 4, 5]
 //     edge id                        0    1    2    3    4
@@ -108,7 +105,6 @@
 //      order of the edges of one row. The searches ran in the order of the kept nodes, and
 //      each took its labels in the order of their weights: this is the order of a row.
 //   5. With a limit of the removal of the beaten edges other than 0, remove them (BEATEN EDGES).
-//   6. Compute the largest and the median finite weight of each metric.
 //   Example: the search from node 1 for reduced_graph, with (hours, kg).
 //     label taken        result
 //     node 1, (0, 0)     the start; makes node 2 (0.5, 3), node 3 (1, 2), node 4 (2, 2)

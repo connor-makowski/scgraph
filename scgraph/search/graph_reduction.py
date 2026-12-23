@@ -188,8 +188,9 @@ def find_largest_and_median_finite_weight(
     """
     Return the largest and the median finite weight of `weights`, 0.0 for each
     when no weight is finite. The median is the weight in the middle of the
-    sorted finite weights. The searches with buckets read these two numbers. Example: the finite weights 1, 2, 0.5, 1, 2
-    have the median 1, the third of 0.5, 1, 1, 2, 2.
+    sorted finite weights. The searches with buckets read these two numbers.
+    Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of
+    0.5, 1, 1, 2, 2.
     """
     finite_weights = sorted(filter(isfinite, weights))
     if not finite_weights:

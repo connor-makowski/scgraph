@@ -41,13 +41,13 @@ search stops before it scans node 3.
 
 Buckets (`dijkstra_buckets`). The queue is a ring of buckets. A bucket holds the nodes
 whose distance falls in one range of width `bucket_width`. By default, the width is 8
-times the median edge weight, divided by the edge count per node (2 or more). The search
-takes the buckets in order of distance, and scans the nodes of one bucket as one batch.
-These nodes are not sorted, so the search can scan a node twice. It stops when the best
-weight is below the lowest distance of the current bucket. Example: with
-`bucket_width=2`, nodes 0 and 2 (distances 0 and 1) are in bucket 0, node 1 (distance 3)
-is in bucket 1, and node 3 (distance 4) is in bucket 2. The search stops at bucket 3,
-whose distances start at 6.
+times the median edge weight of the searched graph, divided by its edge count per node.
+When this count is below 2, the rule uses 2. The search takes the buckets in order of
+distance, and scans the nodes of one bucket as one batch. These nodes are not sorted, so
+the search can scan a node twice. It stops when the best weight is below the lowest
+distance of the current bucket. Example: with `bucket_width=2`, nodes 0 and 2 (distances
+0 and 1) are in bucket 0, node 1 (distance 3) is in bucket 1, and node 3 (distance 4) is
+in bucket 2. The search stops at bucket 3, whose distances start at 6.
 
 Bidirectional (`bidirectional_dijkstra`). A forward search runs from the origin on
 `search_graph`. A backward search runs from the destination on `search_inverse_graph`.
@@ -664,22 +664,28 @@ class GraphAlgorithms:
             "weight": best_dist,
         }
 
-    def _get_weights_and_edge_count_for_buckets(
-        self,
-    ) -> tuple[float, float, float]:
-        """The largest finite weight, the median finite weight and the edge
-        count per node of the searched graph, which the bucket searches read.
-        An infinite weight closes its edge, so the first two do not count it.
+    def _get_largest_and_median_finite_weight(self) -> tuple[float, float]:
+        """The largest and the median finite weight of the searched graph, which
+        the bucket searches read. An infinite weight closes its edge, so it does
+        not count. Same rule as Graph::get_largest_and_median_finite_weight
+        (C++).
         """
-        if self._weights_and_edge_count_for_buckets is None:
-            graph = self.search_graph
-            self._weights_and_edge_count_for_buckets = (
-                *find_largest_and_median_finite_weight(
-                    weight for edges in graph for weight in edges.values()
-                ),
-                sum(map(len, graph)) / max(1, len(graph)),
+        if self._finite_weights is None:
+            self._finite_weights = find_largest_and_median_finite_weight(
+                weight
+                for edges in self.search_graph
+                for weight in edges.values()
             )
-        return self._weights_and_edge_count_for_buckets
+        return self._finite_weights
+
+    def _get_edge_count_per_node(self) -> float:
+        """The edge count of the searched graph divided by its node count."""
+        if self._edge_count_per_node is None:
+            graph = self.search_graph
+            self._edge_count_per_node = sum(map(len, graph)) / max(
+                1, len(graph)
+            )
+        return self._edge_count_per_node
 
     # Pure-Python bucket searches (Dial's algorithm). See
     # `scgraph/cpp/src/bucket_ring.hpp` for the full explanation.
@@ -742,7 +748,8 @@ class GraphAlgorithms:
         graph = self.search_graph
 
         width, num_buckets = _get_bucket_ring_parameters(
-            *self._get_weights_and_edge_count_for_buckets(),
+            *self._get_largest_and_median_finite_weight(),
+            self._get_edge_count_per_node(),
             max_edge_weight,
             bucket_width,
         )
@@ -900,7 +907,8 @@ class GraphAlgorithms:
         num_nodes = len(graph)
 
         width, num_buckets = _get_bucket_ring_parameters(
-            *self._get_weights_and_edge_count_for_buckets(),
+            *self._get_largest_and_median_finite_weight(),
+            self._get_edge_count_per_node(),
             max_edge_weight,
             bucket_width,
         )
@@ -2337,7 +2345,8 @@ class Graph(
         if "reduction" in selected:
             self._drop_reduction()
             bmssp_search.drop_solver_of(self)
-            self._weights_and_edge_count_for_buckets = None
+            self._finite_weights = None
+            self._edge_count_per_node = None
         if "hierarchy" in selected or "reduction" in selected:
             self._ch_graph = self._tnr_graph = None
             self._ch_hierarchy_level = 0

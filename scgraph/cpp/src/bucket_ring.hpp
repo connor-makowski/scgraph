@@ -43,8 +43,8 @@
 //     over.
 //   - Edge count per node: the edge count of the searched graph divided by its node count. A
 //     bucket holds more nodes when each node has more edges. The search then finds more shorter
-//     paths inside a bucket, and scans more nodes twice. A road network has about 2 edges per
-//     node. A high level of a reduction can have more than 100.
+//     paths inside a bucket, and scans more nodes twice. A road network has about 2 to 3
+//     edges per node. A high level of a reduction can have more than 100.
 //     Example: with a median of 50 km, the width is 200 km for 2 edges per node, and 4 km for
 //     100 edges per node.
 //   - Bucket number: `floor(distance / bucket_width)`, stored as a 64-bit signed integer. A
