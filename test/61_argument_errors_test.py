@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import pytest
 
-from scgraph import GeoGraph, GridGraph
+from scgraph import GeoGraph, Graph, GridGraph
 from scgraph.search.graph import Graph as PyGraph
 from scgraph.sources.geojson import simplify_geojson
 from scgraph.utils import cheap_ruler, haversine
@@ -432,9 +432,23 @@ def test_a_distance_function_refuses_an_unknown_unit(distance_fn):
         distance_fn((40.7, -74.0), (34.0, -118.2), units="miles")
 
 
-def test_a_geograph_refuses_a_graph_that_has_not_one_row_for_each_node():
+@pytest.mark.parametrize("graph", [_GRAPH, Graph(_GRAPH)])
+def test_a_geograph_refuses_a_graph_without_one_row_for_each_node(graph):
     with pytest.raises(ValueError, match="one row for each node"):
-        GeoGraph(graph=_GRAPH, nodes=_NODES[:2])
+        GeoGraph(graph=graph, nodes=_NODES[:2])
+
+
+def test_a_geograph_refuses_a_node_beyond_a_pole():
+    with pytest.raises(ValueError, match="latitude must be .* 400 .node 1."):
+        GeoGraph(graph=_GRAPH, nodes=[[0, 0], [400, 1], [0, 2]])
+
+
+# 190 degrees is -170 degrees
+def test_a_geograph_accepts_a_node_with_a_longitude_above_180():
+    geograph = GeoGraph(graph=_GRAPH, nodes=[[0, 189], [0, 190], [0, 191]])
+    route = geograph.get_route((0, -171), (0, -170), output_path=True)
+
+    assert route["path"] == [0, 1]
 
 
 @pytest.mark.parametrize(
@@ -443,6 +457,7 @@ def test_a_geograph_refuses_a_graph_that_has_not_one_row_for_each_node():
         # An altitude after the longitude
         ({"nodes": [[0, 0, 7], [0, 1, 7], [0, 2, 7]]}, "two values"),
         ({"nodes": _NODES[:2]}, "one row for each node"),
+        ({"nodes": [[0, 0], [400, 1], [0, 2]]}, "node latitude"),
         # The table of a file without node modes has one row, of id 0
         ({"node_mode_ids": [0, 0, 9]}, "node_mode_ids"),
         ({"node_mode_ids": [0]}, "node_mode_ids"),
@@ -473,6 +488,10 @@ _OFF_GRAPH_ORIGIN, _OFF_GRAPH_DESTINATION = (0.5, 0), (0.5, 2)
         ),
         lambda geograph, circuity: geograph.get_weight_matrix(
             [_OFF_GRAPH_ORIGIN, _OFF_GRAPH_DESTINATION],
+            off_graph_circuity=circuity,
+        ),
+        lambda geograph, circuity: geograph.get_path_weight(
+            geograph.get_route(_OFF_GRAPH_ORIGIN, _OFF_GRAPH_DESTINATION),
             off_graph_circuity=circuity,
         ),
         lambda geograph, circuity: geograph.get_pareto_routes(

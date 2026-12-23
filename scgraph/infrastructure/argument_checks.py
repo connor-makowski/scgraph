@@ -39,7 +39,25 @@ def check_is_bool(value: object, argument: str) -> None:
         raise TypeError(f"{argument} must be a bool, not {value!r}")
 
 
-def check_has_one_row_for_each_node(graph: list, nodes: Sequence) -> None:
+def check_node_latitudes(nodes: Sequence) -> None:
+    """Refuse a node beyond a pole.
+
+    Args:
+        nodes: The points of the nodes, `(latitude, longitude)` in degrees.
+
+    Raises:
+        ValueError: A latitude is not from -90 to 90. The message names the node.
+    """
+    # Points are compared by their first value, here the latitude
+    for point in (min(nodes), max(nodes)) if nodes else ():
+        if abs(point[0]) > 90:
+            raise ValueError(
+                "a node latitude must be from -90 to 90, not "
+                f"{point[0]!r} (node {nodes.index(point)})"
+            )
+
+
+def check_has_one_row_for_each_node(graph: Sequence, nodes: Sequence) -> None:
     """Refuse a graph and nodes of two different networks: the id of a node is its
     place in both lists.
 

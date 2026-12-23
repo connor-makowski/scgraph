@@ -18,6 +18,7 @@ from scgraph.infrastructure.read_only_values import (
 from scgraph.geometry.distances import get_units_per_km
 from scgraph.metrics.metric import (
     Metric,
+    ARGUMENTS_OF_DEFINITION_IN_FILE,
     MetricDefinition,
     copy_weights,
     decode_definition,
@@ -663,7 +664,7 @@ class GeoGraphMetrics:
         # names a metric left out for this reason
         try:
             definition = metric_row["definition"]
-            if definition.keys() - MetricDefinition.__dataclass_fields__.keys():
+            if definition.keys() - ARGUMENTS_OF_DEFINITION_IN_FILE:
                 return False
             summed_metrics = definition.get("weighted_sum_of", {})
             if summed_metrics.keys() & set(names_of_metrics_left_out):

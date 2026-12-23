@@ -427,12 +427,11 @@ def test_snap_index_refuses_a_coordinate_that_is_not_finite(
         implementation([[0.0, 0.0], point_that_is_not_finite])
 
 
-# A longitude above 180 is a point of the globe: 190 is -170.
 @both_snap_index_classes
 @pytest.mark.parametrize("latitude", [90.1, -400.0])
 def test_snap_index_refuses_a_latitude_beyond_a_pole(implementation, latitude):
     with pytest.raises(ValueError, match="latitude must be from -90 to 90"):
-        implementation([[0.0, 190.0], [latitude, 0.0]])
+        implementation([[0.0, 0.0], [latitude, 0.0]])
 
 
 # Release 3.6.0 gave a GeoGraph the attribute `geokdtree`.

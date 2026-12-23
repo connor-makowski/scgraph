@@ -162,9 +162,9 @@ class GeoGraphArrays:
             )
         if names_of_metrics_left_out:
             warnings.warn(
-                f"The geograph does not have the metrics {names_of_metrics_left_out} "
-                "of the file: a later version of scgraph defined them. Install this "
-                "version to use them",
+                f"The load left out the metrics {names_of_metrics_left_out} of the file: "
+                "this version of scgraph does not know an argument of their "
+                "definition. Upgrade scgraph to use them",
                 stacklevel=3,
             )
         geograph._length_description = metric_table[0].get("description")

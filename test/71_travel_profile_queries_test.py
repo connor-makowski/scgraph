@@ -442,12 +442,16 @@ def test_a_file_with_a_wrong_definition_of_a_metric_is_refused(tmp_path):
         GeoGraph.load_from_scgraph(path)
 
 
-def test_a_metric_with_an_argument_of_a_later_version_is_left_out(tmp_path):
+# Release 4.0 writes no `edge_weights` in a definition
+@pytest.mark.parametrize("unknown", [{"later": 0.8}, {"edge_weights": {}}])
+def test_a_metric_with_an_argument_of_a_later_version_is_left_out(
+    tmp_path, unknown
+):
     by_travel_profile = {"road": {"car": 1, "foot": 2}}
     hours = {"weight_per_km": by_travel_profile, "off_graph_weight_per_km": 1}
     metrics = [
         {"name": "length", "units": "km"},
-        {"name": "hours_at_limit", "definition": hours | {"later": 0.8}},
+        {"name": "hours_at_limit", "definition": hours | unknown},
         {
             "name": "euros",
             "definition": {"weighted_sum_of": {"hours_at_limit": 20}},
