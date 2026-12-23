@@ -26,7 +26,6 @@ from collections.abc import Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Literal
 
-import requests
 
 from scgraph.infrastructure import files
 from scgraph.network_model import network_file
@@ -253,13 +252,12 @@ class GeoGraphNetworks:
     @staticmethod
     def list_geographs(
         cache_dir: str | os.PathLike | None = None,
-        geograph_url: str = built_in_geographs.GEOGRAPH_URL,
     ) -> list[dict]:
         """
         Function:
 
         - List the networks that `load_geograph` takes, indicating which are already cached locally.
-        - The published geographs are a fixed list, listed without any network request; for another `geograph_url`, the names are read from the `contents.txt` file at that URL.
+        - The published geographs are a fixed list, listed without any network request.
         - The list holds the seven networks of scgraph 3.6.0 and the networks of the network release that this version of scgraph loads (`scgraph.network_distribution.network_release.TAG`).
 
         Optional Arguments:
@@ -271,29 +269,17 @@ class GeoGraphNetworks:
                 - Linux:   ~/.cache/scgraph/
                 - macOS:   ~/Library/Caches/scgraph/
                 - Windows: %LOCALAPPDATA%\\scgraph\\
-        - `geograph_url`
-            - Type: str
-            - What: The base URL where the geograph files and contents.txt are hosted
-            - Default: https://raw.githubusercontent.com/connor-makowski/scgraph/main/geographs
 
         Returns:
 
         - A list of dicts, one per available geograph, sorted by name:
             - `name`: str — the geograph name (without extension)
             - `cached`: bool — whether the file is already in the local cache (for a released network: its file of that release, with or without shapes)
-            - With the default `geograph_url`, also:
-                - `kind`: str — `"released"` for a network of the network release, `"built-in"` for a network of scgraph 3.6.0
-                - `description`: str — what the network holds
-                - for `"released"`: `nodes`, `edges`, `download_mb` and `download_mb_without_shapes` (the size of the two downloads), and `data_up_to` (the time of the newest source data, or None when no source gives a time)
-                - for `"built-in"`: `superseded_by`, the name of the released network that covers the same need with newer data; that network may hold more node modes (keep some with `select(node_modes=...)`), and its results differ
-
-        Raises:
-
-        - `TypeError`: `geograph_url` is not a string
+            - `kind`: str — `"released"` for a network of the network release, `"built-in"` for a network of scgraph 3.6.0
+            - `description`: str — what the network holds
+            - for `"released"`: `nodes`, `edges`, `download_mb` and `download_mb_without_shapes` (the size of the two downloads), and `data_up_to` (the time of the newest source data, or None when no source gives a time)
+            - for `"built-in"`: `superseded_by`, the name of the released network that covers the same need with newer data; that network may hold more node modes (keep some with `select(node_modes=...)`), and its results differ
         """
-        if not isinstance(geograph_url, str):
-            raise TypeError(f"geograph_url must be a str, not {geograph_url!r}")
-        built_in_geographs.warn_deprecated_url(geograph_url)
         cache_path = resolve_cache_dir(cache_dir)
         release_folder = cache_path.joinpath(
             RELEASES_FOLDER, pinned_network_release.TAG
@@ -304,25 +290,9 @@ class GeoGraphNetworks:
                 *RELEASED_GEOGRAPHS,
             }
         )
-        # Another URL hosts `.graphjson` files only
-        released = set(RELEASED_GEOGRAPHS)
-        if geograph_url != built_in_geographs.GEOGRAPH_URL:
-            url = f"{geograph_url.rstrip('/')}/contents.txt"
-            response = requests.get(url, timeout=60)
-            if not response.ok:
-                raise ConnectionError(
-                    f"Failed to fetch geograph list from '{url}'. "
-                    f"HTTP status: {response.status_code}."
-                )
-            released = set()
-            available = sorted(
-                line.removesuffix(".graphjson")
-                for line in response.text.splitlines()
-                if line.strip().endswith(".graphjson")
-            )
         rows = []
         for name in available:
-            if name in released:
+            if name in RELEASED_GEOGRAPHS:
                 is_cached = any(
                     release_folder.joinpath(
                         get_released_file_name(name, has_shapes)
@@ -335,15 +305,10 @@ class GeoGraphNetworks:
                 }
             else:
                 is_cached = cache_path.joinpath(f"{name}.graphjson").exists()
-                # Another URL hosts networks that scgraph does not know
-                about = (
-                    {
-                        "kind": "built-in",
-                        **built_in_geographs.BUILT_IN_GEOGRAPHS[name],
-                    }
-                    if geograph_url == built_in_geographs.GEOGRAPH_URL
-                    else {}
-                )
+                about = {
+                    "kind": "built-in",
+                    **built_in_geographs.BUILT_IN_GEOGRAPHS[name],
+                }
             rows.append({"name": name, "cached": is_cached, **about})
         return rows
 

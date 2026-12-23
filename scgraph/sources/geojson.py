@@ -14,7 +14,6 @@ from collections import Counter
 from scgraph.geometry.coordinates import hard_round
 from scgraph.network_assembly.polylines import PieceArrays, cut_polylines
 from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
-from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.geometry.douglas_peucker import douglas_peucker
 from scgraph.geometry.visvalingam import visvalingam
 from collections.abc import Callable, Sequence
@@ -73,7 +72,6 @@ def simplify_geojson(
     precision: int = 4,
     pct_to_keep: float = 100,
     min_points: int = 3,
-    silent: bool | None = None,
     *,
     algorithm: str | Callable = "visvalingam",
     tolerance_degrees: float = 0.0,
@@ -99,7 +97,6 @@ def simplify_geojson(
         - Note: Used when algorithm is 'visvalingam'. See `visvalingam` function for how this is applied.
     - min_points: Minimum number of points to keep in the simplified line
         - Note: Applied across all simplification algorithms.
-    - silent: Deprecated and without effect. scgraph reports its messages through `logging`.
     - algorithm: Simplification algorithm to use
         - Options: 'visvalingam' (default), 'douglas_peucker', or a custom callable `(coords, min_points=...)`
     - tolerance_degrees: Distance threshold for 'douglas_peucker', in degrees
@@ -111,7 +108,6 @@ def simplify_geojson(
         - If `filename_out` is provided, this will be written into a GeoJSON file.
         - Note: Always returns a GeometryCollection with a single MultiLineString containing all cleaned coordinates.
     """
-    warn_deprecated_parameter("silent", silent)
     data = json.load(open(filename_in, "r"))
     if data["type"] == "FeatureCollection":
         features = data["features"]

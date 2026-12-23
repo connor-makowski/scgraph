@@ -384,27 +384,6 @@ def test_list_geographs_makes_no_request_for_the_built_in_geographs(
     assert requested == []
 
 
-# Another URL is a mirror with its own geographs. Its contents.txt lists its
-# files, and only the .graphjson files are geographs.
-def test_list_geographs_reads_contents_txt_of_another_url(
-    tmp_path, monkeypatch
-):
-    class ContentsTxt:
-        ok, text = True, "mine.graphjson\nREADME.md\n"
-
-    requested = []
-    monkeypatch.setattr(
-        requests,
-        "get",
-        lambda url, **kwargs: requested.append(url) or ContentsTxt(),
-    )
-    mirror = GeoGraph.list_geographs(
-        cache_dir=str(tmp_path), geograph_url="https://example.org/geographs/"
-    )
-    assert [g["name"] for g in mirror] == ["mine"]
-    assert requested == ["https://example.org/geographs/contents.txt"]
-
-
 @pytest.fixture
 def filled_cache(tmp_path):
     """A cache holding a built-in geograph, two files of a network release, built

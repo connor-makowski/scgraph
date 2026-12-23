@@ -128,7 +128,6 @@ from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin, sqrt
 from scgraph.infrastructure.array_checks import is_sorted_from_zero
 from scgraph.infrastructure.build_lock import BuildLock
-from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.search.errors import (
     NOT_CONNECTED_MESSAGE,
     NegativeCycleError,
@@ -1859,7 +1858,6 @@ class GraphAlgorithms:
         self,
         *,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
-        ch_graph_kwargs: dict | None = None,
         settled_limit: int = DEFAULT_SETTLED_LIMIT,
         lazy: bool = False,
     ) -> CHGraph | None:
@@ -1877,10 +1875,6 @@ class GraphAlgorithms:
         - `heuristic_fn`:
             - Type: Callable | None
             - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
-            - Default: None
-        - `ch_graph_kwargs`:
-            - Type: dict | None
-            - What: Deprecated and without effect. Pass `settled_limit` and `heuristic_fn`
             - Default: None
         - `settled_limit`:
             - Type: int
@@ -1900,12 +1894,6 @@ class GraphAlgorithms:
         - `TypeError`: `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
         - `ValueError`: `settled_limit` is below 0, or the graph has a negative or NaN weight (when `lazy=False`)
         """
-        if ch_graph_kwargs is not None:
-            warn_deprecated(
-                "`ch_graph_kwargs`",
-                instead="It has no effect. Pass `settled_limit` and "
-                "`heuristic_fn`.",
-            )
         settled_limit, _ = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
@@ -1939,7 +1927,6 @@ class GraphAlgorithms:
         self,
         *,
         num_transit_nodes: int = 100,
-        tnr_graph_kwargs: dict | None = None,
         settled_limit: int = DEFAULT_SETTLED_LIMIT,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         lazy: bool = False,
@@ -1959,10 +1946,6 @@ class GraphAlgorithms:
             - Type: int
             - What: Number of top-ranked transit nodes (0 or more). On a reduced graph, capped at the count of kept nodes
             - Default: 100
-        - `tnr_graph_kwargs`:
-            - Type: dict | None
-            - What: Deprecated and without effect. Pass `settled_limit` and `heuristic_fn`
-            - Default: None
         - `settled_limit`:
             - Type: int
             - What: Maximum settled nodes per witness search (0 or more)
@@ -1985,12 +1968,6 @@ class GraphAlgorithms:
         - `TypeError`: `num_transit_nodes`, `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
         - `ValueError`: `num_transit_nodes` or `settled_limit` is below 0, or the graph has a negative or NaN weight (when `lazy=False`)
         """
-        if tnr_graph_kwargs is not None:
-            warn_deprecated(
-                "`tnr_graph_kwargs`",
-                instead="It has no effect. Pass `settled_limit` and "
-                "`heuristic_fn`.",
-            )
         settled_limit, normalized_transit = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
