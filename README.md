@@ -193,6 +193,7 @@ These notebooks open in Google Colab. On github.com, the folder [`examples/`](ht
 **Benchmarks**
 
 - [Comparing scgraph with NetworkX, SciPy and rustworkx](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/40_benchmark_routing_libraries.ipynb): compare the speed and the code of graph loading, shortest routes, distance matrices and Pareto fronts.
+- [The same comparison on a dense network](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/41_benchmark_dense_network.ipynb): run the same four tasks on the main and secondary roads between London, Hamburg, Munich and Zurich.
 
 ## Public API
 
