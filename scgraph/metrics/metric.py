@@ -93,6 +93,19 @@ if TYPE_CHECKING:  # Only for an annotation
     from scgraph.search.graph import Graph
 
 
+# The arguments of `create_metric` that the definition of a metric by travel profile can
+# hold in a network file (ARCHITECTURE.md, *A row of `metadata.metrics`*)
+ARGUMENTS_OF_DEFINITION_IN_FILE = frozenset(
+    {
+        "weight_per_km",
+        "class_weight_per_km",
+        "weight_at_hub",
+        "off_graph_weight_per_km",
+        "weighted_sum_of",
+    }
+)
+
+
 @dataclass(frozen=True)
 class MetricDefinition:
     """Saved definition of a metric created by `GeoGraph.create_metric`.

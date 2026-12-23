@@ -46,6 +46,7 @@ from scgraph.network_assembly.network_selection import (
     MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART,
 )
 from scgraph.network_model.node_modes import (
+    check_node_mode_ids,
     get_default_node_mode_table,
     list_node_mode_names,
 )
@@ -71,7 +72,11 @@ from math import inf
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Mapping, Sequence
 from scgraph.search.graph_backend import Graph
-from scgraph.infrastructure.argument_checks import check_is_not_string
+from scgraph.infrastructure.argument_checks import (
+    check_has_one_row_for_each_node,
+    check_is_not_string,
+    check_node_latitudes,
+)
 from scgraph.infrastructure.build_lock import BuildLock
 from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.infrastructure.read_only_values import (
@@ -151,7 +156,7 @@ class GeoGraph(
             - Note: The pure-Python build may keep and modify this list, in place of a copy. The C++ build copies it. Do not modify the list after the call
         - `nodes`
             - Type: list of points. A point is a pair of ints or floats
-            - What: The latitude then the longitude of each node, in degrees
+            - What: The latitude then the longitude of each node, in degrees. A latitude is from -90 to 90
             - Note: The length of the nodes list must be the same as that of the graph list
             - Note: The geograph keeps a read-only list of its own, where each point is a tuple. To move a node, create a geograph with other points
             - Example:
@@ -222,7 +227,7 @@ class GeoGraph(
         - `default_off_graph_circuity`
             - Type: float | int
             - What: The physical distance multiplier applied to final off-graph access legs (origin -> entrance node and exit node -> destination) after the route is solved
-            - Note: A circuity is a factor that multiplies the straight-line distance of an off-graph leg
+            - Note: A circuity is a factor that multiplies the straight-line distance of an off-graph leg. It is a finite number of 0 or more: a query checks it
             - Purpose: Accounts for the real-world winding of local roads or converts spatial distances to different graph units (e.g. time)
                 - EG: For distance routing, 1.0 represents straight-line (great-circle) access distance, while 1.2 models average local street circuity
                 - EG: For travel time in seconds with an assumed off-graph speed of 30 km/h, set circuity to 3600 / 30 = 120
@@ -230,7 +235,7 @@ class GeoGraph(
             - Default: 1
         - `default_snap_circuity`
             - Type: float | int
-            - What: The value of `snap_circuity` in a query that does not give it (see `get_route`)
+            - What: The value of `snap_circuity` in a query that does not give it (see `get_route`). It is a finite number above 0: a query checks it
             - Notes:
                 - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping
                 - `snap_circuity` is the factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point
@@ -262,6 +267,7 @@ class GeoGraph(
             nodes = array_views.NodePoints(nodes.points())
         else:
             nodes = array_views.GivenNodePoints(map(tuple, nodes))
+            check_node_latitudes(nodes)
         if shapes is not None and not isinstance(
             shapes, array_views.EdgeShapes
         ):
@@ -273,6 +279,8 @@ class GeoGraph(
                 for row in shapes
             ]
         self._nodes = nodes
+        if isinstance(self.graph_object, Graph):
+            check_has_one_row_for_each_node(self.graph_object.graph, nodes)
         if external_node_ids is not None and len(external_node_ids) != len(
             nodes
         ):
@@ -352,13 +360,9 @@ class GeoGraph(
         self.node_mode_ids = array(
             "B", bytes(len(nodes) if node_mode_ids is None else node_mode_ids)
         )
-        if node_mode_ids is not None and (
-            len(self.node_mode_ids) != len(nodes)
-            or max(self.node_mode_ids, default=0) >= len(self.node_mode_table)
-        ):
-            raise ValueError(
-                "node_mode_ids must give each node the position of a row of "
-                "node_mode_table"
+        if node_mode_ids is not None:
+            check_node_mode_ids(
+                self.node_mode_ids, len(nodes), self.node_mode_table
             )
         self.intermediate_nodes = shapes
         self.default_off_graph_circuity = default_off_graph_circuity
@@ -586,6 +590,8 @@ class GeoGraph(
         - `ValueError` if `geographs` holds fewer than two geographs
         - `ValueError` if a name of `hub_node_modes` is not a node mode of hubs
         - `ValueError` if `connection_points` is given with more than two geographs
+        - `TypeError` if a point of `connection_points` is not a tuple, a list or a dictionary
+        - `ValueError` if a point of `connection_points` is outside the globe
         - `ValueError` if the geographs have different `geograph_units`
         - `ValueError` if the joined geograph has more than 256 node modes, more than 255 classes or more than 8 travel profiles
         - `ValueError` if a class name has two edge modes
@@ -898,6 +904,19 @@ class GeoGraph(
             raise ValueError(
                 "Your nodes must be a list of points where each point has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
             )
+
+    def _get_off_graph_circuity(
+        self, off_graph_circuity: float | None
+    ) -> float:
+        # The value of a query, or the default of the geograph, after its check
+        if off_graph_circuity is None:
+            off_graph_circuity = self.default_off_graph_circuity
+        if not 0 <= off_graph_circuity < inf:
+            raise ValueError(
+                "off_graph_circuity must be a finite number of 0 or more, not "
+                f"{off_graph_circuity!r}"
+            )
+        return off_graph_circuity
 
     def _get_snap_type(self, snap_type, argument_name="snap_type"):
         if snap_type in ("kdclosest", "kdquadrant"):

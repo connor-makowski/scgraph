@@ -749,7 +749,7 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 
 **A row of `metadata.metrics`.** It has the `name` of the metric (small letters, digits and `_`, starting with a letter), and may have a free-text `units` and `description`. The row of `length` has its `units`: `km`, `m`, `mi` or `ft`. Each other row has `off_graph_weight_per_km`, zero or more: the weight of 1 km of an off-graph leg.
 
-The row of a metric by travel profile has a `definition` in place of `off_graph_weight_per_km`, and the file has no array for this metric. The definition holds the arguments of `create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub` and `off_graph_weight_per_km`, or `weighted_sum_of`. JSON has no infinity and no key `None`. So `null` is an infinite weight, and the key `"null"` of `weight_per_km` is the edge mode `None`. An earlier version refuses a file whose definition has a new argument or a new form of weight, so such a change raises `format_version`. For example, the hours of a car and of a bike, with the motorways closed to the bike:
+The row of a metric by travel profile has a `definition` in place of `off_graph_weight_per_km`, and the file has no array for this metric. The definition holds the arguments of `create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub` and `off_graph_weight_per_km`, or `weighted_sum_of`. The row of a sum comes after the rows of the metrics that it names. JSON has no infinity and no key `None`. So `null` is an infinite weight, and the key `"null"` of `weight_per_km` is the edge mode `None`. An earlier version refuses a file whose definition has a new form of weight, so such a change raises `format_version`. A new argument does not (*Compatibility Between Versions*). For example, the hours of a car and of a bike, with the motorways closed to the bike:
 
 ```json
 {"name": "hours", "units": "h", "definition": {
@@ -773,7 +773,7 @@ The row of a metric by travel profile has a `definition` in place of `off_graph_
 
 The edges are stored by origin node, in Compressed Sparse Row (CSR) arrays. The edges of a node are consecutive, in the order that a search visits them.
 
-The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitude first, as GeoJSON does. A latitude is from -90 to 90 degrees, a longitude from -180 to 180 (`GeoGraph.validate_nodes`). Each array is a raw C-order buffer:
+The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitude first, as GeoJSON does. A latitude is from -90 to 90 degrees, a longitude from -180 to 180 (`GeoGraph.validate_nodes`). A load also accepts a longitude above 180. Each array is a raw C-order buffer:
 
 | Array | Dtype | Length | One value for each | A value |
 | :--- | :--- | :--- | :--- | :--- |
@@ -839,7 +839,7 @@ shape_points (4): [495300000, 4500000, 495200000, 8000000]
 2. `format_version` is `1`; otherwise the message gives the version of the file.
 3. Each known array, `metric_<name>` included, has a dtype of the table, and lies inside the file from a multiple of 64 bytes.
 4. Every array not marked *(opt)* is there, the three shape arrays or none, the elevations of the nodes and the gains and losses of the edges or none, each with its length. `node_first_edge_ids` goes from `0` to $M$, `edge_first_shape_point_ids` from `0` to $K$.
-5. The first metric is `length`, with its `units`. Each metric has its array of weights, and each array of weights has its metric. Each other metric has `off_graph_weight_per_km`.
+5. The first metric is `length`, with its `units`. Each metric has its array of weights or a `definition`, and each array of weights has its metric. Each other metric has `off_graph_weight_per_km` or a `definition`.
 6. The point arrays have one dtype.
 7. `metadata.node_modes` has 256 rows at most, whose `node_count` values sum to $N$.
 8. `edge_class_ids` and a list `classes` come together. The list has 255 rows at most, each with a `name` and an `edge_mode`.
@@ -864,5 +864,6 @@ A later version can add an optional array or a metadata key and keep `format_ver
 
 - `read` ignores an array whose name it does not know. So an earlier reader skips the elevation arrays, and `format_version` stays `1`.
 - `read` keeps all the keys of `metadata`, known or not. `GeoGraph.get_scgraph_info` returns them all.
+- The load leaves out a metric whose `definition` has an argument that it does not know, and each sum that names this metric. A `UserWarning` gives the names of these metrics. The other metrics stay.
 
 `format_version` changes when an earlier version would refuse a file or read it incorrectly. Examples: a new array that the graph needs, or a new meaning for the values of an array.

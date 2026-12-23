@@ -22,7 +22,7 @@ to a road node and 1 to a port node.
 """
 
 from array import array
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from scgraph.infrastructure.argument_checks import check_is_not_string
 
@@ -98,6 +98,30 @@ def check_node_mode_count(node_mode_count: int) -> None:
     if node_mode_count > 256:
         raise ValueError(
             f"A network holds at most 256 node modes: got {node_mode_count}"
+        )
+
+
+def check_node_mode_ids(
+    node_mode_ids: array, node_count: int, node_mode_table: Sequence[dict]
+) -> None:
+    """Refuse node mode ids that do not fit the nodes of a geograph.
+
+    Args:
+        node_mode_ids: The node mode id of each node.
+        node_count: The count of nodes of the geograph.
+        node_mode_table: One row for each node mode. The id of a node mode is its
+            position in this table.
+
+    Raises:
+        ValueError: `node_mode_ids` does not hold one id for each node, or an id has
+            no row in `node_mode_table`.
+    """
+    if len(node_mode_ids) != node_count or max(node_mode_ids, default=0) >= len(
+        node_mode_table
+    ):
+        raise ValueError(
+            "node_mode_ids must give each node the position of a row of "
+            "node_mode_table"
         )
 
 

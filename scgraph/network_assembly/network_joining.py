@@ -111,6 +111,7 @@ from itertools import chain, compress, islice, repeat
 from operator import add, lt, mul
 
 from scgraph.geometry.coordinates import (
+    read_query_point,
     decode_coordinates,
     encode_coordinate,
     get_units_per_degree,
@@ -299,7 +300,7 @@ def join_network_arrays(
         TypeError: `hub_node_modes` is a string.
         ValueError: `networks` holds fewer than two networks. A name of
             `hub_node_modes` is not a node mode of hubs. `connection_points` is
-            given with more than two networks. The networks have different units.
+            given with more than two networks, or a point is outside the globe. The networks have different units.
             The joined network has more than 256 node modes or 255 classes, or a
             class name has two edge modes.
     """
@@ -315,7 +316,10 @@ def join_network_arrays(
         raise ValueError(
             f"A join takes two geographs or more: got {len(networks)}"
         )
-    connection_points = [list(point) for point in connection_points or ()]
+    connection_points = [
+        read_query_point(point, "connection_points")
+        for point in connection_points or ()
+    ]
     if connection_points and len(networks) != 2:
         raise ValueError(
             "connection_points joins two geographs: each point joins the closest "

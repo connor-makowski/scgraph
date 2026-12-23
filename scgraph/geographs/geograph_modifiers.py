@@ -5,6 +5,7 @@ nodes and edges, by id or by coordinates.
 """
 
 from collections.abc import Sequence
+from math import inf
 
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
@@ -277,8 +278,10 @@ class GeoGraphModifiers:
         check_node_mode_name(node_mode)
         self._edge_classes.check_class(edge_class)
         if auto_edge:
-            if not (circuity >= 1):
-                raise ValueError("Circuity must be greater than or equal to 1")
+            if not 1 <= circuity < inf:
+                raise ValueError(
+                    "Circuity must be a finite number greater than or equal to 1"
+                )
             snap_type = self._get_snap_type(snap_type)
             if not (isinstance(snap_lat_lon_bound, (int, float))):
                 raise ValueError("snap_lat_lon_bound must be a number")

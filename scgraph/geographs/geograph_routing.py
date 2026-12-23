@@ -417,7 +417,7 @@ class GeoGraphUtils:
             - What: The factor that multiplies the straight-line length of
               each off-graph leg in the returned lengths and weights. An
               off-graph leg joins a query point to the node where the route
-              enters or leaves the network
+              enters or leaves the network. It must be a finite number of 0 or more
             - Default: None (the `default_off_graph_circuity` of the geograph)
 
         - `output_length_units`
@@ -476,8 +476,7 @@ class GeoGraphUtils:
     ) -> float:
         # The weight of `get_path_weight`, for the travel profile of
         # `travel_profile_id` that `_find_travel_profile_id_of_query` found
-        if off_graph_circuity is None:
-            off_graph_circuity = self.default_off_graph_circuity
+        off_graph_circuity = self._get_off_graph_circuity(off_graph_circuity)
         if metric is None:
             metric = self.default_metric
         path = path_result.get("path")
@@ -904,7 +903,7 @@ class GeoGraphRouting:
             - What: Additional keyword arguments to pass to the algorithm function assuming it accepts them
         - `off_graph_circuity`
             - Type: int | float | None
-            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network. It must be a finite number of 0 or more
             - Default: None (the `default_off_graph_circuity` of the geograph)
             - Notes:
                 - A circuity is a factor that multiplies the straight-line distance of an off-graph leg
@@ -924,7 +923,7 @@ class GeoGraphRouting:
             - Default: 'closest'
         - `snap_circuity`
             - Type: int | float | None
-            - What: The factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point. It must be above 0
+            - What: The factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point. It must be a finite number above 0
             - Default: None (the `default_snap_circuity` of the geograph)
             - Notes:
                 - EG: With 4, a straight leg of 10 km weighs 40 km in the search. In a sea network, the route then enters the sea lanes near the point, not at a far node
@@ -1022,15 +1021,15 @@ class GeoGraphRouting:
         _check_coordinate_path_format(output_coordinate_path)
         if get_intermediate_nodes is None:
             get_intermediate_nodes = self.default_get_intermediate_nodes
-        if off_graph_circuity is None:
-            off_graph_circuity = self.default_off_graph_circuity
+        off_graph_circuity = self._get_off_graph_circuity(off_graph_circuity)
         if snap_circuity is None:
             snap_circuity = self.default_snap_circuity
         # A factor of 0 would make every straight leg weigh 0, and every route
         # the straight line between the two points.
-        if not snap_circuity > 0:
+        if not 0 < snap_circuity < inf:
             raise ValueError(
-                f"snap_circuity must be above 0, not {snap_circuity!r}"
+                "snap_circuity must be above 0 and finite, not "
+                f"{snap_circuity!r}"
             )
         algorithm_kwargs = dict(algorithm_kwargs) if algorithm_kwargs else None
         if metric is None:
@@ -1543,7 +1542,7 @@ class GeoGraphRouting:
             - Default: 'km'
         - `off_graph_circuity`
             - Type: int | float | None
-            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network. It must be a finite number of 0 or more
             - Default: None (the `default_off_graph_circuity` of the geograph)
         - `snap_to_node_modes`
             - Type: list of str | None
@@ -1596,8 +1595,7 @@ class GeoGraphRouting:
         destination_coordinates = read_query_point(destination, "destination")
         if get_intermediate_nodes is None:
             get_intermediate_nodes = self.default_get_intermediate_nodes
-        if off_graph_circuity is None:
-            off_graph_circuity = self.default_off_graph_circuity
+        off_graph_circuity = self._get_off_graph_circuity(off_graph_circuity)
         snap_index = self._get_or_create_travel_profile_network(
             travel_profile_id
         ).snap_indexes.get_index(self, snap_to_node_modes)
@@ -2190,7 +2188,7 @@ class GeoGraphRouting:
             - Note: Checked on every call, and used only when the matrix holds lengths
         - `off_graph_circuity`
             - Type: int | float | None
-            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network. It must be a finite number of 0 or more
             - Default: None (the `default_off_graph_circuity` of the geograph)
         - `snap_to_node_modes`
             - Type: list of str | None
@@ -2281,7 +2279,7 @@ class GeoGraphRouting:
             - Note: Checked on every call, and used only for the `length` matrix
         - `off_graph_circuity`
             - Type: int | float | None
-            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. It must be a finite number of 0 or more
             - Default: None (the `default_off_graph_circuity` of the geograph)
         - `snap_to_node_modes`
             - Type: list of str | None
@@ -2328,8 +2326,7 @@ class GeoGraphRouting:
         snap_to_node_modes: list[str] | None,
         travel_profile: str | None,
     ) -> dict[str, list[list[int | float | None]]]:
-        if off_graph_circuity is None:
-            off_graph_circuity = self.default_off_graph_circuity
+        off_graph_circuity = self._get_off_graph_circuity(off_graph_circuity)
         # Validate units, metric names and travel profile before building any
         # lazy metric weights or graph reduction.
         check_units(output_length_units, "output_length_units")
