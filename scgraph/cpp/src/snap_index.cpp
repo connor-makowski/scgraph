@@ -242,6 +242,8 @@ OrderedSnapIndex::OrderedSnapIndex(Points points, int node_count, std::shared_pt
             const double latitude = points_.latitude(node), longitude = points_.longitude(node);
             if (!std::isfinite(latitude) || !std::isfinite(longitude))
                 throw std::invalid_argument("node coordinates must be finite numbers");
+            if (latitude < -90 || latitude > 90)
+                throw std::invalid_argument("a node latitude must be from -90 to 90");
             const UnitVector u = to_unit_vector(latitude, longitude);
             leaves_[leaf].x[slot] = float(u.x);
             leaves_[leaf].y[slot] = float(u.y);

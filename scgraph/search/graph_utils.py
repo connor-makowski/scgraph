@@ -1253,13 +1253,16 @@ class GraphModifiers:
 
         Raises:
 
-        - `ValueError`: A key of `node_dict` is not a node of the graph. The graph does not change
+        - `TypeError`: A key of `node_dict` is not an integer, or a weight is not a number. The graph does not change
+        - `ValueError`: A key of `node_dict` is not a node of the graph, or a weight is NaN. The graph does not change
         """
         node_dict = node_dict if node_dict is not None else dict()
-        # Every key is checked before the graph changes, so a wrong key leaves it whole
-        for destination_id in node_dict:
+        # Every edge is checked before the graph changes, so a wrong edge leaves it whole
+        for destination_id, weight in node_dict.items():
             check_node_id(destination_id, len(self._graph), "Destination node")
-        self._graph.append(node_dict)
+            check_number(weight, "weight")
+        # A copy: a later edit of the graph must not change the dict of the caller
+        self._graph.append(dict(node_dict))
         new_node_id = len(self._graph) - 1
         if symmetric:
             for dest_id, distance in node_dict.items():

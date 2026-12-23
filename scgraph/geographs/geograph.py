@@ -46,6 +46,7 @@ from scgraph.network_assembly.network_selection import (
     MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART,
 )
 from scgraph.network_model.node_modes import (
+    check_node_mode_ids,
     get_default_node_mode_table,
     list_node_mode_names,
 )
@@ -71,7 +72,10 @@ from math import inf
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Mapping, Sequence
 from scgraph.search.graph_backend import Graph
-from scgraph.infrastructure.argument_checks import check_is_not_string
+from scgraph.infrastructure.argument_checks import (
+    check_has_one_row_for_each_node,
+    check_is_not_string,
+)
 from scgraph.infrastructure.build_lock import BuildLock
 from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.infrastructure.read_only_values import (
@@ -273,6 +277,8 @@ class GeoGraph(
                 for row in shapes
             ]
         self._nodes = nodes
+        if isinstance(graph, list):
+            check_has_one_row_for_each_node(graph, nodes)
         if external_node_ids is not None and len(external_node_ids) != len(
             nodes
         ):
@@ -352,14 +358,9 @@ class GeoGraph(
         self.node_mode_ids = array(
             "B", bytes(len(nodes) if node_mode_ids is None else node_mode_ids)
         )
-        if node_mode_ids is not None and (
-            len(self.node_mode_ids) != len(nodes)
-            or max(self.node_mode_ids, default=0) >= len(self.node_mode_table)
-        ):
-            raise ValueError(
-                "node_mode_ids must give each node the position of a row of "
-                "node_mode_table"
-            )
+        check_node_mode_ids(
+            self.node_mode_ids, len(nodes), self.node_mode_table
+        )
         self.intermediate_nodes = shapes
         self.default_off_graph_circuity = default_off_graph_circuity
         self.default_snap_circuity = default_snap_circuity
@@ -898,6 +899,19 @@ class GeoGraph(
             raise ValueError(
                 "Your nodes must be a list of points where each point has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
             )
+
+    def _get_off_graph_circuity(
+        self, off_graph_circuity: float | None
+    ) -> float:
+        # The value of a query, or the default of the geograph, after its check
+        if off_graph_circuity is None:
+            off_graph_circuity = self.default_off_graph_circuity
+        if not 0 <= off_graph_circuity < inf:
+            raise ValueError(
+                "off_graph_circuity must be a finite number of 0 or more, not "
+                f"{off_graph_circuity!r}"
+            )
+        return off_graph_circuity
 
     def _get_snap_type(self, snap_type, argument_name="snap_type"):
         if snap_type in ("kdclosest", "kdquadrant"):

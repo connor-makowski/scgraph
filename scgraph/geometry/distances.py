@@ -49,6 +49,9 @@ def haversine(
         - What: Multiplier to increase the calculated distance (to account for circuity)
         - Default: 1
 
+    Raises:
+
+    - `ValueError`: `units` is not one of the four units
     """
     # convert decimal degrees to radians
     lon1 = radians_per_degree * origin[1]
@@ -61,11 +64,9 @@ def haversine(
     dlat = lat2 - lat1
     a = sin(dlat / 2) ** 2 + cos(lat1) * cos(lat2) * sin(dlon / 2) ** 2
     c = 2 * asin(a**0.5)
-    # Set the radius of earth based on the units specified
-    radius = earth_radius.get(
-        units, 6371
-    )  # Default to kilometers if not specified or invalid
-    return c * radius * circuity
+    if units not in earth_radius:
+        check_units(units, "units")
+    return c * earth_radius[units] * circuity
 
 
 def cheap_ruler(
@@ -108,12 +109,15 @@ def cheap_ruler(
 
     Returns:
         Distance in the specified units
+
+    Raises:
+        ValueError: `units` is not one of the four units
     """
 
     # Constants
-    radius = earth_radius.get(
-        units, 6371
-    )  # Default to kilometers if not specified
+    if units not in earth_radius:
+        check_units(units, "units")
+    radius = earth_radius[units]
     lat1, lon1 = origin
     lat2, lon2 = destination
     # Get the adjusted longitude difference

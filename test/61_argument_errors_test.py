@@ -1,6 +1,7 @@
 """A call with a wrong argument raises a `ValueError` that names the argument, or a
 `TypeError` for a value of the wrong type. Both builds raise the same type."""
 
+import json
 import numbers
 import re
 import warnings
@@ -12,6 +13,7 @@ import pytest
 from scgraph import GeoGraph, GridGraph
 from scgraph.search.graph import Graph as PyGraph
 from scgraph.sources.geojson import simplify_geojson
+from scgraph.utils import cheap_ruler, haversine
 
 from helpers import (
     CppGraph,
@@ -421,6 +423,90 @@ def test_a_geograph_refuses_an_unknown_unit():
     # "yd" (yard) is not one of the units km, m, mi and ft
     with pytest.raises(ValueError, match="geograph_units"):
         GeoGraph(graph=_GRAPH, nodes=_NODES, geograph_units="yd")
+
+
+# The unit of a mile is "mi". Release 3.6 returned kilometers for "miles".
+@pytest.mark.parametrize("distance_fn", [haversine, cheap_ruler])
+def test_a_distance_function_refuses_an_unknown_unit(distance_fn):
+    with pytest.raises(ValueError, match="units must be one of"):
+        distance_fn((40.7, -74.0), (34.0, -118.2), units="miles")
+
+
+def test_a_geograph_refuses_a_graph_that_has_not_one_row_for_each_node():
+    with pytest.raises(ValueError, match="one row for each node"):
+        GeoGraph(graph=_GRAPH, nodes=_NODES[:2])
+
+
+@pytest.mark.parametrize(
+    "wrong_part, message",
+    [
+        # An altitude after the longitude
+        ({"nodes": [[0, 0, 7], [0, 1, 7], [0, 2, 7]]}, "two values"),
+        ({"nodes": _NODES[:2]}, "one row for each node"),
+        # The table of a file without node modes has one row, of id 0
+        ({"node_mode_ids": [0, 0, 9]}, "node_mode_ids"),
+        ({"node_mode_ids": [0]}, "node_mode_ids"),
+    ],
+)
+def test_load_from_graphjson_refuses_nodes_that_do_not_fit_the_graph(
+    tmp_path, wrong_part, message
+):
+    file = tmp_path / "network.graphjson"
+    network = {"type": "GeoGraph", "graph": _GRAPH, "nodes": _NODES}
+    file.write_text(json.dumps(network | wrong_part))
+
+    with pytest.raises(ValueError, match=message):
+        GeoGraph.load_from_graphjson(file)
+
+
+_OFF_GRAPH_ORIGIN, _OFF_GRAPH_DESTINATION = (0.5, 0), (0.5, 2)
+
+
+@pytest.mark.parametrize("circuity", [-1, float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    "query",
+    [
+        lambda geograph, circuity: geograph.get_route(
+            _OFF_GRAPH_ORIGIN,
+            _OFF_GRAPH_DESTINATION,
+            off_graph_circuity=circuity,
+        ),
+        lambda geograph, circuity: geograph.get_weight_matrix(
+            [_OFF_GRAPH_ORIGIN, _OFF_GRAPH_DESTINATION],
+            off_graph_circuity=circuity,
+        ),
+        lambda geograph, circuity: geograph.get_pareto_routes(
+            _OFF_GRAPH_ORIGIN,
+            _OFF_GRAPH_DESTINATION,
+            metrics=["length", "cost"],
+            off_graph_circuity=circuity,
+        ),
+        lambda geograph, circuity: geograph.get_route(
+            _OFF_GRAPH_ORIGIN, _OFF_GRAPH_DESTINATION, snap_circuity=circuity
+        ),
+    ],
+)
+def test_a_query_refuses_a_circuity_that_gives_no_length(
+    geograph, query, circuity
+):
+    geograph.create_metric("cost", weight_per_km=2)
+
+    with pytest.raises(ValueError, match="circuity must be"):
+        query(geograph, circuity)
+
+
+def test_a_query_refuses_a_negative_default_circuity_of_the_geograph():
+    geograph = GeoGraph(
+        graph=_GRAPH, nodes=_NODES, default_off_graph_circuity=-3
+    )
+
+    with pytest.raises(ValueError, match="off_graph_circuity must be"):
+        geograph.get_route(_OFF_GRAPH_ORIGIN, _OFF_GRAPH_DESTINATION)
+
+
+def test_join_refuses_a_connection_point_outside_the_globe(geograph):
+    with pytest.raises(ValueError, match="connection_points longitude"):
+        GeoGraph.join([geograph, geograph], connection_points=[(0, 400)])
 
 
 def test_a_unit_that_is_not_a_unit_of_length_names_output_length_units(
@@ -882,6 +968,27 @@ def test_add_edge_refuses_a_nan_weight(graph_class):
         graph.add_edge(0, 2, weight=float("nan"))
 
 
+def test_add_node_refuses_a_nan_weight(graph_class):
+    graph = graph_class([dict(row) for row in _GRAPH])
+
+    with pytest.raises(ValueError, match="weight must not be NaN"):
+        graph.add_node({0: 1.0, 1: float("nan")}, symmetric=True)
+
+    # The refusal comes before any change
+    assert graph.graph == _GRAPH
+
+
+def test_an_edge_added_to_a_node_is_not_an_edge_of_another_node(graph_class):
+    graph = graph_class([dict(row) for row in _GRAPH])
+    edges_of_each_added_node = {0: 5.0}
+    graph.add_node(edges_of_each_added_node)
+    graph.add_node(edges_of_each_added_node)
+
+    graph.add_edge(3, 2, weight=1.0)
+
+    assert graph.graph[4] == {0: 5.0}
+
+
 def test_ch_hierarchy_refuses_settled_limit_above_int32_max(ch_class):
     with pytest.raises(ValueError, match="settled_limit"):
         ch_class(_GRAPH, settled_limit=10**30)
@@ -1093,6 +1200,8 @@ def test_get_pareto_routes_accepts_index_integer_limits(geograph):
         ((True, 3, []), TypeError, "x_size"),
         ((3, "3", []), TypeError, "y_size"),
         ((3, 3, [(5, 5)]), ValueError, "blocks"),
+        # In a list of Python, -1 is the last item: here, the last column
+        ((3, 3, [(-1, 0)]), ValueError, "outside the grid"),
         ((3, 3, [(5,)]), ValueError, r"\(x, y\)"),
     ],
 )

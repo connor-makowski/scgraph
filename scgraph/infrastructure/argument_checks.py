@@ -3,6 +3,8 @@
 This module is internal.
 """
 
+from collections.abc import Sequence
+
 
 def check_is_not_string(names: object, argument: str) -> None:
     """Refuse a string where a list of names is expected: a loop over a string
@@ -35,3 +37,21 @@ def check_is_bool(value: object, argument: str) -> None:
     """
     if not isinstance(value, bool):
         raise TypeError(f"{argument} must be a bool, not {value!r}")
+
+
+def check_has_one_row_for_each_node(graph: list, nodes: Sequence) -> None:
+    """Refuse a graph and nodes of two different networks: the id of a node is its
+    place in both lists.
+
+    Args:
+        graph: The edges, one dict for each origin node.
+        nodes: The points of the nodes.
+
+    Raises:
+        ValueError: `graph` and `nodes` do not have the same length.
+    """
+    if len(graph) != len(nodes):
+        raise ValueError(
+            f"graph must have one row for each node: it has {len(graph)} rows for "
+            f"{len(nodes)} nodes"
+        )

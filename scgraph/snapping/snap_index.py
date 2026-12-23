@@ -147,6 +147,8 @@ class OrderedSnapIndex:
         # one NaN or infinity makes the sum non-finite
         if not isfinite(sum(latitudes) + sum(longitudes)):
             raise ValueError("node coordinates must be finite numbers")
+        if min(latitudes) < -90 or max(latitudes) > 90:
+            raise ValueError("a node latitude must be from -90 to 90")
         self.n = n
         self.latitudes, self.longitudes = latitudes, longitudes
         # The unit vectors, as _unit computes them

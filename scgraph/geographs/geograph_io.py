@@ -5,6 +5,7 @@ GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
 """
 
 from scgraph.infrastructure.argument_checks import (
+    check_has_one_row_for_each_node,
     check_is_bool,
     check_is_not_string,
 )
@@ -27,6 +28,7 @@ from scgraph.geometry.coordinates import read_query_point
 from scgraph.network_distribution.cache_directory import check_save_path
 from scgraph.network_model.node_modes import (
     build_node_mode_table_from_classes,
+    check_node_mode_ids,
     check_node_mode_name,
     get_default_node_mode_table,
     set_node_mode_name,
@@ -846,6 +848,10 @@ class GeoGraphIO:
         Returns:
 
         - A GeoGraph object with the graph and nodes loaded from the JSON file
+
+        Raises:
+
+        - `ValueError`: The file does not hold one row of `graph` and one node mode id for each node, or a node does not hold two values, a latitude and a longitude
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
@@ -873,6 +879,11 @@ class GeoGraphIO:
         # JSON gives the keys of a dict as strings
         graph = [{int(k): v for k, v in row.items()} for row in data["graph"]]
         nodes = data["nodes"]
+        check_has_one_row_for_each_node(graph, nodes)
+        if any(len(node) != 2 for node in nodes):
+            raise ValueError(
+                "each node must hold two values, a latitude and a longitude"
+            )
         # The edges by origin, in the order of the keys of each row: the arrays of a
         # network file. The nodes and their ids stay those of the file.
         arrays = {
@@ -944,6 +955,9 @@ class GeoGraphIO:
         )
         geograph.node_mode_ids = array(
             "B", data.get("node_mode_ids") or bytes(len(nodes))
+        )
+        check_node_mode_ids(
+            geograph.node_mode_ids, len(nodes), geograph.node_mode_table
         )
         return geograph
 
