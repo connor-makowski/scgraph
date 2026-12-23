@@ -706,7 +706,7 @@ def test_a_build_refuses_a_work_folder_that_holds_files_of_the_caller(
     work_dir.mkdir()
     (work_dir / "thesis.txt").touch()
 
-    with pytest.raises(RuntimeError, match="no build of scgraph left"):
+    with pytest.raises(RuntimeError, match="but no scgraph_work.json"):
         _build_file(
             pipeline=_lines_pipeline(source),
             cache_dir=tmp_path / "cache",
@@ -777,6 +777,71 @@ def test_a_build_refuses_a_second_build_of_the_same_network_meanwhile(
     )
 
     assert messages[0].startswith("Another call builds this network now")
+
+
+# Without this refusal, the first network is built from the sources of the second.
+def test_a_build_refuses_the_work_folder_that_another_build_uses_now(
+    tmp_path, source
+):
+    work_dir = tmp_path / "work"
+    messages = []
+
+    def build_another_network_during_the_first_build(files):
+        with pytest.raises(RuntimeError) as refusal:
+            _build_file(
+                "eurostat_sea_lanes",
+                cache_dir=tmp_path / "cache",
+                work_dir=work_dir,
+                rebuild=True,
+            )
+        messages.append(str(refusal.value))
+        return eurostat_sea_lanes.build(files)
+
+    _build_file(
+        pipeline=_lines_pipeline(
+            source, build=build_another_network_during_the_first_build
+        ),
+        cache_dir=tmp_path / "cache",
+        work_dir=work_dir,
+    )
+
+    assert messages[0].startswith("Another build uses this work_dir now")
+
+
+# rebuild=True empties the work folder, and the built networks with it.
+def test_a_build_refuses_a_work_folder_that_holds_the_cache(tmp_path, source):
+    with pytest.raises(ValueError, match="holds the cache directory"):
+        _build_file(
+            pipeline=_lines_pipeline(source),
+            cache_dir=tmp_path / "work" / "cache",
+            work_dir=tmp_path / "work",
+        )
+
+
+# A mounted disk behaves so: the build can empty its folder, but not remove it.
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="Only POSIX has folders that their owner cannot write, except root",
+)
+def test_rebuild_empties_a_work_folder_that_it_cannot_remove(tmp_path, source):
+    pipeline = _lines_pipeline(source)
+    work_dir = tmp_path / "disk" / "work"
+    _build_file(
+        pipeline=pipeline, cache_dir=tmp_path / "cache", work_dir=work_dir
+    )
+    (tmp_path / "disk").chmod(0o555)
+
+    try:
+        _build_file(
+            pipeline=pipeline,
+            cache_dir=tmp_path / "cache",
+            work_dir=work_dir,
+            rebuild=True,
+        )
+    finally:
+        (tmp_path / "disk").chmod(0o755)
+
+    assert _Source.served == ["/lines.gpkg"] * 2
 
 
 def test_a_build_keeps_its_files_in_the_work_folder_that_the_caller_gives(
