@@ -7,7 +7,8 @@ numbers one after the other, with no nested list. `network_file.read` can map th
 arrays into memory. The operating system then reads a part of the file only when a
 value of this part is asked for. A `GeoGraph` loaded from a file holds `NodePoints`
 as its `nodes` and `EdgeShapes` as its `intermediate_nodes`, in place of Python
-lists. Every
+lists. A `GeoGraph` made from a list of points holds `GivenNodePoints`, a read-only
+list. Every
 `GeoGraph` holds `ExternalNodeIds` as its `external_node_ids`. Each class reads a
 value from the arrays when it is asked for, and behaves as the list that it replaces.
 Example: `NodePoints(node_points)[3]` builds the point `(latitude, longitude)` of the

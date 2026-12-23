@@ -21,7 +21,7 @@ def sample_graph():
 
 
 def test_a_shortest_path_tree_holds_its_values_in_arrays(graph_class):
-    # A list takes about six times more memory than an array
+    # Two lists take three to six times more memory
     tree = graph_class([{1: 2.0}, {2: 3.0}, {}, {}]).get_shortest_path_tree(0)
 
     assert tree == {
@@ -301,6 +301,22 @@ def test_a_tree_that_does_not_fit_the_graph_is_refused(
     with pytest.raises(ValueError):
         g.set_cache([tree, 0, 0])
     with pytest.raises(ValueError):
+        g.get_tree_path(0, 2, tree)
+
+
+def test_a_tree_with_a_predecessor_that_is_not_an_integer_is_refused(
+    graph_class,
+):
+    g = graph_class([{1: 1.0}, {2: 1.0}, {}])
+    tree = {
+        "origin_id": 0,
+        "predecessors": [-1, "0", 1],
+        "weights": [0.0, 1.0, 2.0],
+    }
+
+    with pytest.raises(TypeError):
+        g.set_cache([tree, 0, 0])
+    with pytest.raises(TypeError):
         g.get_tree_path(0, 2, tree)
 
 

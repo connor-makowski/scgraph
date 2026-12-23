@@ -997,7 +997,7 @@ NB_MODULE(cpp, m) {
             check_node_input(destination_id, self.size(), "Destination");
             const auto predecessors = read_values_of_tree<Int32Array>(tree_data, "predecessors", "i");
             const auto weights = read_values_of_tree<DoubleArray>(tree_data, "weights", "d");
-            check_length_of_tree(predecessors.size(), weights.size(), self.size());
+            check_node_count_of_tree(predecessors.size(), weights.size(), self.size());
             return graph_result_to_dict(self.get_tree_path(
                 origin_id, destination_id, nb::cast<NodeIdVariant>(tree_data["origin_id"]),
                 {predecessors.data(), predecessors.size()}, {weights.data(), weights.size()}, weight_only));

@@ -78,7 +78,7 @@ std::vector<std::pair<int, double>> check_node_input(const NodeIdVariant& node_i
 // nodes. Its pure-Python twin in graph_utils.py describes the check.
 void check_tree(const TreeData& tree_data, int node_count);
 // Throws std::invalid_argument when a tree does not have one predecessor and one weight for each node
-void check_length_of_tree(size_t predecessor_count, size_t weight_count, int node_count);
+void check_node_count_of_tree(size_t predecessor_count, size_t weight_count, int node_count);
 
 class GraphUtils {
 private:

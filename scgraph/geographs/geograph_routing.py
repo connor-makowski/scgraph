@@ -350,9 +350,7 @@ class GeoGraphUtils:
         nodes = self.nodes
         if isinstance(nodes, array_views.NodePoints):
             return nodes.take(node_ids)
-        # A caller can write `nodes[i] = [latitude, longitude]` in a list of nodes.
-        # `tuple` copies this point, and returns any other point itself.
-        return [tuple(nodes[node_id]) for node_id in node_ids]
+        return [nodes[node_id] for node_id in node_ids]
 
     def _get_coordinate_path(
         self, path: list[int], get_intermediate_nodes: bool = False
@@ -527,7 +525,7 @@ class GeoGraphDistanceCalculations:
         Function:
 
         - Calculate the haversine distance between two points on the Earth, in the units of the GeoGraph (`geograph_units`).
-        - Passed as `heuristic_fn` to `get_route` with `algorithm_fn='a_star'`, the same bound is computed natively (C++ build) from a cache of the node coordinates, rebuilt when nodes are added or removed; edit nodes through the GeoGraph methods rather than in place.
+        - Passed as `heuristic_fn` to `get_route` with `algorithm_fn='a_star'`, the same bound is computed natively (C++ build) from a cache of the node coordinates, rebuilt when nodes are added or removed.
 
         Required Arguments:
 

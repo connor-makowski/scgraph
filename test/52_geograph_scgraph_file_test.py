@@ -1648,6 +1648,17 @@ def test_nodes_read_from_a_file_are_read_as_a_list_with_an_added_node(
     ]
 
 
+def test_a_node_added_to_a_geograph_on_the_nodes_of_another_stays_in_it(
+    small_file,
+):
+    loaded = GeoGraph.load_from_scgraph(small_file)
+    other = GeoGraph(graph=[{}, {}, {}, {}], nodes=loaded.nodes)
+
+    other.add_coord_node({"latitude": 3.0, "longitude": 3.0}, auto_edge=False)
+
+    assert loaded.nodes == SMALL_NODES
+
+
 def test_remove_node_removes_an_added_node_then_a_node_of_the_file(small_file):
     loaded = GeoGraph.load_from_scgraph(small_file)
     loaded.add_coord_node({"latitude": 3.0, "longitude": 3.0}, auto_edge=False)

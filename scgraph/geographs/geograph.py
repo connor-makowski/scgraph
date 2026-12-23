@@ -153,7 +153,7 @@ class GeoGraph(
             - Type: list of points. A point is a pair of ints or floats
             - What: The latitude then the longitude of each node, in degrees
             - Note: The length of the nodes list must be the same as that of the graph list
-            - Note: The geograph keeps a list of its own, where each point is a tuple. `nodes[i] = (latitude, longitude)` moves a node
+            - Note: The geograph keeps a read-only list of its own, where each point is a tuple. To move a node, create a geograph with other points
             - Example:
             ```
                 [
@@ -189,7 +189,7 @@ class GeoGraph(
             - What: The external id of each node. The external id of a node is its id outside this network, in its data source or in a file of release 3.6.0
             - Note: The attribute `external_node_ids` gives this list back
             - Note: Node ids in paths and graph methods stay positions; `[geograph.external_node_ids[p] for p in path]` translates a path
-            - Note: Nodes added later (`add_coord_node`) get negative ids, below all the others; extend `nodes` in place (replacing it leaves `external_node_ids` counting the former list)
+            - Note: Nodes added later (`add_coord_node`) get negative ids, below all the others
             - Default: None (each node's id is its position)
         - `node_mode_ids`
             - Type: list of ints | None
@@ -256,7 +256,11 @@ class GeoGraph(
             self.graph_object = Graph(graph=graph, validate=validate)
         # A route gives the points of `nodes` and of `shapes` without a copy, so a
         # point is a tuple. A view of a network file gives tuples too.
-        if not isinstance(nodes, array_views.NodePoints):
+        # The points of a file are not copied, but an added node of another geograph
+        # with the same points is not a node of this one.
+        if isinstance(nodes, array_views.NodePoints):
+            nodes = array_views.NodePoints(nodes.points())
+        else:
             nodes = array_views.GivenNodePoints(map(tuple, nodes))
         if shapes is not None and not isinstance(
             shapes, array_views.EdgeShapes
@@ -268,7 +272,7 @@ class GeoGraph(
                 }
                 for row in shapes
             ]
-        self.nodes = nodes
+        self._nodes = nodes
         if external_node_ids is not None and len(external_node_ids) != len(
             nodes
         ):
@@ -374,6 +378,15 @@ class GeoGraph(
         # (`_from_network_arrays`): a save then does not order them again
         self._has_node_order_of_network_file = False
         self.create_reduction(lazy=True)
+
+    @property
+    def nodes(self) -> Sequence[tuple[float, float]]:
+        """
+        The point of each node, as a tuple `(latitude, longitude)`, in a read-only list.
+        `nodes[i]` is the point of the node `i`. `add_coord_node` adds a node, and
+        `remove_node` removes the last one.
+        """
+        return self._nodes
 
     @property
     def node_modes(self) -> list[str | None]:

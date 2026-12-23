@@ -10,7 +10,7 @@ void check_node_id(int node_id, int node_count, const std::string& name) {
     }
 }
 
-void check_length_of_tree(size_t predecessor_count, size_t weight_count, int node_count) {
+void check_node_count_of_tree(size_t predecessor_count, size_t weight_count, int node_count) {
     if (predecessor_count != static_cast<size_t>(node_count) || weight_count != predecessor_count) {
         throw std::invalid_argument("The tree must have one predecessor and one weight for each node of the graph");
     }
@@ -18,7 +18,7 @@ void check_length_of_tree(size_t predecessor_count, size_t weight_count, int nod
 
 void check_tree(const TreeData& tree_data, int node_count) {
     const std::vector<int>& predecessors = tree_data.predecessors;
-    check_length_of_tree(predecessors.size(), tree_data.weights.size(), node_count);
+    check_node_count_of_tree(predecessors.size(), tree_data.weights.size(), node_count);
     // The destination of the path that first reached each node, or -1. A path that comes back to
     // a node of its own is a cycle.
     std::vector<int> destination_id_of_node(node_count, -1);

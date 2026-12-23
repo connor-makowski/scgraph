@@ -144,9 +144,9 @@ from scgraph.search.graph_utils import (
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
-    build_tree,
+    copy_tree_to_arrays,
     check_hierarchy_options,
-    check_length_of_tree,
+    check_node_count_of_tree,
     normalize_node_input,
     read_target_names,
 )
@@ -264,7 +264,7 @@ class GraphTrees:
                 - Note: The origin, and a node that no path joins to the origin, have the predecessor -1
             - `weights`: An `array.array` of float with the weight of the shortest path from the origin node to each node in the graph
                 - Note: A node that no path joins to the origin has the weight float("inf")
-            - Note: An array takes 12 bytes for each node, where two lists take about 70. It reads as a list. `list(tree["weights"])` gives a list, for example for the module `json`, and `numpy.asarray(tree["weights"])` copies nothing
+            - Note: The two arrays take 12 bytes for each node, where two lists take 40 to 70. An array reads as a list. `list(tree["weights"])` gives a list, for example for the module `json`, and `numpy.asarray(tree["weights"])` copies nothing
 
         """
         # Input Validation
@@ -299,7 +299,7 @@ class GraphTrees:
                     predecessor[connected_id] = current_id
                     heappush(open_leaves, (possible_distance, connected_id))
 
-        return build_tree(origin_id, predecessor, distance_matrix)
+        return copy_tree_to_arrays(origin_id, predecessor, distance_matrix)
 
     def get_tree_path(
         self,
@@ -343,10 +343,11 @@ class GraphTrees:
 
         Raises:
 
-        - `ValueError`: The origin or the destination is not in the graph, or `tree_data` is not a tree of a graph with this count of nodes
+        - `ValueError`: The origin or the destination is not in the graph, `tree_data` is not a tree of a graph with this count of nodes, or its predecessors do not lead from the destination to the origin
+        - `TypeError`: A predecessor on the path is not an integer
         """
         self._input_check(origin_id, destination_id)
-        check_length_of_tree(tree_data, len(self.graph))
+        check_node_count_of_tree(tree_data, len(self.graph))
         return self._get_tree_path(
             origin_id, destination_id, tree_data, weight_only
         )
@@ -2378,7 +2379,9 @@ class Graph(
                         elif orig != orig_node:
                             full_pred[orig] = orig_node
                 full_dist[orig_node] = 0.0
-                result[orig_node] = build_tree(orig_node, full_pred, full_dist)
+                result[orig_node] = copy_tree_to_arrays(
+                    orig_node, full_pred, full_dist
+                )
         return result
 
     def set_cache(self, new_cache: list[dict | int]) -> None:

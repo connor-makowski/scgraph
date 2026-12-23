@@ -1007,7 +1007,7 @@ class GeoGraphIO:
         - Load a GeoGraph from a binary network file saved with `save_as_scgraph`
         - The load checks the form of the file and the weights, and raises a ValueError when they are not valid (in the C++ build, damaged edge shapes raise it when they are read). It does not find every damage: `check_scgraph_file` does, and reads the whole file
         - In the C++ build, the file is mapped and read in place while the geograph or its `snap_index` is alive. Do not write into this file, or Python can crash: write another file, then rename it (`os.replace`). On Windows, the file can't be replaced or deleted meanwhile
-        - `nodes` reads the file's coordinates: `nodes[i]` is the point `(latitude, longitude)` of node i. Replace a node with `nodes[i] = (latitude, longitude)`
+        - `nodes` reads the file's coordinates: `nodes[i]` is the point `(latitude, longitude)` of node i. The list is read-only
         - `intermediate_nodes` reads the file's edge shapes when asked for, read-only: `intermediate_nodes[i]` is a new mapping {destination: shape} each time, so editing a shape changes nothing and assigning raises a TypeError
         - `external_node_ids` reads the file's node ids, if it has them (otherwise each node's id is its position); `node_mode_ids` and `node_modes` give the node mode of each node
         - `classes` holds the classes of the file, if it has them, and `get_edges` gives the class of each edge

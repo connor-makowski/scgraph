@@ -23,6 +23,7 @@ accepts it. `check_search_result_has_weight` checks the result of an algorithm.
 import inspect
 import threading
 from array import array
+from copy import copy
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
@@ -716,13 +717,13 @@ def check_node_input(
     return {check_node_id(node_input, node_count, node_name): 0.0}
 
 
-def build_tree(
+def copy_tree_to_arrays(
     origin_id: int | set[int] | dict[int, int | float],
     predecessors: Iterable[int],
     weights: Iterable[int | float],
 ) -> dict:
-    """Return a shortest path tree, as `get_shortest_path_tree` returns it. Its two
-    arrays are new, so a change of them changes no other tree.
+    """Return a shortest path tree, as `get_shortest_path_tree` returns it. The tree
+    shares nothing with the arguments, so a change of one does not change the other.
 
     Args:
         origin_id: The origin of the tree, as `get_shortest_path_tree` takes it.
@@ -730,13 +731,13 @@ def build_tree(
         weights: The weight of the shortest path to each node, or infinity.
     """
     return {
-        "origin_id": origin_id,
+        "origin_id": copy(origin_id),
         "predecessors": array("i", predecessors),
         "weights": array("d", weights),
     }
 
 
-def check_length_of_tree(tree_data: dict, node_count: int) -> None:
+def check_node_count_of_tree(tree_data: dict, node_count: int) -> None:
     """Check that a tree has one predecessor and one weight for each node.
 
     Raises:
@@ -766,7 +767,7 @@ def check_tree(tree_data: dict, node_count: int) -> None:
             each node, a predecessor is not in the graph, or the predecessors
             form a cycle.
     """
-    check_length_of_tree(tree_data, node_count)
+    check_node_count_of_tree(tree_data, node_count)
     predecessors = tree_data["predecessors"]
     # The destination of the path that first reached each node. A path that
     # comes back to a node of its own is a cycle.
@@ -1146,15 +1147,7 @@ class GraphUtils:
             - The trees are copies: a change of a tree does not change the cache
         """
         return [
-            (
-                {
-                    "origin_id": tree["origin_id"],
-                    "predecessors": tree["predecessors"][:],
-                    "weights": tree["weights"][:],
-                }
-                if isinstance(tree, dict)
-                else 0
-            )
+            copy_tree_to_arrays(**tree) if isinstance(tree, dict) else 0
             for tree in self._cache
         ]
 
@@ -1186,7 +1179,7 @@ class GraphUtils:
                 check_tree(tree, len(self._graph))
         self._cache = [
             (
-                build_tree(
+                copy_tree_to_arrays(
                     tree["origin_id"], tree["predecessors"], tree["weights"]
                 )
                 if isinstance(tree, dict)
