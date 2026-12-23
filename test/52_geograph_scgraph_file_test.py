@@ -36,11 +36,11 @@ SOURCES = [
 ]
 
 
-def _small(external_node_ids=None, nodes=SMALL_NODES):
+def _small(external_node_ids=None, nodes=SMALL_NODES, shapes=SMALL_SHAPES):
     return GeoGraph(
         graph=[dict(row) for row in SMALL_GRAPH],
         nodes=[list(node) for node in nodes],
-        shapes=SMALL_SHAPES,
+        shapes=shapes,
         geograph_units="mi",
         external_node_ids=external_node_ids,
     )
@@ -532,7 +532,7 @@ def test_two_roads_of_different_shapes_between_two_nodes_keep_both_shapes(
         ),
         pytest.param(
             {
-                "intermediate_nodes": [
+                "shapes": [
                     {1: [[0.0029, float("inf")]]},
                     {},
                     {},
@@ -547,9 +547,7 @@ def test_two_roads_of_different_shapes_between_two_nodes_keep_both_shapes(
 def test_a_coordinate_that_is_not_a_finite_number_is_refused_and_located(
     tmp_path, coordinates, message
 ):
-    geograph = _small()
-    for name, value in coordinates.items():
-        setattr(geograph, name, value)
+    geograph = _small(**coordinates)
 
     with pytest.raises(ValueError, match=message):
         geograph.save_as_scgraph(str(tmp_path / "small.scgraph"))
