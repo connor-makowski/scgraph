@@ -7,8 +7,8 @@ from pathlib import Path
 
 root = Path(__file__).parent.parent
 
-VERSION = "3.6.0"
-OLD_DOC_VERSIONS = ["2.15.0", "1.5.2", "0.3.0"]
+VERSION = "4.0.0"
+OLD_DOC_VERSIONS = ["3.6.0", "2.15.0", "1.5.2", "0.3.0"]
 
 
 def update_versions_manifest():
