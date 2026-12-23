@@ -654,7 +654,7 @@ class GeoGraph(
 
     def get_closest_node_id(
         self,
-        point: dict[str, float],
+        point: dict[str, float] | Sequence[float],
         node_modes: list[str] | None = None,
         travel_profile: str | None = None,
     ) -> int:
@@ -676,8 +676,8 @@ class GeoGraph(
         Required Arguments:
 
         - `point`
-            - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: tuple | list | dict, of int | float
+            - What: A point: a pair `(latitude, longitude)`, or a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 
@@ -696,8 +696,8 @@ class GeoGraph(
 
         Raises:
 
-        - `TypeError` if `point` is not a dictionary
-        - `ValueError` if `point` has no 'latitude' or no 'longitude' key
+        - `TypeError` if `point` is not a tuple, a list or a dictionary
+        - `ValueError` if `point` does not hold two values, or has no 'latitude' or no 'longitude' key
         - `TypeError` if the latitude or the longitude of `point` is not a number
         - `ValueError` if the latitude of `point` is not from -90 to 90
         - `ValueError` if the longitude of `point` is not from -180 to 180

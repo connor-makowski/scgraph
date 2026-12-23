@@ -173,7 +173,8 @@ def _join_coordinate_paths_of_legs(
 
 
 def get_lat_lon_bound_between_pts(
-    origin: dict[str, int | float], destination: dict[str, int | float]
+    origin: dict[str, float] | Sequence[float],
+    destination: dict[str, float] | Sequence[float],
 ) -> float:
     """
     Function:
@@ -184,16 +185,16 @@ def get_lat_lon_bound_between_pts(
     Required Arguments:
 
     - `origin`:
-        - Type: dict
-        - What: Origin point with "latitude" and "longitude" keys
+        - Type: tuple | list | dict
+        - What: The origin, as a point of `GeoGraph.get_route`
     - `destination`:
-        - Type: dict
-        - What: Destination point with "latitude" and "longitude" keys
+        - Type: tuple | list | dict
+        - What: The destination, as a point of `GeoGraph.get_route`
     """
     return (
         haversine(
-            (origin["latitude"], origin["longitude"]),
-            (destination["latitude"], destination["longitude"]),
+            read_query_point(origin, "origin"),
+            read_query_point(destination, "destination"),
             units="km",
         )
         / 111
@@ -793,8 +794,8 @@ class GeoGraphRouting:
 
     def get_route(
         self,
-        origin: dict[str, float],
-        destination: dict[str, float],
+        origin: dict[str, float] | Sequence[float],
+        destination: dict[str, float] | Sequence[float],
         *,
         output_length_units: str = "km",
         algorithm_fn: str | Callable = "bidirectional_buckets",
@@ -845,11 +846,11 @@ class GeoGraphRouting:
          Required Arguments:
 
         - `origin`
-            - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: tuple | list | dict, of int | float
+            - What: A point: a pair `(latitude, longitude)`, or a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
         - `destination`
-            - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: tuple | list | dict, of int | float
+            - What: A point: a pair `(latitude, longitude)`, or a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 
@@ -1178,7 +1179,9 @@ class GeoGraphRouting:
             if origin_snap_type == "all" or destination_snap_type == "all":
                 if snap_lat_lon_bound == "auto":
                     snap_lat_lon_bound = min(
-                        get_lat_lon_bound_between_pts(origin, destination)
+                        get_lat_lon_bound_between_pts(
+                            origin_coordinates, destination_coordinates
+                        )
                         * 1.01,
                         max_auto_snap_lat_lon_bound,
                     )
@@ -1466,8 +1469,8 @@ class GeoGraphRouting:
 
     def get_pareto_routes(
         self,
-        origin: dict[str, float],
-        destination: dict[str, float],
+        origin: dict[str, float] | Sequence[float],
+        destination: dict[str, float] | Sequence[float],
         metrics: list[str],
         *,
         max_routes: int | None = None,
@@ -1521,11 +1524,11 @@ class GeoGraphRouting:
         Required Arguments:
 
         - `origin`
-            - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: tuple | list | dict, of int | float
+            - What: A point: a pair `(latitude, longitude)`, or a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
         - `destination`
-            - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: tuple | list | dict, of int | float
+            - What: A point: a pair `(latitude, longitude)`, or a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
         - `metrics`
             - Type: list of str
             - What: The names of two metrics or more of the geograph, each one once. 'length' is a metric
@@ -2151,8 +2154,10 @@ class GeoGraphRouting:
 
     def get_weight_matrix(
         self,
-        origins: Sequence[dict[str, float]],
-        destinations: Sequence[dict[str, float]] | None = None,
+        origins: Sequence[dict[str, float] | Sequence[float]],
+        destinations: (
+            Sequence[dict[str, float] | Sequence[float]] | None
+        ) = None,
         *,
         metric: str | None = None,
         output_length_units: str = "km",
@@ -2175,14 +2180,14 @@ class GeoGraphRouting:
         Required Arguments:
 
         - `origins`
-            - Type: Sequence[dict[str, float | int]]
-            - What: The points where the routes start: dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: Sequence of tuple | list | dict, of int | float
+            - What: The points where the routes start: pairs `(latitude, longitude)`, or dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - EG: [{"latitude": 39.2904, "longitude": -76.6122}, {"latitude": 39.2905, "longitude": -76.6123}]
 
         Optional Arguments:
 
         - `destinations`
-            - Type: Sequence[dict[str, float | int]] | None
+            - Type: Sequence of tuple | list | dict, of int | float, or None
             - What: The points where the routes end, in the form of `origins`
             - Default: None (the points of `origins`)
             - EG: `geograph.get_weight_matrix(warehouses, customers)` gives one row for each warehouse and one value for each customer
@@ -2239,8 +2244,10 @@ class GeoGraphRouting:
 
     def get_weight_matrices(
         self,
-        origins: Sequence[dict[str, float]],
-        destinations: Sequence[dict[str, float]] | None = None,
+        origins: Sequence[dict[str, float] | Sequence[float]],
+        destinations: (
+            Sequence[dict[str, float] | Sequence[float]] | None
+        ) = None,
         *,
         metric: str | None = None,
         output_metrics: Sequence[str] | None = None,
@@ -2261,13 +2268,13 @@ class GeoGraphRouting:
         Required Arguments:
 
         - `origins`
-            - Type: Sequence[dict[str, float | int]]
-            - What: The points where the routes start: dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - Type: Sequence of tuple | list | dict, of int | float
+            - What: The points where the routes start: pairs `(latitude, longitude)`, or dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 
         - `destinations`
-            - Type: Sequence[dict[str, float | int]] | None
+            - Type: Sequence of tuple | list | dict, of int | float, or None
             - What: The points where the routes end, in the form of `origins`
             - Default: None (the points of `origins`)
         - `metric`
@@ -2308,7 +2315,7 @@ class GeoGraphRouting:
 
         Raises:
 
-        - `TypeError`: `output_metrics` or `snap_to_node_modes` is a string, or a query point is not a mapping of numbers
+        - `TypeError`: `output_metrics` or `snap_to_node_modes` is a string, or a query point is not a pair or a dictionary of numbers
         - `ValueError`: `output_metrics` is empty, or `metric`, `output_metrics`, `output_length_units`, `snap_to_node_modes`, `travel_profile` or a query point is invalid
         """
         search_metric = self.default_metric if metric is None else metric
@@ -2325,8 +2332,8 @@ class GeoGraphRouting:
 
     def _compute_weight_matrices(
         self,
-        origins: Sequence[dict[str, float]],
-        destinations: Sequence[dict[str, float]] | None,
+        origins: Sequence[dict[str, float] | Sequence[float]],
+        destinations: Sequence[dict[str, float] | Sequence[float]] | None,
         *,
         metric: str,
         output_metrics: Sequence[str] | None,
@@ -2501,7 +2508,7 @@ class GeoGraphRouting:
 
     def _snap_points_of_matrix(
         self,
-        points: Sequence[dict[str, float]],
+        points: Sequence[dict[str, float] | Sequence[float]],
         argument: str,
         snap_to_node_modes: list[str] | None,
         travel_profile_id: int | None,

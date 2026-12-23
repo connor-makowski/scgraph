@@ -345,7 +345,7 @@ flowchart TD
 ```
 
 ### 1. Input Coordinates
-The origin and the destination are dictionaries with `latitude` and `longitude` in degrees.
+The origin and the destination are points in degrees: a pair `(latitude, longitude)`, or a dictionary with `latitude` and `longitude`. `read_query_point` (`geometry/coordinates.py`) reads and checks them for every query.
 
 ### 2. Network Snapping (`OrderedSnapIndex`)
 An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bounding boxes, with 8 children per box. The public class `scgraph.snapping.node_snapping.SnapIndex` indexes the points of a caller. It also takes points in a scattered order: it sorts a copy of them along a Hilbert curve.
