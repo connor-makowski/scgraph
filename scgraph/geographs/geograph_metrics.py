@@ -11,6 +11,10 @@ of each metric reads.
 from dataclasses import replace
 from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.infrastructure.build_lock import run_under_build_lock
+from scgraph.infrastructure.read_only_values import (
+    ReadOnlyList,
+    build_read_only_table,
+)
 from scgraph.geometry.distances import get_units_per_km
 from scgraph.metrics.metric import (
     Metric,
@@ -220,7 +224,7 @@ class GeoGraphMetrics:
                 edge_destination_node_ids,
                 lengths,
                 edge_class_ids,
-                self._read_node_mode_ids(),
+                self.node_mode_ids,
                 class_weights_per_km,
                 hub_weights,
             )
@@ -419,18 +423,16 @@ class GeoGraphMetrics:
         `description` of the lengths of its file. The info of another metric has
         its `name`, its `units` and `description` if it has them, and
         `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg. A metric by
-        travel profile has its `definition` in place of this weight. The list is new at
-        each call and read only: `create_metric` takes the arguments of a `definition`.
+        travel profile has its `definition` in place of this weight. The list and its
+        rows are read-only: `create_metric` takes the arguments of a `definition`.
         """
         length = {"name": "length", "units": self.geograph_units}
         if self._length_description is not None:
             length["description"] = self._length_description
-        return [length] + [
-            metric_record.get_info()
-            for metric_record in self._read_metrics(
-                compute_weights=False
-            ).values()
-        ]
+        metric_records = self._read_metrics(compute_weights=False).values()
+        return build_read_only_table(
+            [length, *(record.get_info() for record in metric_records)]
+        )
 
     @property
     def metrics(self) -> list[str]:
@@ -439,7 +441,9 @@ class GeoGraphMetrics:
         the metrics that `create_metric` made. A search takes one of these names as
         its `metric`.
         """
-        return ["length", *self._read_metrics(compute_weights=False)]
+        return ReadOnlyList(
+            ["length", *self._read_metrics(compute_weights=False)]
+        )
 
     def create_metric(
         self,
@@ -999,7 +1003,7 @@ class GeoGraphMetrics:
         # The arrays that `elevation_tiles.compute_edge_elevations` reads, by the
         # node ids and the edge ids of the geograph
         arrays = self._get_arrays_by_node_id(save_shapes=True)
-        arrays["node_mode_ids"] = self._read_node_mode_ids()
+        arrays["node_mode_ids"] = self.node_mode_ids
         return arrays
 
     def get_graph_object(

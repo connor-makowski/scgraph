@@ -598,7 +598,6 @@ def _find_node_ids(
     - A merge or an added node changes the order of a network file: the ids are
       then an array. A merge can also give the same name to two rows of
       `node_mode_table`, and a geograph may have no row for a name
-    - A node appended to `nodes` directly is in the first node mode
     """
     wanted_node_mode_ids = [
         node_mode_id
@@ -607,7 +606,7 @@ def _find_node_ids(
     ]
     if not wanted_node_mode_ids:
         return range(0)
-    node_mode_ids = geograph._read_node_mode_ids()
+    node_mode_ids = geograph.node_mode_ids
     if len(wanted_node_mode_ids) == 1:
         # `bytes` searches a value in C: a search in the array costs as much as
         # the build of the index

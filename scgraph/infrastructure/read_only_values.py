@@ -13,11 +13,17 @@ from collections.abc import Iterable, Mapping
 from typing import NoReturn
 
 
-def _refuse_change(self, *_args: object, **_kwargs: object) -> NoReturn:
-    plain_type = "list" if isinstance(self, list) else "dict"
+def refuse_change(self, *_args: object, **_kwargs: object) -> NoReturn:
+    """Raise the error of a change. A class uses it as each method that changes a
+    list or a dict. Its attribute `_how_to_change` replaces the advice of the
+    message."""
+    plain_type = "dict" if isinstance(self, dict) else "list"
+    advice = getattr(
+        self, "_how_to_change", f"Change a copy of it: {plain_type}(value)"
+    )
     raise TypeError(
         f"This {plain_type} is read-only, because a graph or a geograph uses it. "
-        f"Change a copy of it: {plain_type}(value)"
+        f"{advice}"
     )
 
 
@@ -26,9 +32,9 @@ class ReadOnlyList(list):
 
     __slots__ = ()
 
-    __setitem__ = __delitem__ = __iadd__ = __imul__ = _refuse_change
-    append = extend = insert = remove = pop = clear = _refuse_change
-    sort = reverse = _refuse_change
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = refuse_change
+    append = extend = insert = remove = pop = clear = refuse_change
+    sort = reverse = refuse_change
 
     def __reduce__(self) -> tuple:
         # The default pickle of a list subclass calls `extend`
@@ -40,8 +46,8 @@ class ReadOnlyDict(dict):
 
     __slots__ = ()
 
-    __setitem__ = __delitem__ = __ior__ = _refuse_change
-    update = setdefault = pop = popitem = clear = _refuse_change
+    __setitem__ = __delitem__ = __ior__ = refuse_change
+    update = setdefault = pop = popitem = clear = refuse_change
 
     def __reduce__(self) -> tuple:
         # The default pickle of a dict subclass sets each item

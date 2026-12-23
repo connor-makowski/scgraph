@@ -9,6 +9,7 @@ from array import array
 from collections.abc import Iterable, Iterator
 
 from scgraph.geographs.travel_profile_network import TravelProfileNetwork
+from scgraph.infrastructure.read_only_values import ReadOnlyList
 from scgraph.network_model.edge_classes import NO_CLASS_ID
 from scgraph.network_model.travel_profile_access import flag_edges_open_to
 
@@ -38,7 +39,7 @@ class GeoGraphEdges:
         The name of each class of the edges, in the order of `class_table`. The list
         is empty for a geograph without classes.
         """
-        return [class_row["name"] for class_row in self.class_table]
+        return ReadOnlyList(row["name"] for row in self.class_table)
 
     @property
     def travel_profiles(self) -> list[str]:
@@ -47,7 +48,7 @@ class GeoGraphEdges:
         `travel_profile_table`. The list is empty for a geograph without travel
         profiles.
         """
-        return [row["name"] for row in self.travel_profile_table]
+        return ReadOnlyList(row["name"] for row in self.travel_profile_table)
 
     def _find_travel_profile_id_of_query(
         self, travel_profile: str | None

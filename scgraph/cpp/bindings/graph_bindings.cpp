@@ -18,7 +18,6 @@
 #include <string>
 #include <stdexcept>
 #include <memory>
-#include <numeric>
 #include <type_traits>
 #include <typeinfo>
 #include <tuple>
@@ -173,21 +172,49 @@ static nb::dict graph_result_to_dict(const GraphResult& r) {
     return d;
 }
 
+// Returns an array.array of Python with the values. type_code is "i" for int, "d" for double.
+template <class T>
+static nb::object make_python_array(const char* type_code, const std::vector<T>& values) {
+    nb::object python_array = nb::module_::import_("array").attr("array")(type_code);
+    python_array.attr("frombytes")(nb::steal(PyMemoryView_FromMemory(
+        const_cast<char*>(reinterpret_cast<const char*>(values.data())),
+        static_cast<Py_ssize_t>(values.size() * sizeof(T)), PyBUF_READ)));
+    return python_array;
+}
+
 // Helper function to convert TreeData to dict
 static nb::dict tree_data_to_dict(const TreeData& t) {
     nb::dict d;
     d["origin_id"] = t.origin_id;
-    d["predecessors"] = t.predecessors;
-    d["weights"] = t.weights;
+    d["predecessors"] = make_python_array("i", t.predecessors);
+    d["weights"] = make_python_array("d", t.weights);
     return d;
+}
+
+// Returns the values of a tree of the caller, read in place. A tree that comes from a JSON file
+// holds lists: they are copied into an array first.
+template <class ValueArray>
+static ValueArray read_values_of_tree(const nb::dict& tree_data, const char* key, const char* type_code) {
+    ValueArray values;
+    const nb::object given = tree_data[key];
+    if (!nb::try_cast(given, values, false)) {
+        std::vector<std::remove_const_t<typename ValueArray::Scalar>> numbers;
+        if (!nb::try_cast(given, numbers)) {
+            throw nb::type_error("The predecessors of a tree must be integers, and its weights must be numbers");
+        }
+        values = nb::cast<ValueArray>(make_python_array(type_code, numbers));
+    }
+    return values;
 }
 
 // Helper function to convert dict to TreeData
 static TreeData dict_to_tree_data(const nb::dict& d) {
+    const auto predecessors = read_values_of_tree<Int32Array>(d, "predecessors", "i");
+    const auto weights = read_values_of_tree<DoubleArray>(d, "weights", "d");
     return TreeData{
         nb::cast<NodeIdVariant>(d["origin_id"]),
-        nb::cast<std::vector<int>>(d["predecessors"]),
-        nb::cast<std::vector<double>>(d["weights"])
+        std::vector<int>(predecessors.data(), predecessors.data() + predecessors.size()),
+        std::vector<double>(weights.data(), weights.data() + weights.size())
     };
 }
 
@@ -918,14 +945,12 @@ NB_MODULE(cpp, m) {
             if (new_cache.size() != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("Cache must be the same length as the graph");
             }
-            std::vector<int> node_ids(new_cache.size());
-            std::iota(node_ids.begin(), node_ids.end(), 0);
             std::unordered_map<int, TreeData> cache_map;
             for (size_t i = 0; i < new_cache.size(); ++i) {
                 const auto& item = new_cache[i];
                 if (!item.is_none() && !nb::isinstance<nb::int_>(item)) {
                     TreeData tree = dict_to_tree_data(nb::cast<nb::dict>(item));
-                    check_paths_in_tree(tree, self.size(), node_ids);
+                    check_tree(tree, self.size());
                     cache_map[static_cast<int>(i)] = std::move(tree);
                 }
             }
@@ -969,13 +994,13 @@ NB_MODULE(cpp, m) {
         .def("get_tree_path", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                   const nb::dict& tree_data, bool weight_only) -> nb::dict {
             check_node_input(origin_id, self.size(), "Origin");
-            std::vector<int> destination_ids;
-            for (const auto& [node_id, exit_distance] : check_node_input(destination_id, self.size(), "Destination")) {
-                destination_ids.push_back(node_id);
-            }
-            const TreeData tree = dict_to_tree_data(tree_data);
-            check_paths_in_tree(tree, self.size(), destination_ids);
-            return graph_result_to_dict(self.get_tree_path(origin_id, destination_id, tree, weight_only));
+            check_node_input(destination_id, self.size(), "Destination");
+            const auto predecessors = read_values_of_tree<Int32Array>(tree_data, "predecessors", "i");
+            const auto weights = read_values_of_tree<DoubleArray>(tree_data, "weights", "d");
+            check_node_count_of_tree(predecessors.size(), weights.size(), self.size());
+            return graph_result_to_dict(self.get_tree_path(
+                origin_id, destination_id, nb::cast<NodeIdVariant>(tree_data["origin_id"]),
+                {predecessors.data(), predecessors.size()}, {weights.data(), weights.size()}, weight_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("tree_data"), nb::arg("weight_only") = false,
            "Get the path from origin to destination using tree data")

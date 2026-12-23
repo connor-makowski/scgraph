@@ -144,9 +144,9 @@ from scgraph.search.graph_utils import (
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
-    build_read_only_tree,
+    copy_tree_to_arrays,
     check_hierarchy_options,
-    check_paths_in_tree,
+    check_node_count_of_tree,
     normalize_node_input,
     read_target_names,
 )
@@ -260,10 +260,11 @@ class GraphTrees:
 
         - A dictionary with the following keys:
             - `origin_id`: The id of the node from which the shortest path tree was calculated
-            - `predecessors`: A list of node ids referring to the predecessor of each node given the shortest path tree
-                - Note: For disconnected graphs, nodes that are not connected to the origin node will have a predecessor of None
-            - `weights`: A list with the weight of the shortest path from the origin node to each node in the graph
-                - Note: For disconnected graphs, nodes that are not connected to the origin node will have a distance of float("inf")
+            - `predecessors`: An `array.array` of int with the id of the node before each node, on the shortest path from the origin
+                - Note: The origin, and a node that no path joins to the origin, have the predecessor -1
+            - `weights`: An `array.array` of float with the weight of the shortest path from the origin node to each node in the graph
+                - Note: A node that no path joins to the origin has the weight float("inf")
+            - Note: The two arrays take 12 bytes for each node, where two lists take 40 to 70. An array reads as a list. `list(tree["weights"])` gives a list, for example for the module `json`, and `numpy.asarray(tree["weights"])` copies nothing
 
         """
         # Input Validation
@@ -298,11 +299,7 @@ class GraphTrees:
                     predecessor[connected_id] = current_id
                     heappush(open_leaves, (possible_distance, connected_id))
 
-        return {
-            "origin_id": origin_id,
-            "predecessors": predecessor,
-            "weights": distance_matrix,
-        }
+        return copy_tree_to_arrays(origin_id, predecessor, distance_matrix)
 
     def get_tree_path(
         self,
@@ -329,7 +326,7 @@ class GraphTrees:
             - What: The id of the destination node from the graph dictionary to end the shortest path at
         - `tree_data`
             - Type: dict
-            - What: The output from a tree function
+            - What: A tree of `get_shortest_path_tree`. Its `predecessors` and `weights` can also be lists, as a JSON file gives them
 
         Optional Arguments:
 
@@ -346,10 +343,11 @@ class GraphTrees:
 
         Raises:
 
-        - `ValueError`: The origin or the destination is not in the graph, or `tree_data` is not a tree of a graph with this count of nodes
+        - `ValueError`: The origin or the destination is not in the graph, `tree_data` is not a tree of a graph with this count of nodes, or its predecessors do not lead from the destination to the origin
+        - `TypeError`: A predecessor on the path is not an integer
         """
-        _, dest_dict = self._input_check(origin_id, destination_id)
-        check_paths_in_tree(tree_data, len(self.graph), dest_dict)
+        self._input_check(origin_id, destination_id)
+        check_node_count_of_tree(tree_data, len(self.graph))
         return self._get_tree_path(
             origin_id, destination_id, tree_data, weight_only
         )
@@ -361,7 +359,8 @@ class GraphTrees:
         tree_data: dict,
         weight_only: bool = False,
     ) -> dict:
-        """The path of `get_tree_path`, in a tree that needs no check."""
+        """The path of `get_tree_path`, in a tree that has one predecessor and one
+        weight for each node. The method reads the nodes of the path only."""
         origin_dict = normalize_node_input(origin_id)
         tree_orig_dict = normalize_node_input(tree_data["origin_id"])
 
@@ -388,11 +387,21 @@ class GraphTrees:
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
         if weight_only:
             return {"path": [], "weight": best_dist}
-        current_id = best_dest_node
+        predecessors = tree_data["predecessors"]
+        node_count = len(predecessors)
         current_path = [best_dest_node]
-        while current_id != -1 and tree_data["predecessors"][current_id] != -1:
-            current_id = tree_data["predecessors"][current_id]
+        current_id = predecessors[best_dest_node]
+        while current_id != -1:
+            # A path longer than the graph is a cycle
+            if (
+                not 0 <= current_id < node_count
+                or len(current_path) == node_count
+            ):
+                raise ValueError(
+                    "The predecessors of the tree do not lead to its origin"
+                )
             current_path.append(current_id)
+            current_id = predecessors[current_id]
         current_path.reverse()
         return {
             "path": current_path,
@@ -1567,8 +1576,8 @@ class GraphAlgorithms:
                     max_descent_levels=0,
                 )
             if self._cache[orig_node] == 0:
-                self._cache[orig_node] = build_read_only_tree(
-                    self._get_shortest_path_tree(self.search_graph, orig_node)
+                self._cache[orig_node] = self._get_shortest_path_tree(
+                    self.search_graph, orig_node
                 )
             return self._get_tree_path(
                 origin_id=origin_id,
@@ -2370,11 +2379,9 @@ class Graph(
                         elif orig != orig_node:
                             full_pred[orig] = orig_node
                 full_dist[orig_node] = 0.0
-                result[orig_node] = {
-                    "origin_id": orig_node,
-                    "predecessors": full_pred,
-                    "weights": full_dist,
-                }
+                result[orig_node] = copy_tree_to_arrays(
+                    orig_node, full_pred, full_dist
+                )
         return result
 
     def set_cache(self, new_cache: list[dict | int]) -> None:

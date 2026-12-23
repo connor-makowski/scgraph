@@ -475,7 +475,7 @@ def connect_to_nodes_of_junctions(
     """
     if not has_turn_restrictions(geograph):
         return node_distances
-    node_mode_ids = geograph._read_node_mode_ids()
+    node_mode_ids = geograph.node_mode_ids
     return {
         node_id: distance
         for connected_node_id, distance in node_distances.items()

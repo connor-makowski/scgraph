@@ -5,6 +5,7 @@
 #include <set>
 #include <functional>
 #include <optional>
+#include <span>
 #include <variant>
 #include <memory>
 #include "graph_utils.hpp"
@@ -166,7 +167,12 @@ public:
 
     // Tree algorithms
     TreeData get_shortest_path_tree(const NodeIdVariant& origin_id);
-    GraphResult get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, const TreeData& tree_data, bool weight_only = false);
+    // The path of a tree, given as its origin, its predecessors and its weights. The two arrays
+    // are read in place, and only on the nodes of the path. A predecessor that is not in the
+    // graph, or a cycle, throws std::invalid_argument.
+    GraphResult get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                              const NodeIdVariant& tree_origin_id, std::span<const int> predecessors,
+                              std::span<const double> weights, bool weight_only = false) const;
 
     // Shortest path algorithms
     GraphResult dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false);

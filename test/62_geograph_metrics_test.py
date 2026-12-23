@@ -487,6 +487,23 @@ def test_the_constructor_gives_each_edge_the_class_that_edge_classes_names():
     }
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "nodes",
+        "node_modes",
+        "classes",
+        "travel_profiles",
+        "metrics",
+        "metric_table",
+    ],
+)
+def test_a_list_of_a_geograph_refuses_a_change(network, network_path, name):
+    for geograph in (network, GeoGraph.load_from_scgraph(network_path)):
+        with pytest.raises(TypeError, match="read-only"):
+            getattr(geograph, name).append(None)
+
+
 # Each case gives arguments of the constructor for the ferry line, which has
 # one edge, from the node 0 to the node 1, and a word of the error.
 FERRY_CLASSES = [{"name": "ferry", "edge_mode": "road"}]
@@ -1735,13 +1752,12 @@ def test_the_legs_of_a_route_are_its_parts_on_one_mode(network_with_minutes):
     assert route["length"] == pytest.approx(1000 * (96 + 2 * OFF_GRAPH_LEG_KM))
 
 
-def test_a_node_appended_directly_is_a_transfer_in_the_first_node_mode(
-    network,
-):
+def test_a_node_of_add_coord_node_is_a_transfer(network):
     # The node 10 is 0.01 degree north of the west town and south of the west
     # station. The fastest route now goes from the road to the railway there.
-    network.nodes.append([0.01, 0.0])
-    network.graph_object.add_node({})
+    network.add_coord_node(
+        {"latitude": 0.01, "longitude": 0.0}, auto_edge=False, node_mode="road"
+    )
     network.add_edge(WEST_TOWN, 10, 1.2, True, edge_class="road_connector")
     network.add_edge(10, WEST_STATION, 1.2, True, edge_class="rail_connector")
     network.create_metric("minutes", **MINUTES)

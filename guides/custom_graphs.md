@@ -213,11 +213,10 @@ gridGraph = GridGraph(x_size=20, y_size=20, blocks=blocks, add_exterior_walls=Tr
 output = gridGraph.get_route(
     origin={"x": 2, "y": 10},
     destination={"x": 18, "y": 10},
-    output_coordinate_path="list_of_lists",  # or 'list_of_dicts' (default)
 )
 
 print(output)
-# {'length': 20.9704, 'coordinate_path': [[2, 10], [3, 9], ..., [18, 10]]}
+# {'length': 20.9704, 'coordinate_path': [(2, 10), (3, 9), ..., (18, 10)]}
 ```
 
 The wall makes the path longer: 20.9704 in place of 16.

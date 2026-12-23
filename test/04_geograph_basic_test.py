@@ -291,14 +291,27 @@ def test_a_change_of_a_point_of_a_route_raises_and_moves_nothing():
     assert network.intermediate_nodes == [{1: [(1.0, 1.0)]}, {}]
 
 
+def test_the_error_of_a_change_of_a_node_names_the_methods_to_call():
+    network = GeoGraph(graph=[{}], nodes=[(0.0, 0.0)])
+
+    with pytest.raises(TypeError, match="add_coord_node"):
+        network.nodes[0] = (45.0, 0.0)
+
+
+def test_a_geograph_refuses_a_new_list_of_nodes():
+    network = GeoGraph(graph=[{}], nodes=[(0.0, 0.0)])
+
+    with pytest.raises(AttributeError):
+        network.nodes = [(45.0, 0.0)]
+
+
 def test_a_route_gives_a_tuple_for_each_point_that_the_caller_writes():
     network = GeoGraph(
         graph=[{1: 300.0}, {}],
-        nodes=[(0.0, 0.0), (0.0, 1.0)],
+        nodes=[(0.0, 0.0), (0.0, 2.0)],
         shapes=[{1: [(0.5, 0.5)]}, {}],
     )
 
-    network.nodes[1] = [0.0, 2.0]
     network.intermediate_nodes[0][1] = [[1.0, 1.0]]
     route = network.get_route(
         {"latitude": 0.0, "longitude": 0.0},

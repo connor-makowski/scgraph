@@ -1002,7 +1002,7 @@ def test_cached_tree_of_a_reduced_origin_holds_the_distance_of_the_origin(
 
     g.cached_shortest_path(2, 3)
 
-    assert g.get_cache()[2]["weights"] == [float("inf"), 1, 0, 1]
+    assert list(g.get_cache()[2]["weights"]) == [float("inf"), 1, 0, 1]
 
 
 def test_reduced_cached_shortest_path_ignores_the_trees_that_set_cache_gives(

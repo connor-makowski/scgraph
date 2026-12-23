@@ -497,7 +497,7 @@ class GridGraph:
             | tuple[int | float, int | float]
             | list[int | float]
         ),
-        output_coordinate_path: str = "list_of_dicts",
+        output_coordinate_path: str = "list_of_tuples",
         output_path: bool = False,
         algorithm_fn: str | Callable = "dijkstra_buckets",
         algorithm_kwargs: dict | None = None,
@@ -514,7 +514,7 @@ class GridGraph:
 
         - Return a dictionary of various path information including:
             - `path`: A list of graph ids in the order they are visited
-            - `coordinate_path`: A list of dicts (x, y) in the order they are visited
+            - `coordinate_path`: A list of (x, y) tuples in the order they are visited
             - `length`: The length of the path
         - Of two paths with the same length, `contraction_hierarchy` and `tnr` can return another one with the C++ extension than in pure Python
 
@@ -534,7 +534,7 @@ class GridGraph:
         - `output_coordinate_path`
             - Type: str
             - What: The format of the output coordinate path
-            - Default: 'list_of_dicts'
+            - Default: 'list_of_tuples'
             - Options:
                 - `list_of_tuples`: A list of tuples with the first value being x and the second being y
                 - 'list_of_dicts': A list of dictionaries with keys 'x' and 'y'
@@ -696,7 +696,7 @@ class GridGraph:
         return output
 
     def _get_coordinate_path(
-        self, path: list[int], output_coordinate_path: str = "list_of_dicts"
+        self, path: list[int], output_coordinate_path: str = "list_of_tuples"
     ) -> list[dict[str, int]]:
         """
         Function:
@@ -714,7 +714,7 @@ class GridGraph:
         - `output_coordinate_path`
             - Type: str
             - What: The format of the output coordinate path
-            - Default: 'list_of_dicts'
+            - Default: 'list_of_tuples'
             - Options:
                 - 'list_of_dicts': A list of dictionaries with keys 'x' and 'y'
                 - 'list_of_lists': A list of lists with the first value being x and the second being y
@@ -788,8 +788,9 @@ class GridGraph:
             "graph_cache": [
                 (
                     {
-                        key: list(value) if isinstance(value, list) else value
-                        for key, value in tree.items()
+                        "origin_id": tree["origin_id"],
+                        "predecessors": tree["predecessors"].tolist(),
+                        "weights": tree["weights"].tolist(),
                     }
                     if isinstance(tree, dict)
                     else tree

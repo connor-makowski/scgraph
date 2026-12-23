@@ -8,7 +8,7 @@ removes nodes and edges (`add_node`, `add_edge`, `remove_node`, `remove_edge`).
 `normalize_node_input` turns an origin or a destination into a dict of node ids and
 distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
-`check_paths_in_tree` checks a shortest path tree that the caller gives.
+`check_tree` checks a shortest path tree that the caller gives.
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
 builds. `check_hierarchy_options` checks the options of CH and TNR hierarchies
 for both builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
@@ -23,6 +23,7 @@ accepts it. `check_search_result_has_weight` checks the result of an algorithm.
 import inspect
 import threading
 from array import array
+from copy import copy
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
@@ -32,7 +33,6 @@ import operator
 
 from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.infrastructure.deprecations import warn_deprecated
-from scgraph.infrastructure.read_only_values import ReadOnlyDict, ReadOnlyList
 from scgraph.search.errors import NegativeCycleError
 from scgraph.search.graph_reduction import RoutesToTheBoundary
 from scgraph.search.reduction_rules import (
@@ -717,17 +717,49 @@ def check_node_input(
     return {check_node_id(node_input, node_count, node_name): 0.0}
 
 
-def check_paths_in_tree(
-    tree_data: dict, node_count: int, destination_ids: Iterable[int]
-) -> None:
-    """Check that a shortest path tree of the caller gives a path to each
-    destination.
+def copy_tree_to_arrays(
+    origin_id: int | set[int] | dict[int, int | float],
+    predecessors: Iterable[int],
+    weights: Iterable[int | float],
+) -> dict:
+    """Return a shortest path tree, as `get_shortest_path_tree` returns it. The tree
+    shares nothing with the arguments, so a change of one does not change the other.
+
+    Args:
+        origin_id: The origin of the tree, as `get_shortest_path_tree` takes it.
+        predecessors: The id of the node before each node, or -1.
+        weights: The weight of the shortest path to each node, or infinity.
+    """
+    return {
+        "origin_id": copy(origin_id),
+        "predecessors": array("i", predecessors),
+        "weights": array("d", weights),
+    }
+
+
+def check_node_count_of_tree(tree_data: dict, node_count: int) -> None:
+    """Check that a tree has one predecessor and one weight for each node.
+
+    Raises:
+        ValueError: The tree has another count of predecessors or of weights.
+    """
+    if (
+        not len(tree_data["predecessors"])
+        == len(tree_data["weights"])
+        == node_count
+    ):
+        raise ValueError(
+            "The tree must have one predecessor and one weight for each node "
+            "of the graph"
+        )
+
+
+def check_tree(tree_data: dict, node_count: int) -> None:
+    """Check that a shortest path tree of the caller gives a path to each node.
 
     Args:
         tree_data: A tree, as `get_shortest_path_tree` returns it.
         node_count: The number of nodes of the graph.
-        destination_ids: The node ids whose paths the check follows. A node of
-            two paths is read once.
 
     Raises:
         TypeError: A predecessor is not an integer.
@@ -735,16 +767,12 @@ def check_paths_in_tree(
             each node, a predecessor is not in the graph, or the predecessors
             form a cycle.
     """
+    check_node_count_of_tree(tree_data, node_count)
     predecessors = tree_data["predecessors"]
-    if not len(predecessors) == len(tree_data["weights"]) == node_count:
-        raise ValueError(
-            "The tree must have one predecessor and one weight for each node "
-            "of the graph"
-        )
     # The destination of the path that first reached each node. A path that
     # comes back to a node of its own is a cycle.
     destination_id_of_node = {}
-    for destination_id in destination_ids:
+    for destination_id in range(node_count):
         node_id = destination_id
         while node_id != -1 and node_id not in destination_id_of_node:
             destination_id_of_node[node_id] = destination_id
@@ -755,18 +783,6 @@ def check_paths_in_tree(
             raise ValueError(
                 f"The predecessors of the tree form a cycle at node {node_id}"
             )
-
-
-def build_read_only_tree(tree_data: dict) -> ReadOnlyDict:
-    """Return a shortest path tree that refuses every change, for the cache of a graph:
-    `get_cache` gives the trees of the cache to the caller."""
-    return ReadOnlyDict(
-        {
-            **tree_data,
-            "predecessors": ReadOnlyList(tree_data["predecessors"]),
-            "weights": ReadOnlyList(tree_data["weights"]),
-        }
-    )
 
 
 class GraphUtils:
@@ -1128,9 +1144,12 @@ class GraphUtils:
 
         - A list of cached shortest path trees, where each tree is represented as a dictionary
             - If a tree is not cached for a specific node, the corresponding entry in the list will be 0
-            - The trees are read-only in pure Python, because the graph uses them. The C++ graph gives copies
+            - The trees are copies: a change of a tree does not change the cache
         """
-        return list(self._cache)
+        return [
+            copy_tree_to_arrays(**tree) if isinstance(tree, dict) else 0
+            for tree in self._cache
+        ]
 
     def set_cache(self, new_cache: list[dict | Literal[0]]) -> None:
         """
@@ -1157,11 +1176,15 @@ class GraphUtils:
             raise ValueError("Cache must be the same length as the graph")
         for tree in new_cache:
             if isinstance(tree, dict):
-                check_paths_in_tree(
-                    tree, len(self._graph), range(len(self._graph))
-                )
+                check_tree(tree, len(self._graph))
         self._cache = [
-            build_read_only_tree(tree) if isinstance(tree, dict) else 0
+            (
+                copy_tree_to_arrays(
+                    tree["origin_id"], tree["predecessors"], tree["weights"]
+                )
+                if isinstance(tree, dict)
+                else 0
+            )
             for tree in new_cache
         ]
 
