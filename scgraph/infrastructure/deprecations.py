@@ -1,6 +1,6 @@
-"""The warnings of a deprecated function or parameter.
+"""The warning of a deprecated name, such as a function or a value.
 
-Each warning says what to use in its place: by default, the logging module, which
+The warning says what to use in its place: by default, the logging module, which
 replaces the former printing. This module is internal.
 """
 
@@ -14,9 +14,9 @@ def warn_deprecated(
     "(guides/routing.md, section Logging)",
 ) -> None:
     """
-    Warns that a function or a parameter is deprecated.
+    Warns that a name is deprecated.
 
-    - `name`: the function or the parameter, as the message names it
+    - `name`: the deprecated name, as the message writes it
     - `stacklevel`: the default points the warning at the caller of the function that
       calls this one
     - `instead`: the sentence that says what to use in its place
@@ -26,14 +26,3 @@ def warn_deprecated(
         DeprecationWarning,
         stacklevel=stacklevel,
     )
-
-
-def warn_deprecated_parameter(name: str, value: object) -> None:
-    """
-    Warns that the parameter `name`, which controlled printing, is deprecated, if the
-    caller gave it.
-
-    - `value`: the value of the parameter; None means that the caller did not give it
-    """
-    if value is not None:
-        warn_deprecated(f"The parameter `{name}`", stacklevel=4)

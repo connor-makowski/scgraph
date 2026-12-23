@@ -15,10 +15,7 @@ from scgraph.geometry.distances import (
     radians_per_degree,
 )
 from scgraph.infrastructure.argument_checks import check_is_not_string
-from scgraph.infrastructure.deprecations import (
-    warn_deprecated,
-    warn_deprecated_parameter,
-)
+from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.network_model import array_views
 from bisect import bisect_left, bisect_right
 import difflib
@@ -808,7 +805,6 @@ class GeoGraphRouting:
         output_path: bool = False,
         snap_lat_lon_bound: float | Literal["auto"] = "auto",
         max_auto_snap_lat_lon_bound: float = 2,
-        silent: bool | None = None,
         get_intermediate_nodes: bool | None = None,
         metric: str | None = None,
         snap_to_node_modes: list[str] | None = None,
@@ -964,8 +960,6 @@ class GeoGraphRouting:
             - Type: int | float
             - What: The largest half side of the box that `snap_lat_lon_bound='auto'` gives, in degrees
             - Default: 2
-        - `silent`
-            - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `get_intermediate_nodes`
             - Type: bool
             - What: If True, `coordinate_path` holds the shape of each edge of the route (if it exists)
@@ -1010,8 +1004,6 @@ class GeoGraphRouting:
             - Additional keyword arguments. A keyword that release 4.0 renamed raises a `TypeError` that gives the new name (`MIGRATING.md` lists them). The call ignores the others, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
             - When a keyword is close to the name of a parameter, the warning also names this parameter.
         """
-        if silent is not None:
-            warn_deprecated_parameter("silent", silent)
         if kwargs:
             for name in kwargs:
                 if name in _REPLACEMENT_OF_EACH_RENAMED_KEYWORD:

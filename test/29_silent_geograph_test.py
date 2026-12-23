@@ -23,23 +23,6 @@ def test_a_query_without_a_route_explains_in_a_note_of_the_exception():
     assert "destination_snap_type='all'" in str(raised.value.__notes__)
 
 
-def test_the_silent_parameter_is_deprecated():
-    with pytest.warns(DeprecationWarning, match="silent"):
-        with pytest.raises(PathNotFoundError):
-            graph_in_two_parts.get_route(origin, destination, silent=True)
-
-
-def test_the_node_addition_math_parameter_of_add_coord_node_is_deprecated():
-    geograph = GeoGraph(
-        nodes=[[0.0, 0.0], [0.1, 0.1]], graph=[{1: 15.0}, {0: 15.0}]
-    )
-
-    with pytest.warns(DeprecationWarning, match="node_addition_math"):
-        geograph.add_coord_node(
-            {"latitude": 0.05, "longitude": 0.0}, node_addition_math="haversine"
-        )
-
-
 def test_distance_matrix_warns_once_with_the_number_of_pairs_without_a_route():
     with pytest.warns(UserWarning, match="^2 pair"):
         matrix = graph_in_two_parts.get_weight_matrix([origin, destination])

@@ -8,7 +8,6 @@ from scgraph.infrastructure.argument_checks import (
     check_is_bool,
     check_is_not_string,
 )
-from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.infrastructure.read_only_values import build_read_only_table
 from scgraph.metrics.metric import check_weights
 from scgraph.infrastructure.step_logs import log_step
@@ -1227,11 +1226,11 @@ class GeoGraphIO:
     def get_multi_path_geojson(
         routes: list[dict],
         filename: str | os.PathLike | None = None,
-        show_progress: bool | None = None,
+        *,
         get_intermediate_nodes: bool = True,
     ) -> dict:
         """
-        Creates a GeoJSON file with one feature for each item of `routes`: the best route from its origin to its destination.
+        Creates a GeoJSON file with one feature for each item of `routes`: the best route from its origin to its destination. The progress is logged at INFO, once for each tenth of the routes.
 
         The geometry of a feature is a LineString, or a MultiLineString for a route that crosses longitude 180 (see `get_line_path`).
 
@@ -1265,8 +1264,6 @@ class GeoGraphIO:
             - If None, the function will not save the file
             - A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
             - Default: None
-        - `show_progress`
-            - Deprecated and without effect. The progress is logged at INFO, once for each tenth of the routes.
         - `get_intermediate_nodes`: bool
             - If True, the line of a route holds the shape of each of its edges (if it exists)
             - If False, the line joins the nodes of the route
@@ -1279,7 +1276,6 @@ class GeoGraphIO:
         """
         from scgraph.geographs.geograph import GeoGraph
 
-        warn_deprecated_parameter("show_progress", show_progress)
         if filename is not None:
             check_save_path(filename)
         if not (isinstance(routes, list)):

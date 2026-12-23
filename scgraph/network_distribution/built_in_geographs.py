@@ -6,8 +6,7 @@ conversion of a `.graphjson` file to a `.scgraph` file, which `geograph_networks
 - `BUILT_IN_GEOGRAPHS`, their names. Each one has its description and the released
   network that covers the same need with newer data;
 - `GEOGRAPH_URL`, where their `.graphjson` files are published;
-- `warn_deprecated_load` and `warn_deprecated_url`, the deprecation warnings of
-  these networks and of the parameter `geograph_url` of `list_geographs`.
+- `warn_deprecated_load`, the deprecation warning of these networks.
 
 scgraph 5.0 removes these networks: this module and its calls then go.
 
@@ -53,19 +52,6 @@ BUILT_IN_GEOGRAPHS = {
         "superseded_by": "world_rail",
     },
 }
-
-
-def warn_deprecated_url(geograph_url: str, stacklevel: int = 4) -> None:
-    """Warn that `geograph_url` is deprecated, if the caller gave another URL than the
-    default one. The default `stacklevel` points the warning at the caller of the
-    function that calls this one."""
-    if geograph_url != GEOGRAPH_URL:
-        warn_deprecated(
-            "`geograph_url`",
-            stacklevel=stacklevel,
-            instead="scgraph 5.0 removes it. To load your own network, use "
-            "`GeoGraph.load_from_graphjson` or `GeoGraph.load_from_scgraph`.",
-        )
 
 
 def warn_deprecated_load(name: str) -> None:
