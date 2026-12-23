@@ -71,16 +71,6 @@ static std::string read_file_name(const nb::object& path) {
     return nb::cast<std::string>(nb::module_::import_("os").attr("fspath")(path));
 }
 
-// Warn that `name`, a dict of extra arguments, is deprecated and has no effect, if the
-// caller gave it. The pure-Python class gives the same warning.
-static void warn_deprecated_kwargs(const char* name, nb::handle value) {
-    if (value.is_none()) return;
-    std::string message = std::string("`") + name +
-        "` is deprecated. It has no effect. Pass `settled_limit` and `heuristic_fn`.";
-    if (PyErr_WarnEx(PyExc_DeprecationWarning, message.c_str(), 1) < 0)
-        throw nb::python_error();
-}
-
 static std::pair<int, std::optional<int>> read_hierarchy_options(
     nb::handle settled_limit,
     nb::handle heuristic_fn,
@@ -1110,20 +1100,18 @@ NB_MODULE(cpp, m) {
         // keyword. A call then means the same in both builds.
         .def("create_contraction_hierarchy", [](Graph& self,
                                                 nb::handle heuristic_fn,
-                                                nb::handle ch_graph_kwargs,
                                                 nb::handle settled_limit,
                                                 nb::handle lazy) -> std::shared_ptr<CHGraph> {
-            warn_deprecated_kwargs("ch_graph_kwargs", ch_graph_kwargs);
             auto [limit, _] = read_hierarchy_options(settled_limit, heuristic_fn, lazy);
             HeuristicCallback heuristic_callback = read_heuristic_callback(heuristic_fn);
             return run_with_heuristic_error_check([&] {
                 return self.create_contraction_hierarchy(std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
             });
         }, nb::kw_only(), nb::arg("heuristic_fn").none() = nb::none(),
-           nb::arg("ch_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
+           nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
            nb::arg("lazy").none() = false,
            nb::sig("def create_contraction_hierarchy(self, *, heuristic_fn: collections.abc.Callable | None = None, "
-                   "ch_graph_kwargs: dict | None = None, settled_limit: int = 500, lazy: bool = False) -> CHGraph | None"),
+                   "settled_limit: int = 500, lazy: bool = False) -> CHGraph | None"),
            "Configure and optionally build a Contraction Hierarchies (CH) graph")
         .def("remove_contraction_hierarchy", &Graph::remove_contraction_hierarchy,
              "Drop the CH hierarchy of this graph and forget its settings")
@@ -1141,21 +1129,19 @@ NB_MODULE(cpp, m) {
         // Transit Node Routing
         .def("create_tnr_hierarchy", [](Graph& self,
                                         nb::handle num_transit_nodes,
-                                        nb::handle tnr_graph_kwargs,
                                         nb::handle settled_limit,
                                         nb::handle heuristic_fn,
                                         nb::handle lazy) -> std::shared_ptr<TNRGraph> {
-            warn_deprecated_kwargs("tnr_graph_kwargs", tnr_graph_kwargs);
             auto [limit, transit] = read_hierarchy_options(settled_limit, heuristic_fn, lazy, num_transit_nodes);
             HeuristicCallback heuristic_callback = read_heuristic_callback(heuristic_fn);
             return run_with_heuristic_error_check([&] {
                 return self.create_tnr_hierarchy(*transit, std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
             });
         }, nb::kw_only(), nb::arg("num_transit_nodes").none() = 100,
-           nb::arg("tnr_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
+           nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
            nb::arg("heuristic_fn").none() = nb::none(), nb::arg("lazy").none() = false,
            nb::sig("def create_tnr_hierarchy(self, *, num_transit_nodes: int = 100, "
-                   "tnr_graph_kwargs: dict | None = None, settled_limit: int = 500, "
+                   "settled_limit: int = 500, "
                    "heuristic_fn: collections.abc.Callable | None = None, lazy: bool = False) -> TNRGraph | None"),
            "Configure and optionally build a Transit Node Routing (TNR) graph")
         .def("remove_tnr_hierarchy", &Graph::remove_tnr_hierarchy,

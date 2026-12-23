@@ -6,10 +6,6 @@ nodes and edges, by id or by coordinates.
 
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
-from scgraph.infrastructure.deprecations import (
-    warn_deprecated,
-    warn_deprecated_parameter,
-)
 from scgraph.infrastructure.read_only_values import (
     ReadOnlyList,
     build_read_only_table,
@@ -215,11 +211,9 @@ class GeoGraphModifiers:
         auto_edge: bool = True,
         circuity: float = 1,
         snap_type: str = "quadrant",
-        node_addition_math: str | None = None,
-        snap_lat_lon_bound: float = 5,
-        silent: bool | None = None,
-        temp_node: bool = False,
         *,
+        snap_lat_lon_bound: float = 5,
+        temp_node: bool = False,
         node_mode: str | None = None,
         edge_class: str | None = None,
     ) -> int:
@@ -256,15 +250,11 @@ class GeoGraphModifiers:
                 - 'quadrant' (deprecated alias: 'kdquadrant'): the closest node in each quadrant around the point (north-east, north-west, south-east, south-west), so up to 4 nodes
                 - 'closest' (deprecated alias: 'kdclosest'): the closest node
                 - 'all': every node within `snap_lat_lon_bound` degrees of the point, or the closest node if there is none
-        - `node_addition_math`
-            - Deprecated and without effect.
         - `snap_lat_lon_bound`
             - Type: int | float
             - What: The half side of the box around the point, in degrees of latitude and of longitude, in which snapping of the type 'all' takes the nodes
             - Default: 5
             - Note: Only `snap_type='all'` reads it. It must be a number above 0
-        - `silent`
-            - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `temp_node`
             - Type: bool
             - What: If True, the node is considered temporary and will not be used to increase the _original_graph_length value
@@ -283,12 +273,6 @@ class GeoGraphModifiers:
         - The id of the new node
 
         """
-        warn_deprecated_parameter("silent", silent)
-        if node_addition_math is not None:
-            warn_deprecated(
-                "The parameter `node_addition_math`",
-                instead="It has no effect.",
-            )
         # Validate the inputs
         node = read_query_point(coord_dict, "coord_dict")
         check_node_mode_name(node_mode)

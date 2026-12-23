@@ -136,22 +136,6 @@ def test_tnr_class_takes_the_same_options_in_both_builds(tnr_class):
     assert hierarchy.get_shortest_path(0, 2)["weight"] == 2.0
 
 
-@pytest.mark.parametrize(
-    "method, extra_arguments",
-    [
-        ("create_contraction_hierarchy", "ch_graph_kwargs"),
-        ("create_tnr_hierarchy", "tnr_graph_kwargs"),
-    ],
-)
-def test_the_dict_of_extra_hierarchy_arguments_is_deprecated(
-    graph_class, method, extra_arguments
-):
-    graph = graph_class(_GRAPH)
-
-    with pytest.warns(DeprecationWarning, match=extra_arguments):
-        getattr(graph, method)(**{extra_arguments: {}})
-
-
 def test_remove_node_removes_the_edges_that_have_no_edge_back(graph_class):
     # The node 2 has an edge to the node 0. The edge 1 -> 2 has no edge back.
     graph = graph_class([{1: 1.0, 2: 1.0}, {0: 1.0, 2: 1.0}, {0: 1.0}])
@@ -335,7 +319,6 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         # A set has no order: it is not a path
         lambda geograph: geograph.get_path_edges({0, 1}),
         lambda geograph: geograph.get_path_edges(bytearray([0, 1])),
-        lambda geograph: geograph.list_geographs(geograph_url=5),
         lambda geograph: geograph.save_as_scgraph(
             "network.scgraph", metadata=5
         ),
