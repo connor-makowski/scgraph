@@ -79,10 +79,6 @@ class GraphReduction(NamedTuple):
     inverse_edge_next_expanded_edge_ids: array
     inverse_weights_of_metrics: list[array]
     kept_node_count: int
-    # For each metric, the largest and the median finite weight of the reduced
-    # graph, 0 when it has none
-    largest_finite_weights: list[float]
-    median_finite_weights: list[float]
 
     @property
     def node_count(self) -> int:
@@ -114,14 +110,9 @@ class GraphReduction(NamedTuple):
             reduced_inverse_graph_weights: The weight of each edge of the
                 reduced inverse graph, by edge id (float64).
         """
-        largest_finite_weight, median_finite_weight = (
-            find_largest_and_median_finite_weight(reduced_graph_weights)
-        )
         return self._replace(
             weights_of_metrics=[reduced_graph_weights],
             inverse_weights_of_metrics=[reduced_inverse_graph_weights],
-            largest_finite_weights=[largest_finite_weight],
-            median_finite_weights=[median_finite_weight],
         )
 
 
@@ -197,8 +188,7 @@ def find_largest_and_median_finite_weight(
     """
     Return the largest and the median finite weight of `weights`, 0.0 for each
     when no weight is finite. The median is the weight in the middle of the
-    sorted finite weights. The searches with buckets read these two numbers of
-    each metric of a reduction. Example: the finite weights 1, 2, 0.5, 1, 2
+    sorted finite weights. The searches with buckets read these two numbers. Example: the finite weights 1, 2, 0.5, 1, 2
     have the median 1, the third of 0.5, 1, 1, 2, 2.
     """
     finite_weights = sorted(filter(isfinite, weights))
@@ -338,13 +328,6 @@ def build_graph_reduction_from_rows(
                 max_edge_count_of_node_to_remove_beaten_edges,
             )
         )
-    largest_finite_weights, median_finite_weights = [], []
-    for weights in reduced_graph[4]:
-        largest_finite_weight, median_finite_weight = (
-            find_largest_and_median_finite_weight(weights)
-        )
-        largest_finite_weights.append(largest_finite_weight)
-        median_finite_weights.append(median_finite_weight)
     return GraphReduction(
         node_is_reduced=node_is_reduced,
         node_chain_ids=node_chain_ids,
@@ -359,8 +342,6 @@ def build_graph_reduction_from_rows(
         inverse_edge_next_expanded_edge_ids=reduced_inverse_graph[3],
         inverse_weights_of_metrics=reduced_inverse_graph[4],
         kept_node_count=node_is_reduced.count(0),
-        largest_finite_weights=largest_finite_weights,
-        median_finite_weights=median_finite_weights,
     )
 
 

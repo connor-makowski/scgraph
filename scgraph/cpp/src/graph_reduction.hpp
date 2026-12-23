@@ -352,10 +352,6 @@ struct GraphReduction {
     std::span<const int32_t> node_chain_ids;
     ReducedGraphArrays reduced_graph;
     ReducedGraphArrays reduced_inverse_graph;
-    // For each metric, the largest and the median finite weight of reduced_graph, 0 when it
-    // has no finite weight
-    std::vector<double> largest_finite_weights;
-    std::vector<double> median_finite_weights;
     // The four arrays below list the reduced nodes and the inbound nodes of each chain when the
     // reduction has no routes to the boundary, and they are empty otherwise.
     // The reduced nodes of chain c are reduced_node_ids_of_all_chains from
@@ -393,9 +389,8 @@ struct GraphEdgeArrays {
 void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids);
 
 // The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
-// The median is the weight in the middle of the sorted finite weights. The kernel computes the
-// two numbers of each metric of a reduction with this function, and with_metric_weights
-// computes them for its weights.
+// The median is the weight in the middle of the sorted finite weights. The bucket
+// searches read the two numbers (bucket_ring.hpp).
 // Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
 std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
 

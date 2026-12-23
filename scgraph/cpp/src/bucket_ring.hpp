@@ -36,9 +36,17 @@
 //     destination's exit distance. Weights can be in any unit (km, hours, kg of CO2, and so
 //     on).
 //   - Bucket width (`bucket_width`): the range of distances held by one bucket. By default
-//     it is 4 times the median finite edge weight of the searched graph (1 if that median is
-//     0). A narrower bucket holds fewer nodes, so the search scans fewer nodes twice. A much
-//     narrower bucket leaves many empty buckets to step over.
+//     it is 8 times the median finite edge weight of the searched graph, divided by the edge
+//     count per node (1 if that median is 0). The rule counts at least 2 edges per node, so
+//     the width is at most 4 times the median. A narrower bucket holds fewer nodes, so the
+//     search scans fewer nodes twice. A much narrower bucket leaves many empty buckets to step
+//     over.
+//   - Edge count per node: the edge count of the searched graph divided by its node count. A
+//     bucket holds more nodes when each node has more edges. The search then finds more shorter
+//     paths inside a bucket, and scans more nodes twice. A road network has about 2 edges per
+//     node. A high level of a reduction can have more than 100.
+//     Example: with a median of 50 km, the width is 200 km for 2 edges per node, and 4 km for
+//     100 edges per node.
 //   - Bucket number: `floor(distance / bucket_width)`, stored as a 64-bit signed integer. A
 //     bucket of number `b` holds nodes whose distance is in `[b * bucket_width, (b + 1) *
 //     bucket_width)`.
@@ -61,7 +69,8 @@
 //   - Thread-local rings: in graph.cpp, each thread keeps its bucket vectors across queries
 //     so the next search does not allocate them again. BucketRingForOneSearch sizes the ring at
 //     start and empties its first `ring_size` buckets on exit, including on an exception.
-//   Example: median = 0.5 gives default `bucket_width = 2`. With `max_edge_weight = 10`, a
+//   Example: the graph has 1 edge per node. The rule counts 2, so median = 0.5 gives default
+//   `bucket_width = 8 * 0.5 / 2 = 2`. With `max_edge_weight = 10`, a
 //   ring needs `ceil(10 / 2) + 1 = 6` slots. C++ uses `ring_size = 8` and `ring_mask = 7`.
 //   When `b = 9`, bucket `9` uses slot `9 & 7 = 1`, and an edge of weight 10 lands in bucket
 //   `14`, slot `14 & 7 = 6`. All 6 active buckets (`9` to `14`) stay in distinct slots.
@@ -69,7 +78,7 @@
 // HOW A SEARCH RUNS
 //   1. Drop origins and destinations whose start or exit distance is infinite.
 //   2. Compute `bucket_width`, `ring_size` and `ring_mask` from the largest and median
-//      finite weights of the searched graph (cached on Graph).
+//      finite weights (cached on Graph) and the edge count per node of the searched graph.
 //   3. Put each origin `u` at its start distance into slot `b & ring_mask`, where `b` is its
 //      start bucket number. Set `current_bucket_number` to the lowest start bucket number.
 //   4. Advance `current_bucket_number` past empty slots until a non-empty bucket appears, or stop.
@@ -147,10 +156,11 @@ inline double get_max_edge_weight(double largest_finite_weight,
     return std::max(max_edge_weight.value_or(largest_finite_weight), largest_finite_weight);
 }
 
-// Return the bucket width for a search: caller value or 4 * median (1 if median is 0), raised
-// so the ring holds at most MAX_BUCKET_RING_SIZE buckets.
+// Return the bucket width for a search: caller value, or the default of HOW THE DATA IS
+// STORED, raised so the ring holds at most MAX_BUCKET_RING_SIZE buckets.
 inline double get_bucket_width(double max_edge_weight,
                                double median_finite_weight,
+                               double edge_count_per_node,
                                std::optional<double> bucket_width) {
     double width;
     if (bucket_width.has_value()) {
@@ -159,7 +169,7 @@ inline double get_bucket_width(double max_edge_weight,
             throw std::invalid_argument("bucket_width must be a finite number greater than 0.");
         }
     } else {
-        width = median_finite_weight > 0.0 ? 4.0 * median_finite_weight : 1.0;
+        width = median_finite_weight > 0.0 ? 8.0 * median_finite_weight / std::max(2.0, edge_count_per_node) : 1.0;
     }
     return std::max(width, std::ceil(max_edge_weight) / MAX_EDGE_WEIGHT_IN_BUCKET_WIDTHS);
 }
@@ -173,10 +183,11 @@ inline int get_ring_size(double max_edge_weight, double bucket_width) {
 // Validate caller options and compute the width, power-of-two size and bit mask of a ring.
 inline BucketRingParameters get_bucket_ring_parameters(double largest_finite_weight,
                                                        double median_finite_weight,
+                                                       double edge_count_per_node,
                                                        std::optional<double> max_edge_weight,
                                                        std::optional<double> bucket_width) {
     const double resolved_max_weight = get_max_edge_weight(largest_finite_weight, max_edge_weight);
-    const double width = get_bucket_width(resolved_max_weight, median_finite_weight, bucket_width);
+    const double width = get_bucket_width(resolved_max_weight, median_finite_weight, edge_count_per_node, bucket_width);
     const int ring_size = get_ring_size(resolved_max_weight, width);
     return {width, ring_size, static_cast<int64_t>(ring_size - 1)};
 }
