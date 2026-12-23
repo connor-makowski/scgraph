@@ -445,8 +445,10 @@ def filled_cache(tmp_path):
         metadata={"pipeline": pipeline, "software": {"scgraph": "9.9"}},
     )
     # Written last: a save refuses a file beside this tag
-    (tmp_path / "networks/CACHEDIR.TAG").write_bytes(b"x")
-    (tmp_path / "releases/CACHEDIR.TAG").write_bytes(b"x")
+    for folder in ("networks", "releases"):
+        (tmp_path / folder / "CACHEDIR.TAG").write_text(
+            "# This file is a cache directory tag created by scgraph."
+        )
     return tmp_path
 
 
@@ -489,11 +491,22 @@ def test_clear_geograph_cache_removes_all_that_scgraph_wrote(filled_cache):
 
 # The cache directory may be the folder of a project, which has its own folders
 # with the names that scgraph uses. scgraph puts a tag in each folder that it creates.
+# Another program can put its own tag in a folder.
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {},
+        {"name": "europe"},
+        {"name": "osm_region_multimodal"},
+        {"name": "osm_region_multimodal", "regions": ["europe"]},
+    ],
+)
 def test_clear_geograph_cache_keeps_the_folders_that_scgraph_did_not_create(
-    tmp_path,
+    tmp_path, selector
 ):
     files_of_the_user = {
-        "networks/paris.scgraph",
+        "networks/CACHEDIR.TAG",
+        "networks/osm_region_multimodal/europe/paris.scgraph",
         "releases/v1.0/europe.scgraph",
         ".work/draft.txt",
     }
@@ -501,9 +514,19 @@ def test_clear_geograph_cache_keeps_the_folders_that_scgraph_did_not_create(
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text("data of the user")
 
-    GeoGraph.clear_geograph_cache(str(tmp_path))
+    GeoGraph.clear_geograph_cache(str(tmp_path), **selector)
 
     assert list_files(tmp_path) == files_of_the_user
+
+
+def test_clear_geograph_cache_keeps_the_files_beside_the_work_folder_of_a_build(
+    filled_cache,
+):
+    (filled_cache / ".work/draft.txt").write_text("data of the user")
+
+    GeoGraph.clear_geograph_cache(str(filled_cache))
+
+    assert list_files(filled_cache) == {"notes.txt", ".work/draft.txt"}
 
 
 # An empty path would name the current folder.

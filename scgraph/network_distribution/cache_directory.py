@@ -23,7 +23,7 @@ the options themselves.
 
 The folders `networks/` and `releases/` also hold a `CACHEDIR.TAG` file, so a backup
 tool can leave them out. The tag says that scgraph made the folder: only then does
-`clear_geograph_cache` remove it. A save refuses a file inside `networks/`
+`clear_geograph_cache` remove a file in it. A save refuses a file inside `networks/`
 (`check_save_path`).
 
 `resolve_cache_dir` gives the cache directory itself.
@@ -142,23 +142,26 @@ def create_cache_folder(folder: Path) -> None:
     """Create the folder `networks/` or `releases/` of a cache directory, with its
     `CACHEDIR.TAG`.
 
-    A folder that is already there gets no tag. The `cache_dir` may be the folder of
-    a project, whose own `releases/` must stay in a backup and in the project.
+    A folder that already holds a file gets no tag. The `cache_dir` may be the folder
+    of a project, whose own `releases/` must stay in a backup and in the project.
     """
-    if not folder.exists():
-        folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    if not any(folder.iterdir()):
         folder.joinpath(CACHEDIR_TAG_NAME).write_text(_CACHEDIR_TAG)
 
 
 def has_cache_tag(folder: Path) -> bool:
-    """Return True if `create_cache_folder` made the folder."""
-    return folder.joinpath(CACHEDIR_TAG_NAME).is_file()
+    """Return True if `create_cache_folder` made the folder. The tag of another
+    program does not count."""
+    tag = folder.joinpath(CACHEDIR_TAG_NAME)
+    return tag.is_file() and b"created by scgraph" in tag.read_bytes()
 
 
 def get_build_folder(
     name: str, regions: list[str] | None, options: dict
 ) -> Path:
-    """Return the folder of a build, as a path inside `networks/` or `.work/`.
+    """Return the folder of a build, as a path inside `networks/`. The name of its work
+    folder in `.work/` is this path with a dot between its parts.
 
     The cache keeps one folder for each name, list of regions and set of options. The
     folder of one region is the path of the region. The folder of several regions is
