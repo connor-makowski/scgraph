@@ -358,9 +358,10 @@ class GeoGraph(
         self.node_mode_ids = array(
             "B", bytes(len(nodes) if node_mode_ids is None else node_mode_ids)
         )
-        check_node_mode_ids(
-            self.node_mode_ids, len(nodes), self.node_mode_table
-        )
+        if node_mode_ids is not None:
+            check_node_mode_ids(
+                self.node_mode_ids, len(nodes), self.node_mode_table
+            )
         self.intermediate_nodes = shapes
         self.default_off_graph_circuity = default_off_graph_circuity
         self.default_snap_circuity = default_snap_circuity
