@@ -93,7 +93,8 @@ name = "scgraph"
 version = "4.0.0"
 description = "Determine an approximate distance and route between two points on earth."
 authors = [
-    {name="Connor Makowski", email="conmak@mit.edu"}
+    {name="Connor Makowski", email="conmak@mit.edu"},
+    {name="Rémi Soulignac", email="remi_soulignac@hotmail.com"},
 ]
 dynamic = ["readme"]
 requires-python = ">=3.11"
