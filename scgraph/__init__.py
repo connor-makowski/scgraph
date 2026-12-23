@@ -15,7 +15,7 @@ from scgraph.search.graph_backend import Graph, CHGraph, TNRGraph
 from scgraph.geographs.geograph import GeoGraph
 from scgraph.search.grid import GridGraph
 
-# The public names of the package (README, *Public API*)
+# The public names of the package (guides/public_api.md)
 __all__ = [
     "CHGraph",
     "GeoGraph",

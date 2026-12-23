@@ -39,7 +39,7 @@ scgraph/               # One folder for each domain; the map of imports is in AR
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
 hub_tables/            # The hub tables that the multimodal pipelines download
 test/                  # Numbered pytest files NN_module_feature_test.py; conftest.py (fixtures), helpers.py
-utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, check_document_snippets.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
+utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, check_document_snippets.py, extract_readme_figures.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
 noxfile.py, pyproject.toml, CMakeLists.txt  # Test and lint sessions; package, build and lint config; C++20 build
 README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and developer docs
 ```
@@ -54,7 +54,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | `uv run utils/bench.py` | Run timing benchmarks (about 40 s) and write `benchmark.md`. Sections in its docstring: `load`, `prepare`, `query`, `distance`, `grid`, `misc`, `snap`, and `synthetic` with `--only` |
 | `python3 utils/compare_versions.py BASE HEAD` | Benchmark two git refs side by side. `WORKTREE` stands for the files of the checkout, with uncommitted changes and untracked files; options in `--help` |
 | `uv run utils/prettify.py` | Remove unused imports (ruff), format (black) |
-| `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, the imports of `scgraph` with `utils/check_domain_imports.py`, and the snippets of the documents with `utils/check_document_snippets.py`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
+| `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, the imports of `scgraph` with `utils/check_domain_imports.py`, the snippets of the documents with `utils/check_document_snippets.py`, and the figures of the README with `utils/extract_readme_figures.py --check`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
 
 ## Core Architecture
 
@@ -126,7 +126,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - **C++ fallback**: Every algorithm implemented in C++ must have a pure Python equivalent; C++ is opt-in at build time. Where the two functions have the same name, arguments and results, the module that calls the kernel chooses between the C++ and the Python function once, at the top of the module: `try: from scgraph.cpp import compute_x`, then `except ImportError: from scgraph.<folder>.x import compute_x`, where the pure-Python module is in the folder of its domain, so the caller has no branch on the build. A module that cannot use this form says why in a comment at the line of its import.
 - **Messages**: Use `logging.getLogger(__name__)` for information, `warnings.warn` for what the caller can avoid, and exceptions for errors. Only a command-line entry point prints. A step of a load or of a query logs its counts and its duration with `step_logs.log_step`, at DEBUG. A build of the reduction logs at INFO, because every loader reduces by default (`guides/routing.md`, *Logging*).
 - **No new runtime dependencies**: Runtime code must only import stdlib + `geokdtree`, `requests`. An optional feature may need an optional extra, imported only when it is called: `osm` (osmium, a library that reads OpenStreetMap files) for a reader, `bmssp` (bmsspy) for `Graph.bmssp`
-- **Public API**: The public names are the names of the table *Public API* of the README and of the `__all__` of each module. A name outside them can change without a deprecation. A PR that adds a public name adds it to `__all__` and to the README.
+- **Public API**: The public names are the names of the table of [guides/public_api.md](guides/public_api.md) and of the `__all__` of each module. A name outside them can change without a deprecation. A PR that adds a public name adds it to `__all__` and to that table.
 - **No unnecessary abstractions**: Don't create shared helpers unless the same logic appears 3+ times. Remove code that nothing calls. A rule (a check, a default value, a constant or a conversion) is written once, in one module, and the other modules call it.
 - **Domain folders**: A new module goes into the folder of its domain. `utils/check_domain_imports.py` fails the lint session on an import that the map of ARCHITECTURE.md §1 does not allow. The map has no exception.
 - **Immutable values**: A value that two owners share is immutable. An object converts the mutable input of a caller once, when it receives it. A method that returns a part of the state of its object returns an immutable value or a read-only view. It does not return a copy at each call, and a docstring does not replace this protection. A local value, a new result and the graph that a user edits stay mutable. Large graph data may be kept without a conversion: the docstring then says so. `infrastructure/read_only_values.py` gives a list and a dict that refuse every change
@@ -139,6 +139,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - A PR that depends on another open PR targets that PR's branch until it is merged.
 - **Documents**: Each fact has one home, and the other documents link to it.
   - The README is the entry page. A guide of `guides/` covers one task.
+  - Each figure of the README is the output of a tagged cell of a notebook of `examples/`. `utils/extract_readme_figures.py` copies it into `static/`.
   - The docstrings are the reference. `ARCHITECTURE.md` explains the inside.
   - No document holds a number that a run or a network release changes.
   - A change to the public API edits its docstring and its guide in the same PR.
