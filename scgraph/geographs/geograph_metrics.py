@@ -655,10 +655,21 @@ class GeoGraphMetrics:
             is_by_travel_profile=is_by_travel_profile,
         )
 
-    def _create_metric_of_header(self, metric_row: dict) -> None:
-        # After `select`, the definition may name a hub that the part does not have
+    def _try_to_create_metric_of_header(
+        self, metric_row: dict, names_of_metrics_left_out: list[str]
+    ) -> bool:
+        # The answer is False when a later version of scgraph wrote the definition with
+        # an argument that this version does not know, or when the metric is a sum that
+        # names a metric left out for this reason
         try:
-            arguments = decode_definition(metric_row["definition"])
+            definition = metric_row["definition"]
+            if definition.keys() - MetricDefinition.__dataclass_fields__.keys():
+                return False
+            summed_metrics = definition.get("weighted_sum_of", {})
+            if summed_metrics.keys() & set(names_of_metrics_left_out):
+                return False
+            arguments = decode_definition(definition)
+            # After `select`, the definition may name a hub that the part does not have
             hubs = arguments.get("weight_at_hub", {})
             for hub in hubs.keys() - set(self.node_modes):
                 del hubs[hub]
@@ -674,6 +685,7 @@ class GeoGraphMetrics:
                 "The header of the network has a definition of the metric "
                 f"{metric_row['name']!r} that is not valid: {error}"
             ) from error
+        return True
 
     def _validate_lazy_metric_definition(
         self,

@@ -442,6 +442,32 @@ def test_a_file_with_a_wrong_definition_of_a_metric_is_refused(tmp_path):
         GeoGraph.load_from_scgraph(path)
 
 
+def test_a_metric_with_an_argument_of_a_later_version_is_left_out(tmp_path):
+    by_travel_profile = {"road": {"car": 1, "foot": 2}}
+    hours = {"weight_per_km": by_travel_profile, "off_graph_weight_per_km": 1}
+    metrics = [
+        {"name": "length", "units": "km"},
+        {"name": "hours_at_limit", "definition": hours | {"later": 0.8}},
+        {
+            "name": "euros",
+            "definition": {"weighted_sum_of": {"hours_at_limit": 20}},
+        },
+        {"name": "hours", "definition": hours},
+    ]
+    path = write_network_of_points_and_edges(
+        tmp_path / "later.scgraph",
+        CAR_AND_FOOT_TABLE,
+        _CORNERS,
+        _STREETS,
+        header={"classes": _CLASSES, "metrics": metrics},
+    )
+
+    with pytest.warns(UserWarning, match=r"\['hours_at_limit', 'euros'\]"):
+        loaded = GeoGraph.load_from_scgraph(path)
+
+    assert list(loaded.metrics) == ["length", "hours"]
+
+
 def test_get_multi_path_geojson_draws_the_route_of_the_travel_profile(square):
     route = {"geograph": square, "origin": _CORNER_0, "properties": {}}
     route |= {"destination": _CORNER_1, "travel_profile": "car"}
