@@ -90,7 +90,7 @@ replacement = '](https://github.com/connor-makowski/scgraph/blob/$HFPR_VERSION/\
 
 [project]
 name = "scgraph"
-version = "4.0.0.dev0"
+version = "4.0.0rc3"
 description = "Determine an approximate distance and route between two points on earth."
 authors = [
     {name="Connor Makowski", email="conmak@mit.edu"}
