@@ -87,14 +87,14 @@ def get_units_per_degree(values: array | memoryview) -> float:
     return UNITS_PER_DEGREE if memoryview(values).format == "i" else 1.0
 
 
-def read_query_point(point: object, argument: str) -> list[float]:
-    """Return the `[latitude, longitude]` of a query point, after its checks.
+def read_query_point(point: object, argument: str) -> tuple[float, float]:
+    """Return the `(latitude, longitude)` of a query point, after its checks.
 
     `get_route`, `get_pareto_routes`, `get_closest_node_id`, `get_weight_matrix`,
     `get_weight_matrices`, `add_coord_node`, `add_coord_edge` and
     `get_multi_path_geojson` call this
     function, so they raise the same errors. Example: `{"latitude": 48.85,
-    "longitude": 2.35}` gives `[48.85, 2.35]`, and a latitude of 91 raises a
+    "longitude": 2.35}` gives `(48.85, 2.35)`, and a latitude of 91 raises a
     ValueError.
 
     Args:
@@ -134,7 +134,7 @@ def read_query_point(point: object, argument: str) -> list[float]:
         and -90 <= latitude <= 90
         and -180 <= longitude <= 180
     ):
-        return [float(latitude), float(longitude)]
+        return (float(latitude), float(longitude))
     for name, value, limit in (
         ("latitude", latitude, 90),
         ("longitude", longitude, 180),
@@ -148,7 +148,7 @@ def read_query_point(point: object, argument: str) -> list[float]:
                 f"{argument} {name} must be from {-limit} to {limit}, "
                 f"not {value!r}"
             )
-    return [float(latitude), float(longitude)]
+    return (float(latitude), float(longitude))
 
 
 def hard_round(decimal_places: int, a: float) -> float:

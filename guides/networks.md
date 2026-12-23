@@ -627,7 +627,7 @@ GeoGraph.check_scgraph_file("my_network.scgraph")
 
 **Nodes and edge shapes read from the file.** A geograph read from a network file reads its node coordinates and its edge shapes from the file. This holds for `load_geograph` and `build_geograph` too.
 
-- `nodes` is read as a list: `nodes[i]`, `len(nodes)` and a loop over `nodes` work. `nodes[i]` is a new list at each read. To change a node, assign it: `nodes[i] = [latitude, longitude]`.
+- `nodes` is read as a list: `nodes[i]`, `len(nodes)` and a loop over `nodes` work. `nodes[i]` is the tuple `(latitude, longitude)`. To move a node, assign it: `nodes[i] = (latitude, longitude)`.
   - Six operations need a list: `json.dumps`, `+`, `*`, `copy()`, `sort()` and an ordering comparison. Write `list(nodes)` before each of them.
 - `intermediate_nodes[i]` is a new read-only mapping `{destination: shape}` each time. Editing a shape changes nothing, and assigning raises a `TypeError`.
   - `copy.copy` and pickling give a list of dicts. `json.dumps` needs `[dict(row) for row in intermediate_nodes]`.

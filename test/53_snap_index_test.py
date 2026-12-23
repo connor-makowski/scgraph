@@ -336,7 +336,7 @@ def test_geograph_snaps_to_the_lowest_id_of_nodes_at_the_same_place(
     name, request
 ):
     geograph = request.getfixturevalue(name)
-    first_node_there = list(geograph.nodes).index([10.0, 20.0])
+    first_node_there = list(geograph.nodes).index((10.0, 20.0))
 
     assert geograph.snap_index.closest_idx([10.0, 20.0]) == first_node_there
     assert geograph.snap_index.closest_idx_per_quadrant([10.0, 20.0])["ne"] == (
@@ -353,8 +353,8 @@ def test_geograph_snaps_to_the_node_on_the_same_side_of_the_antimeridian(
     west_of_it = geograph.snap_index.closest_idx([0.0, 179.99])
     east_of_it = geograph.snap_index.closest_idx([0.0, -179.99])
 
-    assert geograph.nodes[west_of_it] == [0.0, 180.0]
-    assert geograph.nodes[east_of_it] == [0.0, -180.0]
+    assert geograph.nodes[west_of_it] == (0.0, 180.0)
+    assert geograph.nodes[east_of_it] == (0.0, -180.0)
 
 
 def test_geograph_snaps_nodes_added_to_a_network_file(tmp_path):

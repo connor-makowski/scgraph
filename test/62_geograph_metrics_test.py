@@ -1788,13 +1788,13 @@ def test_the_legs_of_a_route_add_up_to_its_length_and_to_its_weights(
 # destination is closer to the town than to the origin.
 DIRECT_ROUTES = {
     "both points snap to one node": (
-        [0.0, 0.05],
-        [[0.0, -0.1], [0.0, 0.0], [0.0, 0.05]],
+        (0.0, 0.05),
+        [(0.0, -0.1), (0.0, 0.0), (0.0, 0.05)],
     ),
-    "the straight line is shorter": ([0.0, -0.11], [[0.0, -0.1], [0.0, -0.11]]),
+    "the straight line is shorter": ((0.0, -0.11), [(0.0, -0.1), (0.0, -0.11)]),
     "the destination is closer to the town": (
-        [0.0, -0.04],
-        [[0.0, -0.1], [0.0, 0.0], [0.0, -0.04]],
+        (0.0, -0.04),
+        [(0.0, -0.1), (0.0, 0.0), (0.0, -0.04)],
     ),
 }
 
@@ -1862,6 +1862,32 @@ def test_the_coordinate_paths_of_the_legs_follow_the_one_of_the_route():
     assert (
         off_graph_leg + road_leg[1:] + last_off_graph_leg[1:]
         == route["coordinate_path"]
+    )
+
+
+def test_a_route_and_its_legs_share_their_points(tmp_path):
+    # The points of a network file become Python objects when a route reads them.
+    # A long route would take twice the memory with two objects for each point.
+    path = str(tmp_path / "road.scgraph")
+    GeoGraph(
+        graph=[{1: 60.0}, {}],
+        nodes=[(0.0, 0.0), (0.0, 0.5)],
+        shapes=[{1: [(0.1, 0.25)]}, {}],
+    ).save_as_scgraph(path)
+    road = GeoGraph.load_from_scgraph(path)
+
+    route = road.get_route(
+        {"latitude": 0.0, "longitude": -0.1},
+        {"latitude": 0.0, "longitude": 0.6},
+        output_legs=True,
+    )
+
+    _, road_leg, _ = route["legs"]
+    # The first two points of the route are the origin and the start of the road
+    points_after_the_start = route["coordinate_path"][2:-1]
+    assert points_after_the_start == [(0.1, 0.25), (0.0, 0.5)]
+    assert list(map(id, points_after_the_start)) == list(
+        map(id, road_leg["coordinate_path"][1:])
     )
 
 
@@ -1942,9 +1968,9 @@ def test_a_query_point_snaps_to_its_closest_node_when_the_geograph_has_no_road_n
 
     # The points of the port, of the coast and of the open sea
     assert route["coordinate_path"][1:-1] == [
-        [-0.025, 0.7],
-        [-0.065, 0.7],
-        [-0.065, 2.45],
+        (-0.025, 0.7),
+        (-0.065, 0.7),
+        (-0.065, 2.45),
     ]
 
 

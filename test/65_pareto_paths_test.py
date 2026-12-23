@@ -356,6 +356,28 @@ def test_the_bound_of_a_stopped_search_is_the_weight_of_the_next_pareto_route():
     assert length_of_b * (1 - 1e-5) < bound <= length_of_b
 
 
+def test_the_routes_of_a_front_hold_one_tuple_for_each_point(tmp_path):
+    # The points of a network file become Python objects when a route reads them.
+    # The three routes pass the nodes 0 and 3, and each route has legs.
+    path = str(tmp_path / "example.scgraph")
+    _example_geograph().save_as_scgraph(path)
+    geograph = GeoGraph.load_from_scgraph(path)
+
+    routes = geograph.get_pareto_routes(
+        ORIGIN, DESTINATION, ["hours", "euros"], output_legs=True
+    )
+
+    points = [
+        point
+        for route in routes
+        for part in (route, *route["legs"])
+        for point in part["coordinate_path"]
+    ]
+    assert len(routes) == 3
+    # One object in memory for each of the four nodes
+    assert len({id(point) for point in points}) == len(set(points)) == 4
+
+
 def test_length_is_a_metric_of_the_pareto_routes():
     # Each edge is 1 km long: C = 0-3 is the shortest path and the cheapest
     results = _example_geograph().get_pareto_routes(
@@ -461,6 +483,7 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
         {"max_routes": 0},
         {"dominance_tolerance": -1},
         {"max_search_labels": 0},
+        {"output_coordinate_path": "no_such_format"},
     ],
 )
 def test_a_wrong_argument_raises_a_value_error_that_names_it(wrong_argument):

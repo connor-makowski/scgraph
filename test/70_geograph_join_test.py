@@ -389,7 +389,7 @@ def _port(point):
 
 def test_a_join_keeps_the_shapes_and_gives_none_to_a_geograph_without_shapes():
     # The road bends 0.01 degree north between its two nodes
-    bend = [[0.01, 0.05]]
+    bend = [(0.01, 0.05)]
     with_shapes = GeoGraph(
         graph=[{1: 10.0}, {0: 10.0}],
         nodes=[[0, 0], [0, 0.1]],
@@ -590,7 +590,7 @@ def test_a_join_keeps_float64_coordinates_when_a_geograph_has_them():
 
     joined = GeoGraph.join([in_int32, in_float64], connection_points=[[0.5, 0]])
 
-    assert (joined.coordinate_dtype, [1, 0.123456789] in joined.nodes) == (
+    assert (joined.coordinate_dtype, (1, 0.123456789) in joined.nodes) == (
         "float64",
         True,
     )
@@ -643,7 +643,7 @@ def test_a_connector_enters_the_first_node_of_a_junction_and_leaves_from_each():
         edge["origin_id"] for edge in edges if edge["destination_id"] == port
     ] == [
         *junction,
-        joined.nodes.index([0, 1]),
+        joined.nodes.index((0, 1)),
     ]
 
 

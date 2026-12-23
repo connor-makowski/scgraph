@@ -94,6 +94,8 @@ def test_a_tnr_file_with_another_suffix_raises(tnr_class, tmp_path):
         {"algorithm_fn": "no_such_algorithm"},
         {"algorithm_fn": 5},
         {"output_coordinate_path": "no_such_format"},
+        # The result has no point, and the wrong format still raises
+        {"output_coordinate_path": "no_such_format", "weight_only": True},
     ],
 )
 def test_an_unknown_option_of_get_route_raises(geograph, option):

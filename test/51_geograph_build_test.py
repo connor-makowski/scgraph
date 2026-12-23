@@ -1166,7 +1166,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
     assert set(network_file.ELEVATION_ARRAYS) <= set(arrays)
     modes = _get_node_mode_names(strait)
     elevations = strait.get_node_elevations()
-    assert elevations[strait.nodes.index([0, 0.06])] == 100
+    assert elevations[strait.nodes.index((0, 0.06))] == 100
     assert {elevations[i] for i, mode in enumerate(modes) if mode == "sea"} == {
         0
     }
@@ -1365,7 +1365,7 @@ def test_a_car_ferry_joins_the_road_nodes_closest_its_two_ends(strait_network):
     # road 1, which joins the same nodes.
     assert edges[(1, 3)] == pytest.approx(_strait_km(1, 2, 10, 11, 3))
     # After node 2, the drawing goes to the start of ferry 3, then along it.
-    assert shapes[(1, 3)] == [list(_STRAIT_NODES[node]) for node in (2, 10, 11)]
+    assert shapes[(1, 3)] == [_STRAIT_NODES[node] for node in (2, 10, 11)]
 
 
 def test_a_ferry_that_starts_inside_a_road_cuts_the_road_at_that_node(
@@ -2024,19 +2024,18 @@ def test_a_route_from_the_road_to_the_sea_lane_passes_through_a_port(
     route = coast_network.get_route(
         origin={"latitude": -0.01, "longitude": 0},
         destination={"latitude": 0, "longitude": 0.3},
-        output_coordinate_path="list_of_lists",
         snap_to_node_modes=["road", "sea"],
     )
 
-    assert [-0.004, 0.001] in route["coordinate_path"]  # the bend of the road
-    assert [0, 0.02] in route["coordinate_path"]  # the port "Near"
+    assert (-0.004, 0.001) in route["coordinate_path"]  # the bend of the road
+    assert (0, 0.02) in route["coordinate_path"]  # the port "Near"
 
 
 def test_a_port_is_joined_to_the_road_by_1_2_times_the_straight_line(
     coast_network,
 ):
     nodes = list(coast_network.nodes)
-    port, road_node = nodes.index([0, 0.02]), nodes.index([0, 0])
+    port, road_node = nodes.index((0, 0.02)), nodes.index((0, 0))
 
     connector_km = coast_network.graph_object.graph[port][road_node]
 
@@ -2049,7 +2048,7 @@ def test_a_port_is_joined_to_the_sea_by_the_length_of_its_path_on_water(
     coast_network,
 ):
     nodes = list(coast_network.nodes)
-    port, lane_end = nodes.index([0, 0.02]), nodes.index([0, 0.2])
+    port, lane_end = nodes.index((0, 0.02)), nodes.index((0, 0.2))
     shapes = coast_network.intermediate_nodes
 
     connector_km = coast_network.graph_object.graph[port][lane_end]
@@ -2279,7 +2278,7 @@ def test_a_port_next_to_a_motorway_joins_the_closest_road_open_to_bikes(
 ):
     network = _build_coast_network(tmp_path, region="motorway")
 
-    port = network.nodes.index([0, 0.02])
+    port = network.nodes.index((0, 0.02))
     travel_profiles = {
         tuple(network.nodes[edge["destination_id"]]): edge["travel_profiles"]
         for edge in network.get_edges(
