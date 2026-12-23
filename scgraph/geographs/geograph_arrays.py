@@ -244,7 +244,7 @@ class GeoGraphArrays:
             arrays["shape_points"] = _encode_points(
                 arrays["shape_points"], coordinate_dtype
             )
-        node_mode_ids = self._read_node_mode_ids()
+        node_mode_ids = self.node_mode_ids
         if not is_in_order:
             arrays, node_mode_ids = _order_nodes(
                 arrays, node_mode_ids, len(self.node_mode_table) > 1

@@ -592,11 +592,7 @@ class GeoGraphRouting:
     """The queries of a `GeoGraph`: routes between points, their legs and weights, and matrices."""
 
     def _get_node_radians(self) -> tuple[array, array]:
-        # Also rebuilt when nodes were appended or removed directly; in-place edits of
-        # existing nodes are not detected (as for the snapping index)
-        if self._node_radians is None or len(self._node_radians[0]) != len(
-            self.nodes
-        ):
+        if self._node_radians is None:
             self._node_radians = (
                 array(
                     "d", (radians_per_degree * node[0] for node in self.nodes)
@@ -721,7 +717,7 @@ class GeoGraphRouting:
         ends and the next one starts. `legs` are the legs of `_cut_legs`, which
         still have the node ids of their `path`."""
         transfers = []
-        node_mode_ids = self._read_node_mode_ids()
+        node_mode_ids = self.node_mode_ids
         for leg in legs[1:]:
             node_id = leg["path"][0]
             node_mode = self.node_mode_table[node_mode_ids[node_id]]
@@ -1344,7 +1340,7 @@ class GeoGraphRouting:
             hub_id = hub_index.closest_idx(point)
             hub_km = haversine(point, self.nodes[hub_id])
             if leg_km > hub_km + max_connector_km:
-                hub_mode = names[self._read_node_mode_ids()[hub_id]]
+                hub_mode = names[self.node_mode_ids[hub_id]]
                 hub_modes.add(hub_mode)
                 lines.append(
                     f"a straight line of {leg_km:,.0f} km at the {point_name}, where "
@@ -2543,7 +2539,7 @@ class GeoGraphRouting:
                 node_ids_of_junction = list(
                     find_nodes_of_junction(
                         self.node_mode_table,
-                        self._read_node_mode_ids(),
+                        self.node_mode_ids,
                         self.external_node_ids,
                         node_id,
                     )

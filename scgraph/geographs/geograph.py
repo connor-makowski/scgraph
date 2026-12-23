@@ -257,7 +257,7 @@ class GeoGraph(
         # A route gives the points of `nodes` and of `shapes` without a copy, so a
         # point is a tuple. A view of a network file gives tuples too.
         if not isinstance(nodes, array_views.NodePoints):
-            nodes = list(map(tuple, nodes))
+            nodes = array_views.GivenNodePoints(map(tuple, nodes))
         if shapes is not None and not isinstance(
             shapes, array_views.EdgeShapes
         ):
@@ -382,17 +382,7 @@ class GeoGraph(
         without named node modes gives `[None]`. A node mode id is a position in
         this list.
         """
-        return list_node_mode_names(self.node_mode_table)
-
-    def _read_node_mode_ids(self) -> array:
-        # Return the node mode id of each node. A node appended to `nodes`
-        # directly has no id in `node_mode_ids`: it is in the first node mode, as
-        # a node of the constructor without `node_mode_ids`. The attribute does
-        # not change.
-        missing = len(self.nodes) - len(self.node_mode_ids)
-        if missing <= 0:
-            return self.node_mode_ids
-        return self.node_mode_ids + array("B", bytes(missing))
+        return ReadOnlyList(list_node_mode_names(self.node_mode_table))
 
     def get_nodes(
         self,
@@ -423,7 +413,7 @@ class GeoGraph(
         network_selection.check_bbox(bbox)
         nodes = []
         for node_id, (point, node_mode_id) in enumerate(
-            zip(self.nodes, self._read_node_mode_ids())
+            zip(self.nodes, self.node_mode_ids)
         ):
             if node_mode in (
                 None,
@@ -623,9 +613,8 @@ class GeoGraph(
         self,
         snap_index: "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree | None",
     ) -> None:
-        # Set to None by add_coord_node and remove_coord_node; direct edits of nodes
-        # are not detected. A new `SnapIndexes` has no index of a node mode: they
-        # are rebuilt with the index.
+        # Set to None by add_coord_node and remove_node. A new `SnapIndexes` has no
+        # index of a node mode: they are rebuilt with the index.
         self._index_of_every_node = snap_index
         for network in self._travel_profile_networks.values():
             network.snap_indexes = SnapIndexes(network.travel_profile_id)

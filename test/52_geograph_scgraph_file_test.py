@@ -36,10 +36,10 @@ SOURCES = [
 ]
 
 
-def _small(external_node_ids=None):
+def _small(external_node_ids=None, nodes=SMALL_NODES):
     return GeoGraph(
         graph=[dict(row) for row in SMALL_GRAPH],
-        nodes=[list(node) for node in SMALL_NODES],
+        nodes=[list(node) for node in nodes],
         shapes=SMALL_SHAPES,
         geograph_units="mi",
         external_node_ids=external_node_ids,
@@ -327,24 +327,6 @@ def test_a_node_of_a_257th_node_mode_is_refused_and_changes_nothing():
     assert (len(geograph.nodes), len(geograph.node_mode_table)) == (1, 256)
 
 
-def test_nodes_appended_directly_are_saved_in_the_first_node_mode(tmp_path):
-    geo = GeoGraph(
-        graph=[{}, {}],
-        nodes=[[0, 0], [1, 1]],
-        node_mode_ids=[1, 0],
-        node_mode_table=[{"name": "road"}, {"name": "sea"}],
-    )
-    geo.graph_object.add_node({})
-    geo.nodes.append([2, 2])
-    geo.save_as_scgraph(str(tmp_path / "modes.scgraph"))
-    loaded = GeoGraph.load_from_scgraph(str(tmp_path / "modes.scgraph"))
-    assert dict(zip(map(tuple, loaded.nodes), loaded.node_mode_ids)) == {
-        (0, 0): 1,
-        (1, 1): 0,
-        (2, 2): 0,
-    }
-
-
 @pytest.mark.skipif(has_cpp(), reason="a C++ graph is not picklable")
 def test_a_pickled_geograph_keeps_its_external_node_ids(tmp_path):
     geo = pickle.loads(pickle.dumps(_small([7, 5, 3, 1])))
@@ -387,9 +369,8 @@ def _small_with_fine_coordinates(coordinate_dtype):
     """The small network with two coordinates that are not multiples of 1e-7
     degree: the longitude of node 3 and the latitude of the shape point.
     `coordinate_dtype` is how the geograph says its coordinates are stored."""
-    geograph = _small()
+    geograph = _small(nodes=[*SMALL_NODES[:3], (1.0, 1.000000001)])
     geograph.coordinate_dtype = coordinate_dtype
-    geograph.nodes[3] = [1.0, 1.000000001]
     geograph.intermediate_nodes = [{1: [[0.0029000001, 0.0058]]}, {}, {}, {}]
     return geograph
 
@@ -1647,76 +1628,34 @@ def test_load_from_scgraph_keeps_the_original_graph_after_reduction(tmp_path):
 
 # The nodes of a loaded network are read from the arrays of the file. They
 # must still behave as the list of points that a geograph has.
-# Each test below uses the nodes of a new load of the small network, after a
-# fifth node was appended.
-@pytest.fixture
-def nodes_of_a_file(tmp_path):
-    path = str(tmp_path / "small.scgraph")
-    _small().save_as_scgraph(path)
-    nodes = GeoGraph.load_from_scgraph(path).nodes
-    nodes.append([3.0, 3.0])
-    return nodes
-
-
-def test_nodes_read_from_a_file_are_read_as_a_list_with_an_appended_node(
-    nodes_of_a_file,
+def test_nodes_read_from_a_file_are_read_as_a_list_with_an_added_node(
+    small_file,
 ):
-    assert nodes_of_a_file == [*SMALL_NODES, (3.0, 3.0)]
-    assert nodes_of_a_file[-1] == (3.0, 3.0)
-    assert nodes_of_a_file[-2] == (1.0, 1.0)
-    assert nodes_of_a_file[1:3] == [(0.0, 0.01), (0.01, 0.0)]
+    loaded = GeoGraph.load_from_scgraph(small_file)
+
+    loaded.add_coord_node({"latitude": 3.0, "longitude": 3.0}, auto_edge=False)
+
+    assert loaded.nodes == [*SMALL_NODES, (3.0, 3.0)]
+    assert loaded.nodes[-1] == (3.0, 3.0)
+    assert loaded.nodes[-2] == (1.0, 1.0)
+    assert loaded.nodes[1:3] == [(0.0, 0.01), (0.01, 0.0)]
     # A route reads the coordinates of its path with `take`. The position -1
     # is the last node, as in a list.
-    assert nodes_of_a_file.take([-1, 0, 4]) == [
+    assert loaded.nodes.take([-1, 0, 4]) == [
         (3.0, 3.0),
         (0.0, 0.0),
         (3.0, 3.0),
     ]
 
 
-# Each function below edits a list of nodes in place.
-def _replace_the_appended_node(nodes):
-    nodes[-1] = [4.0, 4.0]
+def test_remove_node_removes_an_added_node_then_a_node_of_the_file(small_file):
+    loaded = GeoGraph.load_from_scgraph(small_file)
+    loaded.add_coord_node({"latitude": 3.0, "longitude": 3.0}, auto_edge=False)
 
+    loaded.remove_node()
+    loaded.remove_node()
 
-def _pop_the_appended_node(nodes):
-    nodes.pop()
-
-
-def _extend_with_two_nodes(nodes):
-    nodes.extend([[5.0, 5.0], [6.0, 6.0]])
-
-
-def _replace_a_node_of_the_file(nodes):
-    nodes[1] = [7.0, 7.0]
-
-
-def _insert_a_node_before_the_nodes_of_the_file(nodes):
-    nodes.insert(0, [8.0, 8.0])
-
-
-def _delete_two_nodes_of_the_file_by_slice(nodes):
-    del nodes[2:4]
-
-
-@pytest.mark.parametrize(
-    "edit",
-    [
-        _replace_the_appended_node,
-        _pop_the_appended_node,
-        _extend_with_two_nodes,
-        _replace_a_node_of_the_file,
-        _insert_a_node_before_the_nodes_of_the_file,
-        _delete_two_nodes_of_the_file_by_slice,
-    ],
-)
-def test_nodes_read_from_a_file_are_edited_as_a_list(nodes_of_a_file, edit):
-    edited_list = [*SMALL_NODES, [3.0, 3.0]]
-    edit(edited_list)
-
-    edit(nodes_of_a_file)
-
-    assert nodes_of_a_file == list(map(tuple, edited_list))
+    assert loaded.nodes == SMALL_NODES[:3]
 
 
 def test_snapping_finds_a_node_added_to_a_loaded_network(small_file):

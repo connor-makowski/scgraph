@@ -362,7 +362,7 @@ class GeoGraphIO:
             # (`scgraph/network_model/turn_restrictions.py`). Another geograph is written
             # without them, as release 3.6.0 writes it.
             extra_kwargs["external_node_ids"] = list(self.external_node_ids)
-            extra_kwargs["node_mode_ids"] = list(self._read_node_mode_ids())
+            extra_kwargs["node_mode_ids"] = list(self.node_mode_ids)
             extra_kwargs["node_mode_table"] = self.node_mode_table
         with open(filename, "w") as f:
             json.dump(

@@ -24,12 +24,13 @@ gives `is_reduced`, and `ReducedNodeChainIds` gives `reduced_node_chain_ids`.
 """
 
 from array import array
-from collections.abc import Iterable, MutableSequence, Sequence
+from collections.abc import Iterable, Sequence
 from math import isfinite
 from operator import eq, index
 from types import MappingProxyType
 
 from scgraph.geometry.coordinates import get_units_per_degree
+from scgraph.infrastructure.read_only_values import ReadOnlyList, refuse_change
 from scgraph.network_model.network_file import SHAPE_ARRAYS
 from scgraph.network_model.reversed_shapes import find_shape_of_reverse_edge
 
@@ -325,7 +326,7 @@ class ExternalNodeIds(_ListView, Sequence):
 
     def has_added_nodes(self) -> bool:
         """Return True when the last node was added after the ids were given,
-        by `add_coord_node` or by an append to `nodes`."""
+        by `add_coord_node`."""
         return len(self._nodes) > self._id_count
 
     def forget_removed_nodes(self) -> None:
@@ -395,24 +396,57 @@ class ExternalNodeIds(_ListView, Sequence):
             return result
 
 
-class NodePoints(_ListView, MutableSequence):
+_HOW_TO_CHANGE_THE_NODES = (
+    "Call `add_coord_node` or `remove_node` of the geograph, or create a geograph "
+    "with other nodes"
+)
+
+
+class GivenNodePoints(ReadOnlyList):
     """
-    The `nodes` of a GeoGraph read from a network file: a list of (latitude, longitude),
-    read from the file's points instead of one Python tuple per node, then the nodes
-    added since. Replace a node with `nodes[i] = (latitude, longitude)`.
-    An edit before the last node first makes the tuple of every point.
+    The `nodes` of a GeoGraph when the caller gives the points in a list: a read-only
+    list of (latitude, longitude). Only the methods of the geograph that add or remove
+    a node call `_add_point` and `_remove_last_point`.
     """
+
+    __slots__ = ()
+    _how_to_change = _HOW_TO_CHANGE_THE_NODES
+
+    def _add_point(self, point: Sequence[float]) -> None:
+        list.append(self, tuple(point))
+
+    def _remove_last_point(self) -> None:
+        list.pop(self)
+
+    def __reduce__(self) -> tuple:
+        return GivenNodePoints, (list(self),)
+
+
+class NodePoints(_ListView, Sequence):
+    """
+    The `nodes` of a GeoGraph read from a network file: a read-only list of (latitude,
+    longitude), read from the file's points instead of one Python tuple per node, then
+    the nodes added since. The geograph changes it as it changes `GivenNodePoints`.
+    """
+
+    _how_to_change = _HOW_TO_CHANGE_THE_NODES
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = refuse_change
+    append = extend = insert = remove = pop = clear = refuse_change
+    sort = reverse = refuse_change
 
     def __init__(self, node_points):
         # The C++ kernels read the points directly. The Python loops read two views of
         # the points: one holds the latitudes, the other the longitudes. Reading a value
         # from a view is as fast as reading it from an array. It is faster than computing
         # 2 * i and 2 * i + 1 for each node.
-        self._points = memoryview(node_points)
-        self._latitudes = self._points[0::2]
-        self._longitudes = self._points[1::2]
+        self._set_points(memoryview(node_points))
         self._added = []
         self._scale = get_units_per_degree(node_points)
+
+    def _set_points(self, points: memoryview) -> None:
+        self._points = points
+        self._latitudes = points[0::2]
+        self._longitudes = points[1::2]
 
     def __len__(self):
         return len(self._latitudes) + len(self._added)
@@ -425,7 +459,10 @@ class NodePoints(_ListView, MutableSequence):
             )
         if isinstance(i, slice):
             return [self[j] for j in range(*i.indices(len(self)))]
-        j = self._in_added(i, edit=False)
+        count, i = len(self), index(i)
+        if not -count <= i < count:
+            raise IndexError("node index out of range")
+        j = i % count - len(self._latitudes)
         if j < 0:  # a node of the file, given from the end
             return (
                 self._latitudes[j] / self._scale,
@@ -433,18 +470,14 @@ class NodePoints(_ListView, MutableSequence):
             )
         return self._added[j]
 
-    def __setitem__(self, i, value):
-        self._added[self._in_added(i)] = (
-            list(map(tuple, value)) if isinstance(i, slice) else tuple(value)
-        )
+    def _add_point(self, point: Sequence[float]) -> None:
+        self._added.append(tuple(point))
 
-    def __delitem__(self, i):
-        del self._added[self._in_added(i)]
-
-    def insert(self, i: int, value: Sequence[float]) -> None:
-        if i < len(self):
-            self._own()
-        self._added.insert(i - len(self._latitudes), tuple(value))
+    def _remove_last_point(self) -> None:
+        if self._added:
+            self._added.pop()
+        else:
+            self._set_points(self._points[:-2])
 
     def take(self, ids: Iterable[int]) -> list[tuple[float, float]]:
         """`[nodes[i] for i in ids]` (a route's path), without a method call per node: in one
@@ -472,7 +505,7 @@ class NodePoints(_ListView, MutableSequence):
 
     def __reduce__(self):
         # Copied and pickled as a list (the file's mapping can't be)
-        return list, (list(self),)
+        return GivenNodePoints, (list(self),)
 
     def points(self) -> array | memoryview:
         """The latitude then the longitude of each node, in one array: the file's array
@@ -484,34 +517,6 @@ class NodePoints(_ListView, MutableSequence):
         result = array("d", (value / scale for value in self._points))
         result.extend(value for node in self._added for value in node[:2])
         return result
-
-    def _in_added(self, i, edit=True):
-        # The position of node i (or of slice i) in `added`. To edit a node of the file,
-        # every node is first moved into `added`, as a list holds them
-        if isinstance(i, slice):
-            self._own()
-            return i
-        count, i = len(self), index(i)
-        if i < 0:
-            i += count
-        if not 0 <= i < count:
-            raise IndexError("node index out of range")
-        if i < len(self._latitudes) and edit:
-            self._own()
-        return i - len(self._latitudes)
-
-    def _own(self):
-        if len(self._latitudes):
-            scale = self._scale
-            self._added[:0] = (
-                (latitude / scale, longitude / scale)
-                for latitude, longitude in zip(
-                    self._latitudes, self._longitudes
-                )
-            )
-            self._points = memoryview(array("d"))
-            self._latitudes = self._longitudes = self._points
-            self._scale = 1.0
 
 
 class _GraphListView(_ListView, Sequence):

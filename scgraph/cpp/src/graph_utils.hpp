@@ -74,9 +74,11 @@ void check_node_id(int node_id, int node_count, const std::string& name);
 // and returns its entries as get_node_entries does. name is "Origin" or "Destination".
 std::vector<std::pair<int, double>> check_node_input(const NodeIdVariant& node_input, int node_count,
                                                      const std::string& name);
-// Throws std::invalid_argument when a tree of the caller does not give a path to each destination.
-// Its pure-Python twin in graph_utils.py describes the check.
-void check_paths_in_tree(const TreeData& tree_data, int node_count, const std::vector<int>& destination_ids);
+// Throws std::invalid_argument when a tree of the caller is not a tree of a graph of node_count
+// nodes. Its pure-Python twin in graph_utils.py describes the check.
+void check_tree(const TreeData& tree_data, int node_count);
+// Throws std::invalid_argument when a tree does not have one predecessor and one weight for each node
+void check_length_of_tree(size_t predecessor_count, size_t weight_count, int node_count);
 
 class GraphUtils {
 private:

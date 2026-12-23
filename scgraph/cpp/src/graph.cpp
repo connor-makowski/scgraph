@@ -276,9 +276,10 @@ Graph::KeptTreeData Graph::kept_shortest_path_tree(
 }
 
 GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                 const TreeData& tree_data, bool weight_only) {
+                                 const NodeIdVariant& tree_origin_id, std::span<const int> predecessors,
+                                 std::span<const double> weights, bool weight_only) const {
     auto origin_entries = get_node_entries(origin_id);
-    auto tree_origin_entries = get_node_entries(tree_data.origin_id);
+    auto tree_origin_entries = get_node_entries(tree_origin_id);
 
     double start_dist = 0.0;
     if (tree_origin_entries.size() == 1) {
@@ -300,8 +301,8 @@ GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVar
     double best_dist = std::numeric_limits<double>::infinity();
     int best_target = -1;
     for (const auto& [did, ddist] : dest_entries) {
-        if (tree_data.weights[did] != std::numeric_limits<double>::infinity()) {
-            double tot = start_dist + tree_data.weights[did] + ddist;
+        if (weights[did] != std::numeric_limits<double>::infinity()) {
+            double tot = start_dist + weights[did] + ddist;
             if (tot < best_dist) {
                 best_dist = tot;
                 best_target = did;
@@ -317,17 +318,21 @@ GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVar
         return GraphResult{{}, best_dist};
     }
 
-    std::vector<int> current_path;
-    int current_id = best_target;
-    current_path.push_back(best_target);
-
-    while (current_id != -1 && tree_data.predecessors[current_id] != -1) {
-        current_id = tree_data.predecessors[current_id];
-        current_path.push_back(current_id);
+    // The first walk checks the predecessors and counts the nodes of the path. The second walk
+    // writes the path from its end.
+    const size_t node_count = predecessors.size();
+    size_t path_length = 1;
+    for (int id = predecessors[best_target]; id != -1; id = predecessors[id], ++path_length) {
+        // A negative id is a very large size_t. A path longer than the graph is a cycle.
+        if (static_cast<size_t>(id) >= node_count || path_length == node_count) {
+            throw std::invalid_argument("The predecessors of the tree do not lead to its origin");
+        }
     }
-
-    std::reverse(current_path.begin(), current_path.end());
-    return GraphResult{std::move(current_path), best_dist};
+    std::vector<int> path(path_length);
+    for (int id = best_target; path_length > 0; id = predecessors[id]) {
+        path[--path_length] = id;
+    }
+    return GraphResult{std::move(path), best_dist};
 }
 
 // Shortest path algorithms
@@ -1297,7 +1302,8 @@ GraphResult Graph::find_route_with_trees(const NodeIdVariant& origin_id, const N
         if (trees[orig].predecessors.empty()) {
             trees[orig] = shortest_path_tree(this->graph(), orig);
         }
-        return get_tree_path(origin_id, destination_id, trees[orig], weight_only);
+        const TreeData& tree = trees[orig];
+        return get_tree_path(origin_id, destination_id, tree.origin_id, tree.predecessors, tree.weights, weight_only);
     }
 
     auto run_cached = [&kept_trees, orig, orig_offset, weight_only](

@@ -1,5 +1,6 @@
+import json
 import random
-from contextlib import suppress
+from array import array
 
 import pytest
 from copy import deepcopy
@@ -17,6 +18,29 @@ def sample_graph():
         {1: 1.0},  # 4
         {},  # 5
     ]
+
+
+def test_a_shortest_path_tree_holds_its_values_in_arrays(graph_class):
+    # A list takes about six times more memory than an array
+    tree = graph_class([{1: 2.0}, {2: 3.0}, {}, {}]).get_shortest_path_tree(0)
+
+    assert tree == {
+        "origin_id": 0,
+        "predecessors": array("i", [-1, 0, 1, -1]),
+        "weights": array("d", [0.0, 2.0, 5.0, float("inf")]),
+    }
+
+
+def test_get_tree_path_takes_a_tree_of_a_json_file(sample_graph, graph_class):
+    g = graph_class(sample_graph)
+    tree = g.get_shortest_path_tree(0)
+    text = json.dumps(
+        {key: list(tree[key]) for key in ("predecessors", "weights")}
+    )
+
+    path = g.get_tree_path(0, 3, {"origin_id": 0, **json.loads(text)})
+
+    assert path == {"path": [0, 1, 2, 3], "weight": 9.0}
 
 
 def test_get_tree_path_dict_inputs(sample_graph, graph_class):
@@ -229,13 +253,10 @@ def test_set_cache_loads_what_get_cache_returned(sample_graph, graph_class):
 def test_a_change_of_a_tree_of_get_cache_changes_no_later_route(
     sample_graph, graph_class
 ):
-    """The C++ graph gives a copy of the tree, and the pure-Python graph gives a
-    read-only tree."""
     g = graph_class(sample_graph)
     route = g.cached_shortest_path(origin_id=4, destination_id=3)
 
-    with suppress(TypeError):
-        g.get_cache()[4]["weights"][3] = 99.0
+    g.get_cache()[4]["weights"][3] = 99.0
 
     assert g.cached_shortest_path(origin_id=4, destination_id=3) == route
 
@@ -267,7 +288,7 @@ def test_set_cache_takes_none_for_a_node_without_a_tree(
         pytest.param([-1, 2, 1], id="a cycle"),
     ],
 )
-def test_set_cache_refuses_a_tree_that_does_not_fit_the_graph(
+def test_a_tree_that_does_not_fit_the_graph_is_refused(
     graph_class, predecessors
 ):
     g = graph_class([{1: 1.0}, {2: 1.0}, {}])
@@ -279,6 +300,8 @@ def test_set_cache_refuses_a_tree_that_does_not_fit_the_graph(
 
     with pytest.raises(ValueError):
         g.set_cache([tree, 0, 0])
+    with pytest.raises(ValueError):
+        g.get_tree_path(0, 2, tree)
 
 
 def test_set_cache_refuses_a_cache_that_is_not_a_list(

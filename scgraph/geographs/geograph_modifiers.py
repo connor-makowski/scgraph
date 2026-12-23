@@ -92,7 +92,7 @@ class GeoGraphModifiers:
         - `RuntimeError`: The geograph has no node
         """
         removed_edges = self.graph_object.remove_node()
-        self.nodes.pop()
+        self.nodes._remove_last_point()
         self.external_node_ids.forget_removed_nodes()
         self._edge_classes.forget_node(len(self.nodes))
         self._invalidate_metrics_on_edit()
@@ -334,7 +334,7 @@ class GeoGraphModifiers:
             edge_class,
         )
         self._invalidate_metrics_on_edit()
-        self.nodes.append(node)
+        self.nodes._add_point(node)
         self.node_mode_ids.append(node_mode_id)
         self.snap_index = None
         return new_node_id

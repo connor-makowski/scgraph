@@ -116,6 +116,7 @@ def test_tie_between_two_paths_returns_the_path_of_release_3_6():
 @pytest.mark.parametrize(
     "output_coordinate_path, as_point",
     [
+        ("list_of_tuples", tuple),
         ("list_of_lists", list),
         ("list_of_dicts", lambda point: {"x": point[0], "y": point[1]}),
     ],
@@ -137,6 +138,14 @@ def test_off_graph_nodes(output_coordinate_path, as_point):
     assert output["coordinate_path"] == [
         as_point(point) for point in _EXPECTED_OFF_GRAPH["coordinate_path"]
     ]
+
+
+def test_a_route_gives_a_tuple_for_each_point_by_default():
+    grid = GridGraph(x_size=3, y_size=1, blocks=[], add_exterior_walls=False)
+
+    route = grid.get_route(origin=(0, 0), destination=(2, 0))
+
+    assert route["coordinate_path"] == [(0, 0), (1, 0), (2, 0)]
 
 
 def test_gridgraph_blocks_cell_from_negative_coordinate():
