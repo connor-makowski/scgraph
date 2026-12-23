@@ -30,11 +30,23 @@
 
 namespace nb = nanobind;
 
-// Returns the points of the nodes in `ids`, as a list of [latitude, longitude] in
+// Returns a new Python tuple (latitude, longitude): a point is immutable, so a route, its
+// legs and the other routes of a result can share it.
+static PyObject* make_point(double latitude, double longitude) {
+    PyObject* a = PyFloat_FromDouble(latitude);
+    PyObject* b = PyFloat_FromDouble(longitude);
+    PyObject* pair = a && b ? PyTuple_Pack(2, a, b) : nullptr;
+    Py_XDECREF(a);
+    Py_XDECREF(b);
+    if (!pair) throw nb::python_error();
+    return pair;
+}
+
+// Returns the points of the nodes in `ids`, as a list of (latitude, longitude) in
 // degrees. One C loop builds the list, for NodePoints.take. `node_points` holds the
 // latitude, then the longitude, of each node.
 template <typename T>
-static nb::object coordinate_lists(CoordinateArray<T> node_points, nb::list ids) {
+static nb::object take_points(CoordinateArray<T> node_points, nb::list ids) {
     const T* point = node_points.data();
     const Py_ssize_t n = (Py_ssize_t)node_points.shape(0) / 2;
     if (node_points.shape(0) % 2)
@@ -47,18 +59,7 @@ static nb::object coordinate_lists(CoordinateArray<T> node_points, nb::list ids)
         if (i == -1 && PyErr_Occurred()) throw nb::python_error();
         if (i < 0) i += n;
         if (i < 0 || i >= n) throw nb::index_error("node index out of range");
-        PyObject* pair = PyList_New(2);
-        if (!pair) throw nb::python_error();
-        PyList_SetItem(result.ptr(), k, pair);
-        PyObject* a = PyFloat_FromDouble(degrees(point[2 * i]));
-        PyObject* b = PyFloat_FromDouble(degrees(point[2 * i + 1]));
-        if (!a || !b) {
-            Py_XDECREF(a);
-            Py_XDECREF(b);
-            throw nb::python_error();
-        }
-        PyList_SetItem(pair, 0, a);
-        PyList_SetItem(pair, 1, b);
+        PyList_SetItem(result.ptr(), k, make_point(degrees(point[2 * i]), degrees(point[2 * i + 1])));
     }
     return result;
 }
@@ -109,18 +110,7 @@ static nb::object shape_path(Int32Array node_first_edge_ids, Int32Array edge_des
                     throw std::invalid_argument("invalid edge_first_shape_point_ids");
                 for (int64_t i = 0; i < last - first; ++i) {
                     const int64_t p = is_reversed ? last - 1 - i : first + i;
-                    PyObject* pair = PyList_New(2);
-                    if (!pair) throw nb::python_error();
-                    PyObject* a = PyFloat_FromDouble(degrees(point[2 * p]));
-                    PyObject* b = PyFloat_FromDouble(degrees(point[2 * p + 1]));
-                    if (!a || !b) {
-                        Py_XDECREF(a);
-                        Py_XDECREF(b);
-                        Py_DECREF(pair);
-                        throw nb::python_error();
-                    }
-                    PyList_SetItem(pair, 0, a);
-                    PyList_SetItem(pair, 1, b);
+                    PyObject* pair = make_point(degrees(point[2 * p]), degrees(point[2 * p + 1]));
                     int failed = PyList_Append(result.ptr(), pair);
                     Py_DECREF(pair);
                     if (failed < 0) throw nb::python_error();
@@ -194,9 +184,9 @@ static nb::dict quadrant_dict(const int out[4]) {
 
 void bind_geograph(nb::module_& m) {
     // float64 first: an array of another dtype (e.g. numpy's) is then converted to degrees
-    m.def("coordinate_lists", &coordinate_lists<double>, nb::arg("node_points"), nb::arg("ids"));
-    m.def("coordinate_lists", &coordinate_lists<int32_t>, nb::arg("node_points"), nb::arg("ids"),
-       "[[latitude, longitude] of node i for i in ids] in one C loop, from the points of the nodes "
+    m.def("take_points", &take_points<double>, nb::arg("node_points"), nb::arg("ids"));
+    m.def("take_points", &take_points<int32_t>, nb::arg("node_points"), nb::arg("ids"),
+       "[(latitude, longitude) of node i for i in ids] in one C loop, from the points of the nodes "
        "(latitude then longitude of each node, int32 in 1e-7 degree or float64 degrees) and a list of "
        "ids (negative ids count from the end); a route's coordinates for NodePoints.take");
 
@@ -331,7 +321,7 @@ void bind_geograph(nb::module_& m) {
     m.def("shape_path", &shape_path<int32_t>, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("edge_first_shape_point_ids"),
           nb::arg("edge_has_reversed_shape"), nb::arg("shape_points"), nb::arg("path"), nb::arg("coordinates"),
           "A route's coordinates with the shapes of its edges, in one C loop, from a network file's arrays "
-          "(shape points int32 in 1e-7 degree or float64 degrees) and one [latitude, longitude] per path "
+          "(shape points int32 in 1e-7 degree or float64 degrees) and one (latitude, longitude) per path "
           "node; for EdgeShapes.coordinate_path");
 
     m.def("remove_reversed_shapes", &bind_remove_reversed_shapes<double>, nb::arg("node_first_edge_ids"),

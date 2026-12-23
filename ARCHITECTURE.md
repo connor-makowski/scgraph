@@ -188,11 +188,11 @@ Weights:         [ 4.5, 7.2,   2.1,   7.2 ]      (length: m = total edges)
 
 A `GeoGraph` adds these attributes to its `Graph`:
 
-* **`nodes`**: The point of each node, as `[latitude, longitude]` in degrees.
+* **`nodes`**: The point of each node, as the tuple `(latitude, longitude)` in degrees.
 * **`external_node_ids`**: The id that each node has outside this network: in its data source (for example its 64-bit OpenStreetMap id), or in the file of release 3.6.0. A node that scgraph adds gets a negative id: a node added after the load, and the node that a build puts where it splits an edge. The node mode of a node and its id together name the node. A junction is one crossing of roads. In a network that follows turn restrictions, the node mode and the id name a junction, and a junction may have several nodes.
 * **Turn restrictions**: A network that follows the turn restrictions of its source gives some junctions more than one node. [`turn_restrictions.py`](scgraph/network_model/turn_restrictions.py) explains the method, with diagrams. The nodes of a junction follow each other. They have the same point, the same external id and the same node mode. The row of this node mode in `node_mode_table` has `has_turn_restrictions`.
 * **`node_mode_ids`**: A byte array that gives the node mode of each node, such as `road`, `sea` or `port`. Each node has one node mode. The value is the position of that node mode in `node_mode_table`, counted from 0. [`node_modes.py`](scgraph/network_model/node_modes.py) holds the rules of the table `node_mode_table`: the table of one node mode without a name, the names of the node modes, and the node mode ids of a network file. The attribute `node_modes` of a `GeoGraph` lists the names of its node modes, in the order of the table.
-* **`intermediate_nodes`**: The shape of each edge: `intermediate_nodes[u][v] = [[lat, lon], ...]`. The shape of an edge is the list of points that draw it on a map between its two nodes.
+* **`intermediate_nodes`**: The shape of each edge: `intermediate_nodes[u][v] = [(latitude, longitude), ...]`. The shape of an edge is the list of points that draw it on a map between its two nodes.
 * **Node order**: A `.scgraph` file numbers its nodes along a 2D Hilbert curve. This curve is one line that visits every cell of a square grid, so that cells close on the line are close on the grid. A network with several node modes groups its nodes by node mode first, in the order of `node_modes`, then orders each group along the curve. Two nodes that are close on the globe then have close ids: a search reads nearby parts of memory, and the snapping index is faster.
 
 ### Network Arrays: One Form for Every Load and Save
@@ -345,7 +345,7 @@ flowchart TD
 ```
 
 ### 1. Input Coordinates
-The origin and the destination are dictionaries with `latitude` and `longitude` in degrees.
+The origin and the destination are points in degrees: a pair `(latitude, longitude)`, or a dictionary with `latitude` and `longitude`. `read_query_point` (`geometry/coordinates.py`) reads and checks them for every query.
 
 ### 2. Network Snapping (`OrderedSnapIndex`)
 An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bounding boxes, with 8 children per box. The public class `scgraph.snapping.node_snapping.SnapIndex` indexes the points of a caller. It also takes points in a scattered order: it sorts a copy of them along a Hilbert curve.
@@ -398,7 +398,7 @@ If the search ran on a reduced graph, `run_with_reduced` replaces each contracte
 ### 5. Length, Weights and Coordinates of the Result
 * **Length**: `length` is the length of the route in `output_length_units`, for every metric: the lengths of its edges, plus the two off-graph legs times `off_graph_circuity`. For the metric `length`, the search returns this value with the search penalty, and the penalty is removed. For another metric, `get_path_weight` adds the lengths of the edges of the path.
 * **Weights**: `metric_weights` gives the weight of the route in each metric, `length` first: the weights of its edges, plus the two off-graph legs. `metric_weights["length"]` is `length`. The weight in the metric of the query is the value that the search returned, without the search penalty.
-* **Coordinates**: The `coordinate_path` is built from `nodes` and `intermediate_nodes`, in the requested format (`list_of_lists`, `list_of_dicts`, or GeoJSON).
+* **Points**: The `coordinate_path` is built from `nodes` and `intermediate_nodes`. The points of a route are the points of its legs, one leg after the other. A point is a tuple, which no one can change, so the route holds the tuples of its legs. The routes of `get_pareto_routes` hold one tuple for each point, also when many routes take the same road. Another format of `output_coordinate_path` makes new points for each list.
 * **Legs**: With `output_legs=True`, the geograph cuts the edges of the path where the edge mode of their class changes. Each part is a leg, with its length, its weights and its length on each class. Its `edge_mode` is the edge mode of its edges.
   * One off-graph leg comes before the first leg, and one after the last leg: their `edge_mode` is `off_graph`. The sum of the lengths of the legs is `length`, and the sum of their weights is `metric_weights`.
   * `transfers` lists the transfers of the route, each with its node id and its node mode. The two nodes where an off-graph leg meets the network are not transfers.
@@ -628,14 +628,14 @@ scgraph keeps the networks that it builds or downloads in a cache directory (def
 * **Built networks**: `networks/<name>/<region>/<content_sha256>.scgraph` next to a `cache.json` that names the file and gives the download time. A build of several regions has the folder `regions_<digest of the regions>` in place of `<region>`. A build with options has one more folder, `options_<digest of the options>`, and the header of its file holds the options. The folder `networks/` holds a `CACHEDIR.TAG` file, so a backup tool can leave it out. A save also reads this tag: `save_as_scgraph` and `save_as_graphjson` refuse a file under a folder `networks/` that holds it.
 * **Built-in networks**: `<name>.graphjson` is a built-in network of release 3.6.0 that `load_geograph` downloaded. `<name>.scgraph` is its conversion, which the first load writes and later loads read. A damaged conversion is made again from the `.graphjson`.
 * **Network Releases**: `releases/<tag>/<name>.scgraph` is a network file that `load_geograph` downloaded from the network release `<tag>`, and `<name>.no_shapes.scgraph` is the same network without edge shapes. A file gets this name only after its content is checked, so a later load does not check it again. The guide [scgraph/pipelines/README.md](scgraph/pipelines/README.md), Part 4, shows the steps of a load.
-* **Atomic Writes**: A build writes into its work folder: `.work/<name>.<region>` of the cache directory, or the `work_dir` of the caller. A build with options has the same folder `options_<digest of the options>` in `.work/` as in `networks/`. It then moves the finished `.scgraph` file into the cache.
+* **Atomic Writes**: A build writes into its work folder: `.work/<name>.<region>` of the cache directory, or the `work_dir` of the caller. The name of this folder is the path of the network in `networks/`, with a dot between its parts, also for a build with options. It then moves the finished `.scgraph` file into the cache.
   * The file arrives beside its final place and takes its name in one step. `cache.json` is written the same way, after the file. `cache.json` therefore always names a whole file.
   * A build that succeeds removes its work folder. A build that fails keeps its work folder, with the downloaded sources. The next build resumes from it, and `rebuild=True` empties it first.
-  * One build of a network runs at a time. The build locks the file `networks/.<name>.<region>.lock`, and a second build of the same network raises a `RuntimeError`. The system frees the lock of a process that dies.
+  * One build of a network runs at a time. The build locks the file `networks/.<name>.<region>.lock`, and a second build of the same network raises a `RuntimeError`. A build in a `work_dir` of the caller also locks the file `scgraph_work.lock` of this folder. The system frees the lock of a process that dies.
   * The work folder holds `scgraph_work.json`: the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When `scgraph_work.json` gives other values, a build does not reuse the files, which may follow old rules. It empties its own folder first, and it refuses a folder that the caller gave until the caller passes `rebuild=True`. It always refuses a folder of the caller that holds files but no `scgraph_work.json`. The other files of the folder are the downloaded sources (`sources/`) and the files of the steps, such as `ways.done` of the OpenStreetMap pipelines.
 * **Elevation tiles**: `elevation/skadi/<tile>.hgt.gz` is an elevation tile that `add_elevations` downloaded, such as `N19W100.hgt.gz`. A later call reads it from there. `clear_geograph_cache()` keeps it.
 * **Offline Operation**: With `SCGRAPH_OFFLINE=1` or `offline=True`, scgraph makes no network request. It loads only what the cache holds.
-* **Cache Management**: `GeoGraph.clear_geograph_cache()` removes the cached networks and the work folders. scgraph puts a `CACHEDIR.TAG` in the folders `networks/` and `releases/` when it creates them. A folder without this tag belongs to the user, and it stays. Every other file of the directory stays too.
+* **Cache Management**: `GeoGraph.clear_geograph_cache()` removes the cached networks and the work folders. scgraph puts a `CACHEDIR.TAG` in the folders `networks/` and `releases/` when it creates them. A folder without this tag belongs to the user, and the method removes nothing in it. Every other file of the directory stays too.
 
 ---
 
@@ -764,7 +764,7 @@ The row of a metric by travel profile has a `definition` in place of `off_graph_
 
 ### Stored Binary Arrays
 
-* **point**: one `[latitude, longitude]` pair, its two coordinates.
+* **point**: one `(latitude, longitude)` tuple, its two coordinates.
 * **node**: a vertex of the graph, from `0` to $N - 1$, at a point.
 * **edge id**: the position of an edge in `edge_destination_node_ids`, from `0` to $M - 1$.
 * **shape points**: the $K$ points of the edges between their two nodes, which the search never visits (`GeoGraph.intermediate_nodes`). The shape of an edge is the list of its shape points.

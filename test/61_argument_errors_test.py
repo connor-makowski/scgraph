@@ -94,6 +94,8 @@ def test_a_tnr_file_with_another_suffix_raises(tnr_class, tmp_path):
         {"algorithm_fn": "no_such_algorithm"},
         {"algorithm_fn": 5},
         {"output_coordinate_path": "no_such_format"},
+        # The result has no point, and the wrong format still raises
+        {"output_coordinate_path": "no_such_format", "weight_only": True},
     ],
 )
 def test_an_unknown_option_of_get_route_raises(geograph, option):
@@ -229,6 +231,7 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
     [
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 91}),
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 0}),
+        lambda geograph: geograph.add_coord_node(coord_dict=(0, 0, 0)),
         lambda geograph: geograph.add_haversine_edge(
             origin_id=0, destination_id=9
         ),
@@ -308,8 +311,9 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.load_from_scgraph(
             "missing.scgraph", lazy="yes"
         ),
-        # A point is a dict, and a coordinate is a number
-        lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
+        # A point is a pair or a dict, and a coordinate is a number
+        lambda geograph: geograph.add_coord_node(coord_dict="00"),
+        lambda geograph: geograph.add_coord_node(coord_dict=("0", 0)),
         lambda geograph: geograph.add_coord_node(
             coord_dict={"latitude": "0", "longitude": 0}
         ),
@@ -959,7 +963,8 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
 @pytest.mark.parametrize(
     "point, error_type",
     [
-        ((0, 0), TypeError),
+        ("Paris", TypeError),
+        ((0, 0, 0), ValueError),
         ({"lat": 0, "lon": 0}, ValueError),
         ({"latitude": "0", "longitude": 0}, TypeError),
         ({"latitude": float("nan"), "longitude": 0}, ValueError),
@@ -972,6 +977,14 @@ def test_get_route_refuses_bad_origin(geograph, point, error_type):
             origin=point,
             destination={"latitude": 0, "longitude": 2},
         )
+
+
+# GeoJSON writes the longitude first. A latitude of -118.2 comes from this order.
+def test_a_pair_with_the_longitude_first_raises_an_error_that_gives_the_order(
+    geograph,
+):
+    with pytest.raises(ValueError, match="order of a pair is"):
+        geograph.get_route(origin=(-118.2, 34.05), destination=(0, 2))
 
 
 def test_distance_matrix_names_the_wrong_point(geograph):
@@ -1011,7 +1024,7 @@ def test_get_pareto_routes_refuses_bad_origin(geograph):
 
     with pytest.raises(TypeError, match="origin"):
         geograph.get_pareto_routes(
-            origin=(0, 0),
+            origin="Paris",
             destination={"latitude": 0, "longitude": 2},
             metrics=["length", "cost"],
         )

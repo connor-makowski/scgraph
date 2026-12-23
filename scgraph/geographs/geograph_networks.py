@@ -325,7 +325,9 @@ class GeoGraphNetworks:
         - Remove what scgraph keeps in the local cache directory: the built-in geographs `load_geograph` downloaded (and their `.scgraph` conversions), the network files it downloaded from network releases (under `releases/`) and the networks `build_geograph` built (under `networks/`)
         - With `name`, remove only that network: its built-in geograph, its files of every network release, and its built networks of every list of regions and of every set of options
         - With `name` and `regions`, remove only the built network of these regions
+        - scgraph puts a file `CACHEDIR.TAG` in the folders `networks/` and `releases/` when it creates them. A folder without this tag is yours: the method removes nothing in it, and a logging warning names it
         - Other files in the directory are kept; the directory itself is removed if nothing else is left in it
+        - Do not call it during a build: it removes the lock of the build too
         - On Windows, the files of a network still loaded in this process can't be removed: they are left in place, with a logging warning that names them, until a later clear
 
         Optional Arguments:
@@ -382,32 +384,49 @@ class GeoGraphNetworks:
             if name in (None, built_in) and regions is None:
                 for suffix in (".graphjson", ".scgraph"):
                     remove(cache_path.joinpath(built_in + suffix))
+        releases = cache_path.joinpath(RELEASES_FOLDER)
         if name is None:
-            for folder in (root, cache_path.joinpath(RELEASES_FOLDER)):
-                if has_cache_tag(folder):
-                    remove(folder)
-                    if folder.exists():  # a file is still open (Windows)
-                        folder.joinpath(CACHEDIR_TAG_NAME).touch()
-                elif folder.exists():
-                    logger.warning(
-                        "Left %s: scgraph did not create this folder", folder
-                    )
+            paths_in_each_folder = {
+                root: root.glob("*"),
+                releases: releases.glob("*"),
+            }
+            # Failed or interrupted builds
             works = cache_path.joinpath(WORK_FOLDER)
-            if any(works.glob("*/scgraph_work.json")):
-                remove(works)  # failed or interrupted builds
+            for work_json in list(works.glob("*/scgraph_work.json")):
+                remove(work_json.parent)
+            if works.is_dir() and not any(works.iterdir()):
+                works.rmdir()
         elif regions is None:
-            remove(root.joinpath(name))
-            for has_shapes in (True, False):
-                file_name = get_released_file_name(name, has_shapes)
-                for file in cache_path.glob(
-                    f"{RELEASES_FOLDER}/networks-*/{file_name}"
-                ):
-                    remove(file)
+            paths_in_each_folder = {
+                root: [root.joinpath(name)],
+                releases: [
+                    file
+                    for has_shapes in (True, False)
+                    for file in releases.glob(
+                        f"*/{get_released_file_name(name, has_shapes)}"
+                    )
+                ],
+            }
         else:
             # Only this entry's files: a sub-region is an entry of its own, in a sub-folder
             folder = root.joinpath(get_build_folder(name, regions, {}))
-            for file in [*folder.glob("*.scgraph"), folder / CACHE_JSON]:
-                remove(file)
+            paths_in_each_folder = {
+                root: [*folder.glob("*.scgraph"), folder / CACHE_JSON]
+            }
+        for folder, paths in paths_in_each_folder.items():
+            if not has_cache_tag(folder):
+                if folder.exists():
+                    logger.warning(
+                        "Left %s: scgraph did not create this folder", folder
+                    )
+                continue
+            # The tag goes last: a file that is still open stays (Windows), and a
+            # later clear must find the tag
+            for path in list(paths):
+                if path.name != CACHEDIR_TAG_NAME:
+                    remove(path)
+            if len(list(folder.iterdir())) == 1:
+                remove(folder)
         if cache_path.is_dir() and not any(cache_path.iterdir()):
             cache_path.rmdir()
 
@@ -579,10 +598,10 @@ class GeoGraphNetworks:
             - What: The work folder, where the build keeps the downloaded sources and the files of its steps, so that a long build can be resumed
             - Default: None: a folder in the cache directory, which the build removes after it succeeds
             - Note: The build does not remove a folder that you give. A build that fails keeps its work folder, and the next call resumes from it
-            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When the file records other values, the files of the folder may come from a build with other settings. In this case, the build empties its own folder. It refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`. It always refuses a `work_dir` that holds files but no `scgraph_work.json`
+            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When the file records other values, the files of the folder may come from a build with other settings. In this case, the build empties its own folder. It refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`. It always refuses a `work_dir` that holds files but no `scgraph_work.json`, or that holds the cache directory
         - `rebuild`
             - Type: bool
-            - What: Whether to download the sources and build the network again even if the cache holds a current build. The build empties the work folder first, also a `work_dir` that you give
+            - What: Whether to download the sources and build the network again even if the cache holds a current build. The build empties the work folder first, also a `work_dir` that an earlier build left: it deletes every file of this folder
             - Default: False
         - `offline`
             - Type: bool | None
@@ -600,7 +619,8 @@ class GeoGraphNetworks:
         Raises:
 
         - `RuntimeError` if `work_dir` holds the files of a build of another version and `rebuild` is false
-        - `RuntimeError` if `work_dir` holds files that no build left, or if another call builds this network now
+        - `RuntimeError` if `work_dir` holds files but no `scgraph_work.json`, or if another call builds this network or uses this `work_dir` now
+        - `ValueError` if `work_dir` holds the cache directory
         - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild` or `lazy` is not a bool
         - `ValueError` when the call gives neither `name` nor `pipeline`, or gives both
         - `ValueError` for an unknown `name`, or for a pipeline module that has the name of a network of scgraph

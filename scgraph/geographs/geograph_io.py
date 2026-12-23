@@ -1007,7 +1007,7 @@ class GeoGraphIO:
         - Load a GeoGraph from a binary network file saved with `save_as_scgraph`
         - The load checks the form of the file and the weights, and raises a ValueError when they are not valid (in the C++ build, damaged edge shapes raise it when they are read). It does not find every damage: `check_scgraph_file` does, and reads the whole file
         - In the C++ build, the file is mapped and read in place while the geograph or its `snap_index` is alive. Do not write into this file, or Python can crash: write another file, then rename it (`os.replace`). On Windows, the file can't be replaced or deleted meanwhile
-        - `nodes` reads the file's coordinates: `nodes[i]` is a new list each time, so replace a node with `nodes[i] = [latitude, longitude]`
+        - `nodes` reads the file's coordinates: `nodes[i]` is the point `(latitude, longitude)` of node i. Replace a node with `nodes[i] = (latitude, longitude)`
         - `intermediate_nodes` reads the file's edge shapes when asked for, read-only: `intermediate_nodes[i]` is a new mapping {destination: shape} each time, so editing a shape changes nothing and assigning raises a TypeError
         - `external_node_ids` reads the file's node ids, if it has them (otherwise each node's id is its position); `node_mode_ids` and `node_modes` give the node mode of each node
         - `classes` holds the classes of the file, if it has them, and `get_edges` gives the class of each edge
@@ -1240,11 +1240,11 @@ class GeoGraphIO:
             - List of dictionaries with the following keys:
                 - geograph: GeoGraph
                     - Geograph object to use for the shortest route calculation.
-                - origin: dict[float|float]
-                    - Origin coordinates
+                - origin: tuple | list | dict
+                    - The origin, as a point of `get_route`
                     - EG: {"latitude":39.2904, "longitude":-76.6122}
-                - destination: dict[float|int]
-                    - Destination coordinates
+                - destination: tuple | list | dict
+                    - The destination, as a point of `get_route`
                     - EG: {"latitude":39.2904, "longitude":-76.6122}
                 - properties: dict
                     - Dictionary with the properties of the route

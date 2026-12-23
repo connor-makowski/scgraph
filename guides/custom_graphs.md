@@ -52,7 +52,7 @@ def custom_bidirectional_solver(self, origin_id: int | dict, destination_id: int
 
 ## Custom GeoGraph
 
-Use `GeoGraph` to attach a point to each node of your own graph. A **geograph** is a `GeoGraph` object, and a point is a `[latitude, longitude]` pair. A query takes any two points: each one snaps to its closest node.
+Use `GeoGraph` to attach a point to each node of your own graph. A **geograph** is a `GeoGraph` object, and a point is a `(latitude, longitude)` pair. A query takes any two points: each one snaps to its closest node.
 
 ```py
 from scgraph import GeoGraph
@@ -84,7 +84,7 @@ output = my_geograph.get_route(
     destination={'latitude': 41.6488, 'longitude': -0.8891},
 )
 print(output)
-# {'length': 1799.4323, 'metric_weights': {'length': 1799.4323}, 'coordinate_path': [[52.4862, -1.8904], [51.5074, -0.1278], [48.8566, 2.3522], [40.4168, -3.7038], [41.6488, -0.8891]]}
+# {'length': 1799.4323, 'metric_weights': {'length': 1799.4323}, 'coordinate_path': [(52.4862, -1.8904), (51.5074, -0.1278), (48.8566, 2.3522), (40.4168, -3.7038), (41.6488, -0.8891)]}
 # Birmingham and Zaragoza are off the graph. They snap to London and to Madrid, their closest nodes
 ```
 

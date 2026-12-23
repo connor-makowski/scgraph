@@ -187,7 +187,7 @@ def test_first_load_converts_the_built_in_geograph_into_a_network_file(
     geo = GeoGraph.load_geograph("marnet", cache_dir=str(cache_with_marnet))
     # The nodes are numbered along the Hilbert curve: nodes 1, 2, 0 of the
     # .graphjson become nodes 0, 1, 2. The links follow.
-    assert geo.nodes == [[-45, -90], [45, -90], [45, 90]]
+    assert geo.nodes == [(-45, -90), (45, -90), (45, 90)]
     assert list(geo.external_node_ids) == [1, 2, 0]
     assert geo.graph_object.graph == [
         {2: 1.5, 1: 2.0},
@@ -224,7 +224,7 @@ def test_load_geograph_converts_again_a_damaged_network_file(
     GeoGraph.load_geograph("marnet", cache_dir=str(cache_with_marnet))
     converted.write_bytes(converted.read_bytes()[:-8])
     geo = GeoGraph.load_geograph("marnet", cache_dir=str(cache_with_marnet))
-    assert geo.nodes == [[-45, -90], [45, -90], [45, 90]]
+    assert geo.nodes == [(-45, -90), (45, -90), (45, 90)]
     assert GeoGraph.load_from_scgraph(str(converted)).nodes == geo.nodes
 
 
@@ -247,7 +247,7 @@ def test_load_geograph_reads_the_graphjson_when_the_cache_is_read_only(
         geo = GeoGraph.load_geograph("marnet", cache_dir=str(cache_with_marnet))
     finally:
         cache_with_marnet.chmod(0o755)  # The folder can be removed again.
-    assert geo.nodes == [[-45, -90], [45, -90], [45, 90]]
+    assert geo.nodes == [(-45, -90), (45, -90), (45, 90)]
     assert geo.coordinate_dtype == "int32"
     assert not (cache_with_marnet / "marnet.scgraph").exists()
 
@@ -270,7 +270,7 @@ def test_load_geograph_reads_a_graphjson_with_an_added_node_when_the_cache_is_re
         geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
     finally:
         tmp_path.chmod(0o755)  # The folder can be removed again.
-    assert sorted(geo.nodes) == [[0, 0], [0, 1], [0, 2]]
+    assert sorted(geo.nodes) == [(0, 0), (0, 1), (0, 2)]
 
 
 # A read-only cache keeps no network file, so the load orders the nodes of the
@@ -424,8 +424,10 @@ def filled_cache(tmp_path):
         metadata={"pipeline": pipeline, "software": {"scgraph": "9.9"}},
     )
     # Written last: a save refuses a file beside this tag
-    (tmp_path / "networks/CACHEDIR.TAG").write_bytes(b"x")
-    (tmp_path / "releases/CACHEDIR.TAG").write_bytes(b"x")
+    for folder in ("networks", "releases"):
+        (tmp_path / folder / "CACHEDIR.TAG").write_text(
+            "# This file is a cache directory tag created by scgraph."
+        )
     return tmp_path
 
 
@@ -468,11 +470,22 @@ def test_clear_geograph_cache_removes_all_that_scgraph_wrote(filled_cache):
 
 # The cache directory may be the folder of a project, which has its own folders
 # with the names that scgraph uses. scgraph puts a tag in each folder that it creates.
+# Another program can put its own tag in a folder.
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {},
+        {"name": "europe"},
+        {"name": "osm_region_multimodal"},
+        {"name": "osm_region_multimodal", "regions": ["europe"]},
+    ],
+)
 def test_clear_geograph_cache_keeps_the_folders_that_scgraph_did_not_create(
-    tmp_path,
+    tmp_path, selector
 ):
     files_of_the_user = {
-        "networks/paris.scgraph",
+        "networks/CACHEDIR.TAG",
+        "networks/osm_region_multimodal/europe/paris.scgraph",
         "releases/v1.0/europe.scgraph",
         ".work/draft.txt",
     }
@@ -480,9 +493,19 @@ def test_clear_geograph_cache_keeps_the_folders_that_scgraph_did_not_create(
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text("data of the user")
 
-    GeoGraph.clear_geograph_cache(str(tmp_path))
+    GeoGraph.clear_geograph_cache(str(tmp_path), **selector)
 
     assert list_files(tmp_path) == files_of_the_user
+
+
+def test_clear_geograph_cache_keeps_the_files_beside_the_work_folder_of_a_build(
+    filled_cache,
+):
+    (filled_cache / ".work/draft.txt").write_text("data of the user")
+
+    GeoGraph.clear_geograph_cache(str(filled_cache))
+
+    assert list_files(filled_cache) == {"notes.txt", ".work/draft.txt"}
 
 
 # An empty path would name the current folder.

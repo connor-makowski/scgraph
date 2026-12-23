@@ -300,7 +300,7 @@ def test_a_point_snaps_to_a_node_with_an_edge_that_leaves_it_and_is_open_to_the_
     )
 
     # The first point of the route on the network is the start of the road
-    assert route["coordinate_path"][1] == [0.0, 0.0]
+    assert route["coordinate_path"][1] == (0.0, 0.0)
 
 
 def test_the_closest_node_is_the_node_where_a_query_by_car_starts(

@@ -95,7 +95,7 @@ def test_first_load_downloads_the_network_file_of_the_network_release(
         "europe", cache_dir=str(cache), network_release=OTHER_TAG
     )
 
-    assert sorted(europe.nodes) == [[0, 0], [0, 1], [1, 1]]
+    assert sorted(europe.nodes) == [(0, 0), (0, 1), (1, 1)]
 
 
 def test_later_loads_read_the_cache_without_a_request(
@@ -236,7 +236,7 @@ def test_a_load_without_intermediate_nodes_has_no_edge_shapes(
     )
 
     # The file with shapes would add the point (0.5, 0.5).
-    assert _road_route(europe) == [[0, 0], [0, 0], [0, 1], [0, 1]]
+    assert _road_route(europe) == [(0, 0), (0, 0), (0, 1), (0, 1)]
 
 
 def test_the_cache_keeps_the_file_with_shapes_and_the_file_without(
@@ -257,7 +257,7 @@ def test_the_cache_keeps_the_file_with_shapes_and_the_file_without(
         "europe", cache_dir=str(cache), network_release=OTHER_TAG
     )
 
-    assert [0.5, 0.5] in _road_route(europe)
+    assert (0.5, 0.5) in _road_route(europe)
 
 
 def test_a_network_is_loaded_again_by_the_digest_of_its_file(
@@ -276,7 +276,7 @@ def test_a_network_is_loaded_again_by_the_digest_of_its_file(
         content_sha256=info["content_sha256"],
     )
 
-    assert sorted(again.nodes) == [[0, 0], [0, 1], [1, 1]]
+    assert sorted(again.nodes) == [(0, 0), (0, 1), (1, 1)]
 
 
 def test_content_sha256_refuses_a_file_with_another_digest(

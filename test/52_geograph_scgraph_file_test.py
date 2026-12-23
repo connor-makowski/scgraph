@@ -18,10 +18,10 @@ from scgraph.utils import has_cpp
 # one-way edge to node 2 and a two-way edge with node 1, with an integer weight.
 # Node 3 has no edge. Only the edge from 0 to 1 has a shape.
 SMALL_GRAPH = [{2: 1.25, 1: 5}, {0: 5}, {}, {}]
-SMALL_NODES = [[0.0, 0.0], [0.0, 0.01], [0.01, 0.0], [1.0, 1.0]]
+SMALL_NODES = [(0.0, 0.0), (0.0, 0.01), (0.01, 0.0), (1.0, 1.0)]
 # In floating point, 0.0029 * 1e7 is just below 29000. A file that stores
 # 1e-7 degree must round this latitude, not cut it.
-SMALL_SHAPES = [{1: [[0.0029, 0.0058]]}, {}, {}, {}]
+SMALL_SHAPES = [{1: [(0.0029, 0.0058)]}, {}, {}, {}]
 # The sources that `build_geograph` records look like these. A network built
 # from many extracts keeps them all.
 SOURCES = [
@@ -187,7 +187,7 @@ def test_a_save_does_not_change_the_order_of_the_nodes_of_the_geograph(
 
     backwards.save_as_scgraph(str(tmp_path / "small.scgraph"))
 
-    assert backwards.nodes == [[1.0, 1.0], [0.01, 0.0], [0.0, 0.01], [0.0, 0.0]]
+    assert backwards.nodes == [(1.0, 1.0), (0.01, 0.0), (0.0, 0.01), (0.0, 0.0)]
     assert backwards.graph_object.graph == [{}, {}, {3: 5}, {1: 1.25, 2: 5}]
 
 
@@ -293,7 +293,7 @@ def test_a_part_of_one_node_mode_has_the_nodes_of_that_node_mode_only(
         node_modes=["road"], min_node_count_of_component=0
     )
 
-    assert sorted(roads.nodes) == [[0, 0], [0, 1], [0, 2]]
+    assert sorted(roads.nodes) == [(0, 0), (0, 1), (0, 2)]
 
 
 def test_a_part_of_one_node_mode_routes_on_that_node_mode(road_and_sea_file):
@@ -310,7 +310,7 @@ def test_a_part_of_one_node_mode_routes_on_that_node_mode(road_and_sea_file):
         destination_snap_type="closest",
     )
 
-    assert route["coordinate_path"] == [[0, 0], [0, 0], [0, 1], [1, 1]]
+    assert route["coordinate_path"] == [(0, 0), (0, 0), (0, 1), (1, 1)]
 
 
 def test_a_node_of_a_257th_node_mode_is_refused_and_changes_nothing():
@@ -432,8 +432,8 @@ def test_a_file_stored_as_float64_keeps_the_exact_coordinates(
     loaded = GeoGraph.load_from_scgraph(path)
 
     assert GeoGraph.get_scgraph_info(path)["coordinate_dtype"] == "float64"
-    assert loaded.nodes[3] == [1.0, 1.000000001]
-    assert loaded.intermediate_nodes[0][1] == [[0.0029000001, 0.0058]]
+    assert loaded.nodes[3] == (1.0, 1.000000001)
+    assert loaded.intermediate_nodes[0][1] == [(0.0029000001, 0.0058)]
 
 
 @pytest.mark.parametrize(
@@ -456,8 +456,8 @@ def test_a_file_stored_as_int32_rounds_the_coordinates_to_1e_7_degree(
     loaded = GeoGraph.load_from_scgraph(path)
 
     assert GeoGraph.get_scgraph_info(path)["coordinate_dtype"] == "int32"
-    assert loaded.nodes[3] == [1.0, 1.0]
-    assert loaded.intermediate_nodes[0][1] == [[0.0029, 0.0058]]
+    assert loaded.nodes[3] == (1.0, 1.0)
+    assert loaded.intermediate_nodes[0][1] == [(0.0029, 0.0058)]
 
 
 @both_coordinate_dtypes
@@ -469,7 +469,7 @@ def test_a_route_on_a_loaded_network_passes_the_points_of_the_shapes(
 
     route = _route_0_to_1(GeoGraph.load_from_scgraph(path))
 
-    assert [0.0029, 0.0058] in route
+    assert (0.0029, 0.0058) in route
     assert route == _route_0_to_1(_small())
 
 
@@ -478,8 +478,8 @@ def test_a_route_on_a_loaded_network_passes_the_points_of_the_shapes(
 # points of the edge 0 -> 1 only, because the edge 1 -> 0 has the higher
 # origin id. The edge 1 -> 0 reads them backwards.
 TWO_WAY_ROAD = [{1: 1.2}, {0: 1.2}]
-TWO_WAY_ROAD_NODES = [[0.0, 0.0], [0.0, 0.01]]
-BEND = [[0.002, 0.003], [0.002, 0.007]]
+TWO_WAY_ROAD_NODES = [(0.0, 0.0), (0.0, 0.01)]
+BEND = [(0.002, 0.003), (0.002, 0.007)]
 TWO_WAY_ROAD_SHAPES = [{1: BEND}, {0: BEND[::-1]}]
 
 
@@ -531,7 +531,7 @@ def test_a_route_over_a_two_way_road_passes_the_bend_points_in_its_direction(
 def test_two_roads_of_different_shapes_between_two_nodes_keep_both_shapes(
     tmp_path,
 ):
-    south_bend = [[-0.002, 0.007], [-0.002, 0.003]]
+    south_bend = [(-0.002, 0.007), (-0.002, 0.003)]
     shapes = [{1: BEND}, {0: south_bend}]
     path = str(tmp_path / "roads.scgraph")
     _two_way_road(shapes).save_as_scgraph(path)
@@ -754,7 +754,7 @@ def test_a_file_written_from_arrays_is_loaded_as_the_network_of_the_arrays(
     loaded = GeoGraph.load_from_scgraph(path)
 
     assert loaded.graph_object.graph == [{1: 1.0}, {0: 1.0}, {}]
-    assert loaded.nodes == [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
+    assert loaded.nodes == [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
     assert list(loaded.external_node_ids) == [2**40, 7, -1]
     assert list(loaded.node_mode_ids) == [0, 0, 1]
     assert loaded.node_mode_table == ROAD_AND_PORT
@@ -1314,8 +1314,8 @@ def test_a_part_of_some_classes_keeps_the_shape_of_an_edge_whose_reverse_edge_it
 # A two-way road of 10 nodes and a two-way road of 9 nodes, which no edge joins.
 # Two neighbours on a road are 1 km apart.
 def test_a_part_keeps_a_component_of_10_nodes_and_drops_one_of_9_by_default():
-    nodes = [[0, 0.01 * i] for i in range(10)] + [
-        [1, 0.01 * i] for i in range(9)
+    nodes = [(0, 0.01 * i) for i in range(10)] + [
+        (1, 0.01 * i) for i in range(9)
     ]
     graph = [{} for _ in nodes]
     for first, count in ((0, 10), (10, 9)):
@@ -1394,13 +1394,13 @@ def test_a_part_of_one_node_mode_has_its_nodes_and_the_edges_between_them(
     )
 
     assert list(roads.external_node_ids) == [10, 11]
-    assert roads.nodes == [[10, -10], [11, -11]]
+    assert roads.nodes == [(10, -10), (11, -11)]
     assert list(roads.node_mode_ids) == [0, 0]
     # The edge from 11 to the port is left out
     assert roads.graph_object.graph == [{1: 1.0}, {0: 1.5}]
     assert [dict(shapes) for shapes in roads.intermediate_nodes] == [
-        {1: [[10, 11]]},
-        {0: [[11, 10], [11, 10]]},
+        {1: [(10, 11)]},
+        {0: [(11, 10), (11, 10)]},
     ]
 
 
@@ -1487,7 +1487,7 @@ def test_a_part_of_two_node_modes_has_their_nodes_in_the_order_of_the_file(
     )
 
     assert list(geograph.external_node_ids) == [10, 11, 30, 31]
-    assert geograph.nodes == [[10, -10], [11, -11], [30, -30], [31, -31]]
+    assert geograph.nodes == [(10, -10), (11, -11), (30, -30), (31, -31)]
     # The node modes of the part, in the order of the file
     assert geograph.node_modes == ["road", "sea"]
     assert list(geograph.node_mode_ids) == [0, 0, 1, 1]
@@ -1500,10 +1500,10 @@ def test_a_part_of_two_node_modes_has_their_nodes_in_the_order_of_the_file(
         {2: 6.0},
     ]
     assert [dict(shapes) for shapes in geograph.intermediate_nodes] == [
-        {1: [[10, 11]]},
-        {0: [[11, 10], [11, 10]]},
+        {1: [(10, 11)]},
+        {0: [(11, 10), (11, 10)]},
         {},
-        {2: [[31, 30]]},
+        {2: [(31, 30)]},
     ]
     classes = [edge["edge_class"] for edge in geograph.get_edges()]
     assert classes == ["motorway", "primary", "lane", "strait"]
@@ -1646,7 +1646,7 @@ def test_load_from_scgraph_keeps_the_original_graph_after_reduction(tmp_path):
 
 
 # The nodes of a loaded network are read from the arrays of the file. They
-# must still behave as the list of [latitude, longitude] that a geograph has.
+# must still behave as the list of points that a geograph has.
 # Each test below uses the nodes of a new load of the small network, after a
 # fifth node was appended.
 @pytest.fixture
@@ -1661,16 +1661,16 @@ def nodes_of_a_file(tmp_path):
 def test_nodes_read_from_a_file_are_read_as_a_list_with_an_appended_node(
     nodes_of_a_file,
 ):
-    assert nodes_of_a_file == [*SMALL_NODES, [3.0, 3.0]]
-    assert nodes_of_a_file[-1] == [3.0, 3.0]
-    assert nodes_of_a_file[-2] == [1.0, 1.0]
-    assert nodes_of_a_file[1:3] == [[0.0, 0.01], [0.01, 0.0]]
+    assert nodes_of_a_file == [*SMALL_NODES, (3.0, 3.0)]
+    assert nodes_of_a_file[-1] == (3.0, 3.0)
+    assert nodes_of_a_file[-2] == (1.0, 1.0)
+    assert nodes_of_a_file[1:3] == [(0.0, 0.01), (0.01, 0.0)]
     # A route reads the coordinates of its path with `take`. The position -1
     # is the last node, as in a list.
     assert nodes_of_a_file.take([-1, 0, 4]) == [
-        [3.0, 3.0],
-        [0.0, 0.0],
-        [3.0, 3.0],
+        (3.0, 3.0),
+        (0.0, 0.0),
+        (3.0, 3.0),
     ]
 
 
@@ -1716,7 +1716,7 @@ def test_nodes_read_from_a_file_are_edited_as_a_list(nodes_of_a_file, edit):
 
     edit(nodes_of_a_file)
 
-    assert nodes_of_a_file == edited_list
+    assert nodes_of_a_file == list(map(tuple, edited_list))
 
 
 def test_snapping_finds_a_node_added_to_a_loaded_network(small_file):
@@ -1740,7 +1740,7 @@ def test_a_loaded_network_with_an_added_node_is_saved_as_graphjson(
 
     assert GeoGraph.load_from_graphjson(graphjson).nodes == [
         *SMALL_NODES,
-        [9.0, 9.0],
+        (9.0, 9.0),
     ]
 
 

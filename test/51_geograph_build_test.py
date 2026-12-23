@@ -706,7 +706,7 @@ def test_a_build_refuses_a_work_folder_that_holds_files_of_the_caller(
     work_dir.mkdir()
     (work_dir / "thesis.txt").touch()
 
-    with pytest.raises(RuntimeError, match="no build of scgraph left"):
+    with pytest.raises(RuntimeError, match="but no scgraph_work.json"):
         _build_file(
             pipeline=_lines_pipeline(source),
             cache_dir=tmp_path / "cache",
@@ -777,6 +777,71 @@ def test_a_build_refuses_a_second_build_of_the_same_network_meanwhile(
     )
 
     assert messages[0].startswith("Another call builds this network now")
+
+
+# Without this refusal, the first network is built from the sources of the second.
+def test_a_build_refuses_the_work_folder_that_another_build_uses_now(
+    tmp_path, source
+):
+    work_dir = tmp_path / "work"
+    messages = []
+
+    def build_another_network_during_the_first_build(files):
+        with pytest.raises(RuntimeError) as refusal:
+            _build_file(
+                "eurostat_sea_lanes",
+                cache_dir=tmp_path / "cache",
+                work_dir=work_dir,
+                rebuild=True,
+            )
+        messages.append(str(refusal.value))
+        return eurostat_sea_lanes.build(files)
+
+    _build_file(
+        pipeline=_lines_pipeline(
+            source, build=build_another_network_during_the_first_build
+        ),
+        cache_dir=tmp_path / "cache",
+        work_dir=work_dir,
+    )
+
+    assert messages[0].startswith("Another build uses this work_dir now")
+
+
+# rebuild=True empties the work folder, and the built networks with it.
+def test_a_build_refuses_a_work_folder_that_holds_the_cache(tmp_path, source):
+    with pytest.raises(ValueError, match="holds the cache directory"):
+        _build_file(
+            pipeline=_lines_pipeline(source),
+            cache_dir=tmp_path / "work" / "cache",
+            work_dir=tmp_path / "work",
+        )
+
+
+# A mounted disk behaves so: the build can empty its folder, but not remove it.
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="Only POSIX has folders that their owner cannot write, except root",
+)
+def test_rebuild_empties_a_work_folder_that_it_cannot_remove(tmp_path, source):
+    pipeline = _lines_pipeline(source)
+    work_dir = tmp_path / "disk" / "work"
+    _build_file(
+        pipeline=pipeline, cache_dir=tmp_path / "cache", work_dir=work_dir
+    )
+    (tmp_path / "disk").chmod(0o555)
+
+    try:
+        _build_file(
+            pipeline=pipeline,
+            cache_dir=tmp_path / "cache",
+            work_dir=work_dir,
+            rebuild=True,
+        )
+    finally:
+        (tmp_path / "disk").chmod(0o755)
+
+    assert _Source.served == ["/lines.gpkg"] * 2
 
 
 def test_a_build_keeps_its_files_in_the_work_folder_that_the_caller_gives(
@@ -1101,7 +1166,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
     assert set(network_file.ELEVATION_ARRAYS) <= set(arrays)
     modes = _get_node_mode_names(strait)
     elevations = strait.get_node_elevations()
-    assert elevations[strait.nodes.index([0, 0.06])] == 100
+    assert elevations[strait.nodes.index((0, 0.06))] == 100
     assert {elevations[i] for i, mode in enumerate(modes) if mode == "sea"} == {
         0
     }
@@ -1300,7 +1365,7 @@ def test_a_car_ferry_joins_the_road_nodes_closest_its_two_ends(strait_network):
     # road 1, which joins the same nodes.
     assert edges[(1, 3)] == pytest.approx(_strait_km(1, 2, 10, 11, 3))
     # After node 2, the drawing goes to the start of ferry 3, then along it.
-    assert shapes[(1, 3)] == [list(_STRAIT_NODES[node]) for node in (2, 10, 11)]
+    assert shapes[(1, 3)] == [_STRAIT_NODES[node] for node in (2, 10, 11)]
 
 
 def test_a_ferry_that_starts_inside_a_road_cuts_the_road_at_that_node(
@@ -1959,19 +2024,18 @@ def test_a_route_from_the_road_to_the_sea_lane_passes_through_a_port(
     route = coast_network.get_route(
         origin={"latitude": -0.01, "longitude": 0},
         destination={"latitude": 0, "longitude": 0.3},
-        output_coordinate_path="list_of_lists",
         snap_to_node_modes=["road", "sea"],
     )
 
-    assert [-0.004, 0.001] in route["coordinate_path"]  # the bend of the road
-    assert [0, 0.02] in route["coordinate_path"]  # the port "Near"
+    assert (-0.004, 0.001) in route["coordinate_path"]  # the bend of the road
+    assert (0, 0.02) in route["coordinate_path"]  # the port "Near"
 
 
 def test_a_port_is_joined_to_the_road_by_1_2_times_the_straight_line(
     coast_network,
 ):
     nodes = list(coast_network.nodes)
-    port, road_node = nodes.index([0, 0.02]), nodes.index([0, 0])
+    port, road_node = nodes.index((0, 0.02)), nodes.index((0, 0))
 
     connector_km = coast_network.graph_object.graph[port][road_node]
 
@@ -1984,7 +2048,7 @@ def test_a_port_is_joined_to_the_sea_by_the_length_of_its_path_on_water(
     coast_network,
 ):
     nodes = list(coast_network.nodes)
-    port, lane_end = nodes.index([0, 0.02]), nodes.index([0, 0.2])
+    port, lane_end = nodes.index((0, 0.02)), nodes.index((0, 0.2))
     shapes = coast_network.intermediate_nodes
 
     connector_km = coast_network.graph_object.graph[port][lane_end]
@@ -2214,7 +2278,7 @@ def test_a_port_next_to_a_motorway_joins_the_closest_road_open_to_bikes(
 ):
     network = _build_coast_network(tmp_path, region="motorway")
 
-    port = network.nodes.index([0, 0.02])
+    port = network.nodes.index((0, 0.02))
     travel_profiles = {
         tuple(network.nodes[edge["destination_id"]]): edge["travel_profiles"]
         for edge in network.get_edges(

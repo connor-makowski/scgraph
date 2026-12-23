@@ -4,12 +4,12 @@ from helpers import great_circle_km
 from scgraph import GeoGraph
 
 _NODES = [
-    [0, 0],
-    [0, 1],
-    [1, 0],
-    [1, 1],
-    [1, 2],
-    [2, 1],
+    (0, 0),
+    (0, 1),
+    (1, 0),
+    (1, 1),
+    (1, 2),
+    (2, 1),
 ]
 _GRAPH = [
     {1: 5, 2: 1},
@@ -176,7 +176,7 @@ def test_load_from_geojson_brings_a_longitude_back_within_180_degrees(
 
     loaded = GeoGraph.load_from_geojson(str(path))
 
-    assert [0, loaded_longitude] in loaded.nodes
+    assert (0, loaded_longitude) in loaded.nodes
 
 
 def test_load_from_geojson_joins_two_lines_that_meet_at_longitude_180(tmp_path):
@@ -222,7 +222,7 @@ def test_load_from_geojson_accepts_a_point_at_the_pole(tmp_path):
 
     loaded = GeoGraph.load_from_geojson(str(path))
 
-    assert [90, 12.5] in loaded.nodes
+    assert (90, 12.5) in loaded.nodes
 
 
 def test_load_from_geojson_refuses_a_latitude_beyond_the_pole(tmp_path):
