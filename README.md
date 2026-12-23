@@ -25,9 +25,9 @@ One network holds the roads, the railways, the sea lanes and the flights. You ch
 
 You give a speed and a price to each mode, and a wait and a fee to each port, airport and rail terminal. scgraph finds the fastest route or the cheapest route, door to door. → [Notebook](examples/12_multimodal_routing.ipynb)
 
-### What are my options between the fastest and the cheapest?
+### How much CO2 can I save if I accept more hours?
 
-![Left: a map of the best routes from Paris to Istanbul, by air, by road, by rail and by sea. Right: a chart of the hours and the euros of each route. The same numbers mark the main routes on the map and on the chart.](static/readme_pareto.png)
+![Left: a map of the best routes from Paris to Istanbul, by air, by road, by rail and by sea. Right: a chart of the hours and the kg of CO2 of each route. The same numbers mark the main routes on the map and on the chart.](static/readme_pareto.png)
 
 `get_pareto_routes` returns every best trade-off between two metrics or more, such as hours, euros and kg of CO2. For each of these routes, no other route is better in one metric and not worse in the others. → [Notebook](examples/13_pareto_front_time_cost_co2.ipynb)
 
