@@ -3,15 +3,15 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![PyPI Downloads](https://static.pepy.tech/badge/scgraph)](https://pepy.tech/project/scgraph/)
 
-**Shortest routes by road, by rail, by sea and by air, across the world, from Python.**
+**Shortest routes by road, rail, sea, and air from anywhere to anywhere.**
 
-scgraph is a fast and light library for people who plan transport or study supply chains. It gives route lengths, distance matrices, and routes by time, by cost or by CO2. It loads ready networks of the world, or a network of your own data. It runs inside your Python process, with no server and no API key.
+scgraph is a fast and light library for people who plan transport or study supply chains. It gives route lengths, distance matrices, and routes by time, cost, CO2, or an arbitrary weight. It loads ready networks of the world, or a network of your own data. It runs in Python, with no API key or server needed.
 
 [Quick Start](#quick-start) · [Installation](#installation) · [How To](#how-to) · [Ready-to-Use Networks](#ready-to-use-networks) · [Documentation](#documentation) · [Paper](https://ssrn.com/abstract=5388845) · [2025 MIT Prize for Open Data](https://libraries.mit.edu/opendata/open-data-mit-home/mit-prize/)
 
 ## What You Can Do
 
-Each figure below is the output of an example notebook, so you can make it again and change the places. The link below a figure opens its notebook. To run the notebook, click *Open in Colab* at its top, then remove the `#` of the install line in the first code cell.
+Each figure below comes from an example notebook. Click its link to read the code or run it in Google Colab.
 
 ### How far is it by road, by rail, by sea and by air?
 
@@ -45,38 +45,33 @@ pip install scgraph
 
 The first load of a network downloads it and keeps it in a cache. The blocks below run in order.
 
-### The Road Distance Between Two Places in the United States
+### A Road Route Between Two Places
 
 ```py
 from scgraph import GeoGraph
 
-us_roads = GeoGraph.load_geograph("north_america").select(node_modes=["road"])
-
-route = us_roads.get_route(
-    origin={"latitude": 34.0522, "longitude": -118.2437},  # Los Angeles
-    destination={"latitude": 40.7128, "longitude": -74.0060},  # New York
-    output_length_units="mi",
-)
-route["length"]  # the miles by road
-route["coordinate_path"]  # the points of the route, as (latitude, longitude), to draw it on a map
-```
-
-The two places do not need to be on a road. Each one **snaps** to its closest node, where the route starts or ends. The route is for a car. `travel_profile="truck"` or `travel_profile="bike"` gives another one.
-
-### The Road Distance Between Two Places in Europe
-
-```py
 europe = GeoGraph.load_geograph("europe")
-europe_roads = europe.select(node_modes=["road"])
+europe_roads = europe.select(node_modes=["road"])  # keep roads only
 
 paris = {"latitude": 48.8566, "longitude": 2.3522}
 berlin = {"latitude": 52.5200, "longitude": 13.4050}
-europe_roads.get_route(origin=paris, destination=berlin)["length"]  # the km by road
+
+route = europe_roads.get_route(
+    origin=paris,
+    destination=berlin,
+    travel_profile="car",  # default; pass "truck" or "bike" for other vehicle types / restrictions
+    output_length_units="km",  # default; pass "mi" for miles
+)
+route["length"]  # distance in km
+route["coordinate_path"]  # (latitude, longitude) points of the route, to draw on a map
 ```
+
+The two places do not need to be on a road. Each one **snaps** to its closest node, where the route starts or ends.
 
 ### A Distance Matrix
 
 ```py
+# Continuing from the previous example, we now compute the distance matrix for four cities
 madrid = {"latitude": 40.4168, "longitude": -3.7038}
 rome = {"latitude": 41.9028, "longitude": 12.4964}
 cities = [paris, berlin, madrid, rome]
@@ -85,14 +80,12 @@ km = europe_roads.get_weight_matrix(cities)
 km[0][2]  # the km by road from Paris to Madrid
 ```
 
-The notebook [Road distances and hours for a solver](examples/11_travelling_salesman.ipynb) computes the hours too. A solver then finds the fastest tour of the cities.
-
 ### The Fastest Route, and Every Best Trade-Off Between Time and Cost
 
 A **metric** gives each edge of the network a weight under a name, such as its hours. A **hub** is a port, an airport or a rail terminal. `weight_at_hub` adds a weight to each edge that enters or leaves a hub, so a flight gets it twice. The speeds, the waits and the prices for one tonne are examples: use your own.
 
 ```py
-# The main roads are enough for a long trip, and the search is faster
+# Drop secondary roads for a faster long-distance search
 main_europe = europe.select(
     classes=[name for name in europe.classes if not name.startswith("secondary")]
 )
@@ -116,8 +109,6 @@ for route in main_europe.get_pareto_routes(paris, istanbul, ["hours", "euros"]):
     print(route["metric_weights"])  # from the fastest route to the cheapest
 ```
 
-The notebook [Trade-offs between time, cost and CO2](examples/13_pareto_front_time_cost_co2.ipynb) adds the CO2.
-
 ## Why scgraph?
 
 - **The data is ready.** One call loads the roads, the railways, the sea lanes and the flights of a continent or of the world.
@@ -125,7 +116,7 @@ The notebook [Trade-offs between time, cost and CO2](examples/13_pareto_front_ti
 - **You define what "best" means.** A route can minimize km, hours, money, CO2, fuel on slopes, or your own function of an edge.
 - **It is fast.** A C++ extension runs the searches, and the first query prepares the network for the later ones. The notebook [Comparing scgraph with NetworkX, SciPy and rustworkx](examples/40_benchmark_routing_libraries.ipynb) measures it.
 - **You can get the same result next year.** One version of scgraph always loads the same data. To keep this data after an upgrade, record the tag of the network release and the checksum of the file, and give them to `load_geograph`. See [Loading the Same Network Again](guides/networks.md#loading-the-same-network-again).
-- **It works offline.** After the first load, `load_geograph(name, offline=True)` reads the network from the cache.
+- **It works offline.** After the first load, `GeoGraph.load_geograph(name, offline=True)` reads the network from the cache.
 
 ## Installation
 
@@ -135,7 +126,7 @@ scgraph needs Python 3.11 or newer.
 pip install scgraph
 ```
 
-| You also need | Run |
+| If you want to use this feature | Run |
 |---|---|
 | To build a network from OpenStreetMap, or to load an OpenStreetMap file | `pip install "scgraph[osm]"` |
 | The [algorithm `bmssp`](guides/routing.md#choosing-an-algorithm), from the library [bmsspy](https://github.com/connor-makowski/bmsspy) | `pip install "scgraph[bmssp]"` |
@@ -146,53 +137,25 @@ To install the pure-Python code only, set `SCGRAPH_NO_BUILD=1` in the environmen
 
 ## How To
 
-Each notebook is one complete case. GitHub shows it with its results and its static maps. To run it in Google Colab, click *Open in Colab* at its top, then remove the `#` of the install line in the first code cell. The folder [`examples/`](examples) holds all the notebooks.
+Each notebook is a complete, runnable example. To run one in Google Colab, click *Open in Colab* at its top, then uncomment the install line in the first code cell. The folder [`examples/`](examples) holds all notebooks.
 
-**First steps**
-
-| I want to … | Notebook |
-|---|---|
-| Load a network, compute a first route and draw it | [Getting started with scgraph](examples/01_getting_started.ipynb) |
-
-**I have a table of flows, or a solver**
-
-| I want to … | Notebook |
-|---|---|
-| Add the distance by sea to each row of a table, and close the Suez Canal | [Sea distances for each row of a table](examples/10_sea_distances_table.ipynb) |
-| Give road distances and hours to a solver, and find the fastest tour | [Road distances and hours for a solver](examples/11_travelling_salesman.ipynb) |
-
-**I plan a supply chain on several modes**
-
-| I want to … | Notebook |
-|---|---|
-| Compare the road, the railway, the sea and the flight for one shipment | [One shipment by air, by road, by rail and by sea](examples/12_multimodal_routing.ipynb) |
-| Find every best trade-off between time, cost and CO2 | [Trade-offs between time, cost and CO2](examples/13_pareto_front_time_cost_co2.ipynb) |
-| Build the network of a country from the newest OpenStreetMap data | [Build the network of a region](examples/14_build_regional_network.ipynb) |
-
-**I plan transport in a city**
-
-| I want to … | Notebook |
-|---|---|
-| Compare the routes of a car, a bike and a person on foot | [The streets of a city, for a car, a bike and a walker](examples/20_city_routing_car_bike_foot.ipynb) |
-| Keep a truck off the roads that are closed to its height or its weight | [The same trip, for four vehicles](examples/21_truck_restrictions_and_profiles.ipynb) |
-| Plan a delivery round that saves fuel on slopes | [Delivery rounds that save fuel on the slopes of Mexico City](examples/22_elevation_and_fuel_routing.ipynb) |
-| Route on a graph that I downloaded with OSMnx | [Car routes from an OSMnx graph](examples/23_osmnx_integration.ipynb) |
-
-**I write an application**
-
-| I want to … | Notebook |
-|---|---|
-| Load a network without a download at run time, and answer many queries fast | [Routes in an application](examples/02_using_scgraph_in_app.ipynb) |
-| Draw routes on a map, or write them in a GeoJSON file | [Routes on a map](examples/03_export_and_plot_routes.ipynb) |
-| Compare scgraph with other Python libraries | [Comparing scgraph with NetworkX, SciPy and rustworkx](examples/40_benchmark_routing_libraries.ipynb) |
-| Compare the same libraries on the roads between four cities of Europe | [The same comparison on a dense network](examples/41_benchmark_dense_network.ipynb) |
-
-**I bring my own data**
-
-| I want to … | Notebook |
-|---|---|
-| Search my own graph, my own lines or a grid with obstacles | [Your own graph, your own lines and your own grid](examples/30_custom_graphs_and_grids.ipynb) |
-| Find the closest of my own points | [The order of the nodes, and `SnapIndex`](examples/31_spatial_snapping_and_hilbert.ipynb) |
+| Topic | I want to … | Notebook |
+|---|---|---|
+| First steps | Load a network, compute a first route and draw it | [Getting started with scgraph](examples/01_getting_started.ipynb) |
+| Tables & solvers | Add sea distances to a table, and close the Suez Canal | [Sea distances for each row of a table](examples/10_sea_distances_table.ipynb) |
+| Tables & solvers | Give road distances and hours to a solver, and find the fastest tour | [Road distances and hours for a solver](examples/11_travelling_salesman.ipynb) |
+| Multimodal | Compare road, rail, sea and air for one shipment | [One shipment by air, by road, by rail and by sea](examples/12_multimodal_routing.ipynb) |
+| Multimodal | Find every best trade-off between time, cost and CO2 | [Trade-offs between time, cost and CO2](examples/13_pareto_front_time_cost_co2.ipynb) |
+| Multimodal | Build the network of a country from the newest OpenStreetMap data | [Build the network of a region](examples/14_build_regional_network.ipynb) |
+| City routing | Compare routes for a car, a bike and a person on foot | [The streets of a city, for a car, a bike and a walker](examples/20_city_routing_car_bike_foot.ipynb) |
+| City routing | Keep a truck off roads closed to its height or weight | [The same trip, for four vehicles](examples/21_truck_restrictions_and_profiles.ipynb) |
+| City routing | Plan a delivery round that saves fuel on slopes | [Delivery rounds that save fuel on the slopes of Mexico City](examples/22_elevation_and_fuel_routing.ipynb) |
+| City routing | Route on a graph downloaded with OSMnx | [Car routes from an OSMnx graph](examples/23_osmnx_integration.ipynb) |
+| Applications | Load a network offline, and answer many queries fast | [Routes in an application](examples/02_using_scgraph_in_app.ipynb) |
+| Applications | Draw routes on a map, or export them to GeoJSON | [Routes on a map](examples/03_export_and_plot_routes.ipynb) |
+| Applications | Compare scgraph with NetworkX, SciPy and rustworkx | [Comparing scgraph with NetworkX, SciPy and rustworkx](examples/40_benchmark_routing_libraries.ipynb) |
+| Custom data | Search my own graph, my own lines or a grid with obstacles | [Your own graph, your own lines and your own grid](examples/30_custom_graphs_and_grids.ipynb) |
+| Custom data | Find the closest of my own points with `SnapIndex` | [The order of the nodes, and `SnapIndex`](examples/31_spatial_snapping_and_hilbert.ipynb) |
 
 ## Ready-to-Use Networks
 
@@ -229,7 +192,7 @@ The **node mode** of a node is the kind of place where the node is: `road`, `rai
 |---|---|
 | The roads only | `europe.select(node_modes=["road"])` |
 | The roads and the sea lanes, with the ports that join them | `europe.select(node_modes=["road", "sea", "port"])` |
-| The Iberian Peninsula: `bbox` is (south, west, north, east) | `europe.select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` |
+| The Iberian Peninsula: `bbox` is (south, west, north, east) | `europe.select(bbox=(36.0, -9.5, 43.8, 3.3))` |
 
 ### A Network of Your Own
 
