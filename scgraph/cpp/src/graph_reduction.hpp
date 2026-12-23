@@ -68,9 +68,6 @@
 //         then the edge of the row of the nearest hidden node to the same kept node.
 //   - A row is sorted by the ascending id of the kept node, then by the ascending weights,
 //     metric after metric. So a search finds an edge to a kept node with a binary search.
-//   - The reduction stores the largest finite weight and the median finite weight of
-//     reduced_graph for each metric. The searches with buckets need them, and a graph that
-//     starts to read a reduction must not read every weight.
 //   Example: reduced_graph has the rows
 //     node_first_edge_ids           [0, 2, 2, 3, 4, 5]
 //     edge id                        0    1    2    3    4
@@ -108,7 +105,6 @@
 //      order of the edges of one row. The searches ran in the order of the kept nodes, and
 //      each took its labels in the order of their weights: this is the order of a row.
 //   5. With a limit of the removal of the beaten edges other than 0, remove them (BEATEN EDGES).
-//   6. Compute the largest and the median finite weight of each metric.
 //   Example: the search from node 1 for reduced_graph, with (hours, kg).
 //     label taken        result
 //     node 1, (0, 0)     the start; makes node 2 (0.5, 3), node 3 (1, 2), node 4 (2, 2)
@@ -352,10 +348,6 @@ struct GraphReduction {
     std::span<const int32_t> node_chain_ids;
     ReducedGraphArrays reduced_graph;
     ReducedGraphArrays reduced_inverse_graph;
-    // For each metric, the largest and the median finite weight of reduced_graph, 0 when it
-    // has no finite weight
-    std::vector<double> largest_finite_weights;
-    std::vector<double> median_finite_weights;
     // The four arrays below list the reduced nodes and the inbound nodes of each chain when the
     // reduction has no routes to the boundary, and they are empty otherwise.
     // The reduced nodes of chain c are reduced_node_ids_of_all_chains from
@@ -393,9 +385,8 @@ struct GraphEdgeArrays {
 void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids);
 
 // The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
-// The median is the weight in the middle of the sorted finite weights. The kernel computes the
-// two numbers of each metric of a reduction with this function, and with_metric_weights
-// computes them for its weights.
+// The median is the weight in the middle of the sorted finite weights. The bucket
+// searches read the two numbers (bucket_ring.hpp).
 // Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
 std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
 

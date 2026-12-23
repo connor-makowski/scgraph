@@ -594,10 +594,6 @@ NB_MODULE(cpp, m) {
             auto reduction = std::make_shared<GraphReduction>(*self);
             reduction->reduced_graph.weights_of_metrics = {as_span(reduced_graph_weights)};
             reduction->reduced_inverse_graph.weights_of_metrics = {as_span(reduced_inverse_graph_weights)};
-            const auto [largest_finite_weight, median_finite_weight] =
-                find_largest_and_median_finite_weight(as_span(reduced_graph_weights));
-            reduction->largest_finite_weights = {largest_finite_weight};
-            reduction->median_finite_weights = {median_finite_weight};
             // The new reduction reads the arrays of this one and the two buffers in place: it
             // keeps them alive
             reduction->owner = std::make_shared<std::tuple<std::shared_ptr<GraphReduction>, DoubleArray, DoubleArray>>(
@@ -610,8 +606,6 @@ NB_MODULE(cpp, m) {
            "reduction, with coefficients above zero")
         .def_ro("node_count", &GraphReduction::node_count)
         .def_ro("kept_node_count", &GraphReduction::kept_node_count)
-        .def_ro("largest_finite_weights", &GraphReduction::largest_finite_weights)
-        .def_ro("median_finite_weights", &GraphReduction::median_finite_weights)
         .def_prop_ro("has_routes_to_the_boundary", &GraphReduction::has_routes_to_the_boundary,
              "False when the reduction has no routes to the boundary. A query then searches the chain of a "
              "reduced origin or destination (scgraph/cpp/src/graph_reduction.hpp)")

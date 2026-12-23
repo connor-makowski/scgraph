@@ -597,7 +597,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         const auto [largest_finite_weight, median_finite_weight] =
             level.get_largest_and_median_finite_weight(g);
         const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
-            largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
+            largest_finite_weight, median_finite_weight, g.edge_count_per_node(), max_edge_weight, bucket_width);
 
         const size_t n = g.size();
         const double inf = std::numeric_limits<double>::infinity();
@@ -730,7 +730,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         const auto [largest_finite_weight, median_finite_weight] =
             level.get_largest_and_median_finite_weight(fwd_g);
         const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
-            largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
+            largest_finite_weight, median_finite_weight, fwd_g.edge_count_per_node(), max_edge_weight, bucket_width);
 
         const size_t n = fwd_g.size();
         const double inf = std::numeric_limits<double>::infinity();

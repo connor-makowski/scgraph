@@ -148,6 +148,9 @@ public:
 
     int size() const { return node_count_; }
     int64_t edges() const { return edge_count_; }
+    double edge_count_per_node() const {
+        return node_count_ == 0 ? 0.0 : static_cast<double>(edge_count_) / node_count_;
+    }
 
     // The whole arrays, in place
     std::span<const int32_t> all_node_first_edge_ids() const {
