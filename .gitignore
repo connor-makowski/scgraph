@@ -13,3 +13,4 @@ ignore
 dist/
 bench-results/
 .vscode
+/reducer/
