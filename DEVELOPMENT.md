@@ -140,6 +140,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - **Documents**: Each fact has one home, and the other documents link to it.
   - The README is the entry page. A guide of `guides/` covers one task.
   - Each figure of the README is the output of a tagged cell of a notebook of `examples/`. `utils/extract_readme_figures.py` copies it into `static/`.
+  - A link of the README to a file of the repository is relative, so each branch on GitHub shows its own files. The build of the package and `utils/docs.py` complete these links for PyPI and for the documentation site.
   - The docstrings are the reference. `ARCHITECTURE.md` explains the inside.
   - No document holds a number that a run or a network release changes.
   - A change to the public API edits its docstring and its guide in the same PR.
