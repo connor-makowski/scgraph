@@ -27,13 +27,75 @@ if CppGraph is not None:
     }
 
 
-@pytest.fixture(params=_CLASSES)
-def build(request):
-    # A test that takes graph_class, ch_class or tnr_class runs once with the
-    # pure-Python classes. It runs once more with the C++ classes when the
-    # extension is built. A test that takes two of them gets the two classes
-    # of the same build.
-    return request.param
+# Fixtures that download or load the larger built-in and released networks.
+_LARGE_DATASET_FIXTURES = frozenset(
+    {
+        "built_in",
+        "marnet",
+        "marnet_rows",
+        "us_freeway",
+        "oak_ridge_maritime",
+        "north_america_rail",
+        "world_highways_and_marnet",
+        "world_sea",
+    }
+)
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--cpp-only",
+        action="store_true",
+        default=False,
+        help="Run build-parametrized tests only against the C++ extension.",
+    )
+    parser.addoption(
+        "--skip-large-datasets",
+        action="store_true",
+        default=False,
+        help="Skip tests that use the larger built-in or released networks.",
+    )
+
+
+def pytest_generate_tests(metafunc):
+    if "build" in metafunc.fixturenames:
+        if metafunc.config.getoption("--cpp-only"):
+            if CppGraph is None:
+                raise RuntimeError(
+                    "--cpp-only requires the C++ extension to be built"
+                )
+            builds = ["cpp"]
+        else:
+            builds = list(_CLASSES)
+        metafunc.parametrize("build", builds)
+
+
+def pytest_collection_modifyitems(config, items):
+    cpp_only = config.getoption("--cpp-only")
+    skip_large = config.getoption("--skip-large-datasets")
+    if not cpp_only and not skip_large:
+        return
+    skip_python_mark = pytest.mark.skip(reason="skipped by --cpp-only")
+    skip_large_mark = pytest.mark.skip(
+        reason="skipped by --skip-large-datasets"
+    )
+    for item in items:
+        if cpp_only and hasattr(item, "callspec"):
+            # Some test modules parametrize their own pure-Python vs C++
+            # fixtures (`implementation` or `backend`) instead of `build`.
+            for name in ("implementation", "backend"):
+                if name in item.callspec.params:
+                    value = item.callspec.params[name]
+                    if (
+                        getattr(value, "__module__", None) != "scgraph.cpp"
+                        and getattr(value, "__name__", None) != "scgraph.cpp"
+                    ):
+                        item.add_marker(skip_python_mark)
+                        break
+        if skip_large and _LARGE_DATASET_FIXTURES.intersection(
+            item.fixturenames
+        ):
+            item.add_marker(skip_large_mark)
 
 
 @pytest.fixture

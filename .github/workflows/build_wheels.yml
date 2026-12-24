@@ -101,7 +101,9 @@ jobs:
       - name: Cache cibuildwheel tools
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/cibw-cache
+          path: |
+            ${{ runner.temp }}/cibw-cache
+            ${{ runner.temp }}/scgraph-cache
           key: cibw-cache-${{ runner.os }}-${{ matrix.cibw_archs }}-${{ hashFiles('pyproject.toml', 'setup.py', 'setup.cfg') }}
           restore-keys: |
             cibw-cache-${{ runner.os }}-${{ matrix.cibw_archs }}-
@@ -113,7 +115,9 @@ jobs:
           CIBW_ARCHS: ${{ matrix.cibw_archs }}
           CIBW_CACHE_PATH: ${{ runner.temp }}/cibw-cache
           CIBW_ENVIRONMENT: SCGRAPH_REQUIRE_CPP="1"
-          CIBW_TEST_ENVIRONMENT: SCGRAPH_REQUIRE_CPP="1"
+          CIBW_TEST_ENVIRONMENT_LINUX: SCGRAPH_REQUIRE_CPP="1" SCGRAPH_CACHE_DIR="/tmp/scgraph-cache"
+          CIBW_TEST_ENVIRONMENT_MACOS: SCGRAPH_REQUIRE_CPP="1" SCGRAPH_CACHE_DIR="${{ runner.temp }}/scgraph-cache"
+          CIBW_TEST_ENVIRONMENT_WINDOWS: SCGRAPH_REQUIRE_CPP="1" SCGRAPH_CACHE_DIR='${{ runner.temp }}/scgraph-cache'
 
       - name: Upload wheels artifact
         uses: actions/upload-artifact@v4
