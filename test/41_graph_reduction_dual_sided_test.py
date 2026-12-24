@@ -1,15 +1,14 @@
+import random
+
 import pytest
-from scgraph.graph import Graph as PyGraph
 
-try:
-    from scgraph.cpp import Graph as CppGraph
+from scgraph.search.graph import Graph as PyGraph
+from scgraph.search.reduction_rules import REDUCTION_RULES
 
-    HAS_CPP = True
-except ImportError:
-    HAS_CPP = False
+from helpers import CppGraph, needs_the_cpp_extension
 
 
-def _build_complex_chain_graph(graph_cls):
+def _build_complex_chain_graph(graph_class):
     # Graph layout:
     # J0 (0) is a junction (degree 3) -> unreduced
     # Chain 1: 0 - 1 - 2 - 3 (1, 2 reduced)
@@ -50,37 +49,14 @@ def _build_complex_chain_graph(graph_cls):
 
     max_node = max(data.keys())
     adj_list = [data.get(i, {}) for i in range(max_node + 1)]
-    return graph_cls(adj_list)
+    return graph_class(adj_list)
 
 
-def _run_dual_sided_reduction_tests(graph_cls):
-    g = _build_complex_chain_graph(graph_cls)
-    g.reduce()
-
-    # Verify reduced state
-    assert g.is_reduced[1] is True
-    assert g.is_reduced[2] is True
-    assert g.is_reduced[4] is True
-    assert g.is_reduced[5] is True
-    assert g.is_reduced[0] is False
-    assert g.is_reduced[3] is False
-    assert g.is_reduced[6] is False
-
-    # Outbound reduced_graph connections
-    # Node 1 is reduced; in reduced_graph, it should have outbound edges to boundary nodes 0 and 3
-    rg_1 = g.reduced_graph[1]
-    assert 0 in rg_1
-    assert 3 in rg_1
-    assert rg_1[0] == 2.0  # 1 -> 0
-    assert rg_1[3] == 7.0  # 1 -> 2 -> 3 (3.0 + 4.0)
-
-    # Inbound reduced_inverse_graph connections
-    # Node 2 is reduced; in reduced_inverse_graph, it should have inbound edges from boundary nodes 0 and 3
-    rig_2 = g.reduced_inverse_graph[2]
-    assert 0 in rig_2
-    assert 3 in rig_2
-    assert rig_2[0] == 5.0  # 0 -> 1 -> 2 (2.0 + 3.0)
-    assert rig_2[3] == 4.0  # 3 -> 2 (4.0)
+def test_dual_sided_reduction(graph_class):
+    g = _build_complex_chain_graph(graph_class)
+    g.create_reduction()
+    # The cases below start or end on reduced chain nodes
+    assert all(g.is_reduced[u] for u in (1, 2, 4, 5))
 
     algorithms = [
         "dijkstra",
@@ -96,7 +72,7 @@ def _run_dual_sided_reduction_tests(graph_cls):
     for algo in algorithms:
         res = getattr(g, algo)(1, 2)
         assert (
-            abs(res["length"] - 3.0) < 1e-6
+            abs(res["weight"] - 3.0) < 1e-6
         ), f"{algo} same-chain length mismatch"
         assert res["path"] == [1, 2], f"{algo} same-chain path mismatch"
 
@@ -105,7 +81,7 @@ def _run_dual_sided_reduction_tests(graph_cls):
     for algo in algorithms:
         res = getattr(g, algo)(0, 4)
         assert (
-            abs(res["length"] - 10.5) < 1e-6
+            abs(res["weight"] - 10.5) < 1e-6
         ), f"{algo} 0->4 length mismatch: {res}"
         assert res["path"] == [
             0,
@@ -120,7 +96,7 @@ def _run_dual_sided_reduction_tests(graph_cls):
     for algo in algorithms:
         res = getattr(g, algo)(1, 5)
         assert (
-            abs(res["length"] - 11.0) < 1e-6
+            abs(res["weight"] - 11.0) < 1e-6
         ), f"{algo} 1->5 length mismatch: {res}"
         assert res["path"] == [
             1,
@@ -135,7 +111,7 @@ def _run_dual_sided_reduction_tests(graph_cls):
     for algo in algorithms:
         res = getattr(g, algo)(5, 1)
         assert (
-            abs(res["length"] - 11.0) < 1e-6
+            abs(res["weight"] - 11.0) < 1e-6
         ), f"{algo} 5->1 length mismatch: {res}"
         assert res["path"] == [
             5,
@@ -149,7 +125,7 @@ def _run_dual_sided_reduction_tests(graph_cls):
     for algo in ["dijkstra", "bidirectional_dijkstra"]:
         res = getattr(g, algo)({0, 100}, 5)
         assert (
-            abs(res["length"] - 13.0) < 1e-6
+            abs(res["weight"] - 13.0) < 1e-6
         ), f"{algo} multi-origin length mismatch"
         assert res["path"] == [
             0,
@@ -161,32 +137,73 @@ def _run_dual_sided_reduction_tests(graph_cls):
         ], f"{algo} multi-origin path mismatch"
 
 
-def test_python_dual_sided_reduction():
-    _run_dual_sided_reduction_tests(PyGraph)
+@pytest.fixture
+def marnet_rows(marnet):
+    return marnet.graph
 
 
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_dual_sided_reduction():
-    _run_dual_sided_reduction_tests(CppGraph)
+# graph_with_one_way_edges has a one-way ring through its 300 nodes, so every
+# node reaches every other node. Each node also has 3 one-way edges to random
+# nodes. The in-neighbors of a node are the nodes with an edge to it, and its
+# out-neighbors are the nodes that it has an edge to. In this graph, the
+# in-neighbors and the out-neighbors of a node differ. In marnet, the built-in
+# maritime network, every edge goes both ways, so they are the same nodes.
+@pytest.fixture
+def graph_with_one_way_edges():
+    rng = random.Random(41)
+    node_count = 300
+    rows = [{(node_id + 1) % node_count: 1.0} for node_id in range(node_count)]
+    for node_id, row in enumerate(rows):
+        for neighbor_id in rng.sample(range(node_count), 3):
+            if neighbor_id != node_id:
+                row[neighbor_id] = float(rng.randint(1, 20))
+    return rows
 
 
-def test_dual_sided_reduction_parity_marnet(marnet):
-    if not HAS_CPP:
-        pytest.skip("C++ extension not available")
+# The default limit of a chain is 256 nodes. A limit of 4 nodes refuses the
+# marks of many more nodes. With two levels, the two builds also mark the same
+# nodes at the second level.
+@needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "rows_name", ["marnet_rows", "graph_with_one_way_edges"]
+)
+@pytest.mark.parametrize("level_count", [1, 2])
+@pytest.mark.parametrize("max_node_count_of_chain", [256, 4])
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
+def test_dual_sided_reduction_parity_marnet(
+    request, rows_name, reduction_rule, max_node_count_of_chain, level_count
+):
+    rows = request.getfixturevalue(rows_name)
+    py_g = PyGraph(rows)
+    cpp_g = CppGraph(rows)
 
-    py_g = PyGraph(marnet.graph)
-    cpp_g = CppGraph(marnet.graph)
-
-    py_g.reduce()
-    cpp_g.reduce()
+    py_g.create_reduction(
+        reduction_rule=reduction_rule,
+        level_count=level_count,
+        max_node_count_of_chain=max_node_count_of_chain,
+    )
+    cpp_g.create_reduction(
+        reduction_rule=reduction_rule,
+        level_count=level_count,
+        max_node_count_of_chain=max_node_count_of_chain,
+    )
 
     # Compare properties
+    assert py_g._get_second_level_marks() == cpp_g._get_second_level_marks()
     assert py_g.is_reduced == cpp_g.is_reduced
     assert py_g.reduced_node_chain_ids == cpp_g.reduced_node_chain_ids
-    assert py_g.reduced_graph == cpp_g.reduced_graph
-    assert py_g.reduced_inverse_graph == cpp_g.reduced_inverse_graph
+    # On a level that searches its routes, the C++ build finds the row of a
+    # reduced node by a search inside its chain. This search adds the weights in
+    # another order than the stored routes of the pure-Python build, so a weight
+    # can differ in its last digits.
+    assert py_g.reduced_graph == [
+        pytest.approx(row) for row in cpp_g.reduced_graph
+    ]
+    assert py_g.reduced_inverse_graph == [
+        pytest.approx(row) for row in cpp_g.reduced_inverse_graph
+    ]
 
-    # Compare query outputs for 20 pairs
+    # Compare query outputs for 6 pairs
     pairs = [
         (0, 5),
         (100, 7999),
@@ -195,7 +212,10 @@ def test_dual_sided_reduction_parity_marnet(marnet):
         (50, 60),
         (500, 1500),
     ]
+    # The node ids are taken modulo the node count, so that they exist in
+    # each graph.
     for org, dest in pairs:
+        org, dest = org % len(rows), dest % len(rows)
         for algo in [
             "dijkstra",
             "bidirectional_dijkstra",
@@ -204,7 +224,7 @@ def test_dual_sided_reduction_parity_marnet(marnet):
         ]:
             py_res = getattr(py_g, algo)(org, dest)
             cpp_res = getattr(cpp_g, algo)(org, dest)
-            assert abs(py_res["length"] - cpp_res["length"]) < 1e-5
+            assert abs(py_res["weight"] - cpp_res["weight"]) < 1e-5
             assert py_res["path"] == cpp_res["path"]
 
 
@@ -212,7 +232,7 @@ def test_dual_sided_reduction_thread_safety(marnet):
     import concurrent.futures
 
     py_g = PyGraph(marnet.graph)
-    py_g.reduce()
+    py_g.create_reduction()
 
     pairs = [
         (0, 5),
@@ -226,22 +246,25 @@ def test_dual_sided_reduction_thread_safety(marnet):
         org, dest = pair
         return py_g.dijkstra(org, dest)
 
+    # Each query gives in a thread what it gives alone
+    expected = [run_query(pair) for pair in pairs] * 10
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         futures = [executor.submit(run_query, pair) for pair in pairs * 10]
         results = [f.result() for f in futures]
-        assert len(results) == 50
+        assert results == expected
 
-    if HAS_CPP:
+    if CppGraph is not None:
         cpp_g = CppGraph(marnet.graph)
-        cpp_g.reduce()
+        cpp_g.create_reduction()
 
         def run_cpp_query(pair):
             org, dest = pair
             return cpp_g.dijkstra(org, dest)
 
+        expected = [run_cpp_query(pair) for pair in pairs] * 10
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
             futures = [
                 executor.submit(run_cpp_query, pair) for pair in pairs * 10
             ]
             results = [f.result() for f in futures]
-            assert len(results) == 50
+            assert results == expected

@@ -20,7 +20,5 @@ _ITERATIONS = [
 
 def test_iteration(marnet):
     for origin, destination in _ITERATIONS:
-        output = marnet.get_shortest_path(
-            origin_node=origin, destination_node=destination
-        )
+        output = marnet.get_route(origin=origin, destination=destination)
         assert len(output["coordinate_path"]) >= 3

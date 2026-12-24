@@ -1,0 +1,110 @@
+"""The child process of `StreamedPbf`.
+
+It downloads byte ranges of an OSM PBF file and writes them to its standard output.
+After a network error, it asks again from the first byte that it did not write.
+An answer 4xx other than 429 stops it at once: a new request gets the same answer.
+"""
+
+import json
+import logging
+import sys
+import time
+
+import requests
+
+from scgraph.infrastructure.files import (
+    MAX_RETRIES,
+    check_byte_range_answer,
+    create_retry_session,
+    should_retry_request,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def stream_ranges(
+    url: str, tag: str, size: int, ranges: list[list[int]]
+) -> None:
+    """Write byte ranges of the file at `url` to the standard output, in order.
+
+    Args:
+        url: The URL of the file.
+        tag: The ETag or the Last-Modified date that the file must keep.
+        size: The size of the file in bytes.
+        ranges: Pairs `[start, end]` of byte offsets. `end` is not included.
+
+    Raises:
+        ValueError: The tag or the size of the file changed on the server, or
+            the server ignores byte ranges.
+        requests.HTTPError: The server answered 4xx other than 429.
+        requests.RequestException: A range failed more than `MAX_RETRIES` times in a
+            row.
+    """
+    wanted = sum(end - start for start, end in ranges)
+    done, shown, began = 0, 0, time.time()
+    sink = sys.stdout.buffer
+    session = create_retry_session()
+
+    try:
+        for start, end in ranges:
+            failures = 0
+            while start < end:
+                headers = {"Range": f"bytes={start}-{end - 1}"}
+                try:
+                    with session.get(
+                        url,
+                        headers=headers,
+                        stream=True,
+                        timeout=(10.0, 60.0),
+                    ) as response:
+                        response.raise_for_status()
+                        check_byte_range_answer(response, tag, size)
+                        for chunk in response.iter_content(1 << 20):
+                            sink.write(chunk)
+                            start += len(chunk)
+                            failures = 0
+                            done += len(chunk)
+                            if done - shown >= 1 << 31:  # Progress every 2 GiB
+                                shown = done
+                                elapsed = max(0.1, time.time() - began)
+                                rate = done / 1e6 / elapsed
+                                logger.info(
+                                    "%d of %d GB read (%.1f MB/s)",
+                                    int(done / 1e9),
+                                    int(wanted / 1e9),
+                                    rate,
+                                )
+                except BrokenPipeError:
+                    # Reader closed downstream pipe: exit cleanly
+                    sys.exit(0)
+                except (
+                    requests.RequestException,
+                    OSError,
+                    TimeoutError,
+                ) as error:
+                    failures += 1
+                    if failures > MAX_RETRIES or not should_retry_request(
+                        error
+                    ):
+                        raise
+                    logger.warning(
+                        "Transient read error at byte offset %d: %r. Retrying...",
+                        start,
+                        error,
+                    )
+                    time.sleep(min(60, 2**failures))
+        sink.flush()
+    finally:
+        session.close()
+
+
+def main() -> None:
+    """CLI entry point for the child streamer process."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if len(sys.argv) > 1:
+        job = json.loads(sys.argv[1])
+        stream_ranges(job["url"], job["tag"], job["size"], job["ranges"])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,5 @@
 import pytest
-from scgraph.grid import GridGraph
+from scgraph.search.grid import GridGraph
 from scgraph.utils import hard_round
 
 _X_SIZE = 300
@@ -22,15 +22,15 @@ def large_grid():
 
 
 def test_dijkstra_a_star_agree(large_grid):
-    dijkstra = large_grid.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    dijkstra = large_grid.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         cache=False,
         algorithm_fn="dijkstra",
     )
-    a_star = large_grid.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    a_star = large_grid.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         algorithm_fn="a_star",
         heuristic_fn="euclidean",
     )
@@ -38,15 +38,15 @@ def test_dijkstra_a_star_agree(large_grid):
 
 
 def test_cached_shortest_path_agrees(large_grid):
-    direct = large_grid.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    direct = large_grid.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         algorithm_fn="a_star",
         heuristic_fn="euclidean",
     )
-    cached = large_grid.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    cached = large_grid.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         algorithm_fn="cached_shortest_path",
     )
     assert hard_round(4, direct["length"]) == hard_round(4, cached["length"])

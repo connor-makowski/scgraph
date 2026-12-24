@@ -1,0 +1,174 @@
+name: Build the reference networks
+
+# A network release publishes network files as assets of a GitHub release.
+#
+# To make one, push a tag `networks-YYYY.MM.DD` on a commit of `dev`. A development
+# release adds `-dev.N` and is published as a pre-release. The last job creates the
+# release as a draft. A maintainer reads the draft, then publishes it. The files of a
+# published release never change: a correction is a new tag.
+#
+# One network is built from its sources: `world_multimodal`, by the pipeline
+# `osm_world_multimodal`. Every other file is derived from it by
+# `scgraph.pipelines.derived_networks`, with no download: `DERIVED_NETWORKS` of that module
+# names the derived networks. Every run builds the world network: a tag is the choice
+# of a maintainer to build it, and the tag names the network release.
+on:
+  push:
+    tags:
+      - "networks-*"
+
+permissions:
+  contents: read
+
+# Two runs for one tag would both create its draft
+concurrency:
+  group: ${{ github.ref }}
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+  # jq filter: the tag of the last published network release, or nothing
+  PREVIOUS_TAG_FILTER: >-
+    [.[] | select(.tagName | startswith("networks-")) | select(.isDraft | not)]
+    | sort_by(.publishedAt) | last | .tagName // ""
+
+jobs:
+  check:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Stop if the tag is misspelled or its release is published
+        run: |
+          if ! [[ "$TAG" =~ ^networks-[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-dev\.[0-9]+)?$ ]]; then
+            echo "$TAG is not networks-YYYY.MM.DD or networks-YYYY.MM.DD-dev.N"; exit 1
+          fi
+          is_draft=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null || true)
+          if [ "$is_draft" = "false" ]; then echo "$TAG is published"; exit 1; fi
+
+  world:
+    name: world_multimodal
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355 # a job is stopped at 6 hours
+    permissions:
+      contents: read
+      actions: read # to download the work of a failed run
+    env:
+      SCGRAPH_REQUIRE_CPP: "1"
+      WORK: cache/.work/osm_world_multimodal
+    outputs:
+      previous_tag: ${{ steps.previous.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      # The same planet file on another mirror. A runner reads it several times
+      # faster than the mirror of the code, which keeps a world build far from the
+      # 6 hours of a job. The built file records the mirror that was read.
+      - name: Read the planet from the us-west-2 mirror
+        run: |
+          sed -i 's/osm-planet-eu-central-1\.s3\.dualstack\.eu-central-1/osm-planet-us-west-2.s3.dualstack.us-west-2/' \
+            scgraph/pipelines/steps/step1_osm_sources.py
+          grep -n 'osm-planet-us-west-2' scgraph/pipelines/steps/step1_osm_sources.py
+      - name: Install scgraph with the C++ extension and osmium
+        run: uv sync --extra osm
+      - name: Find the previous network release
+        id: previous
+        run: |
+          tag=$(gh release list --limit 100 --json tagName,isDraft,publishedAt -q "$PREVIOUS_TAG_FILTER")
+          echo "previous network release: ${tag:-none}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # A build that fails keeps its work folder, and the next build resumes from
+      # it: it does not read the planet again. The runner is gone after a run, so a
+      # failed run keeps the folder as the artifact `world-work`. A new run of the
+      # same tag starts from this artifact. A pull request of a fork can upload an
+      # artifact of this name from a branch named as the tag. So the step takes only
+      # an artifact of a run on a branch of this repository.
+      - name: Find the work of a failed run of this tag
+        id: work
+        run: |
+          run_id=$(gh api "repos/$GH_REPO/actions/artifacts?name=world-work" -q \
+            "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$TAG\")
+              | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
+             | sort_by(.created_at) | last | .workflow_run.id // \"\"")
+          echo "work of a failed run: ${run_id:-none}"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Download the work of the failed run
+        if: steps.work.outputs.run_id
+        uses: actions/download-artifact@v4
+        with:
+          name: world-work
+          path: ${{ env.WORK }}
+          run-id: ${{ steps.work.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and validate the world network
+        # The step stops before the job does, so that the last step can keep the work
+        timeout-minutes: 325
+        run: |
+          uv run python -m scgraph.pipelines osm_world_multimodal --cache-dir cache --validate
+          mkdir -p files
+          cp cache/networks/osm_world_multimodal/*.scgraph files/world_multimodal.scgraph
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world
+          path: files/world_multimodal.scgraph
+          retention-days: 14
+      - name: Keep the work of the failed build for a new run of this tag
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-work
+          path: ${{ env.WORK }}
+          include-hidden-files: true
+          retention-days: 7
+
+  release:
+    name: Derive the files and create the draft release
+    needs: world
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      SCGRAPH_REQUIRE_CPP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install scgraph with the C++ extension
+        run: uv sync
+      - uses: actions/download-artifact@v4
+        with:
+          name: world
+          path: files
+      # Each derived network gives two files: with the shapes of its edges, and
+      # without them. The command also writes the world file without shapes.
+      - name: Derive and validate each network
+        run: |
+          uv run python -m scgraph.pipelines.derived_networks files/world_multimodal.scgraph files
+          ls -l files
+      # A run that is started again replaces its own draft
+      - name: Delete the draft of an earlier run
+        run: |
+          is_draft=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null || true)
+          if [ "$is_draft" = "true" ]; then gh release delete "$TAG" --yes; fi
+      - name: Download the index of the previous network release
+        run: |
+          mkdir previous
+          if [ -n "${{ needs.world.outputs.previous_tag }}" ]; then
+            gh release download "${{ needs.world.outputs.previous_tag }}" --dir previous --pattern networks.json
+          fi
+      - name: Assemble the release
+        run: |
+          uv run python utils/draft_network_release.py files previous release "$TAG" "$GITHUB_SHA"
+          cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Create the draft
+        run: |
+          case "$TAG" in *-dev.*) kind=--prerelease ;; *) kind= ;; esac
+          gh release create "$TAG" --verify-tag --draft --latest=false $kind \
+            --title "$TAG" --notes-file release/notes.md \
+            release/*.scgraph.gz release/networks.json

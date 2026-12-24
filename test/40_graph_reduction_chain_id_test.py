@@ -1,15 +1,4 @@
-import pytest
-from scgraph.graph import Graph as PyGraph
-
-try:
-    from scgraph.cpp import Graph as CppGraph
-
-    HAS_CPP = True
-except ImportError:
-    HAS_CPP = False
-
-
-def _build_test_graphs(graph_cls):
+def _build_test_graphs(graph_class):
     # Graph with 2 separate chains between junctions:
     # Junction J0 (0): connects to 1, 100, 101 (degree 3 -> unreduced)
     # Chain 1: 0 - 1 - 2 - 3 (1, 2 pass-through)
@@ -52,17 +41,17 @@ def _build_test_graphs(graph_cls):
     # Convert to contiguous list
     max_node = max(data.keys())
     adj_list = [data.get(i, {}) for i in range(max_node + 1)]
-    return graph_cls(adj_list)
+    return graph_class(adj_list)
 
 
-def _run_chain_id_tests(graph_cls):
-    g = _build_test_graphs(graph_cls)
+def test_chain_ids(graph_class):
+    g = _build_test_graphs(graph_class)
 
     # Before reduce
     assert g.reduced_node_chain_ids is None
     assert g.is_same_chain(1, 2) is False
 
-    g.reduce()
+    g.create_reduction(reduction_rule="pass_through")
 
     assert g.reduced_node_chain_ids is not None
     chain_ids = g.reduced_node_chain_ids
@@ -118,41 +107,3 @@ def _run_chain_id_tests(graph_cls):
     g.reset_cache()
     assert g.reduced_node_chain_ids is None
     assert g.is_same_chain(1, 2) is False
-
-
-def test_python_chain_ids():
-    _run_chain_id_tests(PyGraph)
-
-
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_chain_ids():
-    _run_chain_id_tests(CppGraph)
-
-
-def test_python_cpp_chain_id_parity_marnet(marnet):
-    if not HAS_CPP:
-        pytest.skip("C++ extension not available")
-
-    py_g = PyGraph(marnet.graph)
-    cpp_g = CppGraph(marnet.graph)
-
-    py_g.reduce()
-    cpp_g.reduce()
-
-    py_chains = py_g.reduced_node_chain_ids
-    cpp_chains = cpp_g.reduced_node_chain_ids
-
-    assert len(py_chains) == len(cpp_chains)
-
-    # Check is_reduced parity
-    assert py_g.is_reduced == cpp_g.is_reduced
-
-    # Check that connected components match exactly
-    # Two nodes u and v have the same chain in Python iff they have the same chain in C++
-    for u in range(0, len(py_chains), 20):
-        for v in range(0, len(py_chains), 20):
-            py_same = py_g.is_same_chain(u, v)
-            cpp_same = cpp_g.is_same_chain(u, v)
-            assert (
-                py_same == cpp_same
-            ), f"Mismatch for pair ({u}, {v}): py={py_same}, cpp={cpp_same}"

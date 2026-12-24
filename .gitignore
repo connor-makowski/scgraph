@@ -11,3 +11,6 @@ ignore
 .nox
 .pytest_cache
 dist/
+bench-results/
+.vscode
+/reducer/

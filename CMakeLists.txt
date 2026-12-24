@@ -8,7 +8,7 @@ project(scgraph LANGUAGES CXX)
 # -----------------------------
 # Find Packages
 # -----------------------------
-find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module)
 find_package(nanobind CONFIG REQUIRED)
 
 # -----------------------------
@@ -30,19 +30,41 @@ endif()
 # -----------------------------
 # Graph module
 # -----------------------------
+# NOMINSIZE: without it, nanobind adds -Os (/Os with MSVC) after the flags above, and the
+# compiler then optimises every file for size, not for speed
 nanobind_add_module(
     cpp
     STABLE_ABI
+    NOMINSIZE
     scgraph/cpp/bindings/graph_bindings.cpp
+    scgraph/cpp/bindings/geograph_bindings.cpp
+    scgraph/cpp/bindings/pipelines_bindings.cpp
     scgraph/cpp/src/graph.cpp
+    scgraph/cpp/src/route_weights.cpp
     scgraph/cpp/src/graph_utils.cpp
     scgraph/cpp/src/graph_reducer.cpp
+    scgraph/cpp/src/graph_reduction.cpp
+    scgraph/cpp/src/searches_in_chain.cpp
     scgraph/cpp/src/contraction_hierarchies.cpp
     scgraph/cpp/src/transit_node_routing.cpp
+    scgraph/cpp/src/snap_index.cpp
+    scgraph/cpp/src/edge_selection.cpp
+    scgraph/cpp/src/metric_weights.cpp
+    scgraph/cpp/src/pareto_paths.cpp
+    scgraph/cpp/src/kept_node_graph.cpp
 )
+# No fused multiply-add (ARM compilers fuse by default), so that the comparison of the
+# candidates in double rounds as the Python expression does and both versions of
+# OrderedSnapIndex give the same answers;
+# likewise for the kernels of the pipelines, of the metrics and of the Pareto paths, and for
+# the great-circle heuristic of A* in graph.cpp, which must round as their Python twins
+if(NOT MSVC)
+    set_source_files_properties(scgraph/cpp/src/graph.cpp scgraph/cpp/src/snap_index.cpp scgraph/cpp/bindings/pipelines_bindings.cpp scgraph/cpp/src/metric_weights.cpp scgraph/cpp/src/pareto_paths.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
 install(TARGETS cpp DESTINATION scgraph)
 
 # -----------------------------
 # Install Python package files
 # -----------------------------
-install(DIRECTORY scgraph DESTINATION . FILES_MATCHING PATTERN "*.py")
+# The pattern *.csv installs the files of the validation cases, which the code reads at run time
+install(DIRECTORY scgraph DESTINATION . FILES_MATCHING PATTERN "*.py" PATTERN "*.csv")

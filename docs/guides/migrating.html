@@ -1,0 +1,951 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="generator" content="pdoc 16.0.0"/>
+    <title>guides.migrating API documentation</title>
+
+    <style>/*! * Bootstrap Reboot v5.0.0 (https://getbootstrap.com/) * Copyright 2011-2021 The Bootstrap Authors * Copyright 2011-2021 Twitter, Inc. * Licensed under MIT (https://github.com/twbs/bootstrap/blob/main/LICENSE) * Forked from Normalize.css, licensed MIT (https://github.com/necolas/normalize.css/blob/master/LICENSE.md) */*,::after,::before{box-sizing:border-box}@media (prefers-reduced-motion:no-preference){:root{scroll-behavior:smooth}}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans","Liberation Sans",sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:1rem;font-weight:400;line-height:1.5;color:#212529;background-color:#fff;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}hr{margin:1rem 0;color:inherit;background-color:currentColor;border:0;opacity:.25}hr:not([size]){height:1px}h1,h2,h3,h4,h5,h6{margin-top:0;margin-bottom:.5rem;font-weight:500;line-height:1.2}h1{font-size:calc(1.375rem + 1.5vw)}@media (min-width:1200px){h1{font-size:2.5rem}}h2{font-size:calc(1.325rem + .9vw)}@media (min-width:1200px){h2{font-size:2rem}}h3{font-size:calc(1.3rem + .6vw)}@media (min-width:1200px){h3{font-size:1.75rem}}h4{font-size:calc(1.275rem + .3vw)}@media (min-width:1200px){h4{font-size:1.5rem}}h5{font-size:1.25rem}h6{font-size:1rem}p{margin-top:0;margin-bottom:1rem}abbr[data-bs-original-title],abbr[title]{-webkit-text-decoration:underline dotted;text-decoration:underline dotted;cursor:help;-webkit-text-decoration-skip-ink:none;text-decoration-skip-ink:none}address{margin-bottom:1rem;font-style:normal;line-height:inherit}ol,ul{padding-left:2rem}dl,ol,ul{margin-top:0;margin-bottom:1rem}ol ol,ol ul,ul ol,ul ul{margin-bottom:0}dt{font-weight:700}dd{margin-bottom:.5rem;margin-left:0}blockquote{margin:0 0 1rem}b,strong{font-weight:bolder}small{font-size:.875em}mark{padding:.2em;background-color:#fcf8e3}sub,sup{position:relative;font-size:.75em;line-height:0;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}a{color:#0d6efd;text-decoration:underline}a:hover{color:#0a58ca}a:not([href]):not([class]),a:not([href]):not([class]):hover{color:inherit;text-decoration:none}code,kbd,pre,samp{font-family:SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;font-size:1em;direction:ltr;unicode-bidi:bidi-override}pre{display:block;margin-top:0;margin-bottom:1rem;overflow:auto;font-size:.875em}pre code{font-size:inherit;color:inherit;word-break:normal}code{font-size:.875em;color:#d63384;word-wrap:break-word}a>code{color:inherit}kbd{padding:.2rem .4rem;font-size:.875em;color:#fff;background-color:#212529;border-radius:.2rem}kbd kbd{padding:0;font-size:1em;font-weight:700}figure{margin:0 0 1rem}img,svg{vertical-align:middle}table{caption-side:bottom;border-collapse:collapse}caption{padding-top:.5rem;padding-bottom:.5rem;color:#6c757d;text-align:left}th{text-align:inherit;text-align:-webkit-match-parent}tbody,td,tfoot,th,thead,tr{border-color:inherit;border-style:solid;border-width:0}label{display:inline-block}button{border-radius:0}button:focus:not(:focus-visible){outline:0}button,input,optgroup,select,textarea{margin:0;font-family:inherit;font-size:inherit;line-height:inherit}button,select{text-transform:none}[role=button]{cursor:pointer}select{word-wrap:normal}select:disabled{opacity:1}[list]::-webkit-calendar-picker-indicator{display:none}[type=button],[type=reset],[type=submit],button{-webkit-appearance:button}[type=button]:not(:disabled),[type=reset]:not(:disabled),[type=submit]:not(:disabled),button:not(:disabled){cursor:pointer}::-moz-focus-inner{padding:0;border-style:none}textarea{resize:vertical}fieldset{min-width:0;padding:0;margin:0;border:0}legend{float:left;width:100%;padding:0;margin-bottom:.5rem;font-size:calc(1.275rem + .3vw);line-height:inherit}@media (min-width:1200px){legend{font-size:1.5rem}}legend+*{clear:left}::-webkit-datetime-edit-day-field,::-webkit-datetime-edit-fields-wrapper,::-webkit-datetime-edit-hour-field,::-webkit-datetime-edit-minute,::-webkit-datetime-edit-month-field,::-webkit-datetime-edit-text,::-webkit-datetime-edit-year-field{padding:0}::-webkit-inner-spin-button{height:auto}[type=search]{outline-offset:-2px;-webkit-appearance:textfield}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-color-swatch-wrapper{padding:0}::file-selector-button{font:inherit}::-webkit-file-upload-button{font:inherit;-webkit-appearance:button}output{display:inline-block}iframe{border:0}summary{display:list-item;cursor:pointer}progress{vertical-align:baseline}[hidden]{display:none!important}</style>
+    <style>/*! syntax-highlighting.css */pre{line-height:125%;}span.linenos{color:inherit; background-color:transparent; padding-left:5px; padding-right:20px;}.pdoc-code .hll{background-color:#ffffcc}.pdoc-code{background:#f8f8f8;}.pdoc-code .c{color:#3D7B7B; font-style:italic}.pdoc-code .err{border:1px solid #FF0000}.pdoc-code .k{color:#008000; font-weight:bold}.pdoc-code .o{color:#666666}.pdoc-code .ch{color:#3D7B7B; font-style:italic}.pdoc-code .cm{color:#3D7B7B; font-style:italic}.pdoc-code .cp{color:#9C6500}.pdoc-code .cpf{color:#3D7B7B; font-style:italic}.pdoc-code .c1{color:#3D7B7B; font-style:italic}.pdoc-code .cs{color:#3D7B7B; font-style:italic}.pdoc-code .gd{color:#A00000}.pdoc-code .ge{font-style:italic}.pdoc-code .gr{color:#E40000}.pdoc-code .gh{color:#000080; font-weight:bold}.pdoc-code .gi{color:#008400}.pdoc-code .go{color:#717171}.pdoc-code .gp{color:#000080; font-weight:bold}.pdoc-code .gs{font-weight:bold}.pdoc-code .gu{color:#800080; font-weight:bold}.pdoc-code .gt{color:#0044DD}.pdoc-code .kc{color:#008000; font-weight:bold}.pdoc-code .kd{color:#008000; font-weight:bold}.pdoc-code .kn{color:#008000; font-weight:bold}.pdoc-code .kp{color:#008000}.pdoc-code .kr{color:#008000; font-weight:bold}.pdoc-code .kt{color:#B00040}.pdoc-code .m{color:#666666}.pdoc-code .s{color:#BA2121}.pdoc-code .na{color:#687822}.pdoc-code .nb{color:#008000}.pdoc-code .nc{color:#0000FF; font-weight:bold}.pdoc-code .no{color:#880000}.pdoc-code .nd{color:#AA22FF}.pdoc-code .ni{color:#717171; font-weight:bold}.pdoc-code .ne{color:#CB3F38; font-weight:bold}.pdoc-code .nf{color:#0000FF}.pdoc-code .nl{color:#767600}.pdoc-code .nn{color:#0000FF; font-weight:bold}.pdoc-code .nt{color:#008000; font-weight:bold}.pdoc-code .nv{color:#19177C}.pdoc-code .ow{color:#AA22FF; font-weight:bold}.pdoc-code .w{color:#bbbbbb}.pdoc-code .mb{color:#666666}.pdoc-code .mf{color:#666666}.pdoc-code .mh{color:#666666}.pdoc-code .mi{color:#666666}.pdoc-code .mo{color:#666666}.pdoc-code .sa{color:#BA2121}.pdoc-code .sb{color:#BA2121}.pdoc-code .sc{color:#BA2121}.pdoc-code .dl{color:#BA2121}.pdoc-code .sd{color:#BA2121; font-style:italic}.pdoc-code .s2{color:#BA2121}.pdoc-code .se{color:#AA5D1F; font-weight:bold}.pdoc-code .sh{color:#BA2121}.pdoc-code .si{color:#A45A77; font-weight:bold}.pdoc-code .sx{color:#008000}.pdoc-code .sr{color:#A45A77}.pdoc-code .s1{color:#BA2121}.pdoc-code .ss{color:#19177C}.pdoc-code .bp{color:#008000}.pdoc-code .fm{color:#0000FF}.pdoc-code .vc{color:#19177C}.pdoc-code .vg{color:#19177C}.pdoc-code .vi{color:#19177C}.pdoc-code .vm{color:#19177C}.pdoc-code .il{color:#666666}</style>
+    <style>/*! theme.css */:root{--pdoc-background:#fff;}.pdoc{--text:#212529;--muted:#6c757d;--link:#3660a5;--link-hover:#1659c5;--code:#f8f8f8;--active:#fff598;--accent:#eee;--accent2:#c1c1c1;--nav-hover:rgba(255, 255, 255, 0.5);--name:#0066BB;--def:#008800;--annotation:#007020;}</style>
+    <style>/*! layout.css */html, body{width:100%;height:100%;}html, main{scroll-behavior:smooth;}body{background-color:var(--pdoc-background);}@media (max-width:769px){#navtoggle{cursor:pointer;position:absolute;width:50px;height:40px;top:1rem;right:1rem;border-color:var(--text);color:var(--text);display:flex;opacity:0.8;z-index:999;}#navtoggle:hover{opacity:1;}#togglestate + div{display:none;}#togglestate:checked + div{display:inherit;}main, header{padding:2rem 3vw;}header + main{margin-top:-3rem;}.git-button{display:none !important;}nav input[type="search"]{max-width:77%;}nav input[type="search"]:first-child{margin-top:-6px;}nav input[type="search"]:valid ~ *{display:none !important;}}@media (min-width:770px){:root{--sidebar-width:clamp(12.5rem, 28vw, 22rem);}nav{position:fixed;overflow:auto;height:100vh;width:var(--sidebar-width);}main, header{padding:3rem 2rem 3rem calc(var(--sidebar-width) + 3rem);width:calc(54rem + var(--sidebar-width));max-width:100%;}header + main{margin-top:-4rem;}#navtoggle{display:none;}}#togglestate{position:absolute;height:0;opacity:0;}nav.pdoc{--pad:clamp(0.5rem, 2vw, 1.75rem);--indent:1.5rem;background-color:var(--accent);border-right:1px solid var(--accent2);box-shadow:0 0 20px rgba(50, 50, 50, .2) inset;padding:0 0 0 var(--pad);overflow-wrap:anywhere;scrollbar-width:thin; scrollbar-color:var(--accent2) transparent; z-index:1}nav.pdoc::-webkit-scrollbar{width:.4rem; }nav.pdoc::-webkit-scrollbar-thumb{background-color:var(--accent2); }nav.pdoc > div{padding:var(--pad) 0;}nav.pdoc .module-list-button{display:inline-flex;align-items:center;color:var(--text);border-color:var(--muted);margin-bottom:1rem;}nav.pdoc .module-list-button:hover{border-color:var(--text);}nav.pdoc input[type=search]{display:block;outline-offset:0;width:calc(100% - var(--pad));}nav.pdoc .logo{max-width:calc(100% - var(--pad));max-height:35vh;display:block;margin:0 auto 1rem;transform:translate(calc(-.5 * var(--pad)), 0);}nav.pdoc ul{list-style:none;padding-left:0;}nav.pdoc > div > ul{margin-left:calc(0px - var(--pad));}nav.pdoc li a{padding:.2rem 0 .2rem calc(var(--pad) + var(--indent));}nav.pdoc > div > ul > li > a{padding-left:var(--pad);}nav.pdoc li{transition:all 100ms;}nav.pdoc li:hover{background-color:var(--nav-hover);}nav.pdoc a, nav.pdoc a:hover{color:var(--text);}nav.pdoc a{display:block;}nav.pdoc > h2:first-of-type{margin-top:1.5rem;}nav.pdoc .class:before{content:"class ";color:var(--muted);}nav.pdoc .function:after{content:"()";color:var(--muted);}nav.pdoc footer:before{content:"";display:block;width:calc(100% - var(--pad));border-top:solid var(--accent2) 1px;margin-top:1.5rem;padding-top:.5rem;}nav.pdoc footer{font-size:small;}</style>
+    <style>/*! content.css */.pdoc{color:var(--text);box-sizing:border-box;line-height:1.5;background:none;}.pdoc .pdoc-button{cursor:pointer;display:inline-block;border:solid black 1px;border-radius:2px;font-size:.75rem;padding:calc(0.5em - 1px) 1em;transition:100ms all;}.pdoc .alert{padding:1rem 1rem 1rem calc(1.5rem + 24px);border:1px solid transparent;border-radius:.25rem;background-repeat:no-repeat;background-position:.75rem center;margin-bottom:1rem;}.pdoc .alert > em{display:none;}.pdoc .alert > *:last-child{margin-bottom:0;}.pdoc .alert.note{color:#084298;background-color:#cfe2ff;border-color:#b6d4fe;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23084298%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M8%2016A8%208%200%201%200%208%200a8%208%200%200%200%200%2016zm.93-9.412-1%204.705c-.07.34.029.533.304.533.194%200%20.487-.07.686-.246l-.088.416c-.287.346-.92.598-1.465.598-.703%200-1.002-.422-.808-1.319l.738-3.468c.064-.293.006-.399-.287-.47l-.451-.081.082-.381%202.29-.287zM8%205.5a1%201%200%201%201%200-2%201%201%200%200%201%200%202z%22/%3E%3C/svg%3E");}.pdoc .alert.tip{color:#0a3622;background-color:#d1e7dd;border-color:#a3cfbb;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%230a3622%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M2%206a6%206%200%201%201%2010.174%204.31c-.203.196-.359.4-.453.619l-.762%201.769A.5.5%200%200%201%2010.5%2013a.5.5%200%200%201%200%201%20.5.5%200%200%201%200%201l-.224.447a1%201%200%200%201-.894.553H6.618a1%201%200%200%201-.894-.553L5.5%2015a.5.5%200%200%201%200-1%20.5.5%200%200%201%200-1%20.5.5%200%200%201-.46-.302l-.761-1.77a2%202%200%200%200-.453-.618A5.98%205.98%200%200%201%202%206m6-5a5%205%200%200%200-3.479%208.592c.263.254.514.564.676.941L5.83%2012h4.342l.632-1.467c.162-.377.413-.687.676-.941A5%205%200%200%200%208%201%22/%3E%3C/svg%3E");}.pdoc .alert.important{color:#055160;background-color:#cff4fc;border-color:#9eeaf9;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23055160%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M2%200a2%202%200%200%200-2%202v12a2%202%200%200%200%202%202h12a2%202%200%200%200%202-2V2a2%202%200%200%200-2-2zm6%204c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%204.995A.905.905%200%200%201%208%204m.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2%22/%3E%3C/svg%3E");}.pdoc .alert.warning{color:#664d03;background-color:#fff3cd;border-color:#ffecb5;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23664d03%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M8.982%201.566a1.13%201.13%200%200%200-1.96%200L.165%2013.233c-.457.778.091%201.767.98%201.767h13.713c.889%200%201.438-.99.98-1.767L8.982%201.566zM8%205c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%205.995A.905.905%200%200%201%208%205zm.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2z%22/%3E%3C/svg%3E");}.pdoc .alert.caution{color:#842029;background-color:#f8d7da;border-color:#f5c2c7;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23842029%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M11.46.146A.5.5%200%200%200%2011.107%200H4.893a.5.5%200%200%200-.353.146L.146%204.54A.5.5%200%200%200%200%204.893v6.214a.5.5%200%200%200%20.146.353l4.394%204.394a.5.5%200%200%200%20.353.146h6.214a.5.5%200%200%200%20.353-.146l4.394-4.394a.5.5%200%200%200%20.146-.353V4.893a.5.5%200%200%200-.146-.353zM8%204c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%204.995A.905.905%200%200%201%208%204m.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2%22/%3E%3C/svg%3E");}.pdoc .alert.danger{color:#842029;background-color:#f8d7da;border-color:#f5c2c7;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23842029%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M5.52.359A.5.5%200%200%201%206%200h4a.5.5%200%200%201%20.474.658L8.694%206H12.5a.5.5%200%200%201%20.395.807l-7%209a.5.5%200%200%201-.873-.454L6.823%209.5H3.5a.5.5%200%200%201-.48-.641l2.5-8.5z%22/%3E%3C/svg%3E");}.pdoc .visually-hidden{position:absolute !important;width:1px !important;height:1px !important;padding:0 !important;margin:-1px !important;overflow:hidden !important;clip:rect(0, 0, 0, 0) !important;white-space:nowrap !important;border:0 !important;}.pdoc h1, .pdoc h2, .pdoc h3{font-weight:300;margin:.3em 0;padding:.2em 0;}.pdoc > section:not(.module-info) h1{font-size:1.5rem;font-weight:500;}.pdoc > section:not(.module-info) h2{font-size:1.4rem;font-weight:500;}.pdoc > section:not(.module-info) h3{font-size:1.3rem;font-weight:500;}.pdoc > section:not(.module-info) h4{font-size:1.2rem;}.pdoc > section:not(.module-info) h5{font-size:1.1rem;}.pdoc a{text-decoration:none;color:var(--link);}.pdoc a:hover{color:var(--link-hover);}.pdoc blockquote{margin-left:2rem;}.pdoc pre{border-top:1px solid var(--accent2);border-bottom:1px solid var(--accent2);margin-top:0;margin-bottom:1em;padding:.5rem 0 .5rem .5rem;overflow-x:auto;background-color:var(--code);}.pdoc code{color:var(--text);padding:.2em .4em;margin:0;font-size:85%;background-color:var(--accent);border-radius:6px;}.pdoc a > code{color:inherit;}.pdoc pre > code{display:inline-block;font-size:inherit;background:none;border:none;padding:0;}.pdoc > section:not(.module-info){margin-bottom:1.5rem;}.pdoc .modulename{margin-top:0;font-weight:bold;}.pdoc .modulename a{color:var(--link);transition:100ms all;}.pdoc .git-button{float:right;border:solid var(--link) 1px;}.pdoc .git-button:hover{background-color:var(--link);color:var(--pdoc-background);}.view-source-toggle-state,.view-source-toggle-state ~ .pdoc-code{display:none;}.view-source-toggle-state:checked ~ .pdoc-code{display:block;}.view-source-button{display:inline-block;float:right;font-size:.75rem;line-height:1.5rem;color:var(--muted);padding:0 .4rem 0 1.3rem;cursor:pointer;text-indent:-2px;}.view-source-button > span{visibility:hidden;}.module-info .view-source-button{float:none;display:flex;justify-content:flex-end;margin:-1.2rem .4rem -.2rem 0;}.view-source-button::before{position:absolute;content:"View Source";display:list-item;list-style-type:disclosure-closed;}.view-source-toggle-state:checked ~ .attr .view-source-button::before,.view-source-toggle-state:checked ~ .view-source-button::before{list-style-type:disclosure-open;}.pdoc .docstring{margin-bottom:1.5rem;}.pdoc section:not(.module-info) .docstring{margin-left:clamp(0rem, 5vw - 2rem, 1rem);}.pdoc .docstring .pdoc-code{margin-left:1em;margin-right:1em;}.pdoc h1:target,.pdoc h2:target,.pdoc h3:target,.pdoc h4:target,.pdoc h5:target,.pdoc h6:target,.pdoc .pdoc-code > pre > span:target{background-color:var(--active);box-shadow:-1rem 0 0 0 var(--active);}.pdoc .pdoc-code > pre > span:target{display:block;}.pdoc div:target > .attr,.pdoc section:target > .attr,.pdoc dd:target > a{background-color:var(--active);}.pdoc *{scroll-margin:2rem;}.pdoc .pdoc-code .linenos{user-select:none;}.pdoc .attr:hover{filter:contrast(0.95);}.pdoc section, .pdoc .classattr{position:relative;}.pdoc .headerlink{--width:clamp(1rem, 3vw, 2rem);position:absolute;top:0;left:calc(0rem - var(--width));transition:all 100ms ease-in-out;opacity:0;}.pdoc .headerlink::before{content:"#";display:block;text-align:center;width:var(--width);height:2.3rem;line-height:2.3rem;font-size:1.5rem;}.pdoc .attr:hover ~ .headerlink,.pdoc *:target > .headerlink,.pdoc .headerlink:hover{opacity:1;}.pdoc .attr{display:block;margin:.5rem 0 .5rem;padding:.4rem .4rem .4rem 1rem;background-color:var(--accent);overflow-x:auto;}.pdoc .classattr{margin-left:2rem;}.pdoc .decorator-deprecated{color:#842029;}.pdoc .decorator-deprecated ~ span{filter:grayscale(1) opacity(0.8);}.pdoc .name{color:var(--name);font-weight:bold;}.pdoc .def{color:var(--def);font-weight:bold;}.pdoc .signature{background-color:transparent;}.pdoc .param, .pdoc .return-annotation{white-space:pre;}.pdoc .signature.multiline .param{display:block;}.pdoc .signature.condensed .param{display:inline-block;}.pdoc .annotation{color:var(--annotation);}.pdoc .view-value-toggle-state,.pdoc .view-value-toggle-state ~ .default_value{display:none;}.pdoc .view-value-toggle-state:checked ~ .default_value{display:inherit;}.pdoc .view-value-button{font-size:.5rem;vertical-align:middle;border-style:dashed;margin-top:-0.1rem;}.pdoc .view-value-button:hover{background:white;}.pdoc .view-value-button::before{content:"show";text-align:center;width:2.2em;display:inline-block;}.pdoc .view-value-toggle-state:checked ~ .view-value-button::before{content:"hide";}.pdoc .inherited{margin-left:2rem;}.pdoc .inherited dt{font-weight:700;}.pdoc .inherited dt, .pdoc .inherited dd{display:inline;margin-left:0;margin-bottom:.5rem;}.pdoc .inherited dd:not(:last-child):after{content:", ";}.pdoc .inherited .class:before{content:"class ";}.pdoc .inherited .function a:after{content:"()";}.pdoc .search-result .docstring{overflow:auto;max-height:25vh;}.pdoc .search-result.focused > .attr{background-color:var(--active);}.pdoc .attribution{margin-top:2rem;display:block;opacity:0.5;transition:all 200ms;filter:grayscale(100%);}.pdoc .attribution:hover{opacity:1;filter:grayscale(0%);}.pdoc .attribution img{margin-left:5px;height:27px;vertical-align:bottom;width:50px;transition:all 200ms;}.pdoc table{display:block;width:max-content;max-width:100%;overflow:auto;margin-bottom:1rem;}.pdoc table th{font-weight:600;}.pdoc table th, .pdoc table td{padding:6px 13px;border:1px solid var(--accent2);}</style>
+    <style>/*! custom.css */</style></head>
+<body>
+    <nav class="pdoc">
+        <label id="navtoggle" for="togglestate" class="pdoc-button"><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'><path stroke-linecap='round' stroke="currentColor" stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/></svg></label>
+        <input id="togglestate" type="checkbox" aria-hidden="true" tabindex="-1">
+        <div>            <a class="pdoc-button module-list-button" href="../guides.html">
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-box-arrow-in-left" viewBox="0 0 16 16">
+  <path fill-rule="evenodd" d="M10 3.5a.5.5 0 0 0-.5-.5h-8a.5.5 0 0 0-.5.5v9a.5.5 0 0 0 .5.5h8a.5.5 0 0 0 .5-.5v-2a.5.5 0 0 1 1 0v2A1.5 1.5 0 0 1 9.5 14h-8A1.5 1.5 0 0 1 0 12.5v-9A1.5 1.5 0 0 1 1.5 2h8A1.5 1.5 0 0 1 11 3.5v2a.5.5 0 0 1-1 0v-2z"/>
+  <path fill-rule="evenodd" d="M4.146 8.354a.5.5 0 0 1 0-.708l3-3a.5.5 0 1 1 .708.708L5.707 7.5H14.5a.5.5 0 0 1 0 1H5.707l2.147 2.146a.5.5 0 0 1-.708.708l-3-3z"/>
+</svg>                &nbsp;guides</a>
+
+
+            <input type="search" placeholder="Search..." role="searchbox" aria-label="search"
+                   pattern=".+" required>
+
+            <h2>Contents</h2>
+            <ul>
+  <li><a href="#migrating-from-36-to-40">Migrating from 3.6 to 4.0</a>
+  <ul>
+    <li><a href="#moved-modules">Moved Modules</a></li>
+    <li><a href="#deprecated-networks-of-scgraph-360">Deprecated Networks of scgraph 3.6.0</a></li>
+  </ul></li>
+</ul>
+
+
+
+
+<footer>
+<select id="version-selector">
+    <option value="latest">latest</option>
+</select>
+<script>
+    var split_at = "/docs/";
+    if (window.location.href.includes('github.io')) {
+        split_at = "github.io/scgraph/";
+    }
+    var base_url = window.location.href.split(split_at)[0] + split_at;
+
+    // Set the currently selected option to be equivalent to that of the url version.
+    var version = 'latest';
+    var version_path = window.location.href.split(split_at)[1];
+    if (version_path && version_path.includes('/')) {
+        var potential_version = version_path.split('/')[0];
+        if (potential_version.match(/^\d+\.\d+\.\d+$/)) {
+            version = potential_version;
+        }
+    }
+
+    var selector = document.getElementById('version-selector');
+
+    function populateVersions(versions) {
+        selector.innerHTML = '<option value="latest">latest</option>';
+        versions.forEach(function(v) {
+            var opt = document.createElement('option');
+            opt.value = v;
+            opt.textContent = v;
+            selector.appendChild(opt);
+        });
+        selector.value = version;
+    }
+
+    // Load versions.js via script tag (works seamlessly across file://, localhost, and GitHub Pages with zero CORS restrictions)
+    var script = document.createElement('script');
+    script.src = base_url + 'versions.js';
+    script.onload = function() {
+        if (window.DOC_VERSIONS) {
+            populateVersions(window.DOC_VERSIONS);
+        }
+    };
+    script.onerror = function() {
+        // Fallback to fetch versions.json if versions.js is not loaded
+        fetch(base_url + 'versions.json')
+            .then(function(r) { return r.json(); })
+            .then(populateVersions)
+            .catch(function(e) { console.warn('Could not load doc versions:', e); });
+    };
+    document.head.appendChild(script);
+
+    selector.onchange = function() {
+        var selectedVersion = this.value;
+        var new_url = (selectedVersion === 'latest') ? '' : selectedVersion + '/';
+        var url = window.location.href.split(split_at)[0] + split_at + new_url + 'index.html';
+        window.location.href = url;
+    };
+</script>
+</footer>
+
+        <a class="attribution" title="pdoc: Python API documentation generator" href="https://pdoc.dev" target="_blank">
+            built with <span class="visually-hidden">pdoc</span><img
+                alt="pdoc logo"
+                src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20role%3D%22img%22%20aria-label%3D%22pdoc%20logo%22%20width%3D%22300%22%20height%3D%22160%22%20viewBox%3D%220%200%20150%2080%22%3E%3Ctitle%3Epdoc%3C/title%3E%3Cpath%20d%3D%22M132.316%2048.886c.276-4.679%202.342-6.698%204.409-7.982s4.27-1.165%206.751-1.055c1.586.07%203.044.156%204.222-.482%201.142-.619%202.026-1.932%202.162-3.739.268-3.576-1.929-5.368-5.006-5.551s-7.599.524-10.517%201.606c-4.455%201.652-8.588%206.606-9.552%208.992s-2.342%206.193-1.745%2010.873%202.664%209.221%205.878%2011.79%205.878%203.808%2010.103%204.312%203.444.229%206.062.229%205.006-2.202%204.914-4.909-2.296-5.001-4.501-4.863-3.077.505-5.281.229-7.715-2.064-7.899-9.451z%22%20fill%3D%22%23198754%22/%3E%3Ccircle%20cx%3D%22101.504%22%20cy%3D%2248.943%22%20r%3D%2214.208%22%20fill%3D%22none%22%20stroke%3D%22%23198754%22%20stroke-width%3D%229.354%22/%3E%3Cpath%20d%3D%22M87.81.002c-3.637.065-5.001.454-7.014%201.232s-3.443%201.363-6.3%204.282c-1.723%201.76-3.148%205.019-3.776%207.329-.413%201.521-.316%202.63-.316%202.63l-.195%2034.612c.065%205.774-6.755%208.305-9.612%208.37s-9.678-1.038-9.743-9.408%207.128-9.521%208.362-9.521c1.413-.13%202.526-.021%203.718-.016%202.071.009%204.157-.778%204.092-4.671s-4.157-4.736-4.157-4.736c-6.3-.843-11.43%202.206-11.43%202.206S40.917%2038.15%2041.372%2049.634%2051.568%2068.19%2061.311%2068.125s18.316-7.007%2018.445-17.193l.13-22.772c.046-2.291%202.683-3.644%204.476-4.203.745-.232%201.694-.274%201.694-.274l10.457-.13s4.871-.324%207.729-3.114%204.352-6.294%204.352-6.294.974-3.049.13-4.606-.195-1.233-2.792-3.309-8.573-4.477-8.573-4.477S91.447-.063%2087.81.002zM0%2047.169l.065%2028.417S0%2080.127%204.481%2079.997s5.072-3.866%205.049-4.152l-.113-28.482s1.624-7.656%209.937-7.721%2010.002%206.942%2010.002%208.499-.909%2010.51-9.093%2010.51c-.948%200-2.99-.567-4.145-.272-3.919%201-3.194%204.554-3.194%204.554s.065%205.061%207.404%204.996%2018.575-6.034%2018.575-19.074S26.953%2030.04%2019.549%2029.91%201.234%2035.296%200%2047.169z%22%20fill%3D%22%23198754%22/%3E%3Cg%20transform%3D%22matrix%28.325601%200%200%20.325256%20-10.32669%20-45.802786%29%22%3E%3Ccircle%20cx%3D%22297.554%22%20cy%3D%22172.286%22%20r%3D%2216.5%22%20fill%3D%22%23fff%22/%3E%3Cellipse%20cx%3D%22297.709%22%20cy%3D%22172.642%22%20rx%3D%2211.071%22%20ry%3D%2210.871%22%20fill%3D%22%23105a48%22/%3E%3Ccircle%20cx%3D%22304.104%22%20cy%3D%22167.667%22%20r%3D%224.5%22%20fill%3D%22%23fff%22/%3E%3C/g%3E%3Cpath%20d%3D%22M94.661%2017.032l.893-1.476s.99.714%201.916.925%201.575.114%202.955.114l14.565-.162c1.283-.032%203.085-.762%203.02-3.293s-.373-3.503-.373-3.503l1.283-.487s.52.503.877%201.573.309%201.995.292%202.66-.227%201.541-.227%201.541%201.564-.308%202.359-1.038.823-.779%201.489-1.508.812-.86.812-.86.552-.13.877.26.341.957.065%201.46-1.672%202.206-3.247%203.066-2.76%201.427-3.929%201.768-3.848.73-7.063.714l-10.944-.114s-2.143-.081-3.02-.373-2.241-.973-2.598-1.265z%22%20fill%3D%22%23d36d49%22/%3E%3Cg%20fill%3D%22%23105a48%22%3E%3Cellipse%20cx%3D%2293.052%22%20cy%3D%2243.567%22%20rx%3D%22.869%22%20ry%3D%221.014%22%20transform%3D%22rotate%28341.022%29%22/%3E%3Cellipse%20cx%3D%22104.3%22%20cy%3D%22-16.184%22%20rx%3D%22.865%22%20ry%3D%221.009%22%20transform%3D%22rotate%2814.786%29%22/%3E%3C/g%3E%3C/svg%3E"/>
+        </a>
+</div>
+    </nav>
+    <main class="pdoc">
+            <section class="module-info">
+                    <h1 class="modulename">
+<a href="./../guides.html">guides</a><wbr>.migrating    </h1>
+
+                        <div class="docstring"><h1 id="migrating-from-36-to-40">Migrating from 3.6 to 4.0</h1>
+
+<p>This page lists what release 4.0 changes for a user of scgraph 3.6, and what to write in place of each call.</p>
+
+<table>
+<thead>
+<tr>
+  <th>What changes</th>
+  <th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>GeoGraph.get_shortest_path</code> is renamed <code>get_route</code>: the call returns a route, with its length and its weights. A call to <code>get_shortest_path</code> raises an <code>AttributeError</code>. <code>get_shortest_path</code> of <code>CHGraph</code> and <code>TNRGraph</code> keeps its name: it takes two node ids and returns a path</td>
+  <td>Write <code>geograph.get_route(origin, destination)</code></td>
+</tr>
+<tr>
+  <td><code>GridGraph.get_shortest_path(origin_node, destination_node)</code> is renamed <code>get_route(origin, destination)</code>: it takes two points and returns a route, as <code>GeoGraph.get_route</code> does. Its other arguments and the keys of its result keep their names. A call to <code>get_shortest_path</code> raises an <code>AttributeError</code></td>
+  <td>Write <code>grid.get_route(origin={"x": 2, "y": 10}, destination={"x": 18, "y": 10})</code></td>
+</tr>
+<tr>
+  <td><code>GridGraph.get_route</code> gives each point of <code>coordinate_path</code> as a tuple <code>(x, y)</code>, as <code>GeoGraph.get_route</code> does. Release 3.6 gave a dict <code>{"x": x, "y": y}</code> by default</td>
+  <td>Pass <code>output_coordinate_path="list_of_dicts"</code> to get dicts</td>
+</tr>
+<tr>
+  <td><code>GeoGraph.distance_matrix</code> is renamed <code>get_weight_matrix</code>: the matrix holds the weight of the route of each pair, in the metric of the call. Its values do not change, except for two points that snap to one node or take a direct straight line (see below). A call to <code>distance_matrix</code> raises an <code>AttributeError</code>. <code>silent</code> is removed. The call no longer keeps the shortest path trees of its origins, so its memory is freed when it returns</td>
+  <td>Write <code>geograph.get_weight_matrix(points)</code>. For many later queries from one origin, call <code>get_route</code> with <code>algorithm_fn="cached_shortest_path"</code>: its first query from the origin builds the tree</td>
+</tr>
+<tr>
+  <td>The key <code>distance_matrix</code> of a shortest path tree is renamed <code>weights</code>: it holds the weight of the shortest path to each node, not a matrix. <code>Graph.get_shortest_path_tree</code> and <code>Graph.get_cache</code> return it, and <code>Graph.get_tree_path</code> and <code>Graph.set_cache</code> read it. <code>GridGraph.import_object</code> still reads a file of 3.6</td>
+  <td>Write <code>tree["weights"]</code></td>
+</tr>
+<tr>
+  <td>The <code>predecessors</code> and the <code>weights</code> of a shortest path tree are <code>array.array</code> objects, in both builds. Release 3.6 gave lists, which take three to six times more memory. An array reads as a list: <code>tree["weights"][node_id]</code>, a loop and <code>len</code> do not change. But an array is never equal to a list, and the module <code>json</code> does not write it. <code>Graph.get_tree_path</code> and <code>Graph.set_cache</code> also take a tree with lists, such as a tree of a JSON file</td>
+  <td>Write <code>list(tree["weights"])</code> where you need a list. <code>numpy.asarray(tree["weights"])</code> copies nothing</td>
+</tr>
+<tr>
+  <td>In the matrix, two different points that snap to one node no longer get 0, and two points closer to each other than to their snapped nodes take the straight line between them, as in <code>get_route</code>. Release 3.6 gave 0 for two points on one node, and the network route plus both off-graph legs (or <code>None</code>) for two nearby points on different nodes</td>
+  <td>Nothing. A matrix of points that are far apart does not change</td>
+</tr>
+<tr>
+  <td>The seven networks of 3.6 (<code>marnet</code>, <code>us_freeway</code>, ...) are deprecated. They still load, with the same results and a <code>DeprecationWarning</code></td>
+  <td>Load the network that replaces it, in the table below. Its lengths differ, because its data is newer</td>
+</tr>
+<tr>
+  <td><code>load_geograph</code> numbers the nodes in another order. Of two routes with the same length, it can return the other one</td>
+  <td><code>geograph.external_node_ids[i]</code> gives the id that node <code>i</code> had in 3.6</td>
+</tr>
+<tr>
+  <td>The first load of a deprecated network converts its <code>&lt;name&gt;.graphjson</code> file into a faster <code>&lt;name&gt;.scgraph</code> file, in the cache</td>
+  <td>To keep the node ids of 3.6, call <code>load_from_graphjson</code> on the <code>&lt;name&gt;.graphjson</code> file of the cache</td>
+</tr>
+<tr>
+  <td>The <code>.scgraph</code> file rounds the coordinates of a deprecated network to 1e-7 degree</td>
+  <td>Nothing: a node moves by less than 1 cm</td>
+</tr>
+<tr>
+  <td>A route on <code>world_highways_and_marnet</code> starts and ends at the closest node. On its replacement, it uses the closest road node</td>
+  <td>Pass <code>snap_to_node_modes=["road", "sea", "port"]</code> to <code>get_route</code> to use the closest node of these node modes</td>
+</tr>
+<tr>
+  <td><code>GeoGraph.get_route</code> and <code>GeoGraph.get_weight_matrix</code> take their options by keyword</td>
+  <td>Write <code>get_route(origin, destination, output_length_units="mi")</code> and <code>get_weight_matrix(origins, destinations, output_length_units="mi")</code></td>
+</tr>
+<tr>
+  <td><code>CHGraph</code>, <code>TNRGraph</code>, <code>create_contraction_hierarchy</code> and <code>create_tnr_hierarchy</code> take their options by keyword, with the same names in both builds. <code>settled_limit</code> and <code>num_transit_nodes</code> must be between <code>0</code> and <code>2**31 - 1</code> (<code>2147483647</code>) in both builds; release 3.6 accepted larger integers in pure Python and raised <code>TypeError</code> with the C++ extension, where 4.0 raises <code>ValueError</code></td>
+  <td>Write <code>TNRGraph(graph, num_transit_nodes=100)</code> with counts up to <code>2147483647</code></td>
+</tr>
+<tr>
+  <td><code>CHGraph</code> and <code>TNRGraph</code> are now read-only: they no longer expose <code>add_node</code>, <code>add_edge</code>, <code>remove_node</code> or <code>remove_edge</code>. Loading a <code>.chjson</code> or <code>.tnrjson</code> file requires <code>len(original_graph) == nodes_count</code>, so a file saved in 3.6 after <code>add_node</code> raises <code>ValueError</code></td>
+  <td>Edit the <code>Graph</code> or <code>GeoGraph</code> instead, and rebuild any hierarchy saved in 3.6 after <code>add_node</code>. Edits drop the built hierarchy in O(1), and the next query or <code>prepare()</code> rebuilds it lazily with the same settings</td>
+</tr>
+<tr>
+  <td><code>Graph.reduce</code> and <code>GeoGraph.reduce</code> are removed. A call to <code>reduce</code> raises <code>AttributeError</code></td>
+  <td>Call <code>create_reduction()</code> in place of <code>reduce()</code>. It takes <code>iterations</code> as its first argument, as <code>reduce</code> did. Call <code>remove_reduction()</code> in place of <code>reduce(iterations=0)</code></td>
+</tr>
+<tr>
+  <td>A search of <code>Graph</code>, <code>CHGraph</code> and <code>TNRGraph</code> returns the weight of the route under the key <code>weight</code>, not <code>length</code>. The weight is the sum of the weights of the edges, in the unit of the weights: hours, costs or km. <code>result["length"]</code> raises <code>KeyError</code>. A function of <code>@Graph.algorithm</code> or of <code>algorithm_fn</code> returns this key too: <code>GeoGraph.get_route</code> and <code>GridGraph.get_route</code> raise a <code>TypeError</code> when the function returns no <code>weight</code>. A route of <code>GeoGraph</code> and of <code>GridGraph</code> keeps its <code>length</code></td>
+  <td>Read <code>result["weight"]</code>. In a function of your own, return <code>{"path": path, "weight": weight}</code></td>
+</tr>
+<tr>
+  <td>The option <code>length_only</code> of <code>TNRGraph.search</code> is renamed <code>weight_only</code>, and every search of <code>Graph</code>, <code>CHGraph</code> and <code>TNRGraph</code> takes it. A search with <code>length_only</code> raises <code>TypeError</code></td>
+  <td>Write <code>weight_only=True</code></td>
+</tr>
+<tr>
+  <td>The argument <code>distance</code> of <code>Graph.add_edge</code> is renamed <code>weight</code>. A call with <code>distance=</code> raises <code>TypeError</code></td>
+  <td>Write <code>add_edge(origin_id, destination_id, weight=...)</code>, or give the weight by position</td>
+</tr>
+<tr>
+  <td>The argument <code>distance</code> of <code>GeoGraph.add_edge</code> and of <code>GeoGraph.add_coord_edge</code> is renamed <code>length</code>: it is the length of the edge, in <code>geograph_units</code>. A call with <code>distance=</code> raises <code>TypeError</code></td>
+  <td>Write <code>add_edge(origin_id, destination_id, length=...)</code>, or give the length by position. Write <code>add_coord_edge(..., length=...)</code></td>
+</tr>
+<tr>
+  <td>The argument <code>output_units</code> of <code>GeoGraph.get_shortest_path</code>, <code>GeoGraph.distance_matrix</code> (now <code>get_weight_matrix</code>) and <code>GeoGraph.get_path_weight</code> is renamed <code>output_length_units</code>. It converts the length only: a weight in another metric stays in the unit of its metric. A call with <code>output_units</code> raises a <code>TypeError</code>. The error of <code>get_route</code> gives the new name</td>
+  <td>Write <code>output_length_units="mi"</code></td>
+</tr>
+<tr>
+  <td>The arguments <code>origin_node</code> and <code>destination_node</code> of <code>GeoGraph.get_shortest_path</code> are <code>origin</code> and <code>destination</code> in <code>get_route</code>: they hold points, not nodes. A call to <code>get_route</code> with <code>origin_node=</code> raises a <code>TypeError</code> that gives the new name</td>
+  <td>Write <code>get_route(origin=..., destination=...)</code>, or give the two points by position</td>
+</tr>
+<tr>
+  <td>The argument <code>nodes</code> of <code>GeoGraph.distance_matrix</code> (now <code>get_weight_matrix</code>) is renamed <code>origins</code>: it holds the points where the routes start, not nodes. The new argument <code>destinations</code> holds the points where they end; without it, they end at the origins. A call with <code>nodes=</code> raises a <code>TypeError</code></td>
+  <td>Write <code>get_weight_matrix(origins=...)</code>, or give the list by position</td>
+</tr>
+<tr>
+  <td>The argument <code>node_addition_type</code> of <code>GeoGraph.get_shortest_path</code> is renamed <code>origin_snap_type</code> in <code>get_route</code>, and the argument <code>node_addition_type</code> of <code>GeoGraph.add_coord_node</code> is renamed <code>snap_type</code>. Snapping is the step that connects a point to one or more nearby nodes, with a straight leg. The values of the argument do not change. A call of <code>get_route</code> with <code>node_addition_type=</code> raises a <code>TypeError</code> that gives the new name. A call of <code>add_coord_node</code> with it raises the <code>TypeError</code> of Python for an unexpected keyword</td>
+  <td>Write <code>get_route(origin, destination, origin_snap_type="quadrant")</code> and <code>add_coord_node(point, snap_type="quadrant")</code></td>
+</tr>
+<tr>
+  <td>The argument <code>destination_node_addition_type</code> of <code>GeoGraph.get_shortest_path</code> is renamed <code>destination_snap_type</code> in <code>get_route</code>. A call with the old name raises a <code>TypeError</code> that gives the new name</td>
+  <td>Write <code>destination_snap_type="all"</code></td>
+</tr>
+<tr>
+  <td>The argument <code>node_addition_circuity</code> of <code>GeoGraph.get_shortest_path</code> is renamed <code>snap_circuity</code> in <code>get_route</code>. A call with the old name raises a <code>TypeError</code> that gives the new name</td>
+  <td>Write <code>snap_circuity=4</code></td>
+</tr>
+<tr>
+  <td>The argument <code>node_addition_lat_lon_bound</code> of <code>GeoGraph.get_shortest_path</code> is renamed <code>snap_lat_lon_bound</code> in <code>get_route</code>, and the argument <code>lat_lon_bound</code> of <code>GeoGraph.add_coord_node</code> is renamed <code>snap_lat_lon_bound</code> too. A call with an old name raises a <code>TypeError</code>. The error of <code>get_route</code> gives the new name</td>
+  <td>Write <code>snap_lat_lon_bound=5</code>, or give the value of <code>add_coord_node</code> by position</td>
+</tr>
+<tr>
+  <td>The argument <code>auto_lat_lon_bound_max</code> of <code>GeoGraph.get_shortest_path</code> is renamed <code>max_auto_snap_lat_lon_bound</code> in <code>get_route</code>. A call with the old name raises a <code>TypeError</code> that gives the new name</td>
+  <td>Write <code>max_auto_snap_lat_lon_bound=2</code></td>
+</tr>
+<tr>
+  <td>The argument <code>default_node_addition_circuity</code> of <code>GeoGraph</code> and the attribute of the same name are renamed <code>default_snap_circuity</code>. A call with the old name raises a <code>TypeError</code>. A read or a write of the old attribute raises an <code>AttributeError</code> that gives the new name. A graphjson file keeps the old key, so a file of 3.6 loads with its value</td>
+  <td>Write <code>GeoGraph(graph, nodes, default_snap_circuity=4)</code>, and read <code>geograph.default_snap_circuity</code></td>
+</tr>
+<tr>
+  <td><code>GridGraph.get_idx</code> is renamed <code>get_node_id</code>: it returns the id of the node of a cell, not an index. A call to <code>get_idx</code> raises an <code>AttributeError</code></td>
+  <td>Write <code>grid.get_node_id(x, y)</code></td>
+</tr>
+<tr>
+  <td>The argument <code>idx</code> of <code>GridGraph.get_x_y</code> is renamed <code>node_id</code>. A call with <code>idx=</code> raises a <code>TypeError</code></td>
+  <td>Write <code>get_x_y(node_id=...)</code>, or give the id by position</td>
+</tr>
+<tr>
+  <td>The arguments <code>origin_idx</code> and <code>destination_idx</code> of <code>GeoGraph.add_haversine_edge</code> are renamed <code>origin_id</code> and <code>destination_id</code>, as in <code>add_edge</code>. A call with <code>origin_idx=</code> raises a <code>TypeError</code></td>
+  <td>Write <code>add_haversine_edge(origin_id=..., destination_id=...)</code>, or give the two ids by position</td>
+</tr>
+<tr>
+  <td>With the C++ extension, the argument of <code>Graph.get</code> was <code>idx</code> in 3.6. It is <code>node_id</code> in both builds. A call with <code>idx=</code> raises a <code>TypeError</code></td>
+  <td>Write <code>graph.get(node_id=...)</code>, or give the id by position</td>
+</tr>
+<tr>
+  <td>Editing a reduced <code>Graph</code> (<code>add_node</code>, <code>add_edge</code>, <code>remove_node</code>, <code>remove_edge</code>) or calling <code>Graph.reset_cache()</code> drops the built caches in memory while keeping reduction and hierarchy settings. The next search or <code>prepare()</code> rebuilds them lazily. Release 3.6 left the <code>Graph</code> unreduced and forgot its hierarchies</td>
+  <td>Call <code>remove_reduction()</code>, <code>remove_contraction_hierarchy()</code> or <code>remove_tnr_hierarchy()</code> to disable a reduction or hierarchy permanently</td>
+</tr>
+<tr>
+  <td>A new <code>CHGraph</code> or <code>TNRGraph</code> contracts its nodes in another order, because <code>default_heuristic</code> gives another importance and <code>settled_limit</code> defaults to <code>500</code> in place of <code>50</code>. The docstring of <code>default_heuristic</code> gives its formula. So <code>ranks</code> and <code>shortcuts</code> differ from release 3.6. A search can return another route of the same weight. A weight can differ from release 3.6 in its last digits, because the search adds the weights of the edges in another order. A <code>.chjson</code> or <code>.tnrjson</code> file saved by release 3.6 still loads with its ranks and its shortcuts. In pure Python, <code>contracting_graph</code> and <code>contracting_inverse_graph</code> hold, during and after the build, only the edges between a node and the nodes that are not contracted before it</td>
+  <td>Nothing for the weights. Pass <code>settled_limit=50</code> to keep the earlier witness limit. A <code>heuristic_fn</code> of your own still sets the order. A <code>heuristic_fn</code> that calls <code>default_heuristic</code> gets the new importance. After the build, read the edges of the hierarchy in <code>forward_graph</code> and <code>backward_graph</code></td>
+</tr>
+<tr>
+  <td>With the C++ extension, a <code>CHGraph</code> or <code>TNRGraph</code> built with a <code>heuristic_fn</code> of your own can contract its nodes in another order. This happens when two values of the <code>heuristic_fn</code> differ by 1e-9 or less. The C++ build now compares two importances as the pure-Python build does, with no tolerance</td>
+  <td>Nothing for the weights</td>
+</tr>
+<tr>
+  <td>Calling <code>Graph.create_contraction_hierarchy</code> or <code>Graph.create_tnr_hierarchy</code> again with different options rebuilds the hierarchy. Release 3.6 returned the earlier hierarchy unchanged</td>
+  <td>Call the method with the same options (or read the returned hierarchy) to keep the existing build</td>
+</tr>
+<tr>
+  <td>On a reduced graph, <code>create_contraction_hierarchy</code> and <code>create_tnr_hierarchy</code> of <code>Graph</code> and of <code>GeoGraph</code> return a hierarchy of the kept nodes only. It numbers them from 0, in the order of their node ids. Its <code>search</code>, its <code>ranks</code> and its saved file use these numbers, and <code>heuristic_fn</code> receives the id of a node in this hierarchy. Release 3.6 returned a hierarchy of every node, with the node ids of the graph. Every loader of <code>GeoGraph</code> reduces the graph by default</td>
+  <td>Query through <code>contraction_hierarchy()</code> or <code>tnr()</code> of the <code>Graph</code>, or through <code>get_route(..., algorithm_fn="contraction_hierarchy")</code> of the <code>GeoGraph</code>. For a hierarchy with the node ids of the graph, call <code>remove_reduction()</code> before you create the hierarchy</td>
+</tr>
+<tr>
+  <td><code>create_contraction_hierarchy</code> no longer has the parameter <code>ch_graph_kwargs</code>, and <code>create_tnr_hierarchy</code> no longer has <code>tnr_graph_kwargs</code>. A call that gives one raises a <code>TypeError</code></td>
+  <td>Pass <code>settled_limit</code> and <code>heuristic_fn</code></td>
+</tr>
+<tr>
+  <td><code>Graph.set_tnr_graph</code> is removed. Release 3.6 had this method only with the C++ extension</td>
+  <td>Call <code>create_tnr_hierarchy()</code>, then query with the <code>tnr</code> algorithm</td>
+</tr>
+<tr>
+  <td>In pure Python, a wrong argument no longer raises an <code>AssertionError</code>. A wrong value raises <code>ValueError</code>, and a wrong type raises <code>TypeError</code>. <code>validate</code> raises <code>RuntimeError</code> for a graph that is not connected, and <code>remove_node</code> raises it for a graph with no node. The C++ build of 3.6 raised these types</td>
+  <td>Catch the type of the fault that you expect, not <code>AssertionError</code></td>
+</tr>
+<tr>
+  <td>Both builds now refuse the same wrong origin or destination of an algorithm. A node id or a start distance of a wrong type raises <code>TypeError</code>: in pure Python, 3.6 raised <code>ValueError</code>. A list raises <code>TypeError</code>: with the C++ extension, 3.6 read it as a set</td>
+  <td>Give an origin as an int, as a set of ints, or as a dict of start distances</td>
+</tr>
+<tr>
+  <td>In pure Python, a node id can be any integer with <code>__index__</code>, such as a numpy integer, in a search and in <code>add_edge</code>, as with the C++ extension. <code>add_node</code> raises <code>TypeError</code> for a key that is not an integer, and <code>add_edge</code> raises <code>TypeError</code> for a weight that is not a real number, such as a <code>Decimal</code>, while the C++ extension converts a <code>Decimal</code> to a float. The messages of <code>validate</code> change, and its error types do not</td>
+  <td>Nothing for a node id. Give <code>add_edge</code> a <code>float</code> in place of a <code>Decimal</code></td>
+</tr>
+<tr>
+  <td>In pure Python, a search on a reduced graph and <code>is_same_chain</code> no longer accept a list or a tuple as an origin or a destination. They raise <code>TypeError</code>, as a search on a graph before <code>create_reduction()</code> and as with the C++ extension</td>
+  <td>Give a set of ints in place of the list</td>
+</tr>
+<tr>
+  <td>With the C++ extension, an origin given as a dict keeps its start distances when they are ints (<code>{0: 5}</code>). Release 3.6 read this dict as the set of its keys</td>
+  <td>Nothing: the result is now the one of the pure-Python build</td>
+</tr>
+<tr>
+  <td>With the C++ extension, a graph keeps the edges of each node in the order of its dict, as in pure Python. So <code>bidirectional_dijkstra</code>, <code>dijkstra_buckets</code> and <code>bidirectional_buckets</code> can return the other one of two paths with the same weight</td>
+  <td>Nothing: the weight is the same. Without <code>create_reduction()</code>, and with one origin node and one destination node, the path is the one of the pure-Python build</td>
+</tr>
+<tr>
+  <td><code>GridGraph</code> writes the edges of each cell in the reverse order of <code>conn_data</code>. With the C++ extension, <code>bidirectional_dijkstra</code> then returns the path of release 3.6 on most grids. In pure Python, <code>bidirectional_dijkstra</code>, <code>dijkstra_buckets</code>, <code>bidirectional_buckets</code> and <code>bmssp</code> on a <code>GridGraph</code> can return the other one of two paths with the same length</td>
+  <td>Nothing: the length is the same</td>
+</tr>
+<tr>
+  <td>With the C++ extension, <code>Graph.graph</code>, <code>inverse_graph</code>, <code>reduced_graph</code>, <code>reduced_inverse_graph</code>, <code>is_reduced</code>, <code>reduced_node_chain_ids</code>, <code>GeoGraph.graph</code> and <code>GridGraph.graph</code> return a read-only sequence in place of a <code>list</code>. An index, a slice, <code>len</code>, a loop, <code>in</code> and <code>==</code> with a list work as in 3.6. <code>isinstance(x, list)</code> is False, and <code>json.dumps(x)</code> raises <code>TypeError</code>. <code>pickle</code> and <code>copy.deepcopy</code> give a list</td>
+  <td>Call <code>list(graph.graph)</code> to get a list, for <code>json.dumps</code> or for changes of your own</td>
+</tr>
+<tr>
+  <td>With the C++ extension, an assignment to an item of these sequences, such as <code>graph.graph[2] = {0: 1.0}</code>, raises <code>TypeError</code>, and <code>graph.graph.append({})</code> raises <code>AttributeError</code>. Release 3.6 accepted them and changed nothing</td>
+  <td>Change the graph with <code>add_node</code>, <code>add_edge</code>, <code>remove_edge</code> and <code>remove_node</code></td>
+</tr>
+<tr>
+  <td>With the C++ extension, a sequence that a caller keeps, such as <code>rows = graph.graph</code>, shows the later edits of the graph. In 3.6 it was a copy, and it kept the edges of the time of the read</td>
+  <td>Call <code>list(graph.graph)</code> to keep the edges of one time</td>
+</tr>
+<tr>
+  <td>With the C++ extension, <code>GeoGraph.graph</code> and <code>GridGraph.graph</code> read the edges of <code>graph_object</code>. So <code>GeoGraph(graph=rows).graph</code> is no longer the list <code>rows</code>, and each weight is a float: <code>1.0</code> where release 3.6 gave <code>1</code>. The graph of an exported grid also holds floats. A function passed as <code>algorithm_fn</code> gets these weights, so the weight that it returns can be <code>3.0</code> where 3.6 returned <code>3</code>. A grid exported by 3.6 still loads, and 3.6 loads a grid exported by this release</td>
+  <td>Nothing, unless your code changes <code>rows</code> and expects the geograph to follow, or compares the text of <code>json.dumps(list(grid.graph))</code></td>
+</tr>
+<tr>
+  <td>An assignment to <code>GeoGraph.graph</code> or to <code>GridGraph.graph</code>, such as <code>grid.graph = rows</code>, raises <code>AttributeError</code>, in both builds. Release 3.6 accepted it, and a search did not read the new edges. Only the check of a grid cell without edges read them</td>
+  <td>Build a new geograph or a new grid from <code>rows</code>. Or change the edges with <code>add_edge</code>, <code>remove_edge</code>, <code>add_node</code> and <code>remove_node</code> of the geograph or of <code>grid.graph_object</code></td>
+</tr>
+<tr>
+  <td><code>dijkstra_buckets</code> and <code>bidirectional_buckets</code> search the nodes of a bucket in another order, in both builds. So they can return the other one of two paths with the same weight</td>
+  <td>Nothing: the weight is the same</td>
+</tr>
+<tr>
+  <td><code>Graph.get</code>, and <code>add_edge</code> and <code>remove_edge</code> of <code>Graph</code> and of <code>GeoGraph</code>, raise <code>ValueError</code> for a node id that is not in the graph. With the C++ extension, 3.6 raised <code>IndexError</code>. In pure Python, <code>add_edge</code> and <code>remove_edge</code> raised <code>AssertionError</code></td>
+  <td>Catch <code>ValueError</code></td>
+</tr>
+<tr>
+  <td><code>Graph.tnr</code>, <code>TNRGraph.search</code> and <code>TNRGraph.get_shortest_path</code> raise <code>TypeError</code> for a keyword that they do not take, in both builds. In pure Python, 3.6 ignored it. Pure-Python <code>Graph.tnr</code> prepares 100 transit nodes, as the C++ build does. Lengths do not change, up to rounding in their last digits</td>
+  <td>Correct the spelling of the keyword, or remove it</td>
+</tr>
+<tr>
+  <td><code>TNRGraph.search</code>, <code>TNRGraph.get_shortest_path</code> and <code>Graph.tnr</code> with <code>weight_only=True</code> (<code>length_only=True</code> in 3.6) raise <code>PathNotFoundError</code> when no path joins the origin to the destination, in both builds, as without <code>weight_only</code>. <code>GeoGraph.get_route</code> with <code>algorithm_fn="tnr"</code> and <code>algorithm_kwargs={"weight_only": True}</code> raises it too. Release 3.6 returned the length <code>inf</code></td>
+  <td>Catch <code>PathNotFoundError</code> in place of a test of the weight</td>
+</tr>
+<tr>
+  <td><code>Graph.contraction_hierarchy</code>, <code>Graph.tnr</code>, <code>CHGraph.get_shortest_path</code> and <code>TNRGraph.get_shortest_path</code> raise <code>ValueError</code> for a node id that is not in the graph. With the C++ extension, 3.6 stopped the interpreter. In pure Python, 3.6 raised <code>IndexError</code>, or returned a wrong path for a negative id</td>
+  <td>Catch <code>ValueError</code></td>
+</tr>
+<tr>
+  <td><code>CHGraph</code>, <code>TNRGraph</code> and the methods of <code>Graph</code> that build them (<code>contraction_hierarchy</code>, <code>tnr</code>, <code>create_contraction_hierarchy</code>, <code>create_tnr_hierarchy</code>) raise <code>ValueError</code> for a graph with a negative or NaN weight, in both builds. A saved <code>.chjson</code> or <code>.tnrjson</code> file with such a weight no longer loads. Release 3.6 built and loaded these hierarchies, but their search needs weights of 0 or more. <code>CHGraph</code> and <code>TNRGraph</code> also raise <code>ValueError</code> for a destination id that is not a node. For such an id, release 3.6 raised <code>IndexError</code> in pure Python, or built the hierarchy when the id was negative. With the C++ extension, it stopped the interpreter</td>
+  <td>For a graph with a negative weight, use <code>Graph.bellman_ford</code> or <code>Graph.dijkstra_negative</code>. Give only the ids of nodes of the graph as keys</td>
+</tr>
+<tr>
+  <td>In pure Python, an assignment to <code>reduced_graph_connections</code> or <code>reduced_inverse_graph_connections</code> raises <code>AttributeError</code>, as with the C++ extension in 3.6</td>
+  <td>Nothing replaces the assignment: <code>create_reduction()</code> computes both</td>
+</tr>
+<tr>
+  <td><code>GeoGraph</code> raises <code>ValueError</code> for a <code>geograph_units</code> other than <code>km</code>, <code>m</code>, <code>mi</code> and <code>ft</code>. Release 3.6 built such a geograph. Its queries then raised <code>AssertionError</code>, and its methods <code>haversine</code> and <code>cheap_ruler</code> gave km</td>
+  <td>Give one of the four units</td>
+</tr>
+<tr>
+  <td><code>create_reduction</code> raises <code>ValueError</code> for <code>iterations</code> below -1, and <code>add_edge</code> raises <code>ValueError</code> for a weight that is NaN. Release 3.6 accepted both</td>
+  <td>Pass <code>iterations=-1</code> to reduce until a pass hides no node</td>
+</tr>
+<tr>
+  <td><code>create_reduction</code> raises <code>TypeError</code> for <code>iterations=True</code>, because a bool is not a count. With the C++ extension, release 3.6 also accepted an integer of another type, such as a numpy integer, as <code>iterations</code> and as the <code>reduce_iterations</code> of a loader. Both builds now raise <code>TypeError</code> for it. A loader raises <code>TypeError</code> for a <code>lazy</code> that is not a bool. A loader checks <code>reduce_iterations</code> and <code>lazy</code> before it reads a file</td>
+  <td>Pass an <code>int</code> as <code>iterations</code> and <code>reduce_iterations</code>, and <code>True</code> or <code>False</code> as <code>lazy</code></td>
+</tr>
+<tr>
+  <td><code>GeoGraph.remove_node</code> removes the point of the node from <code>nodes</code> too</td>
+  <td>Do not remove the point yourself after the call</td>
+</tr>
+<tr>
+  <td>A point is a tuple <code>(latitude, longitude)</code> in <code>coordinate_path</code>, in <code>nodes</code> and in <code>intermediate_nodes</code>. Release 3.6 gave a list. A tuple is not equal to a list, so <code>route["coordinate_path"][0] == [48.85, 2.35]</code> is always false, and <code>nodes.index([48.85, 2.35])</code> raises a <code>ValueError</code>. A tuple also refuses a change: <code>nodes[i][0] = 45.0</code> raises a <code>TypeError</code>. In release 3.6, a route gave the lists of the geograph, so a change of its points moved a node of the network</td>
+  <td>To get lists in a route, as in 3.6, pass <code>output_coordinate_path="list_of_lists"</code></td>
+</tr>
+<tr>
+  <td><code>GeoGraph.nodes</code> is a read-only list: <code>nodes[i] = point</code>, <code>nodes.append(point)</code> and every other change raise a <code>TypeError</code>, and <code>geograph.nodes = points</code> raises an <code>AttributeError</code>. In release 3.6, the queries after such a change could still snap to the old points</td>
+  <td>To add or remove a node, call <code>add_coord_node</code> or <code>remove_node</code>. To move a node, change a copy (<code>list(geograph.nodes)</code>), then create a <code>GeoGraph</code> with it</td>
+</tr>
+<tr>
+  <td><code>GeoGraph(nodes=..., shapes=...)</code> keeps its own copy of these two lists. Release 3.6 kept your lists, so a change of <code>nodes</code> after the call changed the network</td>
+  <td>Make the change before you create the geograph</td>
+</tr>
+<tr>
+  <td><code>Graph.get_cache()</code> gives copies of the trees, in both builds. In pure Python, release 3.6 gave the trees of the graph, so a change of a tree changed the later results of <code>cached_shortest_path</code></td>
+  <td>Change the tree, then give the whole list to <code>set_cache</code></td>
+</tr>
+<tr>
+  <td><code>remove_node</code> of <code>Graph</code> and of <code>GeoGraph</code> no longer has the parameter <code>symmetric_node</code>, and a call that gives it raises a <code>TypeError</code>. The method always finds the edges to the removed node. Release 3.6 kept these edges when the caller gave <code>symmetric_node=True</code> for a node without an edge back</td>
+  <td>Write <code>remove_node()</code> in place of <code>remove_node(symmetric_node=True)</code></td>
+</tr>
+<tr>
+  <td><code>add_haversine_edge</code>, and <code>add_coord_edge</code> without a length, give the edge a length in the <code>geograph_units</code> of the geograph. Release 3.6 gave it in kilometers, also on a geograph in miles</td>
+  <td>Do not convert the length yourself after the call</td>
+</tr>
+<tr>
+  <td><code>Graph.add_node</code> raises <code>ValueError</code> for a key of <code>node_dict</code> that is not a node of the graph, and the graph does not change. Release 3.6 added an edge to no node. With <code>symmetric=True</code>, its pure-Python build raised <code>IndexError</code> after it had changed the graph</td>
+  <td>Give only the ids of nodes of the graph as keys</td>
+</tr>
+<tr>
+  <td><code>merge_with_other_geograph</code> is removed. It changed the geograph in place and kept its node ids</td>
+  <td>Call <code>GeoGraph.join([geograph, other], hub_node_modes=(), connection_points=connection_nodes)</code>. It returns a new geograph with new node ids, and keeps only the metric <code>length</code>. Each point joins the closest node of each geograph, by a connector of 1.2 times the straight line: the other parameters are removed</td>
+</tr>
+<tr>
+  <td><code>remove_coord_node</code> raises <code>ValueError</code> when the last node of the geograph was not added by <code>add_coord_node</code>. Release 3.6 removed this node, which the geograph had at its creation or its load</td>
+  <td>Call <code>remove_node</code> to remove the last node of the network</td>
+</tr>
+<tr>
+  <td>After <code>create_reduction()</code>, <code>Graph.graph</code> and <code>Graph.inverse_graph</code> are the original graph in both builds. In 3.6, the pure-Python build gave the reduced graph</td>
+  <td>A custom algorithm reads <code>search_graph</code> and <code>search_inverse_graph</code></td>
+</tr>
+<tr>
+  <td><code>Graph.unreduced_graph</code> is deprecated and gives a <code>DeprecationWarning</code>: after <code>create_reduction()</code>, it is the same as <code>graph</code></td>
+  <td>Read <code>graph</code>. Release 5.0 removes <code>unreduced_graph</code></td>
+</tr>
+<tr>
+  <td><code>GridGraph.format_coordinate</code> names its parameters <code>coordinate_dict</code> and <code>output_coordinate_path</code>. Release 3.6 had <code>cooinate_dict</code> and <code>output_coorinate_path</code></td>
+  <td>A call by position does not change. A call by keyword uses the new names</td>
+</tr>
+<tr>
+  <td><code>GridGraph</code> raises <code>TypeError</code> for <code>x_size=True</code> or <code>y_size=True</code> (a bool is not a size). Release 3.6 treated <code>True</code> as <code>1</code></td>
+  <td>Pass an integer as <code>x_size</code> and <code>y_size</code></td>
+</tr>
+<tr>
+  <td><code>GridGraph</code> raises <code>ValueError</code> for a block outside the grid, and for <code>x_size</code> or <code>y_size</code> of 0 or less. Release 3.6 raised <code>IndexError</code> for a block outside the grid, and <code>AssertionError</code> for a size of 0 or less. A block with more than two items, such as <code>(1, 1, 1)</code>, also raises <code>ValueError</code>. Release 3.6 read its first two items</td>
+  <td>Catch <code>ValueError</code>. Give each block as a pair <code>(x, y)</code></td>
+</tr>
+<tr>
+  <td><code>load_from_geojson</code> takes its options by keyword: <code>class_property</code>, <code>max_km_between_nodes</code>, <code>decimal_places_of_coordinates</code>, <code>min_node_count_of_component</code>, <code>load_shapes</code>, <code>node_mode</code> and <code>lazy</code>. <code>precision</code> is now <code>decimal_places_of_coordinates</code>. <code>pct_to_keep</code>, <code>min_points</code>, <code>load_intermediate_nodes</code>, <code>silent</code> and <code>reduce_iterations</code> are removed. The nodes are the points where the lines meet or end, and a line is cut into a new edge where the edge reaches 2 km (<code>max_km_between_nodes</code>). The other points are the shape of the edges. Release 3.6 made every point a node. The geograph keeps the largest strongly connected component only. It numbers the nodes along a Hilbert curve, and weighs each edge by its great-circle length. So the node ids and the lengths differ from those of 3.6</td>
+  <td>Pass <code>max_km_between_nodes=0</code> to make every point a node, and <code>min_node_count_of_component=0</code> to keep every component, as in 3.6. <code>geograph.external_node_ids[i]</code> gives the id that the point of node <code>i</code> had in 3.6. To simplify the lines, call <code>simplify_geojson</code> with a <code>filename_out</code>, then load that file. Pass <code>load_shapes=False</code> in place of <code>load_intermediate_nodes=False</code>. Call <code>create_reduction()</code> or <code>remove_reduction()</code> after the load in place of <code>reduce_iterations</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.helpers.geojson.parse_geojson</code> is removed</td>
+  <td>Call <code>GeoGraph.load_from_geojson(filename, max_km_between_nodes=0, min_node_count_of_component=0)</code>, then read <code>graph</code> and <code>nodes</code> of the geograph</td>
+</tr>
+<tr>
+  <td>The modules of release 3.6 moved into folders, one folder for each domain. An import from an old path, such as <code>from scgraph.geograph import GeoGraph</code>, raises <code>ModuleNotFoundError</code>. The section <a href="#moved-modules">Moved Modules</a> gives each old path and its new path</td>
+  <td>Import the classes from <code><a href="../scgraph.html">scgraph</a></code> itself: <code>from scgraph import GeoGraph, Graph, CHGraph, TNRGraph, GridGraph</code>. Import the other names from their new path. <code>scgraph.utils</code> keeps its path and its names</td>
+</tr>
+<tr>
+  <td>The internal names of the form <code>__name__</code> are now <code>_name</code>: <code>__graph__</code> is <code>_graph</code>, and <code>__input_check__</code> is <code>_input_check</code>. These attributes and methods were never public. Ten of them are removed with no new name: <code>__get_intermediate_nodes__</code>, <code>__get_node_distances__</code>, <code>__get_quadrant_node_indices__</code>, <code>__get_edge_coordinates__</code>, <code>__snap_node__</code> and <code>__fetch_geograph_to_cache__</code> of <code>GeoGraph</code>, <code>__get_idx__</code> and <code>__get_x_y__</code> of <code>GridGraph</code>, <code>__max_edge_weight__</code> of <code>Graph</code>, and <code>__bidirectional__</code> of a function that <code>@Graph.algorithm</code> decorates. The two aliases <code>__run_with_reduced__</code> and <code>__dijkstra_on_graph__</code> of <code>GraphReducer</code> are removed too</td>
+  <td>In a code that reads a renamed one, write the new name. A code that reads a removed one has no replacement: use the public methods. Call <code>run_with_reduced</code> and <code>dijkstra_on_graph</code> in place of the two aliases</td>
+</tr>
+<tr>
+  <td>Six functions of <code>scgraph.utils</code> are deprecated and give a <code>DeprecationWarning</code>: <code>print_console</code>, <code>validate</code>, <code>time_test</code>, <code>cpp_check</code>, <code>adjacency_dict_to_list_tuples</code> and <code>adjacency_list_tuples_to_dict</code>. <code>print_console</code>, <code>validate</code>, <code>time_test</code> and <code>cpp_check</code> write their message with <code>logging</code>, not with <code>print</code></td>
+  <td>Use <code>logging</code> in place of <code>print_console</code>, and <code>has_cpp()</code> in place of <code>cpp_check</code>. Nothing replaces <code>validate</code>, <code>time_test</code> and the two <code>adjacency_*</code> functions: copy the one that you use into your code</td>
+</tr>
+<tr>
+  <td>Every loader and the constructor of <code>GeoGraph</code> record the default reduction. Release 3.6 recorded none. The call <code>GeoGraph.create_reduction(lazy=True)</code> builds nothing: the first query of the geograph builds the reduction. So this query takes longer, and with the pure-Python build it is slower than in release 3.6. Until this query, <code>is_reduced</code>, <code>reduced_graph</code> and <code>reduced_inverse_graph</code> of <code>graph_object</code> are None. A search called on <code>graph_object</code> itself then runs on the graph that is not reduced: it gives the same lengths, more slowly. A search may return another route of the same length. The rows below on <code>create_reduction()</code> also apply to a loaded network. <code>reduce_iterations</code> is removed from <code>load_geograph</code> and <code>load_from_graphjson</code></td>
+  <td>Call <code>geograph.remove_reduction()</code> after the load or the constructor for the geograph of release 3.6. Call <code>geograph.prepare(["reduction"])</code> or <code>geograph.create_reduction()</code> to build the reduction at once, as in release 3.6. Call <code>create_reduction(iterations=...)</code> in place of <code>reduce_iterations</code>. Route lengths are the same, up to rounding in their last digits</td>
+</tr>
+<tr>
+  <td><code>create_reduction()</code> runs until a pass hides no node (<code>iterations=-1</code>). <code>reduce()</code> of release 3.6 ran one pass</td>
+  <td>Pass <code>iterations=1</code> for one pass. Route lengths are the same, up to rounding in their last digits</td>
+</tr>
+<tr>
+  <td><code>create_reduction()</code> hides more nodes: by default, it uses the star-mesh reduction rule (<code>reduction_rule="star_mesh"</code>), and <code>max_node_count_of_chain="auto"</code> chooses the chain limit from <code>level_count</code> (the docstring of <code>Graph.create_reduction</code> gives the rule). So <code>is_reduced</code>, <code>reduced_graph</code>, <code>reduced_inverse_graph</code>, <code>reduced_node_chain_ids</code> and the two connection lists hold other values. Route lengths are the same, up to rounding in their last digits, and a search may return another route of the same length. With the C++ extension, the first read of a connection list builds a second reduction when the reduction stores no routes to the boundary (<code>routes_to_the_boundary</code>). The docstring of <code>Graph.create_reduction</code> explains it</td>
+  <td>Pass <code>reduction_rule="pass_through"</code> with <code>max_node_count_of_chain=None</code> to hide the pass-through nodes of release 3.6. <code>"pass_through"</code> hides them in another order, so the hidden nodes can differ, and the route lengths are the same</td>
+</tr>
+<tr>
+  <td>After <code>create_reduction()</code>, each dictionary of <code>reduced_graph</code> and of <code>reduced_inverse_graph</code> has its keys in ascending order, in both builds. So a search may return another route of the same length, with every reduction rule. In pure Python, the weights of these dictionaries and the weight of a search on a reduced graph are floats, also when the weights of the graph are integers, as with the C++ extension</td>
+  <td>Nothing: the lengths are the same</td>
+</tr>
+<tr>
+  <td>On a reduced graph, <code>a_star</code> calls <code>heuristic_fn</code> with a destination node of the call as its second argument. Release 3.6 called it with the boundary nodes that replace a reduced destination node. The caller never passed these boundary nodes</td>
+  <td>Nothing for <code>geograph.haversine</code> and <code>geograph.cheap_ruler</code>. A function of your own can rely on its second argument being a destination node that you passed</td>
+</tr>
+<tr>
+  <td><code>'kdclosest'</code> and <code>'kdquadrant'</code> are deprecated values of <code>origin_snap_type</code>, <code>destination_snap_type</code> and <code>snap_type</code></td>
+  <td>Use <code>'closest'</code> and <code>'quadrant'</code>, which give the same results</td>
+</tr>
+<tr>
+  <td><code>load_geograph</code> takes <code>name</code> by position and every other argument by keyword. In release 3.6, <code>cache_dir</code>, <code>geograph_url</code>, <code>reduce_iterations</code> and <code>lazy</code> came after <code>name</code> by position. <code>geograph_url</code> is removed from <code>load_geograph</code> and from <code>list_geographs</code>, and a call that gives it raises a <code>TypeError</code></td>
+  <td>Write <code>load_geograph("europe", cache_dir=path, lazy=True)</code>. If you host the files at your own URL, download the file, then load it with <code>load_from_graphjson</code> or <code>load_from_scgraph</code></td>
+</tr>
+<tr>
+  <td><code>load_geograph</code> raises <code>ValueError</code> for a name that <code>list_geographs</code> does not list. Release 3.6 tried to download it, or loaded a <code>&lt;name&gt;.graphjson</code> file that the caller had put in the cache</td>
+  <td>Load your own file with <code>load_from_graphjson</code> or <code>load_from_scgraph</code></td>
+</tr>
+<tr>
+  <td><code>clear_geograph_cache</code> removes only what scgraph wrote. In the folders <code>networks/</code> and <code>releases/</code>, it removes files only when scgraph created the folder. Release 3.6 deleted the whole directory, with the files that you had put there</td>
+  <td>Delete the directory yourself to remove your own files too</td>
+</tr>
+<tr>
+  <td><code>haversine</code> and <code>cheap_ruler</code> raise a <code>ValueError</code> for an unknown unit, such as <code>"miles"</code>. Release 3.6 returned kilometers</td>
+  <td>Write <code>"km"</code>, <code>"m"</code>, <code>"mi"</code> or <code>"ft"</code></td>
+</tr>
+<tr>
+  <td>A query raises a <code>ValueError</code> when <code>off_graph_circuity</code> is not a finite number of 0 or more, or when <code>snap_circuity</code> (<code>node_addition_circuity</code> in 3.6) is not a finite number above 0. Release 3.6 returned a wrong length for most of these values, such as a length below zero</td>
+  <td>Correct the value in the query, or <code>default_off_graph_circuity</code> and <code>default_snap_circuity</code> of the geograph</td>
+</tr>
+<tr>
+  <td><code>GeoGraph</code> and <code>load_from_graphjson</code> raise a <code>ValueError</code> for a node with a latitude out of -90 to 90. Release 3.6 used the node in its routes. A node with a longitude above 180 is still accepted</td>
+  <td>Give the latitude first, in degrees</td>
+</tr>
+<tr>
+  <td><code>GeoGraph</code> and <code>load_from_graphjson</code> raise a <code>ValueError</code> when <code>graph</code> does not have one row for each node. <code>load_from_graphjson</code> also raises it when a node does not hold two values, for example when it has an altitude</td>
+  <td>Give one row and one <code>[latitude, longitude]</code> for each node</td>
+</tr>
+<tr>
+  <td><code>load_from_osmnx_graph</code> raises a <code>ValueError</code> for an edge whose <code>length</code> is below zero or <code>nan</code></td>
+  <td>Correct the lengths of the OSMnx graph</td>
+</tr>
+<tr>
+  <td><code>add_node</code> raises a <code>ValueError</code> for a weight that is <code>nan</code>, as <code>add_edge</code> does. In pure Python, it also raises a <code>TypeError</code> for a weight that is not a number, and it copies <code>node_dict</code></td>
+  <td>Give a number as each weight. Edit the graph with <code>add_edge</code>, not through your dictionary</td>
+</tr>
+<tr>
+  <td><code>cache_dir=""</code> raises <code>ValueError</code>. Release 3.6 used the current folder</td>
+  <td>Write <code>cache_dir="."</code></td>
+</tr>
+<tr>
+  <td><code>load_from_graphjson(filename, reduce_iterations, lazy)</code> takes <code>lazy</code> by keyword only, and has no <code>reduce_iterations</code></td>
+  <td>Write <code>load_from_graphjson(filename, lazy=True)</code>. Call <code>remove_reduction()</code> after the load to drop the reduction that it records</td>
+</tr>
+<tr>
+  <td><code>get_line_path</code> and <code>GeoGraph.get_multi_path_geojson</code> give a <code>MultiLineString</code> for a route that crosses longitude 180. Each line stays on one side of this longitude. Release 3.6 gave one <code>LineString</code>, which a map draws across the whole world</td>
+  <td>Read <code>geometry["type"]</code> before <code>geometry["coordinates"]</code>: a <code>MultiLineString</code> holds a list of lines</td>
+</tr>
+<tr>
+  <td><code>GeoGraph.get_multi_path_geojson</code> follows <code>get_intermediate_nodes=False</code>: the line of a route then joins the nodes, without the shapes of the edges. Release 3.6 ignored this argument</td>
+  <td>Remove the argument to keep the shapes</td>
+</tr>
+<tr>
+  <td>The fourth parameter of <code>GeoGraph(graph, nodes, validate, intermediate_nodes, ...)</code> is <code>shapes</code>. The attribute <code>intermediate_nodes</code> keeps its name</td>
+  <td>Write <code>GeoGraph(graph, nodes, shapes=shapes)</code> in place of <code>intermediate_nodes=shapes</code></td>
+</tr>
+<tr>
+  <td><code>save_as_graphjson</code> and <code>save_as_geojson</code> take <code>save_shapes</code> in place of <code>save_intermediate_nodes</code>, by keyword only. <code>save_as_geojson(filename, compact, save_intermediate_nodes)</code> takes <code>compact</code> by keyword too</td>
+  <td>Write <code>save_as_geojson(filename, compact=True, save_shapes=False)</code> and <code>save_as_graphjson(filename, save_shapes=False)</code></td>
+</tr>
+<tr>
+  <td><code>save_as_graphjson</code> gives a <code>UserWarning</code> when the geograph has classes, metrics other than <code>length</code>, elevations or sources, because the format of release 3.6 cannot keep them. The file then loses them</td>
+  <td>Call <code>save_as_scgraph</code> to keep them, or filter the warning when the loss is what you want</td>
+</tr>
+<tr>
+  <td><code>GridGraph.export_object</code> and <code>GridGraph.import_object</code> are renamed <code>save_as_gridgraph</code> and <code>load_from_gridgraph</code>. The file is a compressed pickle. The load runs no code of the file. It raises a <code>ValueError</code> for a file that holds another type than lists, tuples, dicts, texts and numbers</td>
+  <td>Rename the calls. Give <code>GridGraph</code> no NumPy value if you save the grid</td>
+</tr>
+<tr>
+  <td>On a <code>GridGraph</code>, a shape with decimal coordinates no longer goes through a wall. Release 3.6 rounded some cells of the shape to the wrong side</td>
+  <td>Nothing: a grid with a shape of whole numbers does not change</td>
+</tr>
+<tr>
+  <td><code>get_tree_path</code>, <code>get_path_weight</code>, <code>expand_path</code> and <code>set_cache</code> raise <code>ValueError</code> for a node id that is not in the graph, and for a tree that does not fit the graph. In release 3.6, the C++ extension read outside its arrays</td>
+  <td>Give a tree of the same graph. Compute it again after an edit</td>
+</tr>
+<tr>
+  <td>A flag that is not <code>True</code> or <code>False</code> raises a <code>TypeError</code> in every loader, writer and pipeline, such as <code>lazy="yes"</code>, <code>load_shapes=1</code> or <code>save_shapes=None</code>. Release 3.6 read its truth value</td>
+  <td>Pass <code>True</code> or <code>False</code></td>
+</tr>
+<tr>
+  <td>scgraph prints nothing. The parameter <code>silent</code> is removed from <code>get_route</code>, <code>add_coord_node</code> and <code>simplify_geojson</code>, and <code>show_progress</code> from <code>get_multi_path_geojson</code>. A call that gives one raises a <code>TypeError</code>, except <code>get_route</code>, which gives the <code>DeprecationWarning</code> of a keyword that it does not take</td>
+  <td>Remove them from your calls. Show the messages with <code>logging</code>: see <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#logging">Logging</a></td>
+</tr>
+<tr>
+  <td>In pure Python, <code>get_path_weight</code> raises <code>ValueError</code> for a missing edge, and <code>bmssp</code> raises <code>PathNotFoundError</code> when no path exists</td>
+  <td>These are the exceptions of the C++ build</td>
+</tr>
+<tr>
+  <td><code>pip install scgraph</code> no longer installs the library bmsspy. Without it, or with bmsspy older than 2.4, <code>Graph.bmssp</code> and <code>algorithm_fn="bmssp"</code> raise <code>ImportError</code></td>
+  <td>Run <code>pip install "scgraph[bmssp]"</code></td>
+</tr>
+<tr>
+  <td><code>bmssp</code> runs the solvers of bmsspy in both builds, for every origin and destination. With the C++ extension, release 3.6 ran its own copy of another BMSSP code (<a href="https://github.com/lcs147/bmssp">lcs147/bmssp</a>). In pure Python, it ran Dijkstra for an origin or a destination given as a set or a dict. bmsspy rounds each weight to 6 decimals, so a weight can differ in its last digits, and another path of the same weight can come back</td>
+  <td>Nothing</td>
+</tr>
+<tr>
+  <td>The default of <code>use_constant_degree_graph</code> of <code>bmssp</code> is now <code>False</code>. With <code>True</code>, the search is slower, and bmsspy 2.4 can return a path with a step that is not an edge of the graph, with the right weight</td>
+  <td>Nothing. To keep the conversion of release 3.6, pass <code>use_constant_degree_graph=True</code></td>
+</tr>
+<tr>
+  <td><code>bmssp</code> raises <code>ValueError</code> on a graph with a negative edge weight. In pure Python, release 3.6 ran without end, and its memory grew. Its C++ build returned a path</td>
+  <td>Use <code>bellman_ford</code> or <code>dijkstra_negative</code> on a graph with negative weights</td>
+</tr>
+<tr>
+  <td>Each result of <code>get_route</code> has one more key, <code>metric_weights</code>: the weight of the route in each metric</td>
+  <td>Nothing, unless your code compares a whole result</td>
+</tr>
+<tr>
+  <td><code>length_only</code> of <code>GeoGraph.get_shortest_path</code> is removed. A call of <code>get_route</code> with <code>length_only</code> raises a <code>TypeError</code> that gives the name <code>weight_only</code>. <code>GridGraph.get_route</code> keeps its <code>length_only</code></td>
+  <td>Write <code>weight_only=True</code>, and read <code>metric_weights["length"]</code></td>
+</tr>
+<tr>
+  <td><code>get_route</code> gives a <code>DeprecationWarning</code> for each keyword that it does not take, and still ignores it. Release 5.0 will raise a <code>TypeError</code></td>
+  <td>Remove the keyword from your call, or correct its spelling</td>
+</tr>
+<tr>
+  <td><code>node_addition_math</code> had no effect in 3.6, and it is removed from <code>get_route</code> and <code>add_coord_node</code>. A call of <code>get_route</code> with it gets the <code>DeprecationWarning</code> of a keyword that it does not take. A call of <code>add_coord_node</code> with it raises a <code>TypeError</code></td>
+  <td>Remove <code>node_addition_math</code> from your calls</td>
+</tr>
+<tr>
+  <td><code>add_coord_node</code> takes <code>snap_lat_lon_bound</code> and <code>temp_node</code> by keyword only, and <code>get_multi_path_geojson</code> takes <code>get_intermediate_nodes</code> by keyword only. The removal of a parameter before them would give a value to another parameter without an error</td>
+  <td>Write <code>add_coord_node(point, snap_lat_lon_bound=5)</code> and <code>get_multi_path_geojson(routes, filename, get_intermediate_nodes=False)</code></td>
+</tr>
+<tr>
+  <td>A query point with a latitude out of -90 to 90, or a longitude out of -180 to 180, raises a <code>ValueError</code> in <code>get_route</code>, <code>get_weight_matrix</code> and <code>get_lat_lon_bound_between_pts</code>. Release 3.6 returned a result for it</td>
+  <td>Give the latitude and the longitude in degrees, in these ranges</td>
+</tr>
+<tr>
+  <td><code>get_route</code> reads <code>default_off_graph_circuity</code> and <code>default_snap_circuity</code> of the geograph when the call does not give them. <code>get_weight_matrix</code> reads <code>default_off_graph_circuity</code>. A geograph with other defaults then gives other lengths. Examples: a geograph built with <code>default_off_graph_circuity=0</code>, or loaded from a file that holds other values</td>
+  <td>To get the results of 3.6, pass <code>off_graph_circuity=1, snap_circuity=4</code> to <code>get_route</code> and <code>off_graph_circuity=1</code> to <code>get_weight_matrix</code></td>
+</tr>
+<tr>
+  <td>A length in miles or in feet moves by 0.006 % at most. A length in km does not move</td>
+  <td>Nothing</td>
+</tr>
+<tr>
+  <td><code>load_from_osmnx_graph</code> takes its options by keyword. <code>coord_precision</code> is now <code>decimal_places_of_coordinates</code>, <code>weight_precision</code> is <code>decimal_places_of_weights</code>, and <code>off_graph_travel_speed</code> is <code>off_graph_speed_in_km_per_hour</code>. <code>weight_key</code>, <code>load_intermediate_nodes</code>, <code>silent</code> and <code>reduce_iterations</code> are removed</td>
+  <td>Set <code>geograph.default_metric = "travel_time"</code> after the load in place of <code>weight_key="travel_time"</code>. Pass <code>load_shapes=False</code> in place of <code>load_intermediate_nodes=False</code>. Call <code>create_reduction()</code> or <code>remove_reduction()</code> after the load in place of <code>reduce_iterations</code></td>
+</tr>
+<tr>
+  <td><code>load_from_osmnx_graph</code> keeps the largest strongly connected component only. It cuts an edge at the first point of its geometry where the edge reaches 2 km (<code>max_km_between_nodes</code>): the parts share the length and the travel time of the edge. Of several edges from one node to another, it keeps the shortest, and the shortest edge of each other <code>highway</code> value, with one more node at its middle. Release 3.6 kept every node and every edge as OSMnx gave them, and of several edges from one node to another, the one with the smallest value of <code>weight_key</code></td>
+  <td>Pass <code>min_node_count_of_component=0</code> to keep every component, and <code>max_km_between_nodes=math.inf</code> to cut no edge</td>
+</tr>
+<tr>
+  <td>On a geograph of <code>load_from_osmnx_graph</code> whose <code>default_metric</code> is <code>"travel_time"</code> (<code>weight_key="travel_time"</code> in 3.6), <code>route["length"]</code> is now the km of the fastest route, not its seconds</td>
+  <td>Read the seconds in <code>route["metric_weights"]["travel_time"]</code>. <code>get_path_weight</code> and <code>get_weight_matrix</code> still give seconds on this geograph</td>
+</tr>
+<tr>
+  <td>On a geograph of <code>load_from_osmnx_graph</code> whose <code>default_metric</code> is <code>"travel_time"</code>, <code>length_only=True</code> gave the seconds of the fastest route in 3.6. <code>length_only</code> is removed</td>
+  <td>Write <code>weight_only=True</code>, and read <code>metric_weights["travel_time"]</code></td>
+</tr>
+<tr>
+  <td>After an edit of a geograph of <code>load_from_osmnx_graph</code> whose <code>default_metric</code> is <code>"travel_time"</code>, a query without <code>metric</code> raises a <code>ValueError</code></td>
+  <td>Pass <code>metric="length"</code>: the query gives the shortest route</td>
+</tr>
+<tr>
+  <td>Without <code>off_graph_speed_in_km_per_hour</code>, <code>travel_time</code> adds 240 seconds for each km off the graph. Release 3.6 added no time</td>
+  <td>Pass <code>off_graph_speed_in_km_per_hour</code> to choose another speed</td>
+</tr>
+</tbody>
+</table>
+
+<p>Release 5.0 removes what 4.0 deprecates, at the earliest.</p>
+
+<h2 id="moved-modules">Moved Modules</h2>
+
+<p>Each module of release 3.6 has a new path in 4.0. The classes <code>GeoGraph</code>, <code>Graph</code>, <code>CHGraph</code>, <code>TNRGraph</code> and <code>GridGraph</code> are imported from <code><a href="../scgraph.html">scgraph</a></code>, as in the README of 3.6. With the C++ extension, <code><a href="../scgraph.html#Graph">scgraph.Graph</a></code>, <code><a href="../scgraph.html#CHGraph">scgraph.CHGraph</a></code> and <code><a href="../scgraph.html#TNRGraph">scgraph.TNRGraph</a></code> are the C++ classes.</p>
+
+<table>
+<thead>
+<tr>
+  <th>Path in 3.6</th>
+  <th>Path in 4.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>scgraph.geograph</code></td>
+  <td><code>scgraph.geographs.geograph</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.graph</code></td>
+  <td><code>scgraph.search.graph</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.grid</code></td>
+  <td><code>scgraph.search.grid</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.graph_utils</code></td>
+  <td><code>scgraph.search.graph_utils</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.graph_reducer</code></td>
+  <td><code>scgraph.search.graph_reducer</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.contraction_hierarchies</code></td>
+  <td><code>scgraph.search.contraction_hierarchies</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.transit_node_routing</code></td>
+  <td><code>scgraph.search.transit_node_routing</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.helpers.geojson</code></td>
+  <td><code>scgraph.sources.geojson</code>, for example <code>from scgraph.sources.geojson import simplify_geojson</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.helpers.visvalingam</code></td>
+  <td><code>scgraph.geometry.visvalingam</code></td>
+</tr>
+<tr>
+  <td><code>scgraph.utils</code></td>
+  <td><code>scgraph.utils</code>, with the same names</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="deprecated-networks-of-scgraph-360">Deprecated Networks of scgraph 3.6.0</h2>
+
+<p><code>load_geograph</code> still loads these seven networks, with a <code>DeprecationWarning</code>. In <code>GeoGraph.list_geographs()</code>, the key <code>superseded_by</code> of each one names its replacement.</p>
+
+<table>
+<thead>
+<tr>
+  <th>Name</th>
+  <th>Use instead</th>
+  <th>Description</th>
+  <th>Attribution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>marnet</code></td>
+  <td><code>GeoGraph.load_geograph("world_sea")</code></td>
+  <td>Maritime network</td>
+  <td><a href="https://github.com/genthalili/searoute-py">searoute</a> · <a href="https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/marnet.png">Map</a></td>
+</tr>
+<tr>
+  <td><code>oak_ridge_maritime</code></td>
+  <td><code>GeoGraph.load_geograph("world_sea")</code></td>
+  <td>Maritime network (Oak Ridge National Laboratory)</td>
+  <td><a href="https://www.ornl.gov/">ORNL</a> / <a href="http://geocommons.com/datasets?id=25">Geocommons</a> · <a href="https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/oak_ridge_maritime.png">Map</a></td>
+</tr>
+<tr>
+  <td><code>north_america_rail</code></td>
+  <td><code>GeoGraph.load_geograph("north_america").select(node_modes=["rail"])</code></td>
+  <td>Class 1 rail network for North America</td>
+  <td><a href="https://geodata.bts.gov/datasets/usdot::north-american-rail-network-lines-class-i-freight-railroads-view/about">USDOT ArcGIS</a> · <a href="https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/north_america_rail.png">Map</a></td>
+</tr>
+<tr>
+  <td><code>us_freeway</code></td>
+  <td><code>GeoGraph.load_geograph("north_america").select(node_modes=["road"])</code></td>
+  <td>Freeway network for the United States</td>
+  <td><a href="https://hub.arcgis.com/datasets/esri::usa-freeway-system-over-1500k/about">USDOT ArcGIS</a> · <a href="https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/us_freeway.png">Map</a></td>
+</tr>
+<tr>
+  <td><code>world_highways_and_marnet</code></td>
+  <td><code>GeoGraph.load_geograph("world_multimodal").select(node_modes=["road", "sea", "port"])</code></td>
+  <td>World highway network merged with the maritime network</td>
+  <td><a href="https://www.openstreetmap.org/">OpenStreetMap</a> / <a href="https://github.com/genthalili/searoute-py">searoute</a></td>
+</tr>
+<tr>
+  <td><code>world_highways</code></td>
+  <td><code>GeoGraph.load_geograph("world_multimodal").select(node_modes=["road"])</code></td>
+  <td>World highway network</td>
+  <td><a href="https://www.openstreetmap.org/">OpenStreetMap</a></td>
+</tr>
+<tr>
+  <td><code>world_railways</code></td>
+  <td><code>GeoGraph.load_geograph("world_rail")</code></td>
+  <td>World railway network</td>
+  <td><a href="https://www.openstreetmap.org/">OpenStreetMap</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+
+                        <input id="mod-migrating-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+
+                        <label class="view-source-button" for="mod-migrating-view-source"><span>View Source</span></label>
+
+                        <div class="pdoc-code codehilite"><pre><span></span><span id="L-1"><a href="#L-1"><span class="linenos">1</span></a><span class="sd">"""</span>
+</span><span id="L-2"><a href="#L-2"><span class="linenos">2</span></a><span class="sd">.. include:: ../MIGRATING.md</span>
+</span><span id="L-3"><a href="#L-3"><span class="linenos">3</span></a><span class="sd">"""</span>
+</span></pre></div>
+
+
+            </section>
+    </main>
+<script>
+    function escapeHTML(html) {
+        return document.createElement('div').appendChild(document.createTextNode(html)).parentNode.innerHTML;
+    }
+
+    const originalContent = document.querySelector("main.pdoc");
+    let currentContent = originalContent;
+
+    function setContent(innerHTML) {
+        let elem;
+        if (innerHTML) {
+            elem = document.createElement("main");
+            elem.classList.add("pdoc");
+            elem.innerHTML = innerHTML;
+        } else {
+            elem = originalContent;
+        }
+        if (currentContent !== elem) {
+            currentContent.replaceWith(elem);
+            currentContent = elem;
+        }
+    }
+
+    function getSearchTerm() {
+        return (new URL(window.location)).searchParams.get("search");
+    }
+
+    const searchBox = document.querySelector(".pdoc input[type=search]");
+    searchBox.addEventListener("input", function () {
+        let url = new URL(window.location);
+        if (searchBox.value.trim()) {
+            url.hash = "";
+            url.searchParams.set("search", searchBox.value);
+        } else {
+            url.searchParams.delete("search");
+        }
+        history.replaceState("", "", url.toString());
+        onInput();
+    });
+    window.addEventListener("popstate", onInput);
+
+
+    let search, searchErr;
+
+    async function initialize() {
+        try {
+            search = await new Promise((resolve, reject) => {
+                const script = document.createElement("script");
+                script.type = "text/javascript";
+                script.async = true;
+                script.onload = () => resolve(window.pdocSearch);
+                script.onerror = (e) => reject(e);
+                script.src = "../search.js";
+                document.getElementsByTagName("head")[0].appendChild(script);
+            });
+        } catch (e) {
+            console.error("Cannot fetch pdoc search index");
+            searchErr = "Cannot fetch search index.";
+        }
+        onInput();
+
+        document.querySelector("nav.pdoc").addEventListener("click", e => {
+            if (e.target.hash) {
+                searchBox.value = "";
+                searchBox.dispatchEvent(new Event("input"));
+            }
+        });
+    }
+
+    function onInput() {
+        setContent((() => {
+            const term = getSearchTerm();
+            if (!term) {
+                return null
+            }
+            if (searchErr) {
+                return `<h3>Error: ${searchErr}</h3>`
+            }
+            if (!search) {
+                return "<h3>Searching...</h3>"
+            }
+
+            window.scrollTo({top: 0, left: 0, behavior: 'auto'});
+
+            const results = search(term);
+
+            let html;
+            if (results.length === 0) {
+                html = `No search results for '${escapeHTML(term)}'.`
+            } else {
+                html = `<h4>${results.length} search result${results.length > 1 ? "s" : ""} for '${escapeHTML(term)}'.</h4>`;
+            }
+            for (let result of results.slice(0, 10)) {
+                let doc = result.doc;
+                let url = `../${doc.modulename.replaceAll(".", "/")}.html`;
+                if (doc.qualname) {
+                    url += `#${doc.qualname}`;
+                }
+
+                let heading;
+                switch (result.doc.kind) {
+                    case "function":
+                        if (doc.fullname.endsWith(".__init__")) {
+                            heading = `<span class="name">${doc.fullname.replace(/\.__init__$/, "")}</span>${doc.signature}`;
+                        } else {
+                            heading = `<span class="def">${doc.funcdef}</span> <span class="name">${doc.fullname}</span>${doc.signature}`;
+                        }
+                        break;
+                    case "class":
+                        heading = `<span class="def">class</span> <span class="name">${doc.fullname}</span>`;
+                        if (doc.bases)
+                            heading += `<wbr>(<span class="base">${doc.bases}</span>)`;
+                        heading += `:`;
+                        break;
+                    case "variable":
+                        heading = `<span class="name">${doc.fullname}</span>`;
+                        if (doc.annotation)
+                            heading += `<span class="annotation">${doc.annotation}</span>`;
+                        if (doc.default_value)
+                            heading += `<span class="default_value"> = ${doc.default_value}</span>`;
+                        break;
+                    default:
+                        heading = `<span class="name">${doc.fullname}</span>`;
+                        break;
+                }
+                html += `
+                        <section class="search-result">
+                        <a href="${url}" class="attr ${doc.kind}">${heading}</a>
+                        <div class="docstring">${doc.doc}</div>
+                        </section>
+                    `;
+
+            }
+            return html;
+        })());
+    }
+
+    if (getSearchTerm()) {
+        initialize();
+        searchBox.value = getSearchTerm();
+        onInput();
+    } else {
+        searchBox.addEventListener("focus", initialize, {once: true});
+    }
+
+    searchBox.addEventListener("keydown", e => {
+        if (["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) {
+            let focused = currentContent.querySelector(".search-result.focused");
+            if (!focused) {
+                currentContent.querySelector(".search-result").classList.add("focused");
+            } else if (
+                e.key === "ArrowDown"
+                && focused.nextElementSibling
+                && focused.nextElementSibling.classList.contains("search-result")
+            ) {
+                focused.classList.remove("focused");
+                focused.nextElementSibling.classList.add("focused");
+                focused.nextElementSibling.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                    inline: "nearest"
+                });
+            } else if (
+                e.key === "ArrowUp"
+                && focused.previousElementSibling
+                && focused.previousElementSibling.classList.contains("search-result")
+            ) {
+                focused.classList.remove("focused");
+                focused.previousElementSibling.classList.add("focused");
+                focused.previousElementSibling.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                    inline: "nearest"
+                });
+            } else if (
+                e.key === "Enter"
+            ) {
+                focused.querySelector("a").click();
+            }
+        }
+    });
+</script></body>
+</html>

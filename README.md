@@ -3,17 +3,232 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![PyPI Downloads](https://static.pepy.tech/badge/scgraph)](https://pepy.tech/project/scgraph/)
 
-**A high-performance, lightweight Python library for shortest path routing on geographic and supply chain networks.**
+**Shortest routes by road, rail, sea, and air from anywhere to anywhere.**
 
-![scgraph](https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/scgraph.png)
+scgraph is a fast and light library for people who plan transport or study supply chains. It gives route lengths, distance matrices, and routes by time, cost, CO2, or an arbitrary weight. It loads ready networks of the world, or a network of your own data. It runs in Python, with no API key or server needed.
 
-SCGraph provides fast, flexible shortest path routing for road, rail, maritime, and custom networks. It ships with prebuilt geographic networks, supports arbitrary graph construction and OSMNx integration, and scales from simple point-to-point queries to massive distance matrices. It also supports graph reduction, lazy loading, optional C++ acceleration, and Contraction Hierarchy preprocessing for large-scale applications.
+[Quick Start](#quick-start) · [Installation](#installation) · [How To](#how-to) · [Ready-to-Use Networks](#ready-to-use-networks) · [Documentation](#documentation) · [Paper](https://ssrn.com/abstract=5388845) · [2025 MIT Prize for Open Data](https://libraries.mit.edu/opendata/open-data-mit-home/mit-prize/)
 
-- **Docs**: https://connor-makowski.github.io/scgraph/scgraph.html
-- **Paper**: https://ssrn.com/abstract=5388845
-- **Award**: [2025 MIT Prize for Open Data](https://libraries.mit.edu/opendata/open-data-mit-home/mit-prize/)
+## What You Can Do
 
----
+Each figure below comes from an example notebook. Click its link to read the code or run it in Google Colab.
+
+### How far is it by road, by rail, by sea and by air?
+
+![Two maps. Left: the routes from Los Angeles to New York by road, by rail, by air, and by sea through the Panama Canal. Right: the four routes from Hamburg to Barcelona. A legend gives the km and the hours of each route.](static/readme_modes.png)
+
+One network holds the roads, the railways, the sea lanes and the flights. You choose the modes that a route may take. → [Notebook](examples/12_multimodal_routing.ipynb)
+
+### Which modes, which port, which airport?
+
+![Two maps of two routes from Boston to Munich. The fastest route takes a flight. The cheapest route takes a ship, then a train.](static/readme_multimodal.png)
+
+You give a speed and a price to each mode, and a wait and a fee to each port, airport and rail terminal. scgraph finds the fastest route or the cheapest route, door to door. → [Notebook](examples/12_multimodal_routing.ipynb)
+
+### How much CO2 can I save if I accept more hours?
+
+![Left: a map of the best routes from Paris to Istanbul, by air, by road, by rail and by sea. Right: a chart of the hours and the kg of CO2 of each route. The same numbers mark the main routes on the map and on the chart.](static/readme_pareto.png)
+
+`get_pareto_routes` returns every best trade-off between two metrics or more, such as hours, euros and kg of CO2. For each of these routes, no other route is better in one metric and not worse in the others. → [Notebook](examples/13_pareto_front_time_cost_co2.ipynb)
+
+### Which delivery round burns the least fuel?
+
+![Two maps of Mexico City with the same twelve shops. The round with the fewest km climbs more and burns more diesel than the round with the least fuel. The elevation and the load on board are drawn under each map.](static/readme_slopes.png)
+
+scgraph builds the streets of a city with their elevations, for a car, a truck, a bike or a person on foot. It finds the route with the least fuel between two shops, from the slope of each street and the load of the truck. The notebook then searches the order of the shops. → [Notebook](examples/22_elevation_and_fuel_routing.ipynb)
+
+## Quick Start
+
+```bash
+pip install scgraph
+```
+
+The first load of a network downloads it and keeps it in a cache. The blocks below run in order.
+
+### A Road Route Between Two Places
+
+```py
+from scgraph import GeoGraph
+
+europe = GeoGraph.load_geograph("europe")
+europe_roads = europe.select(node_modes=["road"])  # keep roads only
+
+paris = {"latitude": 48.8566, "longitude": 2.3522}
+berlin = {"latitude": 52.5200, "longitude": 13.4050}
+
+route = europe_roads.get_route(
+    origin=paris,
+    destination=berlin,
+    travel_profile="car",  # default; pass "truck" or "bike" for other vehicle types / restrictions
+    output_length_units="km",  # default; pass "mi" for miles
+)
+route["length"]  # distance in km
+route["coordinate_path"]  # (latitude, longitude) points of the route, to draw on a map
+```
+
+The two places do not need to be on a road. Each one **snaps** to its closest node, where the route starts or ends.
+
+### A Distance Matrix
+
+```py
+# Continuing from the previous example, we now compute the distance matrix for four cities
+madrid = {"latitude": 40.4168, "longitude": -3.7038}
+rome = {"latitude": 41.9028, "longitude": 12.4964}
+cities = [paris, berlin, madrid, rome]
+
+km = europe_roads.get_weight_matrix(cities)
+km[0][2]  # the km by road from Paris to Madrid
+```
+
+### The Fastest Route, and Every Best Trade-Off Between Time and Cost
+
+A **metric** gives each edge of the network a weight under a name, such as its hours. A **hub** is a port, an airport or a rail terminal. `weight_at_hub` adds a weight to each edge that enters or leaves a hub, so a flight gets it twice. The speeds, the waits and the prices for one tonne are examples: use your own.
+
+```py
+# Drop secondary roads for a faster long-distance search
+main_europe = europe.select(
+    classes=[name for name in europe.classes if not name.startswith("secondary")]
+)
+main_europe.create_metric(
+    "hours",
+    weight_per_km={"road": 1 / 70, "rail": 1 / 50, "sea": 1 / 30, "air": 1 / 750},
+    weight_at_hub={"rail_terminal": {"rail": 4}, "port": {"sea": 12, "rail": 4}, "airport": {"air": 4}},
+    off_graph_weight_per_km=1 / 30,  # the straight line from each place to its node, at 30 km/h
+)
+main_europe.create_metric(
+    "euros",
+    weight_per_km={"road": 0.10, "rail": 0.04, "sea": 0.01, "air": 0.50},
+    weight_at_hub={"rail_terminal": {"rail": 15}, "port": {"sea": 30, "rail": 15}, "airport": {"air": 50}},
+    off_graph_weight_per_km=0.10,
+)
+
+istanbul = {"latitude": 41.0082, "longitude": 28.9784}
+main_europe.get_route(paris, istanbul, metric="hours")["metric_weights"]  # the fastest route
+
+for route in main_europe.get_pareto_routes(paris, istanbul, ["hours", "euros"]):
+    print(route["metric_weights"])  # from the fastest route to the cheapest
+```
+
+## Why scgraph?
+
+- **The data is ready.** One call loads the roads, the railways, the sea lanes and the flights of a continent or of the world.
+- **A route can change mode.** It changes at a port, at an airport or at a rail terminal. Each one can add a wait or a fee.
+- **You define what "best" means.** A route can minimize km, hours, money, CO2, fuel on slopes, or your own function of an edge.
+- **It is fast.** A C++ extension runs the searches, and the first query prepares the network for the later ones. The notebook [Comparing scgraph with NetworkX, SciPy and rustworkx](examples/40_benchmark_routing_libraries.ipynb) measures it.
+- **You can get the same result next year.** One version of scgraph always loads the same data. To keep this data after an upgrade, record the tag of the network release and the checksum of the file, and give them to `load_geograph`. See [Loading the Same Network Again](guides/networks.md#loading-the-same-network-again).
+- **It works offline.** After the first load, `GeoGraph.load_geograph(name, offline=True)` reads the network from the cache.
+
+## Installation
+
+scgraph needs Python 3.11 or newer.
+
+```bash
+pip install scgraph
+```
+
+| If you want to use this feature | Run |
+|---|---|
+| To build a network from OpenStreetMap, or to load an OpenStreetMap file | `pip install "scgraph[osm]"` |
+| The [algorithm `bmssp`](guides/routing.md#choosing-an-algorithm), from the library [bmsspy](https://github.com/connor-makowski/bmsspy) | `pip install "scgraph[bmssp]"` |
+
+pip installs an optional C++ extension, which makes scgraph faster. Without the extension, scgraph uses its pure-Python code, with the same results, and logs one warning at its import. `scgraph.utils.has_cpp()` tells whether the extension is installed. When pip finds no ready build for your platform, it compiles the extension, which needs a C++20 compiler.
+
+To install the pure-Python code only, set `SCGRAPH_NO_BUILD=1` in the environment, then run `pip install --no-binary scgraph scgraph`.
+
+## How To
+
+Each notebook is a complete, runnable example. To run one in Google Colab, click *Open in Colab* at its top, then uncomment the install line in the first code cell. The folder [`examples/`](examples) holds all notebooks.
+
+| Topic | I want to … | Notebook |
+|---|---|---|
+| First steps | Load a network, compute a first route and draw it | [Getting started with scgraph](examples/01_getting_started.ipynb) |
+| Tables & solvers | Add sea distances to a table, and close the Suez Canal | [Sea distances for each row of a table](examples/10_sea_distances_table.ipynb) |
+| Tables & solvers | Give road distances and hours to a solver, and find the fastest tour | [Road distances and hours for a solver](examples/11_travelling_salesman.ipynb) |
+| Multimodal | Compare road, rail, sea and air for one shipment | [One shipment by air, by road, by rail and by sea](examples/12_multimodal_routing.ipynb) |
+| Multimodal | Find every best trade-off between time, cost and CO2 | [Trade-offs between time, cost and CO2](examples/13_pareto_front_time_cost_co2.ipynb) |
+| Multimodal | Build the network of a country from the newest OpenStreetMap data | [Build the network of a region](examples/14_build_regional_network.ipynb) |
+| City routing | Compare routes for a car, a bike and a person on foot | [The streets of a city, for a car, a bike and a walker](examples/20_city_routing_car_bike_foot.ipynb) |
+| City routing | Keep a truck off roads closed to its height or weight | [The same trip, for four vehicles](examples/21_truck_restrictions_and_profiles.ipynb) |
+| City routing | Plan a delivery round that saves fuel on slopes | [Delivery rounds that save fuel on the slopes of Mexico City](examples/22_elevation_and_fuel_routing.ipynb) |
+| City routing | Route on a graph downloaded with OSMnx | [Car routes from an OSMnx graph](examples/23_osmnx_integration.ipynb) |
+| Applications | Load a network offline, and answer many queries fast | [Routes in an application](examples/02_using_scgraph_in_app.ipynb) |
+| Applications | Draw routes on a map, or export them to GeoJSON | [Routes on a map](examples/03_export_and_plot_routes.ipynb) |
+| Applications | Compare scgraph with NetworkX, SciPy and rustworkx | [Comparing scgraph with NetworkX, SciPy and rustworkx](examples/40_benchmark_routing_libraries.ipynb) |
+| Custom data | Search my own graph, my own lines or a grid with obstacles | [Your own graph, your own lines and your own grid](examples/30_custom_graphs_and_grids.ipynb) |
+| Custom data | Find the closest of my own points with `SnapIndex` | [The order of the nodes, and `SnapIndex`](examples/31_spatial_snapping_and_hilbert.ipynb) |
+
+## Ready-to-Use Networks
+
+The maintainers of scgraph build these networks from open data and publish them. `GeoGraph.load_geograph(name)` loads one by its name.
+
+| Name | What it holds |
+|---|---|
+| `world_multimodal` | The main and secondary roads, the railways, the sea lanes and the flights of the world, joined at the ports, the airports and the rail terminals |
+| `world_sea` | The sea lanes and the ports of the world |
+| `world_rail` | The railways and the rail terminals of the world |
+
+Eight networks are parts of `world_multimodal`, for a smaller download. Each one holds the roads and the railways of its area, and the sea lanes, the ports, the airports and the flights of the whole world.
+
+| Name | Area |
+|---|---|
+| `europe` | Europe to longitude 45, with Turkey and the Mediterranean coasts north of latitude 34 |
+| `north_america` | From Panama to Canada and Alaska, with the Caribbean and Hawaii |
+| `south_america` | South America |
+| `africa` | Africa |
+| `west_south_asia` | The Middle East, India, Central Asia and western China |
+| `east_southeast_asia` | Eastern and central China, Japan, Korea and Southeast Asia |
+| `north_asia` | Siberia, Kazakhstan and Mongolia |
+| `oceania` | Australia, New Zealand and the Pacific islands south of the equator |
+
+`GeoGraph.list_geographs()` lists every network, with the size of the download and the date of the data of each released network.
+
+**License of the data.** The code of scgraph is under the MIT license. The data keeps the licenses of its sources, such as the ODbL for OpenStreetMap. A map or a result that you publish cites them: see [Licenses of the data](guides/networks.md#loading-the-same-network-again).
+
+### A Part of a Network
+
+The **node mode** of a node is the kind of place where the node is: `road`, `rail`, `sea`, `port`, `airport` or `rail_terminal`. `select` keeps a part of a network:
+
+| You want | Write |
+|---|---|
+| The roads only | `europe.select(node_modes=["road"])` |
+| The roads and the sea lanes, with the ports that join them | `europe.select(node_modes=["road", "sea", "port"])` |
+| The Iberian Peninsula: `bbox` is (south, west, north, east) | `europe.select(bbox=(36.0, -9.5, 43.8, 3.3))` |
+
+### A Network of Your Own
+
+| You want | Write |
+|---|---|
+| The current data of a region | `GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])` |
+| All the streets of a city, for a truck: `url` is the address of an OpenStreetMap extract | `GeoGraph.build_geograph("osm_extract_ways", pipeline_options={"url": ..., "travel_profiles": ["truck"]})` |
+| The lines of a GeoJSON file, or of an OpenStreetMap file | `GeoGraph.load_from_geojson(file)` or `GeoGraph.load_from_osm(file)` |
+| One network from several, such as the streets of two cities and the sea lanes between them | `GeoGraph.join([paris_streets, boston_streets, world_sea])` |
+
+`GeoGraph` also takes your own nodes and edges:
+
+```py
+# A point for each node, and for each node the km to its neighbors
+nodes = [[51.5074, -0.1278], [48.8566, 2.3522], [40.4168, -3.7038]]  # London, Paris, Madrid
+my_geograph = GeoGraph(nodes=nodes, graph=[{1: 344}, {0: 344, 2: 1053}, {1: 1053}])
+```
+
+For a graph without coordinates, use `scgraph.Graph`. The guide [Your Own Graphs and Grids](guides/custom_graphs.md) explains both, and the guide [Networks](guides/networks.md) describes every other call of this section.
+
+`load_geograph("marnet")` and the other networks of scgraph 3.6 still work, with a `DeprecationWarning`.
+
+## Documentation
+
+| I want to … | Read |
+|---|---|
+| Choose the options of a route, read its result, compute a matrix, choose an algorithm, make many queries fast | [Routing on a Network](guides/routing.md) |
+| Route by time, by cost, by CO2 or by the fuel on slopes, find every best trade-off, read the legs of a route, close a canal | [Routes by Time, Cost and CO2](guides/time_cost_co2.md) |
+| Choose, load, build, cut, join or save a network, route for a truck, a bike or a person on foot, load the same network again | [Networks: Load, Build and Save](guides/networks.md) |
+| Route on my own graph, edit a network, route on a grid | [Your Own Graphs and Grids](guides/custom_graphs.md) |
+| Know which names stay stable from one release to the next | [Public API](guides/public_api.md) |
+| Move from scgraph 3.6 to 4.0 | [Migrating from 3.6 to 4.0](MIGRATING.md) |
+| Find every parameter, default, result key and exception of a method | The [API documentation](https://connor-makowski.github.io/scgraph/scgraph.html) |
+| Understand how scgraph works inside | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Build a network from open data, or publish a network release | [Network Pipelines](scgraph/pipelines/README.md) |
+| Contribute to scgraph | [DEVELOPMENT.md](DEVELOPMENT.md) |
 
 ## Citation
 
@@ -32,795 +247,12 @@ If you use SCGraph in your research, please cite:
 }
 ```
 
----
+## Contributing
 
-## Installation
-
-```bash
-pip install scgraph
-```
-
-### Pure Python Installation (Skip Binary Builds)
-
-If you want to install `scgraph` in pure Python mode without compiling or using binary extensions (or in environments without a C++ compiler):
-
-- **Linux / macOS / WSL2**:
-  ```bash
-  SCGRAPH_NO_BUILD=1 pip install --no-binary scgraph scgraph
-  ```
-  Or with `uv`:
-  ```bash
-  SCGRAPH_NO_BUILD=1 uv pip install --no-binary scgraph scgraph
-  ```
-
-- **Windows (PowerShell)**:
-  ```powershell
-  $env:SCGRAPH_NO_BUILD="1"
-  pip install --no-binary scgraph scgraph
-  ```
-
-- **Windows (CMD)**:
-  ```cmd
-  set SCGRAPH_NO_BUILD=1
-  pip install --no-binary scgraph scgraph
-  ```
-
-#### Automatic Fallback
-When building from source, if a C++ compiler is not available or compilation fails, `scgraph` will automatically fall back to a pure Python implementation.
-
----
-
-## Quick Start: Using Built-in GeoGraphs
-
-Get the shortest maritime path between Shanghai and Savannah, GA:
-
-```py
-from scgraph import GeoGraph
-
-marnet_geograph = GeoGraph.load_geograph("marnet")
-
-output = marnet_geograph.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},
-    destination_node={"latitude": 32.08, "longitude": -81.09},
-    output_units='km',
-)
-print(output['length'])  #=> 19596.4653
-```
-
-The output dictionary always contains:
-
-| Key | Description |
-|---|---|
-| `length` | Distance along the shortest path in the requested `output_units` |
-| `coordinate_path` | List of `[latitude, longitude]` pairs making up the path |
-
-
-### Built-in Geographs
-All built-in geographs measure distances in kilometers and are downloaded on first use and cached locally.
-
-| Name | Load Key | Description | Attribution |
-|---|---|---|---|
-| `marnet` | `GeoGraph.load_geograph("marnet")` | Maritime network | [searoute](https://github.com/genthalili/searoute-py) · [Map](https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/marnet.png) |
-| `oak_ridge_maritime` | `GeoGraph.load_geograph("oak_ridge_maritime")` | Maritime network (Oak Ridge National Laboratory) | [ORNL](https://www.ornl.gov/) / [Geocommons](http://geocommons.com/datasets?id=25) · [Map](https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/oak_ridge_maritime.png) |
-| `north_america_rail` | `GeoGraph.load_geograph("north_america_rail")` | Class 1 rail network for North America | [USDOT ArcGIS](https://geodata.bts.gov/datasets/usdot::north-american-rail-network-lines-class-i-freight-railroads-view/about) · [Map](https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/north_america_rail.png) |
-| `us_freeway` | `GeoGraph.load_geograph("us_freeway")` | Freeway network for the United States | [USDOT ArcGIS](https://hub.arcgis.com/datasets/esri::usa-freeway-system-over-1500k/about) · [Map](https://raw.githubusercontent.com/connor-makowski/scgraph/main/static/us_freeway.png) |
-| `world_highways_and_marnet` | `GeoGraph.load_geograph("world_highways_and_marnet")` | World highway network merged with the maritime network | [OpenStreetMap](https://www.openstreetmap.org/) / [searoute](https://github.com/genthalili/searoute-py) |
-| `world_highways` | `GeoGraph.load_geograph("world_highways")` | World highway network | [OpenStreetMap](https://www.openstreetmap.org/) |
-| `world_railways` | `GeoGraph.load_geograph("world_railways")` | World railway network | [OpenStreetMap](https://www.openstreetmap.org/) |
-
-## Quick Start: OSMNx Integration
-
-Route on any OpenStreetMap network (including bike, drive, and walk) using [OSMNx](https://osmnx.readthedocs.io/). This example finds the fastest and shortest bike paths between two points in Somerville and Cambridge, MA, then cross-evaluates each path's time and distance:
-
-```py
-import osmnx as ox
-from scgraph import GeoGraph
-
-# Download the bike network for Somerville and Cambridge, MA
-G = ox.graph_from_place(
-    ['Somerville, Massachusetts, USA', 'Cambridge, Massachusetts, USA'],
-    network_type='bike'
-)
-G = ox.add_edge_speeds(G)
-G = ox.add_edge_travel_times(G)
-
-# Build a time-based and a distance-based GeoGraph from the same OSMNx graph
-geograph_time     = GeoGraph.load_from_osmnx_graph(G, weight_key='travel_time')
-geograph_distance = GeoGraph.load_from_osmnx_graph(G, weight_key='length')
-
-origin      = {'latitude': 42.3601, 'longitude': -71.0942}  # MIT campus
-destination = {'latitude': 42.3876, 'longitude': -71.0995}  # Somerville City Hall
-
-time_result     = geograph_time.get_shortest_path(origin_node=origin, destination_node=destination, output_path=True)
-distance_result = geograph_distance.get_shortest_path(origin_node=origin, destination_node=destination, output_path=True)
-
-# Cross-evaluate: get the distance of the time-optimal path, and vice versa
-time_path_distance_km = geograph_distance.get_path_weight(time_result)
-distance_path_time_s  = geograph_time.get_path_weight(distance_result)
-
-print(f"Time-optimal path:     {time_result['length']:.1f} s  |  {time_path_distance_km:.3f} km")
-print(f"Distance-optimal path: {distance_path_time_s:.1f} s  |  {distance_result['length']:.3f} km")
-# Time-optimal path:     340.9 s  |  3.920 km
-# Distance-optimal path: 369.3 s  |  3.605 km
-```
-
-See the [OSMNx notebook](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb) for a full example with folium map visualization.
-
----
-
-# Core Concepts
-
-## What is a GeoGraph?
-
-A `GeoGraph` is the primary object in SCGraph. It combines a **graph** (a network of nodes and weighted edges) with **geographic coordinates** (latitude/longitude for each node), enabling shortest path queries between arbitrary real-world coordinates, not just predefined graph nodes.
-
-When you call `get_shortest_path`, SCGraph:
-1. Temporarily inserts your origin and destination as new nodes in the graph
-2. Connects them to nearby graph nodes using haversine or euclidean distance
-3. Runs the requested shortest path algorithm
-4. Returns the path in geographic coordinates
-5. Cleans up the temporary nodes
-
-This means you never need to worry about whether your start/end points are "in" the network. SCGraph handles that automatically.
-
-## Graph Structure
-
-Internally, a graph is represented as a list of adjacency dicts:
-
-```py
-graph = [
-    {1: 5, 2: 1},   # node 0: connected to node 1 (cost 5) and node 2 (cost 1)
-    {0: 5, 2: 2},   # node 1: connected to node 0 and node 2
-    {0: 1, 1: 2},   # node 2: connected to node 0 and node 1
-]
-```
-
-Nodes are identified by their zero-based index. Edge weights are typically distances in kilometers for GeoGraphs.
-
----
-
-# Algorithm Reference
-
-## Graph Algorithms
-
-All algorithms are available on `Graph` objects and accessible from `GeoGraph` via `algorithm_fn`:
-
-| `algorithm_fn` | Description | Time Complexity |
-|---|---|---|
-| `'dijkstra'` | Standard Dijkstra; general purpose, non-negative weights | O((n+m) log n) |
-| `'bidirectional_dijkstra'` | Bidirectional Dijkstra; simultaneous search from origin and destination | O((n+m) log n) |
-| `'dijkstra_buckets'` | Dijkstra with buckets (Dial's algorithm); efficient for non-negative weights (ideally >= 1) | O(n+m+W) |
-| `'bidirectional_buckets'` | Bidirectional Dijkstra (default for geographs) with buckets (Dial's algorithm); efficient for non-negative weights | O(n+m+W) |
-| `'dijkstra_negative'` | Dijkstra with cycle detection; supports negative weights | O(n·m) |
-| `'a_star'` | A* with optional heuristic; faster than Dijkstra with a good heuristic | O((n+m) log n) |
-| `'bellman_ford'` | Bellman-Ford; supports negative weights, slower than Dijkstra | O(n·m) |
-| `'bmssp'` | [BMSSP Algorithm](https://arxiv.org/pdf/2504.17033) / [Implementation](https://github.com/connor-makowski/bmsspy) | O(m log^(2/3)(n)) |
-| `'cached_shortest_path'` | Caches shortest path tree from origin; near-instant repeated queries | O((n+m) log n) first, O(1) after |
-| `'contraction_hierarchy'` | Bidirectional Dijkstra on preprocessed CH graph; fast arbitrary queries | O(k log k) per query |
-| `'tnr'` | [Transit Node Routing](https://en.wikipedia.org/wiki/Transit_node_routing); extremely fast for global queries | O(1) per query (global) |
-
-## Performance Guide
-
-| Scenario | Recommended Approach |
-|---|---|
-| Single query | `dijkstra`, `bidirectional_buckets` or `bidirectional_dijkstra` |
-| Sparse networks (road/rail/maritime) | Reduce with `geograph.reduce()` for 2–4x faster queries |
-| Weights generally >= 1 | `dijkstra_buckets` |
-| Repeated queries from one origin | `cached_shortest_path` |
-| Large distance matrix (same graph) | `distance_matrix` method |
-| Many arbitrary queries on a fixed graph | `contraction_hierarchy` or `tnr` |
-| Graph with negative weights | `dijkstra_negative` |
-| Fast app startup / multi-network loading | `GeoGraph.load_geograph(..., lazy=True)` |
-
-## Heuristic Functions (for A*)
-
-GeoGraph provides built-in heuristics for A*:
-
-```py
-my_geograph = GeoGraph.load_geograph("marnet")  # or any other geograph
-
-output = my_geograph.get_shortest_path(
-    origin_node={"latitude": 42.29, "longitude": -85.58},
-    destination_node={"latitude": 42.33, "longitude": -83.05},
-    algorithm_fn='a_star',
-    algorithm_kwargs={"heuristic_fn": my_geograph.haversine},
-)
-```
-
-| Method | Description |
-|---|---|
-| `my_geograph.haversine` | Great-circle distance heuristic (accurate) |
-| `my_geograph.cheap_ruler` | Fast approximate distance (Mapbox method) |
-
----
-
-# GeoGraph Usage
-
-## Basic Routing
-
-```py
-from scgraph import GeoGraph
-
-marnet_geograph = GeoGraph.load_geograph("marnet")
-
-output = marnet_geograph.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},      # Shanghai
-    destination_node={"latitude": 32.08, "longitude": -81.09}, # Savannah, GA
-    output_units='km',
-)
-
-print(output['length'])          # 19596.4653
-print(output['coordinate_path']) # [[31.23, 121.47], ..., [32.08, -81.09]]
-```
-
-Supported `output_units`:
-
-| Value | Unit |
-|---|---|
-| `km` | Kilometers (default) |
-| `m` | Meters |
-| `mi` | Miles |
-| `ft` | Feet |
-
-## Choosing an Algorithm
-
-Pass any algorithm name (or function) to `algorithm_fn`:
-
-```py
-marnet_geograph = GeoGraph.load_geograph("marnet")
-
-output = marnet_geograph.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},
-    destination_node={"latitude": 32.08, "longitude": -81.09},
-    algorithm_fn='a_star',
-    algorithm_kwargs={"heuristic_fn": marnet_geograph.haversine},
-)
-```
-
-See the [Algorithm Reference](#algorithm-reference) for all available algorithms and when to use them. You can also pass any callable that matches the `Graph` method signature.
-
-## Cached Queries (Same Origin, Many Destinations)
-
-For repeated queries from the same origin point (e.g., distribution center → many customers), use `cached_shortest_path`. The full shortest path tree is computed once and cached:
-
-```py
-from scgraph import GeoGraph
-
-marnet_geograph = GeoGraph.load_geograph("marnet")
-
-# First call: computes and caches the shortest path tree (~same cost as dijkstra without an early termination)
-output1 = marnet_geograph.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47}, # Shanghai
-    destination_node={"latitude": 32.08, "longitude": -81.09}, # Savannah, GA
-    algorithm_fn='cached_shortest_path',
-)
-
-# Subsequent calls to the same origin are near-instant (O(1) lookup)
-output2 = marnet_geograph.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47}, # Shanghai (same)
-    destination_node={"latitude": 51.50, "longitude": -0.13},  # London
-    algorithm_fn='cached_shortest_path',
-)
-```
-
-## Distance Matrix
-
-For all-pairs distance computation across a set of locations, use `distance_matrix`. Each origin's shortest path tree is cached internally, making this highly efficient for large matrices:
-
-```py
-from scgraph import GeoGraph
-
-us_freeway_geograph = GeoGraph.load_geograph("us_freeway")
-
-cities = [
-    {"latitude": 34.0522, "longitude": -118.2437},  # Los Angeles
-    {"latitude": 40.7128, "longitude": -74.0060},   # New York City
-    {"latitude": 41.8781, "longitude": -87.6298},   # Chicago
-    {"latitude": 29.7604, "longitude": -95.3698},   # Houston
-]
-
-matrix = us_freeway_geograph.distance_matrix(cities, output_units='km')
-# [
-#  [0.0,    4510.97, 3270.39, 2502.89],
-#  [4510.97, 0.0,   1288.47, 2637.58],
-#  [3270.39, 1288.47, 0.0,  1913.19],
-#  [2502.89, 2637.58, 1913.19, 0.0 ],
-# ]
-```
-
-For large matrices, throughput can approach 500 nanoseconds per distance query.
-
-## Graph Reduction
-
-Sparse networks (highways, rail lines, shipping corridors) often contain long chains of intermediate nodes with only two connections (degree 2). Graph reduction compresses these chains into single composite edges while preserving exact distances and full path reconstruction:
-
-```py
-from scgraph import GeoGraph
-
-us_freeway = GeoGraph.load_geograph("us_freeway")
-
-# Reduce the graph by bypassing pass-through chains (e.g. simplifies ~88% of nodes on us_freeway)
-us_freeway.reduce(iterations=1)
-
-# All standard algorithms (dijkstra, bidirectional_dijkstra, a_star, etc.)
-# automatically execute on the reduced graph and expand paths back to original coordinates:
-output = us_freeway.get_shortest_path(
-    origin_node={"latitude": 34.05, "longitude": -118.24},  # Los Angeles
-    destination_node={"latitude": 40.71, "longitude": -74.01},  # New York City
-    algorithm_fn='bidirectional_dijkstra',
-)
-print(output['length'])
-```
-
-Key features of graph reduction:
-- **Zero inaccuracy**: Paths and lengths are guaranteed to be mathematically identical to the unreduced graph.
-- **Same-chain routing**: If origin and destination fall on the same contracted chain, the original graph is used with the standard dijkstra algorithm. 
-- **Iterative reduction**: Pass `iterations=-1` to reduce iteratively until full convergence (simplifying sub-chains created after initial contraction).
-
-## Lazy Loading
-
-To avoid upfront downloading, parsing, or memory overhead when defining multiple networks or optimizing startup latency, use `lazy=True`:
-
-```py
-from scgraph import GeoGraph
-
-# Returns a LazyGeoGraph proxy immediately without downloading or parsing
-world_net = GeoGraph.load_geograph("world_highways_and_marnet", lazy=True)
-
-# The network is downloaded and instantiated only when first queried:
-output = world_net.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},
-    destination_node={"latitude": 32.08, "longitude": -81.09},
-)
-
-# Or explicitly load the graph at any time:
-world_net.load()
-```
-
-## Node Addition Options
-
-Control how origin/destination are connected to the graph:
-
-```py
-marnet_geograph = GeoGraph.load_geograph("marnet")
-
-output = marnet_geograph.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},
-    destination_node={"latitude": 32.08, "longitude": -81.09},
-    # Max search radius in degrees (default: 'auto')
-    node_addition_lat_lon_bound=180,
-    # Connect origin to the closest node in each quadrant (NE, NW, SE, SW)
-    node_addition_type='quadrant',
-    # Connect destination to all nodes within the bound
-    destination_node_addition_type='all',
-)
-```
-
-| `node_addition_type` | Description |
-|---|---|
-| `'closest'` / `'kdclosest'` | Closest node via GeoKDTree (default) |
-| `'quadrant'` / `'kdquadrant'` | Closest node in each quadrant via GeoKDTree |
-| `'all'` | All nodes within the bound |
-
-
----
-
-# Loading GeoGraphs
-
-## Built-in Geographs: Cache Management
-
-Built-in geographs are downloaded from GitHub on first use and stored in a local cache. Subsequent loads only require reading from the local cache and do not require network access.
-
-```py
-from scgraph import GeoGraph
-
-# Load a geograph (downloads on first call, loads from cache after)
-marnet_geograph = GeoGraph.load_geograph("marnet")
-
-# Optionally specify a custom cache directory
-marnet_geograph = GeoGraph.load_geograph("marnet", cache_dir="/path/to/cache")
-
-# List all available geographs and whether each is cached locally
-available = GeoGraph.list_geographs()
-# [
-#     {"name": "marnet",                    "cached": True},
-#     {"name": "north_america_rail",        "cached": False},
-#     {"name": "oak_ridge_maritime",        "cached": False},
-#     {"name": "us_freeway",                "cached": True},
-#     {"name": "world_highways_and_marnet", "cached": False},
-#     {"name": "world_highways",            "cached": False},
-#     {"name": "world_railways",            "cached": False},
-# ]
-
-# Clear all cached geograph files
-GeoGraph.clear_geograph_cache()
-```
-
-The cache location defaults to the platform-appropriate directory:
-
-| Platform | Default cache path |
-|---|---|
-| Linux | `~/.cache/scgraph/` |
-| macOS | `~/Library/Caches/scgraph/` |
-| Windows | `%LOCALAPPDATA%\scgraph\` |
-
-### `load_geograph` Parameters
-
-| Parameter | Default | Description |
-|---|---|---|
-| `name` | required | Name of the built-in geograph (e.g. `'marnet'`, `'us_freeway'`) |
-| `cache_dir` | `None` | Custom directory for downloaded files; defaults to the OS cache dir above |
-| `geograph_url` | `'https://raw.githubusercontent.com/...'` | Base URL for fetching geographs |
-| `reduce_iterations` | `0` | Number of reduction iterations to perform upon loading (`0` = none, `1` = single pass, `-1` = full convergence) |
-| `lazy` | `False` | Defer loading/fetching until the geograph is first accessed |
-
-## Loading from OSMNx
-
-SCGraph integrates directly with [OSMNx](https://osmnx.readthedocs.io/) — load any OpenStreetMap network and convert it to a `GeoGraph` in two lines:
-
-```py
-import osmnx as ox
-from scgraph import GeoGraph
-
-# Download the drivable road network for Ann Arbor, MI
-osmnx_graph = ox.graph_from_place("Ann Arbor, Michigan, USA", network_type="drive")
-
-# Convert to a GeoGraph
-ann_arbor_geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
-
-# Route between two points
-output = ann_arbor_geograph.get_shortest_path(
-    origin_node={"latitude": 42.2808, "longitude": -83.7430},
-    destination_node={"latitude": 42.2622, "longitude": -83.7482},
-    output_units='km',
-)
-print(output['length'])
-```
-
-### `load_from_osmnx_graph` Parameters
-
-| Parameter | Default | Description |
-|---|---|---|
-| `osmnx_graph` | required | An OSMNx graph object |
-| `coord_precision` | `5` | Decimal places for lat/lon coordinates |
-| `weight_precision` | `3` | Decimal places for edge weights |
-| `weight_key` | `'length'` | Edge attribute to use as weight (`'length'` or `'travel_time'`) |
-| `off_graph_travel_speed` | `None` | Speed (km/h) for off-graph connections; used to convert time-based weights to distances |
-| `load_intermediate_nodes` | `True` | Load intermediate shape points for accurate path visualization |
-| `silent` | `False` | Suppress progress output |
-| `reduce_iterations` | `0` | Number of reduction iterations to perform upon loading (`0` = none, `1` = single pass, `-1` = full convergence) |
-| `lazy` | `False` | Defer loading until the geograph is first accessed |
-
-## Building from OSM Data (Without OSMNx)
-
-You can also build geographs from raw OpenStreetMap `.pbf` files. This approach works well for large regions or full-planet routing.
-
-**1. Download an OSM PBF file**
-
-[Geofabrik](https://download.geofabrik.de/) provides regional extracts. For the full planet (requires AWS CLI, ~100 GB):
-
-```bash
-aws s3 cp s3://osm-pds/planet-latest.osm.pbf .
-```
-
-**2. Install Osmium**
-
-```bash
-# macOS
-brew install osmium-tool
-# Ubuntu
-sudo apt-get install osmium-tool
-```
-
-**3. Extract and filter OSM data for your region**
-
-```bash
-# Download a polygon file for your region
-curl https://download.geofabrik.de/north-america/us/michigan.poly > michigan.poly
-
-# Extract and filter to highway types
-osmium extract -p michigan.poly --overwrite -o michigan.osm.pbf planet-latest.osm.pbf
-osmium tags-filter michigan.osm.pbf w/highway=motorway,trunk,primary,motorway_link,trunk_link,primary_link,secondary,secondary_link,tertiary,tertiary_link -t --overwrite -o michigan_roads.osm.pbf
-osmium export michigan_roads.osm.pbf -f geojson --overwrite -o michigan_roads.geojson
-```
-
-**4. Simplify the GeoJSON**
-
-[Mapshaper](https://mapshaper.org/) repairs line intersections, which is essential for correct routing. Pre-simplify with SCGraph first to speed up Mapshaper:
-
-```bash
-npm install -g mapshaper
-
-python -c "from scgraph.helpers.geojson import simplify_geojson; simplify_geojson('michigan_roads.geojson', 'michigan_roads_simple.geojson', precision=4, pct_to_keep=100, min_points=3, silent=False)"
-mapshaper michigan_roads_simple.geojson -simplify 10% -filter-fields -o force michigan_roads_simple.geojson
-mapshaper michigan_roads_simple.geojson -snap -clean -o force michigan_roads_simple.geojson
-```
-
-**5. Load as a GeoGraph**
-
-```py
-from scgraph import GeoGraph
-
-michigan_roads_geograph = GeoGraph.load_from_geojson('michigan_roads_simple.geojson')
-```
-
----
-
-# GeoGraph Serialization
-
-Save and reload GeoGraphs to avoid rebuilding from source data each time.
-
-```py
-# Save to JSON (fastest reload)
-my_geograph.save_as_graphjson('my_geograph.json')
-
-# Reload later
-from scgraph import GeoGraph
-my_geograph = GeoGraph.load_from_graphjson('my_geograph.json')
-```
-
-| Method | Description |
-|---|---|
-| `save_as_geojson(filename)` | Save as GeoJSON (interoperable, larger file) |
-| `save_as_graphjson(filename)` | Save as SCGraph JSON (compact, fast reload) |
-| `load_geograph(name)` | Load a built-in geograph by name (cached download) |
-| `load_from_geojson(filename)` | Load from GeoJSON file |
-| `load_from_graphjson(filename)` | Load from SCGraph JSON |
-| `load_from_osmnx_graph(osmnx_graph)` | Load from OSMNx graph object |
-
----
-
-# Custom Graphs and Geographs
-
-## Custom Graph
-
-Use the low-level `Graph` class to work with arbitrary graph data:
-
-```py
-from scgraph import Graph
-
-graph = Graph([
-    {1: 5, 2: 1},
-    {0: 5, 2: 2, 3: 1},
-    {0: 1, 1: 2, 3: 4, 4: 8},
-    {1: 1, 2: 4, 4: 3, 5: 6},
-    {2: 8, 3: 3},
-    {3: 6}
-])
-
-graph.validate()
-
-output = graph.dijkstra(origin_id=0, destination_id=5)
-print(output)  #=> {'path': [0, 2, 1, 3, 5], 'length': 10}
-
-# Reduce the graph (contracts pass-through nodes):
-graph.reduce(iterations=1)
-
-# Custom algorithm decorator with automated reduced graph support:
-@Graph.algorithm
-def custom_solver(self, origin_id: int, destination_id: int) -> dict:
-    # Standard single-sided algorithm implementation using self.graph
-    ...
-
-@Graph.algorithm(bidirectional=True)
-def custom_bidirectional_solver(self, origin_id: int, destination_id: int) -> dict:
-    # Bidirectional algorithm using self.graph and self.inverse_graph
-    ...
-```
-
-## Custom GeoGraph
-
-Attach latitude/longitude coordinates to your own graph data:
-
-```py
-from scgraph import GeoGraph
-
-nodes = [
-    [51.5074, -0.1278],   # 0: London
-    [48.8566,  2.3522],   # 1: Paris
-    [52.5200, 13.4050],   # 2: Berlin
-    [41.9028, 12.4964],   # 3: Rome
-    [40.4168, -3.7038],   # 4: Madrid
-    [38.7223, -9.1393],   # 5: Lisbon
-]
-
-graph = [
-    {1: 311},                           # London -> Paris
-    {0: 311, 2: 878, 3: 1439, 4: 1053},# Paris -> London, Berlin, Rome, Madrid
-    {1: 878, 3: 1181},                  # Berlin -> Paris, Rome
-    {1: 1439, 2: 1181},                 # Rome -> Paris, Berlin
-    {1: 1053, 5: 623},                  # Madrid -> Paris, Lisbon
-    {4: 623},                           # Lisbon -> Madrid
-]
-
-my_geograph = GeoGraph(nodes=nodes, graph=graph)
-my_geograph.validate()
-my_geograph.validate_nodes()
-
-# Route Birmingham, England -> Zaragoza, Spain
-output = my_geograph.get_shortest_path(
-    origin_node={'latitude': 52.4862, 'longitude': -1.8904},
-    destination_node={'latitude': 41.6488, 'longitude': -0.8891},
-)
-print(output)
-# {
-#     'length': 1799.4323,
-#     'coordinate_path': [
-#         [52.4862, -1.8904],  # Birmingham (off-graph, auto-connected)
-#         [51.5074, -0.1278],  # London
-#         [48.8566,  2.3522],  # Paris
-#         [40.4168, -3.7038],  # Madrid
-#         [41.6488, -0.8891]   # Zaragoza (off-graph, auto-connected)
-#     ]
-# }
-```
-
-## Modifying a GeoGraph
-
-Add or remove nodes and edges dynamically:
-
-```py
-# Add a new coordinate node and auto-connect it to the graph
-node_id = my_geograph.add_coord_node(
-    coord_dict={"latitude": 43.70, "longitude": 7.25},  # Nice, France
-    auto_edge=True,
-    circuity=1.2,
-)
-
-# Add a direct edge between two existing nodes
-my_geograph.graph_object.add_edge(origin_id=0, destination_id=5, distance=1850, symmetric=True)
-
-# Remove the last added coordinate node
-my_geograph.remove_coord_node()
-```
-
-See the [modification notebook](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/geograph_modifications.ipynb) for more examples.
-
-## Merging Two GeoGraphs
-
-Combine networks (e.g., road + rail) at specified interchange nodes:
-
-```py
-road_geograph.merge_with_other_geograph(
-    other_geograph=rail_geograph,
-    connection_nodes=[[40.71, -74.01], [41.88, -87.63]],  # NYC, Chicago
-    circuity_to_current_geograph=1.2,
-    circuity_to_other_geograph=1.2,
-)
-```
-
----
-
-# GridGraph Usage
-
-`GridGraph` provides shortest path routing on a 2D grid with obstacles and configurable connectivity.
-
-```py
-from scgraph import GridGraph
-
-x_size = 20
-y_size = 20
-# Wall from (10,5) to (10,19)
-blocks = [(10, i) for i in range(5, y_size)]
-
-gridGraph = GridGraph(
-    x_size=x_size,
-    y_size=y_size,
-    blocks=blocks,
-    add_exterior_walls=True,
-    # Default: 8-neighbor connections (4 cardinal + 4 diagonal)
-)
-
-output = gridGraph.get_shortest_path(
-    origin_node={"x": 2, "y": 10},
-    destination_node={"x": 18, "y": 10},
-    output_coordinate_path="list_of_lists",  # or 'list_of_dicts' (default)
-    cache=True,  # Cache the origin tree for fast repeated queries
-)
-
-print(output)
-# {'length': 20.9704, 'coordinate_path': [[2, 10], [3, 9], ..., [18, 10]]}
-```
-
-Without the wall, the direct path length would be 16; the wall forces a detour to 20.9704.
-
-### Custom Connectivity
-
-Override the default 8-neighbor grid with a custom connection matrix:
-
-```py
-# conn_data: list of (x_offset, y_offset, distance) tuples
-# 4-neighbor (cardinal only) example:
-conn_data = [
-    (1, 0, 1.0),   # right
-    (-1, 0, 1.0),  # left
-    (0, 1, 1.0),   # up
-    (0, -1, 1.0),  # down
-]
-
-gridGraph = GridGraph(x_size=10, y_size=10, blocks=[], conn_data=conn_data)
-```
-
----
-
-# Contraction Hierarchies
-
-Contraction Hierarchies (CH) provide extremely fast query times after a one-time preprocessing step. They are ideal when running many arbitrary origin-destination queries on the same large graph.
-
-**Performance tradeoff**: Preprocessing is slow (seconds to minutes depending on graph size); longer routes can solve far faster than standard Dijkstra. Note: This will likely still be slower than a cached shortest path tree for repeated queries from the same origin.
-
-## Preprocessing via GeoGraph
-
-```py
-from scgraph import GeoGraph
-
-us_freeway_geograph = GeoGraph.load_geograph("us_freeway")
-
-# One-time preprocessing — only needed once per graph
-us_freeway_geograph.graph_object.create_contraction_hierarchy(
-    # Optionally: pass CH parameters here.
-)
-
-# All subsequent queries use the fast CH algorithm
-output = us_freeway_geograph.get_shortest_path(
-    origin_node={"latitude": 34.05, "longitude": -118.24},  # Los Angeles
-    destination_node={"latitude": 40.71, "longitude": -74.01},  # New York
-    algorithm_fn='contraction_hierarchy',
-)
-print(output['length'])
-```
-
----
-
-# Distance Utilities
-
-```py
-from scgraph.utils import haversine, cheap_ruler, distance_converter
-
-# Great-circle distance between two lat/lon points
-dist_km = haversine([31.23, 121.47], [32.08, -81.09], units='km')
-
-# Fast approximate distance (good near equator)
-dist_km = cheap_ruler([31.23, 121.47], [32.08, -81.09], units='km')
-
-# Unit conversion
-dist_mi = distance_converter(dist_km, input_units='km', output_units='mi')
-```
-
----
-
-# Examples
-
-### Google Colab Notebooks
-
-- [Getting Started](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/getting_started.ipynb) — Basic usage, visualization
-- [Using OSMNx with SCGraph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb) — Load OSM data, solve for time and distance on bike networks
-- [Creating A Multi-Path GeoJSON](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/multi_path_geojson.ipynb) — Export multiple routes as GeoJSON
-- [Modifying A GeoGraph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/geograph_modifications.ipynb) — Add/remove nodes and edges
-
----
-
-# Development
-
-Dev dependencies are declared in `[project.optional-dependencies] dev` in `pyproject.toml`. Install them with:
-
-```bash
-uv sync --extra dev
-```
-
-| Command | Description |
-|---|---|
-| `uv run pytest` | Run all tests |
-| `uv run pytest test/NN_*.py` | Run a specific test file |
-| `uv run nox` | Run tests (C++ then no-C++) across Python 3.11–3.14 |
-| `uv run nox -s tests-3.14` | Run both build variants on a single Python version |
-| `uv run utils/bench.py` | Run benchmarks (<30s), output `benchmark.md` |
-| `uv run utils/prettify.py` | Format with autoflake + black |
-
-For full developer documentation see [DEVELOPMENT.md](DEVELOPMENT.md).
-
----
+Contributions are welcome. They start from the `dev` branch. The developer guide, [`DEVELOPMENT.md`](DEVELOPMENT.md), gives the first steps, the commands and the rules.
 
 ## Attributions and Thanks
 
 Originally inspired by [searoute](https://github.com/genthalili/searoute-py), including the use of one of their [datasets](https://github.com/genthalili/searoute-py/blob/main/searoute/data/marnet_densified_v2_old.geojson) that has been modified to work with this package.
+
+The released networks are built from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors), Eurostat SeaRoute, Natural Earth, the World Port Index, OurAirports, Wikidata, flight data of OpenSky, the US Bureau of Transportation Statistics and Eurostat, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), whose [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) gives the credit lines of their sources. [hub_tables/README.md](hub_tables/README.md) gives the license of each table.

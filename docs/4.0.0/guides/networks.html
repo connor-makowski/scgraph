@@ -1,0 +1,1355 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="generator" content="pdoc 16.0.0"/>
+    <title>guides.networks API documentation</title>
+
+    <style>/*! * Bootstrap Reboot v5.0.0 (https://getbootstrap.com/) * Copyright 2011-2021 The Bootstrap Authors * Copyright 2011-2021 Twitter, Inc. * Licensed under MIT (https://github.com/twbs/bootstrap/blob/main/LICENSE) * Forked from Normalize.css, licensed MIT (https://github.com/necolas/normalize.css/blob/master/LICENSE.md) */*,::after,::before{box-sizing:border-box}@media (prefers-reduced-motion:no-preference){:root{scroll-behavior:smooth}}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans","Liberation Sans",sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:1rem;font-weight:400;line-height:1.5;color:#212529;background-color:#fff;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}hr{margin:1rem 0;color:inherit;background-color:currentColor;border:0;opacity:.25}hr:not([size]){height:1px}h1,h2,h3,h4,h5,h6{margin-top:0;margin-bottom:.5rem;font-weight:500;line-height:1.2}h1{font-size:calc(1.375rem + 1.5vw)}@media (min-width:1200px){h1{font-size:2.5rem}}h2{font-size:calc(1.325rem + .9vw)}@media (min-width:1200px){h2{font-size:2rem}}h3{font-size:calc(1.3rem + .6vw)}@media (min-width:1200px){h3{font-size:1.75rem}}h4{font-size:calc(1.275rem + .3vw)}@media (min-width:1200px){h4{font-size:1.5rem}}h5{font-size:1.25rem}h6{font-size:1rem}p{margin-top:0;margin-bottom:1rem}abbr[data-bs-original-title],abbr[title]{-webkit-text-decoration:underline dotted;text-decoration:underline dotted;cursor:help;-webkit-text-decoration-skip-ink:none;text-decoration-skip-ink:none}address{margin-bottom:1rem;font-style:normal;line-height:inherit}ol,ul{padding-left:2rem}dl,ol,ul{margin-top:0;margin-bottom:1rem}ol ol,ol ul,ul ol,ul ul{margin-bottom:0}dt{font-weight:700}dd{margin-bottom:.5rem;margin-left:0}blockquote{margin:0 0 1rem}b,strong{font-weight:bolder}small{font-size:.875em}mark{padding:.2em;background-color:#fcf8e3}sub,sup{position:relative;font-size:.75em;line-height:0;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}a{color:#0d6efd;text-decoration:underline}a:hover{color:#0a58ca}a:not([href]):not([class]),a:not([href]):not([class]):hover{color:inherit;text-decoration:none}code,kbd,pre,samp{font-family:SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;font-size:1em;direction:ltr;unicode-bidi:bidi-override}pre{display:block;margin-top:0;margin-bottom:1rem;overflow:auto;font-size:.875em}pre code{font-size:inherit;color:inherit;word-break:normal}code{font-size:.875em;color:#d63384;word-wrap:break-word}a>code{color:inherit}kbd{padding:.2rem .4rem;font-size:.875em;color:#fff;background-color:#212529;border-radius:.2rem}kbd kbd{padding:0;font-size:1em;font-weight:700}figure{margin:0 0 1rem}img,svg{vertical-align:middle}table{caption-side:bottom;border-collapse:collapse}caption{padding-top:.5rem;padding-bottom:.5rem;color:#6c757d;text-align:left}th{text-align:inherit;text-align:-webkit-match-parent}tbody,td,tfoot,th,thead,tr{border-color:inherit;border-style:solid;border-width:0}label{display:inline-block}button{border-radius:0}button:focus:not(:focus-visible){outline:0}button,input,optgroup,select,textarea{margin:0;font-family:inherit;font-size:inherit;line-height:inherit}button,select{text-transform:none}[role=button]{cursor:pointer}select{word-wrap:normal}select:disabled{opacity:1}[list]::-webkit-calendar-picker-indicator{display:none}[type=button],[type=reset],[type=submit],button{-webkit-appearance:button}[type=button]:not(:disabled),[type=reset]:not(:disabled),[type=submit]:not(:disabled),button:not(:disabled){cursor:pointer}::-moz-focus-inner{padding:0;border-style:none}textarea{resize:vertical}fieldset{min-width:0;padding:0;margin:0;border:0}legend{float:left;width:100%;padding:0;margin-bottom:.5rem;font-size:calc(1.275rem + .3vw);line-height:inherit}@media (min-width:1200px){legend{font-size:1.5rem}}legend+*{clear:left}::-webkit-datetime-edit-day-field,::-webkit-datetime-edit-fields-wrapper,::-webkit-datetime-edit-hour-field,::-webkit-datetime-edit-minute,::-webkit-datetime-edit-month-field,::-webkit-datetime-edit-text,::-webkit-datetime-edit-year-field{padding:0}::-webkit-inner-spin-button{height:auto}[type=search]{outline-offset:-2px;-webkit-appearance:textfield}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-color-swatch-wrapper{padding:0}::file-selector-button{font:inherit}::-webkit-file-upload-button{font:inherit;-webkit-appearance:button}output{display:inline-block}iframe{border:0}summary{display:list-item;cursor:pointer}progress{vertical-align:baseline}[hidden]{display:none!important}</style>
+    <style>/*! syntax-highlighting.css */pre{line-height:125%;}span.linenos{color:inherit; background-color:transparent; padding-left:5px; padding-right:20px;}.pdoc-code .hll{background-color:#ffffcc}.pdoc-code{background:#f8f8f8;}.pdoc-code .c{color:#3D7B7B; font-style:italic}.pdoc-code .err{border:1px solid #FF0000}.pdoc-code .k{color:#008000; font-weight:bold}.pdoc-code .o{color:#666666}.pdoc-code .ch{color:#3D7B7B; font-style:italic}.pdoc-code .cm{color:#3D7B7B; font-style:italic}.pdoc-code .cp{color:#9C6500}.pdoc-code .cpf{color:#3D7B7B; font-style:italic}.pdoc-code .c1{color:#3D7B7B; font-style:italic}.pdoc-code .cs{color:#3D7B7B; font-style:italic}.pdoc-code .gd{color:#A00000}.pdoc-code .ge{font-style:italic}.pdoc-code .gr{color:#E40000}.pdoc-code .gh{color:#000080; font-weight:bold}.pdoc-code .gi{color:#008400}.pdoc-code .go{color:#717171}.pdoc-code .gp{color:#000080; font-weight:bold}.pdoc-code .gs{font-weight:bold}.pdoc-code .gu{color:#800080; font-weight:bold}.pdoc-code .gt{color:#0044DD}.pdoc-code .kc{color:#008000; font-weight:bold}.pdoc-code .kd{color:#008000; font-weight:bold}.pdoc-code .kn{color:#008000; font-weight:bold}.pdoc-code .kp{color:#008000}.pdoc-code .kr{color:#008000; font-weight:bold}.pdoc-code .kt{color:#B00040}.pdoc-code .m{color:#666666}.pdoc-code .s{color:#BA2121}.pdoc-code .na{color:#687822}.pdoc-code .nb{color:#008000}.pdoc-code .nc{color:#0000FF; font-weight:bold}.pdoc-code .no{color:#880000}.pdoc-code .nd{color:#AA22FF}.pdoc-code .ni{color:#717171; font-weight:bold}.pdoc-code .ne{color:#CB3F38; font-weight:bold}.pdoc-code .nf{color:#0000FF}.pdoc-code .nl{color:#767600}.pdoc-code .nn{color:#0000FF; font-weight:bold}.pdoc-code .nt{color:#008000; font-weight:bold}.pdoc-code .nv{color:#19177C}.pdoc-code .ow{color:#AA22FF; font-weight:bold}.pdoc-code .w{color:#bbbbbb}.pdoc-code .mb{color:#666666}.pdoc-code .mf{color:#666666}.pdoc-code .mh{color:#666666}.pdoc-code .mi{color:#666666}.pdoc-code .mo{color:#666666}.pdoc-code .sa{color:#BA2121}.pdoc-code .sb{color:#BA2121}.pdoc-code .sc{color:#BA2121}.pdoc-code .dl{color:#BA2121}.pdoc-code .sd{color:#BA2121; font-style:italic}.pdoc-code .s2{color:#BA2121}.pdoc-code .se{color:#AA5D1F; font-weight:bold}.pdoc-code .sh{color:#BA2121}.pdoc-code .si{color:#A45A77; font-weight:bold}.pdoc-code .sx{color:#008000}.pdoc-code .sr{color:#A45A77}.pdoc-code .s1{color:#BA2121}.pdoc-code .ss{color:#19177C}.pdoc-code .bp{color:#008000}.pdoc-code .fm{color:#0000FF}.pdoc-code .vc{color:#19177C}.pdoc-code .vg{color:#19177C}.pdoc-code .vi{color:#19177C}.pdoc-code .vm{color:#19177C}.pdoc-code .il{color:#666666}</style>
+    <style>/*! theme.css */:root{--pdoc-background:#fff;}.pdoc{--text:#212529;--muted:#6c757d;--link:#3660a5;--link-hover:#1659c5;--code:#f8f8f8;--active:#fff598;--accent:#eee;--accent2:#c1c1c1;--nav-hover:rgba(255, 255, 255, 0.5);--name:#0066BB;--def:#008800;--annotation:#007020;}</style>
+    <style>/*! layout.css */html, body{width:100%;height:100%;}html, main{scroll-behavior:smooth;}body{background-color:var(--pdoc-background);}@media (max-width:769px){#navtoggle{cursor:pointer;position:absolute;width:50px;height:40px;top:1rem;right:1rem;border-color:var(--text);color:var(--text);display:flex;opacity:0.8;z-index:999;}#navtoggle:hover{opacity:1;}#togglestate + div{display:none;}#togglestate:checked + div{display:inherit;}main, header{padding:2rem 3vw;}header + main{margin-top:-3rem;}.git-button{display:none !important;}nav input[type="search"]{max-width:77%;}nav input[type="search"]:first-child{margin-top:-6px;}nav input[type="search"]:valid ~ *{display:none !important;}}@media (min-width:770px){:root{--sidebar-width:clamp(12.5rem, 28vw, 22rem);}nav{position:fixed;overflow:auto;height:100vh;width:var(--sidebar-width);}main, header{padding:3rem 2rem 3rem calc(var(--sidebar-width) + 3rem);width:calc(54rem + var(--sidebar-width));max-width:100%;}header + main{margin-top:-4rem;}#navtoggle{display:none;}}#togglestate{position:absolute;height:0;opacity:0;}nav.pdoc{--pad:clamp(0.5rem, 2vw, 1.75rem);--indent:1.5rem;background-color:var(--accent);border-right:1px solid var(--accent2);box-shadow:0 0 20px rgba(50, 50, 50, .2) inset;padding:0 0 0 var(--pad);overflow-wrap:anywhere;scrollbar-width:thin; scrollbar-color:var(--accent2) transparent; z-index:1}nav.pdoc::-webkit-scrollbar{width:.4rem; }nav.pdoc::-webkit-scrollbar-thumb{background-color:var(--accent2); }nav.pdoc > div{padding:var(--pad) 0;}nav.pdoc .module-list-button{display:inline-flex;align-items:center;color:var(--text);border-color:var(--muted);margin-bottom:1rem;}nav.pdoc .module-list-button:hover{border-color:var(--text);}nav.pdoc input[type=search]{display:block;outline-offset:0;width:calc(100% - var(--pad));}nav.pdoc .logo{max-width:calc(100% - var(--pad));max-height:35vh;display:block;margin:0 auto 1rem;transform:translate(calc(-.5 * var(--pad)), 0);}nav.pdoc ul{list-style:none;padding-left:0;}nav.pdoc > div > ul{margin-left:calc(0px - var(--pad));}nav.pdoc li a{padding:.2rem 0 .2rem calc(var(--pad) + var(--indent));}nav.pdoc > div > ul > li > a{padding-left:var(--pad);}nav.pdoc li{transition:all 100ms;}nav.pdoc li:hover{background-color:var(--nav-hover);}nav.pdoc a, nav.pdoc a:hover{color:var(--text);}nav.pdoc a{display:block;}nav.pdoc > h2:first-of-type{margin-top:1.5rem;}nav.pdoc .class:before{content:"class ";color:var(--muted);}nav.pdoc .function:after{content:"()";color:var(--muted);}nav.pdoc footer:before{content:"";display:block;width:calc(100% - var(--pad));border-top:solid var(--accent2) 1px;margin-top:1.5rem;padding-top:.5rem;}nav.pdoc footer{font-size:small;}</style>
+    <style>/*! content.css */.pdoc{color:var(--text);box-sizing:border-box;line-height:1.5;background:none;}.pdoc .pdoc-button{cursor:pointer;display:inline-block;border:solid black 1px;border-radius:2px;font-size:.75rem;padding:calc(0.5em - 1px) 1em;transition:100ms all;}.pdoc .alert{padding:1rem 1rem 1rem calc(1.5rem + 24px);border:1px solid transparent;border-radius:.25rem;background-repeat:no-repeat;background-position:.75rem center;margin-bottom:1rem;}.pdoc .alert > em{display:none;}.pdoc .alert > *:last-child{margin-bottom:0;}.pdoc .alert.note{color:#084298;background-color:#cfe2ff;border-color:#b6d4fe;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23084298%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M8%2016A8%208%200%201%200%208%200a8%208%200%200%200%200%2016zm.93-9.412-1%204.705c-.07.34.029.533.304.533.194%200%20.487-.07.686-.246l-.088.416c-.287.346-.92.598-1.465.598-.703%200-1.002-.422-.808-1.319l.738-3.468c.064-.293.006-.399-.287-.47l-.451-.081.082-.381%202.29-.287zM8%205.5a1%201%200%201%201%200-2%201%201%200%200%201%200%202z%22/%3E%3C/svg%3E");}.pdoc .alert.tip{color:#0a3622;background-color:#d1e7dd;border-color:#a3cfbb;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%230a3622%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M2%206a6%206%200%201%201%2010.174%204.31c-.203.196-.359.4-.453.619l-.762%201.769A.5.5%200%200%201%2010.5%2013a.5.5%200%200%201%200%201%20.5.5%200%200%201%200%201l-.224.447a1%201%200%200%201-.894.553H6.618a1%201%200%200%201-.894-.553L5.5%2015a.5.5%200%200%201%200-1%20.5.5%200%200%201%200-1%20.5.5%200%200%201-.46-.302l-.761-1.77a2%202%200%200%200-.453-.618A5.98%205.98%200%200%201%202%206m6-5a5%205%200%200%200-3.479%208.592c.263.254.514.564.676.941L5.83%2012h4.342l.632-1.467c.162-.377.413-.687.676-.941A5%205%200%200%200%208%201%22/%3E%3C/svg%3E");}.pdoc .alert.important{color:#055160;background-color:#cff4fc;border-color:#9eeaf9;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23055160%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M2%200a2%202%200%200%200-2%202v12a2%202%200%200%200%202%202h12a2%202%200%200%200%202-2V2a2%202%200%200%200-2-2zm6%204c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%204.995A.905.905%200%200%201%208%204m.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2%22/%3E%3C/svg%3E");}.pdoc .alert.warning{color:#664d03;background-color:#fff3cd;border-color:#ffecb5;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23664d03%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M8.982%201.566a1.13%201.13%200%200%200-1.96%200L.165%2013.233c-.457.778.091%201.767.98%201.767h13.713c.889%200%201.438-.99.98-1.767L8.982%201.566zM8%205c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%205.995A.905.905%200%200%201%208%205zm.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2z%22/%3E%3C/svg%3E");}.pdoc .alert.caution{color:#842029;background-color:#f8d7da;border-color:#f5c2c7;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23842029%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M11.46.146A.5.5%200%200%200%2011.107%200H4.893a.5.5%200%200%200-.353.146L.146%204.54A.5.5%200%200%200%200%204.893v6.214a.5.5%200%200%200%20.146.353l4.394%204.394a.5.5%200%200%200%20.353.146h6.214a.5.5%200%200%200%20.353-.146l4.394-4.394a.5.5%200%200%200%20.146-.353V4.893a.5.5%200%200%200-.146-.353zM8%204c.535%200%20.954.462.9.995l-.35%203.507a.552.552%200%200%201-1.1%200L7.1%204.995A.905.905%200%200%201%208%204m.002%206a1%201%200%201%201%200%202%201%201%200%200%201%200-2%22/%3E%3C/svg%3E");}.pdoc .alert.danger{color:#842029;background-color:#f8d7da;border-color:#f5c2c7;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23842029%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cpath%20d%3D%22M5.52.359A.5.5%200%200%201%206%200h4a.5.5%200%200%201%20.474.658L8.694%206H12.5a.5.5%200%200%201%20.395.807l-7%209a.5.5%200%200%201-.873-.454L6.823%209.5H3.5a.5.5%200%200%201-.48-.641l2.5-8.5z%22/%3E%3C/svg%3E");}.pdoc .visually-hidden{position:absolute !important;width:1px !important;height:1px !important;padding:0 !important;margin:-1px !important;overflow:hidden !important;clip:rect(0, 0, 0, 0) !important;white-space:nowrap !important;border:0 !important;}.pdoc h1, .pdoc h2, .pdoc h3{font-weight:300;margin:.3em 0;padding:.2em 0;}.pdoc > section:not(.module-info) h1{font-size:1.5rem;font-weight:500;}.pdoc > section:not(.module-info) h2{font-size:1.4rem;font-weight:500;}.pdoc > section:not(.module-info) h3{font-size:1.3rem;font-weight:500;}.pdoc > section:not(.module-info) h4{font-size:1.2rem;}.pdoc > section:not(.module-info) h5{font-size:1.1rem;}.pdoc a{text-decoration:none;color:var(--link);}.pdoc a:hover{color:var(--link-hover);}.pdoc blockquote{margin-left:2rem;}.pdoc pre{border-top:1px solid var(--accent2);border-bottom:1px solid var(--accent2);margin-top:0;margin-bottom:1em;padding:.5rem 0 .5rem .5rem;overflow-x:auto;background-color:var(--code);}.pdoc code{color:var(--text);padding:.2em .4em;margin:0;font-size:85%;background-color:var(--accent);border-radius:6px;}.pdoc a > code{color:inherit;}.pdoc pre > code{display:inline-block;font-size:inherit;background:none;border:none;padding:0;}.pdoc > section:not(.module-info){margin-bottom:1.5rem;}.pdoc .modulename{margin-top:0;font-weight:bold;}.pdoc .modulename a{color:var(--link);transition:100ms all;}.pdoc .git-button{float:right;border:solid var(--link) 1px;}.pdoc .git-button:hover{background-color:var(--link);color:var(--pdoc-background);}.view-source-toggle-state,.view-source-toggle-state ~ .pdoc-code{display:none;}.view-source-toggle-state:checked ~ .pdoc-code{display:block;}.view-source-button{display:inline-block;float:right;font-size:.75rem;line-height:1.5rem;color:var(--muted);padding:0 .4rem 0 1.3rem;cursor:pointer;text-indent:-2px;}.view-source-button > span{visibility:hidden;}.module-info .view-source-button{float:none;display:flex;justify-content:flex-end;margin:-1.2rem .4rem -.2rem 0;}.view-source-button::before{position:absolute;content:"View Source";display:list-item;list-style-type:disclosure-closed;}.view-source-toggle-state:checked ~ .attr .view-source-button::before,.view-source-toggle-state:checked ~ .view-source-button::before{list-style-type:disclosure-open;}.pdoc .docstring{margin-bottom:1.5rem;}.pdoc section:not(.module-info) .docstring{margin-left:clamp(0rem, 5vw - 2rem, 1rem);}.pdoc .docstring .pdoc-code{margin-left:1em;margin-right:1em;}.pdoc h1:target,.pdoc h2:target,.pdoc h3:target,.pdoc h4:target,.pdoc h5:target,.pdoc h6:target,.pdoc .pdoc-code > pre > span:target{background-color:var(--active);box-shadow:-1rem 0 0 0 var(--active);}.pdoc .pdoc-code > pre > span:target{display:block;}.pdoc div:target > .attr,.pdoc section:target > .attr,.pdoc dd:target > a{background-color:var(--active);}.pdoc *{scroll-margin:2rem;}.pdoc .pdoc-code .linenos{user-select:none;}.pdoc .attr:hover{filter:contrast(0.95);}.pdoc section, .pdoc .classattr{position:relative;}.pdoc .headerlink{--width:clamp(1rem, 3vw, 2rem);position:absolute;top:0;left:calc(0rem - var(--width));transition:all 100ms ease-in-out;opacity:0;}.pdoc .headerlink::before{content:"#";display:block;text-align:center;width:var(--width);height:2.3rem;line-height:2.3rem;font-size:1.5rem;}.pdoc .attr:hover ~ .headerlink,.pdoc *:target > .headerlink,.pdoc .headerlink:hover{opacity:1;}.pdoc .attr{display:block;margin:.5rem 0 .5rem;padding:.4rem .4rem .4rem 1rem;background-color:var(--accent);overflow-x:auto;}.pdoc .classattr{margin-left:2rem;}.pdoc .decorator-deprecated{color:#842029;}.pdoc .decorator-deprecated ~ span{filter:grayscale(1) opacity(0.8);}.pdoc .name{color:var(--name);font-weight:bold;}.pdoc .def{color:var(--def);font-weight:bold;}.pdoc .signature{background-color:transparent;}.pdoc .param, .pdoc .return-annotation{white-space:pre;}.pdoc .signature.multiline .param{display:block;}.pdoc .signature.condensed .param{display:inline-block;}.pdoc .annotation{color:var(--annotation);}.pdoc .view-value-toggle-state,.pdoc .view-value-toggle-state ~ .default_value{display:none;}.pdoc .view-value-toggle-state:checked ~ .default_value{display:inherit;}.pdoc .view-value-button{font-size:.5rem;vertical-align:middle;border-style:dashed;margin-top:-0.1rem;}.pdoc .view-value-button:hover{background:white;}.pdoc .view-value-button::before{content:"show";text-align:center;width:2.2em;display:inline-block;}.pdoc .view-value-toggle-state:checked ~ .view-value-button::before{content:"hide";}.pdoc .inherited{margin-left:2rem;}.pdoc .inherited dt{font-weight:700;}.pdoc .inherited dt, .pdoc .inherited dd{display:inline;margin-left:0;margin-bottom:.5rem;}.pdoc .inherited dd:not(:last-child):after{content:", ";}.pdoc .inherited .class:before{content:"class ";}.pdoc .inherited .function a:after{content:"()";}.pdoc .search-result .docstring{overflow:auto;max-height:25vh;}.pdoc .search-result.focused > .attr{background-color:var(--active);}.pdoc .attribution{margin-top:2rem;display:block;opacity:0.5;transition:all 200ms;filter:grayscale(100%);}.pdoc .attribution:hover{opacity:1;filter:grayscale(0%);}.pdoc .attribution img{margin-left:5px;height:27px;vertical-align:bottom;width:50px;transition:all 200ms;}.pdoc table{display:block;width:max-content;max-width:100%;overflow:auto;margin-bottom:1rem;}.pdoc table th{font-weight:600;}.pdoc table th, .pdoc table td{padding:6px 13px;border:1px solid var(--accent2);}</style>
+    <style>/*! custom.css */</style></head>
+<body>
+    <nav class="pdoc">
+        <label id="navtoggle" for="togglestate" class="pdoc-button"><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'><path stroke-linecap='round' stroke="currentColor" stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/></svg></label>
+        <input id="togglestate" type="checkbox" aria-hidden="true" tabindex="-1">
+        <div>            <a class="pdoc-button module-list-button" href="../guides.html">
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-box-arrow-in-left" viewBox="0 0 16 16">
+  <path fill-rule="evenodd" d="M10 3.5a.5.5 0 0 0-.5-.5h-8a.5.5 0 0 0-.5.5v9a.5.5 0 0 0 .5.5h8a.5.5 0 0 0 .5-.5v-2a.5.5 0 0 1 1 0v2A1.5 1.5 0 0 1 9.5 14h-8A1.5 1.5 0 0 1 0 12.5v-9A1.5 1.5 0 0 1 1.5 2h8A1.5 1.5 0 0 1 11 3.5v2a.5.5 0 0 1-1 0v-2z"/>
+  <path fill-rule="evenodd" d="M4.146 8.354a.5.5 0 0 1 0-.708l3-3a.5.5 0 1 1 .708.708L5.707 7.5H14.5a.5.5 0 0 1 0 1H5.707l2.147 2.146a.5.5 0 0 1-.708.708l-3-3z"/>
+</svg>                &nbsp;guides</a>
+
+
+            <input type="search" placeholder="Search..." role="searchbox" aria-label="search"
+                   pattern=".+" required>
+
+            <h2>Contents</h2>
+            <ul>
+  <li><a href="#networks-load-build-and-save">Networks: Load, Build and Save</a>
+  <ul>
+    <li><a href="#released-networks">Released Networks</a></li>
+    <li><a href="#the-cache">The Cache</a></li>
+    <li><a href="#building-networks-from-their-sources">Building Networks from Their Sources</a></li>
+    <li><a href="#selecting-a-part-of-a-network">Selecting a Part of a Network</a></li>
+    <li><a href="#joining-networks">Joining Networks</a></li>
+    <li><a href="#loading-from-osmnx">Loading from OSMnx</a></li>
+    <li><a href="#loading-an-openstreetmap-file">Loading an OpenStreetMap File</a></li>
+    <li><a href="#saving-and-loading-files">Saving and Loading Files</a></li>
+  </ul></li>
+</ul>
+
+
+
+
+<footer>
+<select id="version-selector">
+    <option value="latest">latest</option>
+</select>
+<script>
+    var split_at = "/docs/";
+    if (window.location.href.includes('github.io')) {
+        split_at = "github.io/scgraph/";
+    }
+    var base_url = window.location.href.split(split_at)[0] + split_at;
+
+    // Set the currently selected option to be equivalent to that of the url version.
+    var version = 'latest';
+    var version_path = window.location.href.split(split_at)[1];
+    if (version_path && version_path.includes('/')) {
+        var potential_version = version_path.split('/')[0];
+        if (potential_version.match(/^\d+\.\d+\.\d+$/)) {
+            version = potential_version;
+        }
+    }
+
+    var selector = document.getElementById('version-selector');
+
+    function populateVersions(versions) {
+        selector.innerHTML = '<option value="latest">latest</option>';
+        versions.forEach(function(v) {
+            var opt = document.createElement('option');
+            opt.value = v;
+            opt.textContent = v;
+            selector.appendChild(opt);
+        });
+        selector.value = version;
+    }
+
+    // Load versions.js via script tag (works seamlessly across file://, localhost, and GitHub Pages with zero CORS restrictions)
+    var script = document.createElement('script');
+    script.src = base_url + 'versions.js';
+    script.onload = function() {
+        if (window.DOC_VERSIONS) {
+            populateVersions(window.DOC_VERSIONS);
+        }
+    };
+    script.onerror = function() {
+        // Fallback to fetch versions.json if versions.js is not loaded
+        fetch(base_url + 'versions.json')
+            .then(function(r) { return r.json(); })
+            .then(populateVersions)
+            .catch(function(e) { console.warn('Could not load doc versions:', e); });
+    };
+    document.head.appendChild(script);
+
+    selector.onchange = function() {
+        var selectedVersion = this.value;
+        var new_url = (selectedVersion === 'latest') ? '' : selectedVersion + '/';
+        var url = window.location.href.split(split_at)[0] + split_at + new_url + 'index.html';
+        window.location.href = url;
+    };
+</script>
+</footer>
+
+        <a class="attribution" title="pdoc: Python API documentation generator" href="https://pdoc.dev" target="_blank">
+            built with <span class="visually-hidden">pdoc</span><img
+                alt="pdoc logo"
+                src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20role%3D%22img%22%20aria-label%3D%22pdoc%20logo%22%20width%3D%22300%22%20height%3D%22160%22%20viewBox%3D%220%200%20150%2080%22%3E%3Ctitle%3Epdoc%3C/title%3E%3Cpath%20d%3D%22M132.316%2048.886c.276-4.679%202.342-6.698%204.409-7.982s4.27-1.165%206.751-1.055c1.586.07%203.044.156%204.222-.482%201.142-.619%202.026-1.932%202.162-3.739.268-3.576-1.929-5.368-5.006-5.551s-7.599.524-10.517%201.606c-4.455%201.652-8.588%206.606-9.552%208.992s-2.342%206.193-1.745%2010.873%202.664%209.221%205.878%2011.79%205.878%203.808%2010.103%204.312%203.444.229%206.062.229%205.006-2.202%204.914-4.909-2.296-5.001-4.501-4.863-3.077.505-5.281.229-7.715-2.064-7.899-9.451z%22%20fill%3D%22%23198754%22/%3E%3Ccircle%20cx%3D%22101.504%22%20cy%3D%2248.943%22%20r%3D%2214.208%22%20fill%3D%22none%22%20stroke%3D%22%23198754%22%20stroke-width%3D%229.354%22/%3E%3Cpath%20d%3D%22M87.81.002c-3.637.065-5.001.454-7.014%201.232s-3.443%201.363-6.3%204.282c-1.723%201.76-3.148%205.019-3.776%207.329-.413%201.521-.316%202.63-.316%202.63l-.195%2034.612c.065%205.774-6.755%208.305-9.612%208.37s-9.678-1.038-9.743-9.408%207.128-9.521%208.362-9.521c1.413-.13%202.526-.021%203.718-.016%202.071.009%204.157-.778%204.092-4.671s-4.157-4.736-4.157-4.736c-6.3-.843-11.43%202.206-11.43%202.206S40.917%2038.15%2041.372%2049.634%2051.568%2068.19%2061.311%2068.125s18.316-7.007%2018.445-17.193l.13-22.772c.046-2.291%202.683-3.644%204.476-4.203.745-.232%201.694-.274%201.694-.274l10.457-.13s4.871-.324%207.729-3.114%204.352-6.294%204.352-6.294.974-3.049.13-4.606-.195-1.233-2.792-3.309-8.573-4.477-8.573-4.477S91.447-.063%2087.81.002zM0%2047.169l.065%2028.417S0%2080.127%204.481%2079.997s5.072-3.866%205.049-4.152l-.113-28.482s1.624-7.656%209.937-7.721%2010.002%206.942%2010.002%208.499-.909%2010.51-9.093%2010.51c-.948%200-2.99-.567-4.145-.272-3.919%201-3.194%204.554-3.194%204.554s.065%205.061%207.404%204.996%2018.575-6.034%2018.575-19.074S26.953%2030.04%2019.549%2029.91%201.234%2035.296%200%2047.169z%22%20fill%3D%22%23198754%22/%3E%3Cg%20transform%3D%22matrix%28.325601%200%200%20.325256%20-10.32669%20-45.802786%29%22%3E%3Ccircle%20cx%3D%22297.554%22%20cy%3D%22172.286%22%20r%3D%2216.5%22%20fill%3D%22%23fff%22/%3E%3Cellipse%20cx%3D%22297.709%22%20cy%3D%22172.642%22%20rx%3D%2211.071%22%20ry%3D%2210.871%22%20fill%3D%22%23105a48%22/%3E%3Ccircle%20cx%3D%22304.104%22%20cy%3D%22167.667%22%20r%3D%224.5%22%20fill%3D%22%23fff%22/%3E%3C/g%3E%3Cpath%20d%3D%22M94.661%2017.032l.893-1.476s.99.714%201.916.925%201.575.114%202.955.114l14.565-.162c1.283-.032%203.085-.762%203.02-3.293s-.373-3.503-.373-3.503l1.283-.487s.52.503.877%201.573.309%201.995.292%202.66-.227%201.541-.227%201.541%201.564-.308%202.359-1.038.823-.779%201.489-1.508.812-.86.812-.86.552-.13.877.26.341.957.065%201.46-1.672%202.206-3.247%203.066-2.76%201.427-3.929%201.768-3.848.73-7.063.714l-10.944-.114s-2.143-.081-3.02-.373-2.241-.973-2.598-1.265z%22%20fill%3D%22%23d36d49%22/%3E%3Cg%20fill%3D%22%23105a48%22%3E%3Cellipse%20cx%3D%2293.052%22%20cy%3D%2243.567%22%20rx%3D%22.869%22%20ry%3D%221.014%22%20transform%3D%22rotate%28341.022%29%22/%3E%3Cellipse%20cx%3D%22104.3%22%20cy%3D%22-16.184%22%20rx%3D%22.865%22%20ry%3D%221.009%22%20transform%3D%22rotate%2814.786%29%22/%3E%3C/g%3E%3C/svg%3E"/>
+        </a>
+</div>
+    </nav>
+    <main class="pdoc">
+            <section class="module-info">
+                    <h1 class="modulename">
+<a href="./../guides.html">guides</a><wbr>.networks    </h1>
+
+                        <div class="docstring"><h1 id="networks-load-build-and-save">Networks: Load, Build and Save</h1>
+
+<p>This guide shows three ways to get a network: load one that scgraph publishes, build one from open data, or load your own data. It also shows how to select a part of a network, join several networks, and save a network to load it again.</p>
+
+<ul>
+<li>A <strong>released network</strong> is a network that the maintainers of scgraph build and publish, such as <code>europe</code>.</li>
+<li>A <strong>geograph</strong> is a <code>GeoGraph</code> object: a network in memory.</li>
+<li>A <strong>region</strong> is a part of the world, such as a country, that has its own OpenStreetMap file.</li>
+</ul>
+
+<table>
+<thead>
+<tr>
+  <th>You have</th>
+  <th>Call</th>
+  <th>Section</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>The name of a released network</td>
+  <td><code>GeoGraph.load_geograph(name)</code></td>
+  <td><a href="#released-networks">Released Networks</a></td>
+</tr>
+<tr>
+  <td>One region or several, and you need their current data</td>
+  <td><code>GeoGraph.build_geograph(name, regions=[...])</code></td>
+  <td><a href="#building-networks-from-their-sources">Building Networks from Their Sources</a></td>
+</tr>
+<tr>
+  <td>A network that is too large, and you need a part of it</td>
+  <td><code>geograph.select(bbox=..., node_modes=...)</code></td>
+  <td><a href="#selecting-a-part-of-a-network">Selecting a Part of a Network</a></td>
+</tr>
+<tr>
+  <td>Several geographs, such as the streets of two cities and the sea lanes between them</td>
+  <td><code>GeoGraph.join(geographs)</code></td>
+  <td><a href="#joining-networks">Joining Networks</a></td>
+</tr>
+<tr>
+  <td>An OSMnx graph</td>
+  <td><code>GeoGraph.load_from_osmnx_graph(graph)</code></td>
+  <td><a href="#loading-from-osmnx">Loading from OSMnx</a></td>
+</tr>
+<tr>
+  <td>The streets of a city, or other ways of an OpenStreetMap extract, built once and kept in the cache</td>
+  <td><code>GeoGraph.build_geograph("osm_extract_ways", pipeline_options=...)</code></td>
+  <td><a href="#building-networks-from-their-sources">Building Networks from Their Sources</a></td>
+</tr>
+<tr>
+  <td>An OpenStreetMap file on your disk</td>
+  <td><code>GeoGraph.load_from_osm(file)</code></td>
+  <td><a href="#loading-an-openstreetmap-file">Loading an OpenStreetMap File</a></td>
+</tr>
+<tr>
+  <td>Lines in a GeoJSON file, or a file that scgraph saved</td>
+  <td><code>load_from_geojson</code>, <code>load_from_scgraph</code>, <code>load_from_graphjson</code></td>
+  <td><a href="#saving-and-loading-files">Saving and Loading Files</a></td>
+</tr>
+</tbody>
+</table>
+
+<p>The <a href="https://connor-makowski.github.io/scgraph/scgraph.html">API documentation</a> gives every parameter of these calls.</p>
+
+<h2 id="released-networks">Released Networks</h2>
+
+<p>The maintainers of scgraph build networks of the whole world from OpenStreetMap and other open sources. A <strong>released network</strong> is one of these networks, such as <code>europe</code>. A <strong>network release</strong> is the set of released networks that the maintainers publish together on GitHub under one tag, for example <code>networks-2026.11.20</code>. <code>load_geograph</code> loads a released network by its name.</p>
+
+<table>
+<thead>
+<tr>
+  <th>Name</th>
+  <th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>world_multimodal</code></td>
+  <td>The main and secondary roads, the railways, the sea lanes and the regular flights of the world. Ports, airports and rail terminals join them</td>
+</tr>
+<tr>
+  <td><code>world_sea</code></td>
+  <td>The sea lanes and the ports of the world</td>
+</tr>
+<tr>
+  <td><code>world_rail</code></td>
+  <td>The railways and the rail terminals of the world</td>
+</tr>
+<tr>
+  <td><code>europe</code></td>
+  <td>Latitudes 34 to 72, longitudes -32 to 45</td>
+</tr>
+<tr>
+  <td><code>north_america</code></td>
+  <td>Latitudes 7 to 84, longitudes 172 east to -50, across longitude 180</td>
+</tr>
+<tr>
+  <td><code>south_america</code></td>
+  <td>Latitudes -57 to 13, longitudes -82 to -34</td>
+</tr>
+<tr>
+  <td><code>africa</code></td>
+  <td>Latitudes -35 to 38, longitudes -26 to 58</td>
+</tr>
+<tr>
+  <td><code>west_south_asia</code></td>
+  <td>Latitudes -1 to 45, longitudes 25 to 98</td>
+</tr>
+<tr>
+  <td><code>east_southeast_asia</code></td>
+  <td>Latitudes -11 to 55, longitudes 92 to 150</td>
+</tr>
+<tr>
+  <td><code>north_asia</code></td>
+  <td>Latitudes 40 to 78, longitudes 45 east to -169, across longitude 180</td>
+</tr>
+<tr>
+  <td><code>oceania</code></td>
+  <td>Latitudes -50 to 0, longitudes 110 east to -134, across longitude 180</td>
+</tr>
+</tbody>
+</table>
+
+<p>The pipeline <code>osm_world_multimodal</code> builds <code>world_multimodal</code>, with the main and secondary roads for three travel profiles: <code>car</code>, <code>truck</code> and <code>bike</code> (<a href="#the-travel-profiles"><em>The Travel Profiles</em></a> below). The same section gives the limits of these networks for a bike and for a truck. <code>world_sea</code> and <code>world_rail</code> hold no road, so they have no travel profile.</p>
+
+<p>Each of the eight networks from <code>europe</code> to <code>oceania</code> is a part of <code>world_multimodal</code>. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air.</p>
+
+<p>Distances are in kilometers. <code>GeoGraph.list_geographs()</code> lists every network that <code>load_geograph</code> takes. For a released network, it gives the numbers of nodes and of edges. It also gives the sizes of the downloads and the date of the newest source data. The <a href="https://github.com/connor-makowski/scgraph/releases">releases page</a> of the repository shows the files of each network release.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">scgraph</span><span class="w"> </span><span class="kn">import</span> <span class="n">GeoGraph</span>
+
+<span class="n">europe</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"europe"</span><span class="p">)</span>
+
+<span class="n">paris</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">48.8566</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">2.3522</span><span class="p">}</span>
+<span class="n">berlin</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">52.52</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">13.405</span><span class="p">}</span>
+<span class="n">route</span> <span class="o">=</span> <span class="n">europe</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">paris</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">berlin</span><span class="p">)</span>
+<span class="n">route</span><span class="p">[</span><span class="s2">"length"</span><span class="p">]</span>  <span class="c1"># the km of the shortest route</span>
+
+<span class="n">roads</span> <span class="o">=</span> <span class="n">europe</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">node_modes</span><span class="o">=</span><span class="p">[</span><span class="s2">"road"</span><span class="p">])</span>
+<span class="n">roads</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">paris</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">berlin</span><span class="p">)[</span><span class="s2">"length"</span><span class="p">]</span>  <span class="c1"># the km by road</span>
+</code></pre>
+</div>
+
+<p>The <strong>node mode</strong> of a node is the kind of place where the node is: <code>road</code>, <code>rail</code>, <code>sea</code>, <code>port</code>, <code>airport</code> or <code>rail_terminal</code>.</p>
+
+<ul>
+<li>A <strong>hub</strong> is a port, an airport or a rail terminal. A route goes from a road to a sea lane only at a port.</li>
+<li>A <strong>metric</strong> gives each edge a weight, such as its hours. Without a metric, the shortest route between distant places often takes a flight.</li>
+<li>A query point is the origin or the destination of a query. A query point <strong>snaps</strong> to a node of the network: the route starts or ends at this node. By default, each query point snaps to its closest road node.</li>
+<li>The <strong>shape</strong> of an edge is the list of points that draw the edge on a map. Without the shapes, the <code>coordinate_path</code> of a route is straight from node to node.</li>
+<li>A released network has the <strong>elevations</strong> of its nodes and of its edges: <code>europe.has_elevations</code> is True. <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-on-slopes">Routes on Slopes</a> shows how a metric reads them.</li>
+</ul>
+
+<table>
+<thead>
+<tr>
+  <th>You want</th>
+  <th>Write</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>The roads only</td>
+  <td><code>europe.select(node_modes=["road"])</code></td>
+</tr>
+<tr>
+  <td>The roads and the sea lanes, with the ports that join them</td>
+  <td><code>europe.select(node_modes=["road", "sea", "port"])</code></td>
+</tr>
+<tr>
+  <td>The fastest or the cheapest route</td>
+  <td>A metric: see <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md">Routes by Time, Cost and CO2</a></td>
+</tr>
+<tr>
+  <td>A route that starts or ends off the roads</td>
+  <td><code>snap_to_node_modes</code>: see <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#where-a-query-point-snaps">Where a Query Point Snaps</a></td>
+</tr>
+<tr>
+  <td>A smaller download, with the same lengths</td>
+  <td><code>GeoGraph.load_geograph("europe", load_shapes=False)</code></td>
+</tr>
+</tbody>
+</table>
+
+<table>
+<thead>
+<tr>
+  <th>Case</th>
+  <th>What <code>load_geograph</code> does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>First load</td>
+  <td>Downloads the file, decompresses it and checks its content</td>
+</tr>
+<tr>
+  <td>Later load</td>
+  <td>Reads the file from the cache, without a network request</td>
+</tr>
+<tr>
+  <td>The download is damaged</td>
+  <td>Raises <code>ValueError</code> and keeps no file</td>
+</tr>
+<tr>
+  <td>The server refuses the download</td>
+  <td>Raises <code>ConnectionError</code></td>
+</tr>
+<tr>
+  <td>The network release does not have the network</td>
+  <td>Raises <code>FileNotFoundError</code></td>
+</tr>
+<tr>
+  <td><code>offline=True</code>, and the cache does not have the file</td>
+  <td>Raises <code>FileNotFoundError</code></td>
+</tr>
+</tbody>
+</table>
+
+<p>After a failed download, the cache is as it was before the call. You can make the call again.</p>
+
+<h3 id="loading-the-same-network-again">Loading the Same Network Again</h3>
+
+<p>Each version of scgraph loads one network release, so the same version loads the same network on every machine. A later version of scgraph may load a newer network release. To load exactly the same network with a later version, record the tag of the network release and the <code>content_sha256</code> of the file. The <code>content_sha256</code> is the SHA-256 digest of the file after its first 40 bytes, a fingerprint of its content.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">scgraph.network_distribution</span><span class="w"> </span><span class="kn">import</span> <span class="n">network_release</span>
+
+<span class="n">tag</span> <span class="o">=</span> <span class="n">network_release</span><span class="o">.</span><span class="n">TAG</span>  <span class="c1"># the tag of the network release that this scgraph loads</span>
+<span class="n">info</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">get_scgraph_info</span><span class="p">(</span><span class="n">europe</span><span class="o">.</span><span class="n">scgraph_file</span><span class="p">)</span>
+<span class="n">digest</span> <span class="o">=</span> <span class="n">info</span><span class="p">[</span><span class="s2">"content_sha256"</span><span class="p">]</span>
+<span class="n">info</span><span class="p">[</span><span class="s2">"attribution"</span><span class="p">]</span>  <span class="c1"># the credit line to cite with your results</span>
+<span class="n">info</span><span class="p">[</span><span class="s2">"data_up_to"</span><span class="p">]</span>   <span class="c1"># the time of the newest source data</span>
+
+<span class="c1"># Later, on any machine, with the two recorded values: this call loads the same file, or raises a ValueError</span>
+<span class="n">europe</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"europe"</span><span class="p">,</span> <span class="n">network_release</span><span class="o">=</span><span class="n">tag</span><span class="p">,</span> <span class="n">content_sha256</span><span class="o">=</span><span class="n">digest</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p><strong>Licenses of the data.</strong> The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The flights table is under CC BY 4.0.</p>
+
+<p>A result that uses a released network cites the credit line of the file, <code>info["attribution"]</code> above. The header of the file lists each source with its license (<code>info["sources"]</code>).</p>
+
+<p>A <strong>pipeline</strong> is a Python module that builds one network from its sources. The guide <a href="https://github.com/connor-makowski/scgraph/blob/main/scgraph/pipelines/README.md">Network Pipelines</a> explains how these networks are built, checked and published.</p>
+
+<h2 id="the-cache">The Cache</h2>
+
+<p><code>load_geograph</code> and <code>build_geograph</code> keep their files in a local cache.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># Never download: use only the cache (FileNotFoundError if the network is not there)</span>
+<span class="n">world_sea</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"world_sea"</span><span class="p">,</span> <span class="n">offline</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+<span class="c1"># Every network that load_geograph takes, and whether the cache holds it (no network request)</span>
+<span class="n">GeoGraph</span><span class="o">.</span><span class="n">list_geographs</span><span class="p">()</span>
+<span class="c1"># [..., {"name": "europe", "cached": True, "kind": "released", "description": "...", "nodes": ..., ...},</span>
+<span class="c1">#  {"name": "marnet", "cached": False, "kind": "built-in", "description": "...", "superseded_by": "world_sea"}, ...]</span>
+
+<span class="c1"># What the cache holds: one dict per file, with its kind, name, regions, file and bytes</span>
+<span class="n">GeoGraph</span><span class="o">.</span><span class="n">list_geograph_cache</span><span class="p">()</span>
+</code></pre>
+</div>
+
+<ul>
+<li><strong>The place.</strong> The cache is in the cache directory of the platform, for example <code>~/.cache/scgraph/</code> on Linux.
+<ul>
+<li><code>cache_dir="/path/to/cache"</code> gives another directory to one call.</li>
+<li>The environment variable <code>SCGRAPH_CACHE_DIR</code> gives another directory to every call. A call with <code>cache_dir</code> uses the directory of its argument.</li>
+</ul></li>
+<li><strong>Offline.</strong> <code>SCGRAPH_OFFLINE=1</code> makes <code>offline=True</code> the default of <code>load_geograph</code>, <code>build_geograph</code> and <code>add_elevations</code>. The default stays <code>False</code> when <code>SCGRAPH_OFFLINE</code> is <code>0</code>, is empty, or is not set. Another value, such as <code>true</code>, raises a <code>ValueError</code>. A call with <code>offline</code> uses the value of its argument.</li>
+<li><strong>Clearing.</strong> The cache keeps the files of each network release until <code>GeoGraph.clear_geograph_cache()</code> removes them. <code>add_elevations</code> also stores <strong>elevation tiles</strong> in the cache. An elevation tile is a file that gives the elevation of the ground in a square of 1 x 1 degree. <code>clear_geograph_cache()</code> keeps the elevation tiles and the other files of the directory. scgraph puts a file <code>CACHEDIR.TAG</code> in the folders <code>networks/</code> and <code>releases/</code> when it creates them. In a folder without this tag, the method removes nothing, and a logging warning names the folder. Do not call the method during a build. With <code>name</code>, it removes one network only. With <code>name</code> and <code>regions</code>, it removes the built network of these regions only.</li>
+<li><strong>Windows.</strong> The files of a network that is still loaded in the process cannot be deleted. <code>clear_geograph_cache</code> does not delete them, and a logging warning names them. A later clear removes them.</li>
+</ul>
+
+<h2 id="building-networks-from-their-sources">Building Networks from Their Sources</h2>
+
+<p><code>build_geograph</code> builds a network on your machine from its online sources, with current data.</p>
+
+<p>A source can be large, such as an OpenStreetMap <strong>extract</strong>: the OpenStreetMap file of one area, for example a country. A warning is logged before a large download.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+
+<span class="n">logging</span><span class="o">.</span><span class="n">basicConfig</span><span class="p">(</span><span class="n">level</span><span class="o">=</span><span class="n">logging</span><span class="o">.</span><span class="n">INFO</span><span class="p">)</span>  <span class="c1"># optional: show the downloads and the credit to cite</span>
+
+<span class="c1"># Roads and railways of Denmark, joined to the sea lanes of the world and to flights</span>
+<span class="c1"># (needs: pip install scgraph[osm])</span>
+<span class="n">denmark</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">build_geograph</span><span class="p">(</span><span class="s2">"osm_region_multimodal"</span><span class="p">,</span> <span class="n">regions</span><span class="o">=</span><span class="p">[</span><span class="s2">"europe/denmark"</span><span class="p">])</span>
+
+<span class="c1"># The streets of Monaco for a bike, from the extract at the address that you give. Each street has its class</span>
+<span class="n">monaco_streets</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">build_geograph</span><span class="p">(</span>
+    <span class="s2">"osm_extract_ways"</span><span class="p">,</span>
+    <span class="n">pipeline_options</span><span class="o">=</span><span class="p">{</span>
+        <span class="s2">"url"</span><span class="p">:</span> <span class="s2">"https://download.geofabrik.de/europe/monaco-latest.osm.pbf"</span><span class="p">,</span>
+        <span class="s2">"travel_profiles"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"bike"</span><span class="p">],</span>
+    <span class="p">},</span>
+<span class="p">)</span>
+
+<span class="c1"># What can be built, with which options, and who to credit</span>
+<span class="n">GeoGraph</span><span class="o">.</span><span class="n">list_buildable_geographs</span><span class="p">()</span>
+<span class="c1"># [{"name": "eurostat_sea_lanes", "description": "...", "credit": "...", "license": "EUPL-1.2",</span>
+<span class="c1">#   "needs_regions": False, "required_options": [], "option_defaults": {}}, ...]</span>
+</code></pre>
+</div>
+
+<p>Each pipeline of scgraph is a module of <code>scgraph.pipelines</code>. Its docstring describes the network, its options, its rules and its limits. The <strong>class</strong> of an edge is its category in the source, such as <code>motorway</code>, <code>ferry</code>, <code>rail_main</code>, <code>suez</code> or <code>flight</code>.</p>
+
+<table>
+<thead>
+<tr>
+  <th>Pipeline</th>
+  <th>Network</th>
+  <th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>eurostat_sea_lanes</code></td>
+  <td>Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, Arctic passages removed (the older <code>marnet</code> has them)</td>
+  <td>Eurostat SeaRoute, GeoPackage at a fixed commit of its repository</td>
+</tr>
+<tr>
+  <td><code>osm_extract_ways</code></td>
+  <td>The ways of some classes of one extract: roads with their ferries, or railway lines. Each edge has its class and every point of its way, and each edge keeps the travel profiles that may take it, with their turn restrictions. It is the network that <code>load_from_osm</code> loads from the same file with the same arguments</td>
+  <td>The OpenStreetMap extract at the address that you give, for example of <a href="https://download.geofabrik.de">Geofabrik</a> or of <a href="https://download.bbbike.org/osm/bbbike/">BBBike</a></td>
+</tr>
+<tr>
+  <td><code>osm_region_multimodal</code></td>
+  <td>Main and secondary roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class</td>
+  <td>OpenStreetMap extracts from <a href="https://download.geofabrik.de">Geofabrik</a>, Eurostat SeaRoute, Natural Earth; hubs and flights from the hub tables of the scgraph repository, which a build downloads (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata)</td>
+</tr>
+<tr>
+  <td><code>osm_world_multimodal</code></td>
+  <td><code>osm_region_multimodal</code> for the world, with the elevations (needs the C++ extension). This pipeline builds the released network <code>world_multimodal</code></td>
+  <td>The sources of <code>osm_region_multimodal</code>, with the OpenStreetMap planet in place of the extracts, and the <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a> for the elevations. The planet is read by byte ranges and never stored</td>
+</tr>
+</tbody>
+</table>
+
+<p><strong>The regions.</strong> A region of <code>osm_region_multimodal</code> is the path of a <a href="https://download.geofabrik.de">Geofabrik extract</a> in its download URL: <code>europe/luxembourg</code>, <code>europe/france/bretagne</code>, <code>north-america/us/texas</code>. Geofabrik lists <a href="https://download.geofabrik.de/index-v1-nogeom.json">all its extracts</a> in a JSON file. A region that Geofabrik does not have raises a <code>ValueError</code> when scgraph requests its extract.</p>
+
+<p>Several regions give one network. The build downloads the extract of each region and merges them into one file, so a road that crosses the border of two regions stays joined. The same regions in another order give the same network.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># The roads from Paris to the port of Le Havre: two regions of France, in one network</span>
+<span class="n">paris_to_le_havre</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">build_geograph</span><span class="p">(</span>
+    <span class="s2">"osm_region_multimodal"</span><span class="p">,</span>
+    <span class="n">regions</span><span class="o">=</span><span class="p">[</span><span class="s2">"europe/france/haute-normandie"</span><span class="p">,</span> <span class="s2">"europe/france/ile-de-france"</span><span class="p">],</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p><strong>The options.</strong> An <strong>option</strong> is a choice of the caller that changes the network. <code>pipeline_options={name: value}</code> gives the options of a build. The OpenStreetMap pipelines take the arguments of <code>load_from_osm</code> that apply to them, with the same names and the same meanings:</p>
+
+<table>
+<thead>
+<tr>
+  <th>Option</th>
+  <th><code>osm_extract_ways</code></th>
+  <th><code>osm_region_multimodal</code></th>
+  <th><code>osm_world_multimodal</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>url</code>, the address of the extract</td>
+  <td>Needed</td>
+  <td>No</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td><code>travel_profiles</code>, <code>travel_profile_rules</code></td>
+  <td>Yes. The default of <code>load_from_osm</code>: <code>car</code></td>
+  <td>Yes, for the roads and the ferries. The default: <code>car</code>, <code>truck</code> and <code>bike</code></td>
+  <td>As <code>osm_region_multimodal</code></td>
+</tr>
+<tr>
+  <td><code>classes</code></td>
+  <td>Yes. Default: <code>ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES</code> (every road, street, cycleway, footway and ferry)</td>
+  <td>Yes, classes of roads and of ferries. Default: <code>MAIN_ROADS + FERRIES</code> (<code>motorway</code> to <code>secondary</code>, their links, and ferries)</td>
+  <td>As <code>osm_region_multimodal</code></td>
+</tr>
+<tr>
+  <td><code>max_km_between_nodes</code>, <code>min_node_count_of_component</code></td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes, with defaults of its own</td>
+</tr>
+<tr>
+  <td><code>load_shapes</code></td>
+  <td>Yes</td>
+  <td>No</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td><code>add_elevations</code></td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>No: the network always has the elevations</td>
+</tr>
+</tbody>
+</table>
+
+<p><code>eurostat_sea_lanes</code> has no option. <code>list_buildable_geographs()</code> gives the options of each network with their defaults, and <code>list_geograph_cache()</code> gives the builds that the cache holds with their options. With <code>add_elevations: True</code>, the build reads the elevation tiles once, and the network file in the cache keeps the elevations (<a href="https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-on-slopes">Routes on Slopes</a>).</p>
+
+<ul>
+<li>The cache keeps one network for each set of options, so two lists of classes give two networks. The same classes in another order are the same options. An option with its default value counts as an option that is not given.</li>
+<li>The address of any server works. It must end with <code>.osm.pbf</code>, <code>.osm</code> or <code>.osm.bz2</code>.</li>
+<li>A wrong option raises an error before any download. These options are wrong:
+<ul>
+<li>an option that the network does not have</li>
+<li>an address that does not end with <code>.osm.pbf</code>, <code>.osm</code> or <code>.osm.bz2</code></li>
+<li>a name that is not a class</li>
+<li>roads together with railway lines</li>
+<li>an unknown travel profile</li>
+<li>a flag that is not true or false</li>
+</ul></li>
+</ul>
+
+<p><strong>The command line.</strong> <code>python -m scgraph.pipelines NAME [--region R ...] [--option NAME=VALUE ...] [--cache-dir D] [--validate]</code> builds a network without loading it, and prints the path of its file. Each region and each option takes its own flag: <code>--region europe/denmark --region europe/germany</code>. The command reads a value as JSON, or as a string when it is not JSON: <code>--option 'classes=["primary", "secondary"]'</code> gives a list. <code>--help</code> lists the other flags.</p>
+
+<p>A build keeps its downloaded sources in a <strong>work folder</strong> of the cache. The file <code>scgraph_work.json</code> of this folder records the pipeline, its version, the regions, the options and the version of scgraph. A later build compares these values with its own. When they differ, the files of the folder may come from another build. A build that finds this empties its own folder. It refuses a <code>work_dir</code> that you give, unless you pass <code>rebuild=True</code>. It always refuses a <code>work_dir</code> that holds files but no <code>scgraph_work.json</code>, because these files are yours. It also refuses a <code>work_dir</code> that holds the cache directory. <code>rebuild=True</code> deletes every file of a <code>work_dir</code> that an earlier build left. The docstring of <code>build_geograph</code> describes this check.</p>
+
+<p>One build of a network runs at a time, and one build uses a <code>work_dir</code> at a time. A second call for the same network, or with the same <code>work_dir</code>, raises a <code>RuntimeError</code>. Call again after the end of the first: the cache then holds the network.</p>
+
+<table>
+<thead>
+<tr>
+  <th>Case</th>
+  <th>What <code>build_geograph</code> does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>First call</td>
+  <td>Downloads the sources, builds the network, and keeps the file in the cache</td>
+</tr>
+<tr>
+  <td>Later call</td>
+  <td>Loads the file from the cache, without network access</td>
+</tr>
+<tr>
+  <td>An upgrade of scgraph changed the pipeline or the file format</td>
+  <td>Builds the network again</td>
+</tr>
+<tr>
+  <td>The file is missing or damaged</td>
+  <td>Builds the network again</td>
+</tr>
+<tr>
+  <td><code>rebuild=True</code></td>
+  <td>Empties the work folder, downloads the sources and builds the network again</td>
+</tr>
+<tr>
+  <td>A build fails</td>
+  <td>Keeps the work folder. The next build uses its sources</td>
+</tr>
+<tr>
+  <td><code>offline=True</code>, and the cache does not have the network</td>
+  <td>Raises <code>FileNotFoundError</code></td>
+</tr>
+<tr>
+  <td><code>offline=True</code>, and another version of the pipeline built the file</td>
+  <td>Loads the file, with a warning</td>
+</tr>
+<tr>
+  <td><code>offline=True</code>, and the file has another file format</td>
+  <td>Raises <code>ValueError</code></td>
+</tr>
+</tbody>
+</table>
+
+<p>A new build removes the old file. <a href="https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#6-caches-and-invalidation">ARCHITECTURE.md</a> describes the folders of the cache.</p>
+
+<p>Two versions of scgraph can use one cache. If their pipelines differ, each version builds again the networks of the other. Give each version its own <code>SCGRAPH_CACHE_DIR</code>, or pass <code>offline=True</code> in the older one.</p>
+
+<p><strong>What a built network holds.</strong></p>
+
+<ul>
+<li>Its sources are newer than the sources of a released network. So its nodes and its results differ.</li>
+<li>A multimodal network has node modes and hubs. Each edge has a class, and <code>geograph.classes</code> lists the names of the classes.</li>
+<li><code>osm_region_multimodal</code> adds nodes along a long road or railway, so the origin of a query finds a node close to it. <code>build_geograph</code> reduces the network that it loads. A reduction hides the nodes that a search can skip. The guide <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction">Routing on a Network</a> defines it.</li>
+<li><code>osm_region_multimodal</code> and <code>osm_world_multimodal</code> simplify the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape. <code>osm_extract_ways</code> keeps every point.</li>
+<li><code>select</code> gives a part of a built network, as of a released network.</li>
+<li><code>validate_network</code> (<code>from scgraph.pipelines import validate_network</code>) checks a network against built-in cases or cases of your own.</li>
+</ul>
+
+<p><strong>A pipeline of your own.</strong> <code>build_geograph(pipeline=my_module)</code> builds the network of your own pipeline module, for example an adapted copy of a pipeline of scgraph. The cache keeps it in <code>networks/&lt;last part of the module name&gt;/</code>. A module with the name of a pipeline of scgraph raises a <code>ValueError</code>.</p>
+
+<p>The docstring of <code>scgraph.pipelines</code> states what a pipeline holds. The guide <a href="https://github.com/connor-makowski/scgraph/blob/main/scgraph/pipelines/README.md#part-1-building-a-network">Network Pipelines</a> describes each step of one build.</p>
+
+<h2 id="selecting-a-part-of-a-network">Selecting a Part of a Network</h2>
+
+<p><code>select</code> returns a new geograph of a part of a geograph. The geograph that it is called on does not change. Each route of the part is a route of the whole network, with the same length.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># The roads, the railways and the rail terminals of the Iberian Peninsula,</span>
+<span class="c1"># with every sea lane, port and airport of the world</span>
+<span class="n">iberia</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"europe"</span><span class="p">)</span><span class="o">.</span><span class="n">select</span><span class="p">(</span>
+    <span class="n">bbox</span><span class="o">=</span><span class="p">(</span><span class="mf">36.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">9.5</span><span class="p">,</span> <span class="mf">43.8</span><span class="p">,</span> <span class="mf">3.3</span><span class="p">),</span>
+    <span class="n">node_modes_cut_by_bbox</span><span class="o">=</span><span class="p">[</span><span class="s2">"road"</span><span class="p">,</span> <span class="s2">"rail"</span><span class="p">,</span> <span class="s2">"rail_terminal"</span><span class="p">],</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p>The arguments of <code>select</code> combine with AND. The part keeps a node or an edge only when every argument that you give keeps it.</p>
+
+<table>
+<thead>
+<tr>
+  <th>Argument</th>
+  <th>What the part keeps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>node_modes</code></td>
+  <td>The nodes of these node modes only</td>
+</tr>
+<tr>
+  <td><code>classes</code></td>
+  <td>The edges of these classes, and the paths that join the hubs and the ferries to them (below)</td>
+</tr>
+<tr>
+  <td><code>bbox</code></td>
+  <td>The nodes inside the bounding box <code>(south, west, north, east)</code>, in degrees, for the node modes of <code>node_modes_cut_by_bbox</code>. A west larger than the east crosses longitude 180: <code>(-20, 177, -16, -178)</code> is Fiji</td>
+</tr>
+<tr>
+  <td><code>node_modes_cut_by_bbox</code></td>
+  <td>The node modes whose nodes outside the bbox are dropped. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air. Without this argument, the bbox drops the nodes of every node mode that are outside it</td>
+</tr>
+<tr>
+  <td><code>min_node_count_of_component</code></td>
+  <td>The strongly connected components of at least this number of nodes. A bbox leaves small pieces of roads at its border, and the default drops them. The roads of an island are a separate component, and the default keeps them</td>
+</tr>
+<tr>
+  <td><code>travel_profiles</code></td>
+  <td>The edges that one of these travel profiles may take (<a href="#the-travel-profiles"><em>The Travel Profiles</em></a> below)</td>
+</tr>
+</tbody>
+</table>
+
+<p>The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source <code>flights</code>. Its <code>metadata</code> records the arguments of the call under <code>selection</code>. The code above does not store the geograph of <code>europe</code> in a variable, so only the part stays in memory.</p>
+
+<p><strong>The hubs of a part of some classes.</strong> A port, an airport or a rail terminal often joins a small road, and so does the end of a ferry. When <code>classes</code> drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where <code>classes</code> keeps no road loses its roads, also those between its port and its airport. The connectors have the class <code>road_connector</code> or <code>rail_connector</code>. Give these names too: without them, the hubs are cut from the roads.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># The motorways, the trunk roads and the primary roads of Europe, with its ports,</span>
+<span class="c1"># airports, rail terminals, ferries and railways</span>
+<span class="n">europe</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"europe"</span><span class="p">)</span>
+<span class="n">main_europe</span> <span class="o">=</span> <span class="n">europe</span><span class="o">.</span><span class="n">select</span><span class="p">(</span>
+    <span class="n">classes</span><span class="o">=</span><span class="p">[</span><span class="n">name</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">europe</span><span class="o">.</span><span class="n">classes</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">name</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"secondary"</span><span class="p">)]</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p><strong><code>select</code> or a metric.</strong> <code>select</code> decides which nodes and edges the memory holds. A metric decides which edges a route may take. <code>select(classes=...)</code> drops the edges of another class, also the connectors between a rail terminal and its line. To route a freight train on the main lines only, close the other classes in a metric:</p>
+
+<p><strong>A long trip with less memory.</strong> The first route in a metric prepares a graph of the whole network, and the geograph keeps it. So the memory grows with the size of the network and with the number of metrics. A trip across a continent changes little without the secondary roads: the code above drops them. Give <code>travel_profiles</code> too, with the travel profile of your trip only. Keep the secondary roads for a trip inside a region, and for a bike.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">rail</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"world_rail"</span><span class="p">)</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">bbox</span><span class="o">=</span><span class="p">(</span><span class="mf">43.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">54.0</span><span class="p">,</span> <span class="mf">12.0</span><span class="p">))</span>
+<span class="n">rail</span><span class="o">.</span><span class="n">create_metric</span><span class="p">(</span>
+    <span class="s2">"freight_hours"</span><span class="p">,</span>
+    <span class="n">weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"rail"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">80</span><span class="p">},</span>
+    <span class="n">class_weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"rail_branch"</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">"rail_other"</span><span class="p">:</span> <span class="kc">None</span><span class="p">},</span>
+    <span class="n">off_graph_weight_per_km</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">30</span><span class="p">,</span>
+    <span class="n">units</span><span class="o">=</span><span class="s2">"h"</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">rotterdam</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">51.92</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">4.48</span><span class="p">}</span>
+<span class="n">milan</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">45.46</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="mf">9.19</span><span class="p">}</span>
+<span class="n">route</span> <span class="o">=</span> <span class="n">rail</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">rotterdam</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">milan</span><span class="p">,</span> <span class="n">metric</span><span class="o">=</span><span class="s2">"freight_hours"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p><code>select(travel_profiles=[name])</code> gives the network of one travel profile. <a href="#the-travel-profiles"><em>The Travel Profiles</em></a> below gives the rules of a network of several travel profiles.</p>
+
+<p><strong>A part as a file.</strong> <code>derive_network_file</code> writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of <code>select</code>. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, <code>parent_content_sha256</code>, and its name, <code>parent_file_name</code>. The validation cases of the pipeline then check the derived file.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">scgraph.pipelines</span><span class="w"> </span><span class="kn">import</span> <span class="n">derive_network_file</span>
+
+<span class="c1"># Pass the path of a network file on disk, such as one from list_geograph_cache()</span>
+<span class="n">derive_network_file</span><span class="p">(</span>
+    <span class="s2">"europe.scgraph"</span><span class="p">,</span>
+    <span class="s2">"iberia.scgraph"</span><span class="p">,</span>
+    <span class="n">bbox</span><span class="o">=</span><span class="p">(</span><span class="mf">36.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">9.5</span><span class="p">,</span> <span class="mf">43.8</span><span class="p">,</span> <span class="mf">3.3</span><span class="p">),</span>
+    <span class="n">node_modes_cut_by_bbox</span><span class="o">=</span><span class="p">[</span><span class="s2">"road"</span><span class="p">,</span> <span class="s2">"rail"</span><span class="p">,</span> <span class="s2">"rail_terminal"</span><span class="p">],</span>
+<span class="p">)</span>
+<span class="n">iberia</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_scgraph</span><span class="p">(</span><span class="s2">"iberia.scgraph"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<h2 id="joining-networks">Joining Networks</h2>
+
+<p><code>GeoGraph.join</code> returns one geograph of several geographs, of any source. It keeps all their nodes and edges, and adds <strong>connectors</strong> between them. A connector joins a hub of one geograph to the closest road or rail node of another geograph.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># From a door in Paris to a door in Boston: the streets of each city for a bike,</span>
+<span class="c1"># and the sea lanes, the ports and the airports of the world between them</span>
+<span class="n">paris</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"ile-de-france-latest.osm.pbf"</span><span class="p">,</span> <span class="n">travel_profiles</span><span class="o">=</span><span class="p">[</span><span class="s2">"bike"</span><span class="p">])</span>
+<span class="n">boston</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"massachusetts-latest.osm.pbf"</span><span class="p">,</span> <span class="n">travel_profiles</span><span class="o">=</span><span class="p">[</span><span class="s2">"bike"</span><span class="p">])</span>
+<span class="n">world</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"world_multimodal"</span><span class="p">)</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">node_modes</span><span class="o">=</span><span class="p">[</span><span class="s2">"sea"</span><span class="p">,</span> <span class="s2">"port"</span><span class="p">,</span> <span class="s2">"airport"</span><span class="p">])</span>
+
+<span class="n">door_to_door</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">join</span><span class="p">([</span><span class="n">paris</span><span class="p">,</span> <span class="n">boston</span><span class="p">,</span> <span class="n">world</span><span class="p">])</span>
+</code></pre>
+</div>
+
+<ul>
+<li>A connector joins a port or an airport to a road node within 20 km. It joins a rail terminal to a road node within 20 km, or to a rail node within 10 km. Its length is the straight line times 1.2. Each travel profile gets the closest node of the largest connected part of the roads that it can use. So a port next to a motorway has a second connector, for the bikes. <code>hub_node_modes</code> chooses the node modes of the hubs that get connectors.</li>
+<li>A road node is a node of the node mode <code>road</code>, and a rail node is a node of the node mode <code>rail</code>. A geograph whose node mode has no name gets no connector, and a warning gives its position, such as <code>geographs[1]</code>. The argument <code>node_mode</code> of <code>load_from_geojson</code>, <code>load_from_osm</code> and <code>load_from_osmnx_graph</code> gives the name.</li>
+<li><code>connection_points</code> joins two geographs at points that you give. <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#joining-geographs">Joining GeoGraphs</a> shows it on two graphs of your own.</li>
+<li>A join adds edges at the hubs and at the connection points only. Two geographs of neighbouring regions are not joined at their border: build them together with <code>build_geograph(..., regions=[...])</code>.</li>
+<li>The node ids change. The joined geograph keeps the metric <code>length</code>, and a <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-by-travel-profile">metric by travel profile</a> that is the same in every geograph. Create the other metrics on it. It keeps the elevations when every geograph has them.</li>
+<li>The geographs that the call joins do not change.</li>
+</ul>
+
+<p>The docstring of <code>GeoGraph.join</code> gives what the joined geograph holds, in a table.</p>
+
+<h2 id="loading-from-osmnx">Loading from OSMnx</h2>
+
+<p><a href="https://osmnx.readthedocs.io/">OSMnx</a> downloads the streets of a place from OpenStreetMap: to drive, to cycle or to walk. <code>load_from_osmnx_graph</code> makes a <code>GeoGraph</code> from its graph:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">osmnx</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">ox</span>
+
+<span class="c1"># The drivable streets of Ann Arbor, MI, with a speed and a travel time for each edge</span>
+<span class="n">osmnx_graph</span> <span class="o">=</span> <span class="n">ox</span><span class="o">.</span><span class="n">graph_from_place</span><span class="p">(</span><span class="s2">"Ann Arbor, Michigan, USA"</span><span class="p">,</span> <span class="n">network_type</span><span class="o">=</span><span class="s2">"drive"</span><span class="p">)</span>
+<span class="n">osmnx_graph</span> <span class="o">=</span> <span class="n">ox</span><span class="o">.</span><span class="n">add_edge_travel_times</span><span class="p">(</span><span class="n">ox</span><span class="o">.</span><span class="n">add_edge_speeds</span><span class="p">(</span><span class="n">osmnx_graph</span><span class="p">))</span>
+
+<span class="n">ann_arbor</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osmnx_graph</span><span class="p">(</span><span class="n">osmnx_graph</span><span class="p">,</span> <span class="n">off_graph_speed_in_km_per_hour</span><span class="o">=</span><span class="mi">30</span><span class="p">)</span>
+
+<span class="n">origin</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">42.2808</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">83.7430</span><span class="p">}</span>
+<span class="n">destination</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"latitude"</span><span class="p">:</span> <span class="mf">42.2622</span><span class="p">,</span> <span class="s2">"longitude"</span><span class="p">:</span> <span class="o">-</span><span class="mf">83.7482</span><span class="p">}</span>
+<span class="n">shortest</span> <span class="o">=</span> <span class="n">ann_arbor</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">destination</span><span class="p">)</span>
+<span class="n">fastest</span> <span class="o">=</span> <span class="n">ann_arbor</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">destination</span><span class="p">,</span> <span class="n">metric</span><span class="o">=</span><span class="s2">"travel_time"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">fastest</span><span class="p">[</span><span class="s2">"length"</span><span class="p">],</span> <span class="n">fastest</span><span class="p">[</span><span class="s2">"metric_weights"</span><span class="p">][</span><span class="s2">"travel_time"</span><span class="p">])</span>  <span class="c1"># its km, then its seconds</span>
+</code></pre>
+</div>
+
+<p>The <code>length</code> of an edge is its distance, in km. When every edge has a <code>travel_time</code>, the geograph keeps it as the metric <code>travel_time</code>, in seconds. One geograph then gives the shortest route and the fastest route. <code>off_graph_speed_in_km_per_hour</code> is the speed from the origin or the destination to its node.</p>
+
+<p>The geograph also keeps the <code>highway</code> value of each edge as its class. The <strong>edge mode</strong> of a class is the kind of transport of its edges: here <code>road</code>. OSMnx has already chosen the ways and their directions, so <code>load_from_osmnx_graph</code> takes no travel profile and no classes.</p>
+
+<p>The node mode of the geograph is <code>road</code> when each class has the edge mode <code>road</code>. Otherwise, the node mode has no name. The edges of a graph of railway lines have no <code>highway</code> value, so the graph has no class. Give <code>node_mode="rail"</code> to its load, so that <code>GeoGraph.join</code> joins it to a rail terminal.</p>
+
+<p><strong>The default metric.</strong> The <strong>default metric</strong> of a geograph is the metric of a query that names no metric. <code>geograph.default_metric</code> gives its name. It is <code>length</code> after the load.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># A query that names no metric now finds the fastest route</span>
+<span class="n">ann_arbor</span><span class="o">.</span><span class="n">default_metric</span> <span class="o">=</span> <span class="s2">"travel_time"</span>
+<span class="n">fastest</span> <span class="o">=</span> <span class="n">ann_arbor</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">destination</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">fastest</span><span class="p">[</span><span class="s2">"length"</span><span class="p">],</span> <span class="n">fastest</span><span class="p">[</span><span class="s2">"metric_weights"</span><span class="p">][</span><span class="s2">"travel_time"</span><span class="p">])</span>  <span class="c1"># still its km, then its seconds</span>
+<span class="n">shortest</span> <span class="o">=</span> <span class="n">ann_arbor</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">destination</span><span class="p">,</span> <span class="n">metric</span><span class="o">=</span><span class="s2">"length"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p>OSMnx can give several edges from one node to another. The geograph keeps the shortest edge, by length, with its class, its travel time and its shape. It also keeps the shortest edge, by length, of each other class, with a new node at its middle. So the metric <code>travel_time</code> holds the travel time of the shortest edge of a class, and another edge of this class may be faster.</p>
+
+<p>The <a href="https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/23_osmnx_integration.ipynb">OSMnx notebook</a> compares the fastest and the shortest route on the streets open to cars.</p>
+
+<h2 id="loading-an-openstreetmap-file">Loading an OpenStreetMap File</h2>
+
+<p><code>load_from_osm</code> builds a geograph from an OpenStreetMap file, for example an extract. It needs an optional dependency: <code>pip install scgraph[osm]</code>. An OpenStreetMap <strong>way</strong> is a line of a road, of a railway or of another feature.</p>
+
+<p>Two arguments choose the ways of the network:</p>
+
+<ul>
+<li>A <strong>travel profile</strong> is the rules of one kind of traffic: which ways are open, in which directions, and which turns are forbidden. The profiles are <code>"car"</code>, <code>"truck"</code>, <code>"bike"</code> and <code>"foot"</code>, a person on foot. A profile sets no speed: a metric does. <code>travel_profiles</code> names the profiles of the network: <code>["car"]</code> by default.</li>
+<li><code>classes</code> says which classes of ways the network may hold, such as the roads between towns, or every street.</li>
+</ul>
+
+<p>A way is kept when its class is in <code>classes</code> and one travel profile may take it. Each edge keeps the travel profiles that may take it, in its direction (<a href="#the-travel-profiles"><em>The Travel Profiles</em></a> below).</p>
+
+<p>The network has one node mode: <code>road</code> for roads, paths and ferries, or <code>rail</code> for railway lines. So <code>select(node_modes=["road"])</code>, <code>snap_to_node_modes=["road"]</code> and <code>GeoGraph.join</code> work on it as on a released network. The classes of a <code>way_filter_fn</code> that scgraph does not know give a node mode without a name. <code>node_mode</code> gives the name, such as <code>node_mode="road"</code>.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># Every road and street that a car may take, and the ferries; one-way streets are respected</span>
+<span class="n">michigan_roads</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"michigan-latest.osm.pbf"</span><span class="p">)</span>
+<span class="c1"># Minutes: 50 km/h on a road, and 110 km/h on a road of the class motorway</span>
+<span class="n">michigan_roads</span><span class="o">.</span><span class="n">create_metric</span><span class="p">(</span><span class="s2">"minutes"</span><span class="p">,</span> <span class="n">weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"road"</span><span class="p">:</span> <span class="mi">60</span> <span class="o">/</span> <span class="mi">50</span><span class="p">},</span> <span class="n">off_graph_weight_per_km</span><span class="o">=</span><span class="mi">60</span> <span class="o">/</span> <span class="mi">30</span><span class="p">,</span> <span class="n">class_weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"motorway"</span><span class="p">:</span> <span class="mi">60</span> <span class="o">/</span> <span class="mi">110</span><span class="p">})</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">scgraph.sources.osm</span><span class="w"> </span><span class="kn">import</span> <span class="n">MOTORWAYS</span><span class="p">,</span> <span class="n">RAILWAY_LINES</span><span class="p">,</span> <span class="n">ROADS_BETWEEN_TOWNS</span>
+
+<span class="c1"># The roads between towns that a bike may take: no motorway and no trunk road</span>
+<span class="n">michigan_by_bike</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"michigan-latest.osm.pbf"</span><span class="p">,</span> <span class="n">travel_profiles</span><span class="o">=</span><span class="p">[</span><span class="s2">"bike"</span><span class="p">],</span> <span class="n">classes</span><span class="o">=</span><span class="n">ROADS_BETWEEN_TOWNS</span><span class="p">)</span>
+<span class="c1"># The motorways only, with their links</span>
+<span class="n">michigan_motorways</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"michigan-latest.osm.pbf"</span><span class="p">,</span> <span class="n">classes</span><span class="o">=</span><span class="n">MOTORWAYS</span><span class="p">)</span>
+<span class="c1"># The railway lines, without yards, sidings and spurs, in both directions</span>
+<span class="n">michigan_rail</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"michigan-latest.osm.pbf"</span><span class="p">,</span> <span class="n">classes</span><span class="o">=</span><span class="n">RAILWAY_LINES</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p><code>load_from_osm</code> reads the file at each call. <code>build_geograph("osm_extract_ways", pipeline_options=...)</code> downloads the extract, builds the same network once and keeps it in the cache. The notebook <a href="https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/20_city_routing_car_bike_foot.ipynb">The streets of a city, for a car, a bike and a walker</a> shows how.</p>
+
+<h3 id="the-travel-profiles">The Travel Profiles</h3>
+
+<table>
+<thead>
+<tr>
+  <th>Profile</th>
+  <th>Closed by default</th>
+  <th>One-way streets</th>
+  <th>Turn restrictions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>"car"</code>, the default</td>
+  <td>Cycleways, footways, pedestrian streets, paths and steps</td>
+  <td>Follows them</td>
+  <td>Follows them</td>
+</tr>
+<tr>
+  <td><code>"truck"</code></td>
+  <td>As a car. A truck also reads the limits of width, length and axle load</td>
+  <td>Follows them</td>
+  <td>Follows them</td>
+</tr>
+<tr>
+  <td><code>"bike"</code></td>
+  <td>Motorways and trunk roads with their links, shuttle trains, footways, pedestrian streets and steps</td>
+  <td>Follows them, except with a tag such as <code>oneway:bicycle=no</code></td>
+  <td>Follows them</td>
+</tr>
+<tr>
+  <td><code>"foot"</code></td>
+  <td>Motorways and trunk roads with their links, shuttle trains and cycleways</td>
+  <td>Goes both ways, except with a tag such as <code>oneway:foot=yes</code></td>
+  <td>Follows only a tag such as <code>restriction:foot</code></td>
+</tr>
+</tbody>
+</table>
+
+<ul>
+<li><strong>Access.</strong> A tag closes a way to the profile that it names: <code>access=private</code>, <code>motor_vehicle=no</code>, <code>hgv=no</code>, <code>bicycle=no</code>, <code>foot=no</code>. The most specific tag decides, so a way with <code>access=private</code> and <code>foot=yes</code> is open to a person on foot. A way for local traffic (<code>destination</code>, <code>delivery</code>, <code>customers</code>) stays open, because a trip may start or end there.</li>
+<li><strong>Closed by default.</strong> A tag of the profile opens a class that is closed by default to it: <code>bicycle=yes</code> opens a footway to a bike. The general tags <code>access=yes</code> and <code>vehicle=yes</code> do not open it.</li>
+<li><strong>Railway lines.</strong> The travel profiles have no effect on them. A part without roads, such as <code>select(node_modes=["rail"])</code>, has no travel profile.</li>
+<li><strong>Roads beside a path.</strong> The tags <code>bicycle=use_sidepath</code> and <code>foot=use_sidepath</code> close a road whose traffic must take the path beside it. They close it when <code>classes</code> holds <code>cycleway</code>, <code>path</code> and <code>footway</code>. Without one of these classes, the network may not hold the path, so the road stays open. It stays open also when its class is closed by default, such as a trunk road for a bike.</li>
+<li><strong>Several profiles.</strong> <code>travel_profiles=["car", "foot"]</code> gives one network with the ways of both profiles. A footway is open to <code>foot</code> only. A one-way street is open to <code>car</code> in one direction, and to <code>foot</code> in both. The travel profile table of the network follows the order <code>car</code>, <code>truck</code>, <code>bike</code>, <code>foot</code>, whatever the order of the names.</li>
+</ul>
+
+<p><strong>The limits of these networks.</strong> The released networks and the networks of <code>osm_region_multimodal</code> hold <code>MAIN_ROADS</code> (<code>motorway</code>, <code>trunk</code>, <code>primary</code>, <code>secondary</code> and their links) for <code>car</code>, <code>truck</code> and <code>bike</code>.</p>
+
+<ul>
+<li><strong>A bike follows the roads between towns.</strong> These networks hold no tertiary road, no street and no cycle path. Many trunk roads are closed to a bike, so its roads form separate parts, and the closest one can be many km away. <code>build_geograph("osm_extract_ways", ...)</code> builds the streets and the cycle paths of a region.</li>
+<li><strong>A bike can take a train, a ship or a flight.</strong> The railways, the sea lanes and the flights are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. <code>europe.select(node_modes=["road"], travel_profiles=["bike"])</code> keeps the roads of a bike only. A route between two separate parts of these roads then raises <code>PathNotFoundError</code>.</li>
+<li><strong>A truck has no size.</strong> A low bridge or a weight limit closes a road only in a build whose <code>travel_profile_rules</code> give the size of the truck.</li>
+<li><strong>No <code>foot</code>.</strong> A person on foot needs the streets. A build with <code>"travel_profiles": ["foot"]</code> gives these roads only.</li>
+</ul>
+
+<p>A network file can hold several travel profiles. For each edge, it holds the travel profiles that may take the edge, in its direction. <code>load_from_osm</code> and the OpenStreetMap pipelines build such a network in one read of the file:</p>
+
+<ul>
+<li><code>travel_profile_table</code> lists the travel profiles of the geograph, one row <code>{"name": ...}</code> for each, and <code>travel_profiles</code> gives their names.</li>
+<li><code>get_edges</code> gives the names of the travel profiles that may take each edge, under the key <code>travel_profiles</code>.</li>
+<li>A query takes the travel profile <code>car</code> by default. It can name another one: <code>get_route(..., travel_profile="foot")</code>. The route then takes only the edges that this profile may take. The guide <a href="https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#the-travel-profile-of-a-query">Routing</a> gives the rules.</li>
+<li><code>select</code> keeps the strongly connected components of each travel profile, as <code>min_node_count_of_component</code> sets them. So a travel profile keeps no fragment of streets that its routes cannot enter or leave.</li>
+<li>An edge without data on travel profiles is open to every travel profile: a railway, a sea lane, a flight, an edge that <code>add_edge</code> adds, and each edge of a joined geograph without travel profiles.</li>
+</ul>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># The streets of a car and the footways, in one read of the file</span>
+<span class="n">streets</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"monaco-latest.osm.pbf"</span><span class="p">,</span> <span class="n">travel_profiles</span><span class="o">=</span><span class="p">[</span><span class="s2">"car"</span><span class="p">,</span> <span class="s2">"foot"</span><span class="p">])</span>
+<span class="c1"># A route on the streets that a person on foot may take, in each direction</span>
+<span class="n">route</span> <span class="o">=</span> <span class="n">streets</span><span class="o">.</span><span class="n">get_route</span><span class="p">(</span><span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">,</span> <span class="n">destination</span><span class="o">=</span><span class="n">destination</span><span class="p">,</span> <span class="n">travel_profile</span><span class="o">=</span><span class="s2">"foot"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p><code>travel_profile_rules</code> gives, by the name of a profile, the fields of its rules that change. The docstring of <code>scgraph/sources/osm/travel_profiles.py</code> lists every field. The field <code>vehicle</code> gives the size of a vehicle. A way with a limit below this size, such as a <code>maxheight</code> below the height of the vehicle, is closed to this profile.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># A truck 4.2 m high. A metric makes the residential streets slow, so the route avoids them where it can</span>
+<span class="n">boston</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span>
+    <span class="s2">"massachusetts-latest.osm.pbf"</span><span class="p">,</span>
+    <span class="n">travel_profiles</span><span class="o">=</span><span class="p">[</span><span class="s2">"truck"</span><span class="p">],</span>
+    <span class="n">travel_profile_rules</span><span class="o">=</span><span class="p">{</span><span class="s2">"truck"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"vehicle"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"height_in_meters"</span><span class="p">:</span> <span class="mf">4.2</span><span class="p">}}},</span>
+<span class="p">)</span>
+<span class="n">boston</span><span class="o">.</span><span class="n">create_metric</span><span class="p">(</span>
+    <span class="s2">"truck_hours"</span><span class="p">,</span>
+    <span class="n">weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"road"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">50</span><span class="p">},</span>
+    <span class="n">off_graph_weight_per_km</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">15</span><span class="p">,</span>
+    <span class="n">class_weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"residential"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">15</span><span class="p">,</span> <span class="s2">"living_street"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">10</span><span class="p">},</span>
+    <span class="n">units</span><span class="o">=</span><span class="s2">"h"</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p>The field <code>vehicle</code> also takes <code>width_in_meters</code>, <code>length_in_meters</code>, <code>weight_in_tonnes</code> and <code>axle_load_in_tonnes</code>. The docstring of <code>scgraph/sources/osm/travel_profiles.py</code> gives each rule with its tags and its examples. The notebook <a href="https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/21_truck_restrictions_and_profiles.ipynb">The same trip, for four vehicles</a> compares the routes of a car, a bike and two trucks of two sizes.</p>
+
+<h3 id="the-classes">The Classes</h3>
+
+<p>The class of a road is its <code>highway</code> value in OpenStreetMap, such as <code>residential</code>. The class of a ferry is <code>ferry</code> or <code>shuttle_train</code>. A railway line has a class of its own, such as <code>rail_main</code>. <code>scgraph.sources.osm</code> holds named lists of these names. Each list is a tuple, and <code>+</code> joins two lists, as in <code>classes=ALL_ROADS + BIKE_AND_FOOT_WAYS</code>. To add one name, write <code>classes=[*ALL_ROADS, "service"]</code>. This load also keeps the service roads.</p>
+
+<table>
+<thead>
+<tr>
+  <th>The ways</th>
+  <th>Named list</th>
+  <th>The classes that it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>The motorways</td>
+  <td><code>MOTORWAYS</code></td>
+  <td><code>motorway</code> and its link</td>
+</tr>
+<tr>
+  <td>The main roads between towns</td>
+  <td><code>MAIN_ROADS</code></td>
+  <td><code>motorway</code>, <code>trunk</code>, <code>primary</code>, <code>secondary</code> and their links</td>
+</tr>
+<tr>
+  <td>The roads between towns and villages</td>
+  <td><code>ROADS_BETWEEN_TOWNS</code></td>
+  <td><code>MAIN_ROADS</code>, <code>tertiary</code> and its link</td>
+</tr>
+<tr>
+  <td>Every road and street for motor vehicles</td>
+  <td><code>ALL_ROADS</code></td>
+  <td><code>ROADS_BETWEEN_TOWNS</code>, <code>unclassified</code>, <code>residential</code>, <code>living_street</code></td>
+</tr>
+<tr>
+  <td>The ways for bicycles and persons on foot</td>
+  <td><code>BIKE_AND_FOOT_WAYS</code></td>
+  <td><code>cycleway</code>, <code>footway</code>, <code>pedestrian</code>, <code>path</code>, <code>steps</code></td>
+</tr>
+<tr>
+  <td>The ferries and the shuttle trains</td>
+  <td><code>FERRIES</code></td>
+  <td><code>ferry</code>, <code>shuttle_train</code></td>
+</tr>
+<tr>
+  <td>Every railway line, without yards, sidings and spurs</td>
+  <td><code>RAILWAY_LINES</code></td>
+  <td><code>rail_highspeed</code>, <code>rail_main</code>, <code>rail_branch</code>, <code>rail_other</code></td>
+</tr>
+</tbody>
+</table>
+
+<p>Without <code>classes</code>, the load keeps <code>ALL_ROADS</code>, <code>BIKE_AND_FOOT_WAYS</code> and <code>FERRIES</code>, so the network holds every road, street, cycleway, footway and ferry that the travel profiles may take. Only <code>FERRIES</code> holds the ferries. For a region with islands, <code>classes=ROADS_BETWEEN_TOWNS + FERRIES</code> adds them. One call reads roads and ferries, or railway lines, not both. <code>build_geograph("osm_region_multimodal", regions=[...])</code> builds a network that holds roads and railway lines, linked at the rail terminals.</p>
+
+<p>A name that is not a class raises a <code>ValueError</code> before the file is read, with the closest name. When every class of road that <code>classes</code> names is closed by default to every profile of <code>travel_profiles</code>, such as <code>BIKE_AND_FOOT_WAYS</code> for a car alone, the load warns.</p>
+
+<p>The load keeps the largest strongly connected component. In such a component, every node can reach every other node. With two travel profiles or more, each profile keeps the largest component of its own edges, and the network holds the components of every profile (the docstring of <code>load_from_osm</code>, <code>min_node_count_of_component</code>). A list such as <code>["residential", "cycleway"]</code> leaves out the larger roads that link the districts of a city. The largest component is then a small part of the city. <code>min_node_count_of_component=0</code> keeps every component.</p>
+
+<p><strong>Ways that <code>classes</code> cannot name.</strong> <code>way_filter_fn</code> takes the tags of a way and gives its direction. The direction is 1 for one way in the order of the nodes of the way, -1 for one way against that order, and 0 for both ways. None leaves the way out. The function may also give a pair of the direction and the name of a class, such as <code>"river"</code>. Only the ways with one of the tag keys of <code>way_filter_tag_keys</code> reach the function. With <code>way_filter_fn</code>, the caller decides the open ways and their directions. <code>travel_profiles</code> then names one profile, which chooses the turn restrictions only.</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># The rivers and the canals, in both directions, with their kind as their class</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">select_waterways</span><span class="p">(</span><span class="n">tags</span><span class="p">):</span>
+    <span class="n">kind</span> <span class="o">=</span> <span class="n">tags</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"waterway"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">kind</span><span class="p">)</span> <span class="k">if</span> <span class="n">kind</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"river"</span><span class="p">,</span> <span class="s2">"canal"</span><span class="p">)</span> <span class="k">else</span> <span class="kc">None</span>
+
+<span class="n">michigan_waterways</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span>
+    <span class="s2">"michigan-latest.osm.pbf"</span><span class="p">,</span>
+    <span class="n">way_filter_fn</span><span class="o">=</span><span class="n">select_waterways</span><span class="p">,</span>
+    <span class="n">way_filter_tag_keys</span><span class="o">=</span><span class="p">(</span><span class="s2">"waterway"</span><span class="p">,),</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p>A class that is not a <code>highway</code> value, a ferry or a railway class, such as <code>"river"</code>, has the edge mode None. A <code>way_filter_fn</code> that gives directions alone gives a geograph without classes.</p>
+
+<p>A <strong>weight per km</strong> is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as <code>minutes</code> above.</p>
+
+<p>Ways meet only where they share an OSM node, so roads that cross on a bridge or in a tunnel are not connected. Each edge has the length of its piece of way, in kilometers. <code>max_km_between_nodes</code> cuts a long way into several edges, so that the nodes are closer together.</p>
+
+<h3 id="turn-restrictions">Turn Restrictions</h3>
+
+<p>A <strong>turn restriction</strong> of OpenStreetMap forbids a turn at a junction, such as <code>no_left_turn</code>. It can also give the only turn that is allowed, such as <code>only_straight_on</code>. <code>load_from_osm</code> reads the turn restrictions of the file, and a route makes none of the turns that they forbid for its travel profile:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># Every street of a city that a car may take, with nodes about 200 m apart</span>
+<span class="n">paris</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span><span class="s2">"ile-de-france-latest.osm.pbf"</span><span class="p">,</span> <span class="n">max_km_between_nodes</span><span class="o">=</span><span class="mf">0.2</span><span class="p">)</span>
+<span class="c1"># The same streets, where a route may make any turn</span>
+<span class="n">paris_any_turn</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_osm</span><span class="p">(</span>
+    <span class="s2">"ile-de-france-latest.osm.pbf"</span><span class="p">,</span>
+    <span class="n">max_km_between_nodes</span><span class="o">=</span><span class="mf">0.2</span><span class="p">,</span>
+    <span class="n">travel_profile_rules</span><span class="o">=</span><span class="p">{</span><span class="s2">"car"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"follows_turn_restrictions"</span><span class="p">:</span> <span class="kc">False</span><span class="p">}},</span>
+<span class="p">)</span>
+</code></pre>
+</div>
+
+<p><strong>What changes in the geograph.</strong> A junction with a turn restriction has more than one node. These nodes have the same point and the same external id, and their node ids are consecutive. Every search works on this graph without a change. On the streets of Paris, Berlin and Greater London, the turn restrictions add a few percent of nodes.</p>
+
+<ul>
+<li>The <code>path</code> of a result may hold any node of a junction. <code>geograph.external_node_ids[node_id]</code> gives the OpenStreetMap id of the junction for each of them.</li>
+<li>A query point that snaps to a junction is connected to each node of the junction. So a route can end there from any street, and a route that starts there can take any street.</li>
+<li>A node mode whose load added nodes for turn restrictions has <code>"has_turn_restrictions": True</code> in its row of <code>node_mode_table</code>. <code>save_as_scgraph</code> and <code>save_as_graphjson</code> keep the turn restrictions. <code>save_as_geojson</code> writes the lines of the edges only. A geograph loaded from a GeoJSON file has no turn restrictions.</li>
+<li>The turn restrictions are those of each travel profile: a car by default. In a network of several profiles, a forbidden turn closes its last edge to the profiles that it names only. So a turn closed to <code>car</code> stays open to <code>foot</code>. The restrictions that hold for some hours only are not read. Rule 4 of the docstring of <code>scgraph/sources/osm/travel_profiles.py</code> gives the rules.</li>
+<li>The pipelines <code>osm_extract_ways</code>, <code>osm_region_multimodal</code> and <code>osm_world_multimodal</code> follow the turn restrictions too, between the roads that they keep.</li>
+<li><code>add_coord_edge</code> joins two nodes, and not the other nodes of their junctions.</li>
+<li>A route may turn back at any node, unless a restriction forbids it there: <code>no_u_turn</code>, or an <code>only_</code> restriction. A network that holds the local streets has one more rule. After a junction where a turn is forbidden, a travel profile turns back only at another junction or at a dead end of its own streets. So a car does not turn back where a footway crosses the street. This rule needs the class <code>residential</code> in <code>classes</code>, and a read without <code>way_filter_fn</code>. A car cannot turn back where the <code>bbox</code> of <code>select</code> cuts a street between two junctions. So the part can lose the piece of this street after a junction where a turn is forbidden.</li>
+</ul>
+
+<p>The module <a href="https://github.com/connor-makowski/scgraph/blob/main/scgraph/network_model/turn_restrictions.py"><code>scgraph/network_model/turn_restrictions.py</code></a> explains the method, with diagrams.</p>
+
+<h3 id="the-pipeline-of-scgraph-360-for-openstreetmap">The Pipeline of scgraph 3.6.0 for OpenStreetMap</h3>
+
+<p>The paper of scgraph, in its Appendix B.1, refers to an earlier pipeline for its OpenStreetMap networks. This pipeline is not a module of scgraph: it uses osmium-tool, a GeoJSON export, Mapshaper and <code>load_from_geojson</code>. It still works:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># 1. Get an OSM PBF file: a regional extract from https://download.geofabrik.de/, or the full planet (needs the AWS CLI)</span>
+aws<span class="w"> </span>s3<span class="w"> </span>cp<span class="w"> </span>s3://osm-pds/planet-latest.osm.pbf<span class="w"> </span>.
+
+<span class="c1"># 2. Install Osmium: `brew install osmium-tool` on macOS, `sudo apt-get install osmium-tool` on Ubuntu</span>
+
+<span class="c1"># 3. Extract your region with its polygon file, keep the main roads, and export them as GeoJSON</span>
+curl<span class="w"> </span>https://download.geofabrik.de/north-america/us/michigan.poly<span class="w"> </span>&gt;<span class="w"> </span>michigan.poly
+osmium<span class="w"> </span>extract<span class="w"> </span>-p<span class="w"> </span>michigan.poly<span class="w"> </span>--overwrite<span class="w"> </span>-o<span class="w"> </span>michigan.osm.pbf<span class="w"> </span>planet-latest.osm.pbf
+osmium<span class="w"> </span>tags-filter<span class="w"> </span>michigan.osm.pbf<span class="w"> </span>w/highway<span class="o">=</span>motorway,trunk,primary,motorway_link,trunk_link,primary_link,secondary,secondary_link,tertiary,tertiary_link<span class="w"> </span>-t<span class="w"> </span>--overwrite<span class="w"> </span>-o<span class="w"> </span>michigan_roads.osm.pbf
+osmium<span class="w"> </span><span class="nb">export</span><span class="w"> </span>michigan_roads.osm.pbf<span class="w"> </span>-f<span class="w"> </span>geojson<span class="w"> </span>--overwrite<span class="w"> </span>-o<span class="w"> </span>michigan_roads.geojson
+
+<span class="c1"># 4. Simplify the GeoJSON: first with scgraph, which makes Mapshaper faster, then with Mapshaper.</span>
+<span class="c1">#    Mapshaper repairs the line intersections, which correct routing needs</span>
+npm<span class="w"> </span>install<span class="w"> </span>-g<span class="w"> </span>mapshaper
+python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from scgraph.sources.geojson import simplify_geojson; simplify_geojson('michigan_roads.geojson', 'michigan_roads_simple.geojson', precision=4, pct_to_keep=100, min_points=3)"</span>
+mapshaper<span class="w"> </span>michigan_roads_simple.geojson<span class="w"> </span>-simplify<span class="w"> </span><span class="m">10</span>%<span class="w"> </span>-filter-fields<span class="w"> </span>-o<span class="w"> </span>force<span class="w"> </span>michigan_roads_simple.geojson
+mapshaper<span class="w"> </span>michigan_roads_simple.geojson<span class="w"> </span>-snap<span class="w"> </span>-clean<span class="w"> </span>-o<span class="w"> </span>force<span class="w"> </span>michigan_roads_simple.geojson
+</code></pre>
+</div>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="c1"># 5. Load the GeoJSON as a GeoGraph</span>
+<span class="n">michigan_roads_geograph</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_geojson</span><span class="p">(</span><span class="s2">"michigan_roads_simple.geojson"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<h2 id="saving-and-loading-files">Saving and Loading Files</h2>
+
+<p>Save a geograph to a file to load it faster later, without its sources:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">world_sea</span><span class="o">.</span><span class="n">save_as_scgraph</span><span class="p">(</span><span class="s2">"my_network.scgraph"</span><span class="p">)</span>      <span class="c1"># a binary network file: the fastest to load</span>
+<span class="n">world_sea</span><span class="o">.</span><span class="n">save_as_graphjson</span><span class="p">(</span><span class="s2">"my_network.graphjson"</span><span class="p">)</span>  <span class="c1"># JSON, also readable by older versions of scgraph</span>
+<span class="n">world_sea</span><span class="o">.</span><span class="n">save_as_geojson</span><span class="p">(</span><span class="s2">"my_network.geojson"</span><span class="p">)</span>      <span class="c1"># GeoJSON, for other tools: a larger file</span>
+
+<span class="n">my_network</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_scgraph</span><span class="p">(</span><span class="s2">"my_network.scgraph"</span><span class="p">)</span>
+<span class="n">my_network</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_graphjson</span><span class="p">(</span><span class="s2">"my_network.graphjson"</span><span class="p">)</span>
+<span class="n">GeoGraph</span><span class="o">.</span><span class="n">get_scgraph_info</span><span class="p">(</span><span class="s2">"my_network.scgraph"</span><span class="p">)</span>  <span class="c1"># what the file holds, without loading the network</span>
+</code></pre>
+</div>
+
+<table>
+<thead>
+<tr>
+  <th>Format</th>
+  <th>Graph, nodes and shapes</th>
+  <th>Node modes, classes, metrics, elevations</th>
+  <th>Build metadata and sources</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>.scgraph</code></td>
+  <td>Yes, with the external ids of the nodes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td><code>.graphjson</code></td>
+  <td>Yes</td>
+  <td>No: <code>save_as_graphjson</code> warns when the geograph has them</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>GeoJSON</td>
+  <td>One line for each edge, with its shape and its length</td>
+  <td>Classes and metrics; no node modes and no elevations</td>
+  <td>No</td>
+</tr>
+</tbody>
+</table>
+
+<p>A GeoJSON file holds one feature for each edge. Its properties are <code>origin_idx</code>, <code>destination_idx</code> and <code>distance</code>, the keys of scgraph 3.6. A geograph with classes adds <code>edge_class</code> and <code>edge_mode</code>. Each metric adds <code>metric_&lt;name&gt;</code>, such as <code>metric_hours</code>, with <code>null</code> for an edge that the metric closes. The argument <code>metrics</code> of <code>save_as_geojson</code> chooses the metrics to write.</p>
+
+<p>A GeoJSON file is much larger than a network file. To save a part of a large network, select it first, then save it:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">rail</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_geograph</span><span class="p">(</span><span class="s2">"oceania"</span><span class="p">)</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">node_modes</span><span class="o">=</span><span class="p">[</span><span class="s2">"rail"</span><span class="p">,</span> <span class="s2">"rail_terminal"</span><span class="p">])</span>
+<span class="n">rail</span><span class="o">.</span><span class="n">save_as_geojson</span><span class="p">(</span><span class="s2">"oceania_rail.geojson"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p><strong>GeoJSON lines of your own.</strong> <code>load_from_geojson</code> reads the lines of a GeoJSON file through the same steps as <code>load_from_osm</code>. A line is cut every 2 km, the largest strongly connected component stays, and the file name is recorded as the source. <code>class_property</code> names the property of a feature that gives its class. The classes then work with <code>create_metric</code> and with <code>select</code>:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">lanes</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_geojson</span><span class="p">(</span><span class="s2">"council_cycle_network.geojson"</span><span class="p">,</span> <span class="n">class_property</span><span class="o">=</span><span class="s2">"type"</span><span class="p">)</span>
+<span class="n">lanes</span><span class="o">.</span><span class="n">create_metric</span><span class="p">(</span><span class="s2">"hours"</span><span class="p">,</span> <span class="n">weight_per_km</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">15</span><span class="p">,</span> <span class="n">class_weight_per_km</span><span class="o">=</span><span class="p">{</span><span class="s2">"shared_lane"</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">12</span><span class="p">},</span> <span class="n">units</span><span class="o">=</span><span class="s2">"h"</span><span class="p">)</span>
+<span class="n">lanes</span><span class="o">.</span><span class="n">save_as_scgraph</span><span class="p">(</span><span class="s2">"council_cycle_network.scgraph"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p>The node mode of the lines has no name, because scgraph cannot know what the lines are. Give the name with <code>node_mode</code>, so that <code>GeoGraph.join</code> joins the lines to a hub:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">railways</span> <span class="o">=</span> <span class="n">GeoGraph</span><span class="o">.</span><span class="n">load_from_geojson</span><span class="p">(</span><span class="s2">"company_railways.geojson"</span><span class="p">,</span> <span class="n">node_mode</span><span class="o">=</span><span class="s2">"rail"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p><strong>The metadata of a network file.</strong> The header of a <code>.scgraph</code> file stores the pipeline, the sources with the date of their data, and the software of the build. <code>get_scgraph_info</code> reads the header, with the credit line to cite (<code>attribution</code>) and the <code>content_sha256</code>.</p>
+
+<p>A geograph loaded from a file keeps this metadata (<code>geograph.metadata</code>) and the path of the file (<code>geograph.scgraph_file</code>). <code>save_as_scgraph</code> writes this metadata again, unless you give other <code>metadata</code>. A geograph that comes from <code>select</code> or from <code>join</code> has no <code>scgraph_file</code>. It is a new network, not the content of a file. <a href="https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#7-network-file-format">ARCHITECTURE.md</a> describes the format.</p>
+
+<p><strong>Where a file may be saved.</strong> <code>save_as_scgraph</code> and <code>save_as_graphjson</code> raise a <code>ValueError</code> for a file under <code>networks/</code> of the cache directory. Save an edited network in another folder.</p>
+
+<p><strong>Coordinates.</strong> A file stores its coordinates as float64, or as int32 in 1e-7 degree (about 1 cm). The <code>coordinate_dtype</code> parameter of <code>save_as_scgraph</code> chooses the form: <code>"float64"</code>, <code>"int32"</code> or <code>"auto"</code>, the default. With <code>"auto"</code>, a geograph keeps its own <code>coordinate_dtype</code>:</p>
+
+<ul>
+<li><code>"int32"</code> for a network read from an int32 file;</li>
+<li><code>"int32"</code> for a network loaded from OSM, OSMnx or GeoJSON, with coordinates rounded to 7 decimals or fewer;</li>
+<li><code>"float64"</code> otherwise.</li>
+</ul>
+
+<p><strong>Mapped files.</strong> In the C++ build, <code>load_from_scgraph</code> maps the file. A mapped file stays on the disk, and the geograph reads it in place, without a copy, as long as the geograph exists. On Windows, you cannot replace or delete a mapped file. <code>save_as_scgraph</code> onto it raises <code>PermissionError</code>.</p>
+
+<p>Do not write into a mapped file: Python can crash at the next query. A copy over the file (<code>cp</code>, <code>shutil.copyfile</code>) writes into it. To replace the file on Linux or macOS, write the new file under another name in the same folder, then rename it (<code>mv</code>, <code>os.replace</code>). The geograph keeps the old content until the next load. <code>save_as_scgraph</code> does this for you.</p>
+
+<p><strong>Damaged files.</strong> <code>load_from_scgraph</code> checks the form of the file and the weights, not every byte. A file that a copy or a disk damaged can load and give wrong routes. <code>check_scgraph_file</code> reads the whole file and raises a <code>ValueError</code> when its content changed since the save:</p>
+
+<div class="pdoc-code codehilite">
+<pre><span></span><code><span class="n">GeoGraph</span><span class="o">.</span><span class="n">check_scgraph_file</span><span class="p">(</span><span class="s2">"my_network.scgraph"</span><span class="p">)</span>
+</code></pre>
+</div>
+
+<p><strong>Nodes and edge shapes read from the file.</strong> A geograph read from a network file reads its node coordinates and its edge shapes from the file. This holds for <code>load_geograph</code> and <code>build_geograph</code> too.</p>
+
+<ul>
+<li><code>nodes</code> is read as a list: <code>nodes[i]</code>, <code>len(nodes)</code> and a loop over <code>nodes</code> work. <code>nodes[i]</code> is the tuple <code>(latitude, longitude)</code>. The list is read-only, as in every geograph: <code>add_coord_node</code> adds a node, and <code>remove_node</code> removes the last one.
+<ul>
+<li>Five operations need a list: <code>json.dumps</code>, <code>+</code>, <code>*</code>, <code>copy()</code> and an ordering comparison. Write <code>list(nodes)</code> before each of them.</li>
+</ul></li>
+<li><code>intermediate_nodes[i]</code> is a new read-only mapping <code>{destination: shape}</code> each time. Editing a shape changes nothing, and assigning raises a <code>TypeError</code>.
+<ul>
+<li><code>copy.copy</code> and pickling give a list of dicts. <code>json.dumps</code> needs <code>[dict(row) for row in intermediate_nodes]</code>.</li>
+</ul></li>
+</ul>
+</div>
+
+                        <input id="mod-networks-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+
+                        <label class="view-source-button" for="mod-networks-view-source"><span>View Source</span></label>
+
+                        <div class="pdoc-code codehilite"><pre><span></span><span id="L-1"><a href="#L-1"><span class="linenos">1</span></a><span class="sd">"""</span>
+</span><span id="L-2"><a href="#L-2"><span class="linenos">2</span></a><span class="sd">.. include:: networks.md</span>
+</span><span id="L-3"><a href="#L-3"><span class="linenos">3</span></a><span class="sd">"""</span>
+</span></pre></div>
+
+
+            </section>
+    </main>
+<script>
+    function escapeHTML(html) {
+        return document.createElement('div').appendChild(document.createTextNode(html)).parentNode.innerHTML;
+    }
+
+    const originalContent = document.querySelector("main.pdoc");
+    let currentContent = originalContent;
+
+    function setContent(innerHTML) {
+        let elem;
+        if (innerHTML) {
+            elem = document.createElement("main");
+            elem.classList.add("pdoc");
+            elem.innerHTML = innerHTML;
+        } else {
+            elem = originalContent;
+        }
+        if (currentContent !== elem) {
+            currentContent.replaceWith(elem);
+            currentContent = elem;
+        }
+    }
+
+    function getSearchTerm() {
+        return (new URL(window.location)).searchParams.get("search");
+    }
+
+    const searchBox = document.querySelector(".pdoc input[type=search]");
+    searchBox.addEventListener("input", function () {
+        let url = new URL(window.location);
+        if (searchBox.value.trim()) {
+            url.hash = "";
+            url.searchParams.set("search", searchBox.value);
+        } else {
+            url.searchParams.delete("search");
+        }
+        history.replaceState("", "", url.toString());
+        onInput();
+    });
+    window.addEventListener("popstate", onInput);
+
+
+    let search, searchErr;
+
+    async function initialize() {
+        try {
+            search = await new Promise((resolve, reject) => {
+                const script = document.createElement("script");
+                script.type = "text/javascript";
+                script.async = true;
+                script.onload = () => resolve(window.pdocSearch);
+                script.onerror = (e) => reject(e);
+                script.src = "../search.js";
+                document.getElementsByTagName("head")[0].appendChild(script);
+            });
+        } catch (e) {
+            console.error("Cannot fetch pdoc search index");
+            searchErr = "Cannot fetch search index.";
+        }
+        onInput();
+
+        document.querySelector("nav.pdoc").addEventListener("click", e => {
+            if (e.target.hash) {
+                searchBox.value = "";
+                searchBox.dispatchEvent(new Event("input"));
+            }
+        });
+    }
+
+    function onInput() {
+        setContent((() => {
+            const term = getSearchTerm();
+            if (!term) {
+                return null
+            }
+            if (searchErr) {
+                return `<h3>Error: ${searchErr}</h3>`
+            }
+            if (!search) {
+                return "<h3>Searching...</h3>"
+            }
+
+            window.scrollTo({top: 0, left: 0, behavior: 'auto'});
+
+            const results = search(term);
+
+            let html;
+            if (results.length === 0) {
+                html = `No search results for '${escapeHTML(term)}'.`
+            } else {
+                html = `<h4>${results.length} search result${results.length > 1 ? "s" : ""} for '${escapeHTML(term)}'.</h4>`;
+            }
+            for (let result of results.slice(0, 10)) {
+                let doc = result.doc;
+                let url = `../${doc.modulename.replaceAll(".", "/")}.html`;
+                if (doc.qualname) {
+                    url += `#${doc.qualname}`;
+                }
+
+                let heading;
+                switch (result.doc.kind) {
+                    case "function":
+                        if (doc.fullname.endsWith(".__init__")) {
+                            heading = `<span class="name">${doc.fullname.replace(/\.__init__$/, "")}</span>${doc.signature}`;
+                        } else {
+                            heading = `<span class="def">${doc.funcdef}</span> <span class="name">${doc.fullname}</span>${doc.signature}`;
+                        }
+                        break;
+                    case "class":
+                        heading = `<span class="def">class</span> <span class="name">${doc.fullname}</span>`;
+                        if (doc.bases)
+                            heading += `<wbr>(<span class="base">${doc.bases}</span>)`;
+                        heading += `:`;
+                        break;
+                    case "variable":
+                        heading = `<span class="name">${doc.fullname}</span>`;
+                        if (doc.annotation)
+                            heading += `<span class="annotation">${doc.annotation}</span>`;
+                        if (doc.default_value)
+                            heading += `<span class="default_value"> = ${doc.default_value}</span>`;
+                        break;
+                    default:
+                        heading = `<span class="name">${doc.fullname}</span>`;
+                        break;
+                }
+                html += `
+                        <section class="search-result">
+                        <a href="${url}" class="attr ${doc.kind}">${heading}</a>
+                        <div class="docstring">${doc.doc}</div>
+                        </section>
+                    `;
+
+            }
+            return html;
+        })());
+    }
+
+    if (getSearchTerm()) {
+        initialize();
+        searchBox.value = getSearchTerm();
+        onInput();
+    } else {
+        searchBox.addEventListener("focus", initialize, {once: true});
+    }
+
+    searchBox.addEventListener("keydown", e => {
+        if (["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) {
+            let focused = currentContent.querySelector(".search-result.focused");
+            if (!focused) {
+                currentContent.querySelector(".search-result").classList.add("focused");
+            } else if (
+                e.key === "ArrowDown"
+                && focused.nextElementSibling
+                && focused.nextElementSibling.classList.contains("search-result")
+            ) {
+                focused.classList.remove("focused");
+                focused.nextElementSibling.classList.add("focused");
+                focused.nextElementSibling.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                    inline: "nearest"
+                });
+            } else if (
+                e.key === "ArrowUp"
+                && focused.previousElementSibling
+                && focused.previousElementSibling.classList.contains("search-result")
+            ) {
+                focused.classList.remove("focused");
+                focused.previousElementSibling.classList.add("focused");
+                focused.previousElementSibling.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                    inline: "nearest"
+                });
+            } else if (
+                e.key === "Enter"
+            ) {
+                focused.querySelector("a").click();
+            }
+        }
+    });
+</script></body>
+</html>

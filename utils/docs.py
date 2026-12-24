@@ -1,14 +1,14 @@
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 root = Path(__file__).parent.parent
-scgraph = root / "scgraph" / "__init__.py"
 
-VERSION = "3.6.0"
-OLD_DOC_VERSIONS = ["2.15.0", "1.5.2", "0.3.0"]
+VERSION = "4.0.0"
+OLD_DOC_VERSIONS = ["3.6.0", "2.15.0", "1.5.2", "0.3.0"]
 
 
 def update_versions_manifest():
@@ -20,6 +20,21 @@ def update_versions_manifest():
     versions_js = root / "docs" / "versions.js"
     versions_js.write_text(
         f"window.DOC_VERSIONS = {json.dumps(versions, indent=2)};\n"
+    )
+
+
+def complete_readme_links(out_dir):
+    """Give a full address to each relative link of the README, which the page of the package includes."""
+    page = Path(out_dir) / "scgraph.html"
+
+    def complete_link(match):
+        # A link to another page of the site is not a file of the repository
+        if not (root / match["path"]).exists():
+            return match[0]
+        return f'href="https://github.com/connor-makowski/scgraph/blob/{VERSION}/{match["path"]}'
+
+    page.write_text(
+        re.sub(r'href="(?P<path>[^":#]+)', complete_link, page.read_text())
     )
 
 
@@ -60,32 +75,13 @@ def generate_docs(version):
                 "-t",
                 template_dir,
                 "./scgraph",
+                # One page for each guide (the modules of `guides/`)
+                "./guides",
             ],
             check=True,
         )
+        complete_readme_links(out_dir)
 
-
-# Build __init__.py from README
-readme = (root / "README.md").read_text()
-
-init_setup = """
-from scgraph.graph_reducer import algorithm
-
-try:
-    from scgraph.cpp import Graph, CHGraph
-    # Assign the python algorithm function to the cpp graph class
-    Graph.algorithm = staticmethod(algorithm)
-except ImportError:
-    from scgraph.graph import Graph
-    from scgraph.contraction_hierarchies import CHGraph
-
-from scgraph.geograph import GeoGraph
-from scgraph.grid import GridGraph
-"""
-
-scgraph.write_text(
-    f'r"""\n{readme}\n"""\n\n{init_setup}'
-)
 
 # Update the versions manifest loaded dynamically by client-side JS
 update_versions_manifest()

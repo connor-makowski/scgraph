@@ -1,14 +1,7 @@
 import random
 import pytest
-from scgraph.graph import Graph as PyGraph
+from scgraph import PathNotFoundError
 from helpers import assert_result
-
-try:
-    from scgraph.cpp import Graph as CppGraph
-
-    HAS_CPP = True
-except ImportError:
-    HAS_CPP = False
 
 _GRAPH_DATA = [
     {1: 5, 2: 1},
@@ -31,7 +24,7 @@ _DISCONNECTED_DATA = [
     {6: 1},
 ]
 
-_EXPECTED = {"path": [0, 2, 1, 3, 5], "length": 10}
+_EXPECTED = {"path": [0, 2, 1, 3, 5], "weight": 10}
 
 
 def _make_int_grid(size, seed=42):
@@ -64,8 +57,8 @@ def _make_float_grid(size, seed=42):
     return data
 
 
-def _run_basic_bidirectional_buckets_tests(graph_cls):
-    g = graph_cls(_GRAPH_DATA)
+def test_basic_bidirectional_buckets(graph_class):
+    g = graph_class(_GRAPH_DATA)
 
     # Basic test
     res = g.bidirectional_buckets(origin_id=0, destination_id=5)
@@ -73,12 +66,12 @@ def _run_basic_bidirectional_buckets_tests(graph_cls):
 
     # Origin == Destination
     res_same = g.bidirectional_buckets(origin_id=3, destination_id=3)
-    assert res_same["length"] == 0
+    assert res_same["weight"] == 0
     assert res_same["path"] == [3]
 
     # Multi-origin
     res_multi = g.bidirectional_buckets(origin_id={0, 4}, destination_id=5)
-    assert res_multi["length"] == 9  # 4 -> 3 (3) + 3 -> 5 (6) = 9
+    assert res_multi["weight"] == 9  # 4 -> 3 (3) + 3 -> 5 (6) = 9
     assert res_multi["path"] == [4, 3, 5]
 
     # Explicit max_edge_weight
@@ -87,42 +80,75 @@ def _run_basic_bidirectional_buckets_tests(graph_cls):
     )
     assert_result(res_max_w, _EXPECTED)
 
-    # All-pairs equivalence with standard Dijkstra
+    # All-pairs equivalence with standard Dijkstra, whatever the bucket width:
+    # default, under one unit, several units, wider than the longest edge
     for u in range(len(_GRAPH_DATA)):
         for v in range(len(_GRAPH_DATA)):
             d_res = g.dijkstra(u, v)
-            bi_res = g.bidirectional_buckets(u, v)
-            assert abs(d_res["length"] - bi_res["length"]) < 1e-6
-            assert (
-                abs(g.get_path_weight(bi_res["path"]) - d_res["length"]) < 1e-6
-            )
+            for width in (None, 0.5, 3, 100):
+                for algorithm in (g.bidirectional_buckets, g.dijkstra_buckets):
+                    res = algorithm(u, v, bucket_width=width)
+                    assert abs(d_res["weight"] - res["weight"]) < 1e-6
+                    assert (
+                        abs(g.get_path_weight(res["path"]) - d_res["weight"])
+                        < 1e-6
+                    )
+                    # Start and end offsets are distances, whatever the width
+                    res = algorithm({u: 7.5}, {v: 100.0}, bucket_width=width)
+                    assert abs(res["weight"] - d_res["weight"] - 107.5) < 1e-6
+
+    # All weights zero (median and maximum 0): the default width still works
+    z = graph_class([{1: 0, 2: 0}, {2: 0}, {0: 0}])
+    for u in range(3):
+        for v in range(3):
+            for algorithm in (z.bidirectional_buckets, z.dijkstra_buckets):
+                assert algorithm(u, v)["weight"] == 0
+
+    for algorithm in (g.bidirectional_buckets, g.dijkstra_buckets):
+        for width in (0, float("inf")):
+            with pytest.raises(ValueError):
+                algorithm(0, 5, bucket_width=width)
 
 
-def _run_disconnected_tests(graph_cls):
-    g = graph_cls(_DISCONNECTED_DATA)
-    with pytest.raises(Exception):
+# The edge from node 0 to node 1 weighs 1e18, far above max_edge_weight
+@pytest.mark.parametrize(
+    "search", ["dijkstra_buckets", "bidirectional_buckets"]
+)
+def test_a_bucket_search_gives_the_shortest_path_when_max_edge_weight_is_below_the_largest_weight(
+    graph_class, search
+):
+    graph = graph_class([{1: 1e18}, {2: 1.0}, {}])
+
+    assert getattr(graph, search)(
+        0, 2, max_edge_weight=1.0, bucket_width=0.1
+    ) == {"path": [0, 1, 2], "weight": 1e18}
+
+
+def test_disconnected_bidirectional_buckets(graph_class):
+    g = graph_class(_DISCONNECTED_DATA)
+    with pytest.raises(PathNotFoundError):
         g.bidirectional_buckets(origin_id=0, destination_id=7)
 
 
-def _run_directed_asymmetric_tests(graph_cls):
+def test_directed_asymmetric_bidirectional_buckets(graph_class):
     data = [
         {1: 1.0, 2: 10.0},
         {2: 2.0},
         {3: 3.0},
         {0: 100.0},
     ]
-    g = graph_cls(data)
+    g = graph_class(data)
 
     res = g.bidirectional_buckets(0, 3)
-    assert res["length"] == 6.0
+    assert res["weight"] == 6.0
     assert res["path"] == [0, 1, 2, 3]
 
     res_back = g.bidirectional_buckets(3, 1)
-    assert res_back["length"] == 101.0
+    assert res_back["weight"] == 101.0
     assert res_back["path"] == [3, 0, 1]
 
 
-def _run_reduced_graph_tests(graph_cls):
+def test_reduced_bidirectional_buckets(graph_class):
     # Chain graph: 0 -> 1 -> 2 -> 3 -> 4 -> 5
     data = [
         {1: 2.0},
@@ -132,88 +158,34 @@ def _run_reduced_graph_tests(graph_cls):
         {5: 2.5},
         {},
     ]
-    g = graph_cls(data)
-    g.reduce()
+    g = graph_class(data)
+    g.create_reduction()
 
     # Same-chain query
     res_same_chain = g.bidirectional_buckets(1, 3)
-    assert abs(res_same_chain["length"] - 4.5) < 1e-6
+    assert abs(res_same_chain["weight"] - 4.5) < 1e-6
     assert res_same_chain["path"] == [1, 2, 3]
 
     # End-to-end query
     res_full = g.bidirectional_buckets(0, 5)
-    assert abs(res_full["length"] - 13.0) < 1e-6
+    assert abs(res_full["weight"] - 13.0) < 1e-6
     assert res_full["path"] == [0, 1, 2, 3, 4, 5]
 
 
-def test_python_basic_bidirectional_buckets():
-    _run_basic_bidirectional_buckets_tests(PyGraph)
-
-
-def test_python_disconnected_bidirectional_buckets():
-    _run_disconnected_tests(PyGraph)
-
-
-def test_python_directed_asymmetric_bidirectional_buckets():
-    _run_directed_asymmetric_tests(PyGraph)
-
-
-def test_python_reduced_bidirectional_buckets():
-    _run_reduced_graph_tests(PyGraph)
-
-
-def test_python_buckets_grid_int():
+def test_buckets_grid_int(graph_class):
     data = _make_int_grid(50)
-    g = PyGraph(data)
+    g = graph_class(data)
     dijkstra = g.dijkstra(0, len(data) - 1)
     buckets = g.bidirectional_buckets(0, len(data) - 1)
-    assert round(buckets["length"], 6) == round(dijkstra["length"], 6)
+    assert round(buckets["weight"], 6) == round(dijkstra["weight"], 6)
 
 
-def test_python_buckets_grid_float():
+def test_buckets_grid_float(graph_class):
     data = _make_float_grid(50)
-    g = PyGraph(data)
+    g = graph_class(data)
     dijkstra = g.dijkstra(0, len(data) - 1)
     buckets = g.bidirectional_buckets(0, len(data) - 1)
-    assert round(buckets["length"], 6) == round(dijkstra["length"], 6)
-
-
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_basic_bidirectional_buckets():
-    _run_basic_bidirectional_buckets_tests(CppGraph)
-
-
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_disconnected_bidirectional_buckets():
-    _run_disconnected_tests(CppGraph)
-
-
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_directed_asymmetric_bidirectional_buckets():
-    _run_directed_asymmetric_tests(CppGraph)
-
-
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_reduced_bidirectional_buckets():
-    _run_reduced_graph_tests(CppGraph)
-
-
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_buckets_grid_int():
-    data = _make_int_grid(50)
-    g = CppGraph(data)
-    dijkstra = g.dijkstra(0, len(data) - 1)
-    buckets = g.bidirectional_buckets(0, len(data) - 1)
-    assert round(buckets["length"], 6) == round(dijkstra["length"], 6)
-
-
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_buckets_grid_float():
-    data = _make_float_grid(50)
-    g = CppGraph(data)
-    dijkstra = g.dijkstra(0, len(data) - 1)
-    buckets = g.bidirectional_buckets(0, len(data) - 1)
-    assert round(buckets["length"], 6) == round(dijkstra["length"], 6)
+    assert round(buckets["weight"], 6) == round(dijkstra["weight"], 6)
 
 
 def test_geograph_default_algorithm_bibuckets(marnet):
@@ -221,9 +193,9 @@ def test_geograph_default_algorithm_bibuckets(marnet):
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     # Default call should use bidirectional_buckets
-    res_default = marnet.get_shortest_path(origin, dest)
+    res_default = marnet.get_route(origin, dest)
 
-    res_explicit = marnet.get_shortest_path(
+    res_explicit = marnet.get_route(
         origin, dest, algorithm_fn="bidirectional_buckets"
     )
 

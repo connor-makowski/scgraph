@@ -1,8 +1,9 @@
 import json
 import tempfile
+import threading
 from pathlib import Path
 from scgraph import GeoGraph
-from scgraph.geograph import LazyGeoGraph
+from scgraph.geographs.geograph import LazyGeoGraph
 from helpers import assert_result
 
 
@@ -18,9 +19,9 @@ def test_lazy_load_geograph_defers_download():
         assert not cached_file.exists()
 
         # Query shortest path - triggers load
-        result = geo.get_shortest_path(
-            origin_node={"latitude": 30, "longitude": 160},
-            destination_node={"latitude": 30, "longitude": -160},
+        result = geo.get_route(
+            origin={"latitude": 30, "longitude": 160},
+            destination={"latitude": 30, "longitude": -160},
         )
         assert geo._initialized is True
         assert cached_file.exists()
@@ -66,16 +67,15 @@ def test_lazy_load_attribute_access():
         # Direct attribute access triggers load
         nodes = geo.nodes
         assert geo._initialized is True
-        assert isinstance(nodes, list)
         assert len(nodes) > 0
         assert geo.graph_object is not None
-        assert geo.geokdtree is not None
+        assert geo.snap_index is not None
 
 
 def test_lazy_load_distance_matrix():
     with tempfile.TemporaryDirectory() as tmp:
         geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        matrix = geo.distance_matrix(
+        matrix = geo.get_weight_matrix(
             [
                 {"latitude": 30, "longitude": 160},
                 {"latitude": 30, "longitude": -160},
@@ -97,7 +97,7 @@ def test_lazy_load_repr_and_dir():
 
         # dir SHOULD trigger load
         d = dir(geo)
-        assert "get_shortest_path" in d
+        assert "get_route" in d
         assert "nodes" in d
         assert geo._initialized is True
 
@@ -123,9 +123,9 @@ def test_lazy_load_from_graphjson():
         assert geo._initialized is False
 
         # Query
-        res = geo.get_shortest_path(
-            origin_node={"latitude": 10.0, "longitude": 20.0},
-            destination_node={"latitude": 10.0, "longitude": 21.0},
+        res = geo.get_route(
+            origin={"latitude": 10.0, "longitude": 20.0},
+            destination={"latitude": 10.0, "longitude": 21.0},
         )
         assert geo._initialized is True
         assert res["length"] == 100
@@ -176,7 +176,7 @@ def test_lazy_load_multi_path_geojson():
         assert len(geojson["features"]) == 1
 
 
-def test_lazy_load_merge():
+def test_lazy_load_join():
     with tempfile.TemporaryDirectory() as tmp:
         geo1 = GeoGraph(
             nodes=[[10.0, 20.0], [10.0, 21.0]],
@@ -185,10 +185,7 @@ def test_lazy_load_merge():
         geo2 = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
         assert geo2._initialized is False
 
-        geo1.merge_with_other_geograph(
-            other_geograph=geo2,
-            connection_nodes=[[30, 160]],
-        )
+        GeoGraph.join([geo1, geo2], connection_points=[[30, 160]])
         assert geo2._initialized is True
 
 
@@ -225,7 +222,9 @@ class MockOSMNxGraph:
 
 def test_lazy_load_from_osmnx():
     mock_g = MockOSMNxGraph()
-    geo = GeoGraph.load_from_osmnx_graph(mock_g, lazy=True)
+    geo = GeoGraph.load_from_osmnx_graph(
+        mock_g, min_node_count_of_component=0, lazy=True
+    )
     assert isinstance(geo, GeoGraph)
     assert geo._initialized is False
     assert len(geo.nodes) == 2
@@ -242,3 +241,31 @@ def test_lazy_load_error_deferred():
     # Error is raised upon first attribute access / query
     with pytest.raises(FileNotFoundError):
         _ = geo.nodes
+
+
+def test_a_lazy_geograph_that_two_threads_read_loads_once():
+    load_count = 0
+    second_load = threading.Event()
+
+    def load_network():
+        nonlocal load_count
+        load_count += 1
+        if load_count == 2:
+            second_load.set()
+        # The first load waits here, so that the other thread can start a load
+        second_load.wait(timeout=0.5)
+        return GeoGraph(nodes=[[0, 0], [0, 1]], graph=[{1: 1.0}, {0: 1.0}])
+
+    geograph = LazyGeoGraph(load_network)
+    node_counts = []
+    threads = [
+        threading.Thread(target=lambda: node_counts.append(len(geograph.nodes)))
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert node_counts == [2, 2]
+    assert load_count == 1

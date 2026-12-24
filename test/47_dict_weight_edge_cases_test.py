@@ -1,14 +1,5 @@
 import pytest
-from scgraph.graph import Graph as PyGraph
-
-try:
-    from scgraph.cpp import Graph as CppGraph
-
-    HAS_CPP = True
-except ImportError:
-    HAS_CPP = False
-
-GRAPH_CLASSES = [PyGraph] + ([CppGraph] if HAS_CPP else [])
+from scgraph import PathNotFoundError
 
 ALL_ALGORITHMS = [
     "dijkstra",
@@ -40,13 +31,12 @@ def edge_case_graph():
     ]
 
 
-@pytest.mark.parametrize("GraphClass", GRAPH_CLASSES)
-def test_exit_weights_inversion_all_algorithms(edge_case_graph, GraphClass):
+def test_exit_weights_inversion_all_algorithms(edge_case_graph, graph_class):
     """Test that a shorter internal graph destination (node 2, dist 2) is bypassed in favor
 
     of a longer internal destination (node 3, dist 5) when destination exit weights make node 3 cheaper.
     """
-    g = GraphClass(edge_case_graph)
+    g = graph_class(edge_case_graph)
     g.create_contraction_hierarchy()
     g.create_tnr_hierarchy(num_transit_nodes=3)
 
@@ -63,7 +53,7 @@ def test_exit_weights_inversion_all_algorithms(edge_case_graph, GraphClass):
             3,
         ], f"{algo} failed to pick destination with lower total cost"
         assert (
-            abs(res["length"] - 6.0) < 1e-6
+            abs(res["weight"] - 6.0) < 1e-6
         ), f"{algo} computed incorrect total length with exit weights"
 
     # Reversed exit weights: node 2 has exit 1.0 (total 3.0), node 3 has exit 100.0 (total 105.0)
@@ -73,17 +63,16 @@ def test_exit_weights_inversion_all_algorithms(edge_case_graph, GraphClass):
         res = fn(origin_id=origin, destination_id=dest_dict_rev)
         assert res["path"] == [0, 1, 2], f"{algo} failed to pick destination 2"
         assert (
-            abs(res["length"] - 3.0) < 1e-6
+            abs(res["weight"] - 3.0) < 1e-6
         ), f"{algo} computed incorrect length for destination 2"
 
 
-@pytest.mark.parametrize("GraphClass", GRAPH_CLASSES)
-def test_origin_weights_inversion_all_algorithms(edge_case_graph, GraphClass):
+def test_origin_weights_inversion_all_algorithms(edge_case_graph, graph_class):
     """Test that a shorter internal graph origin (node 0, dist 2) is bypassed in favor
 
     of a longer internal origin (node 4, dist 5) when origin starting weights make node 4 cheaper.
     """
-    g = GraphClass(edge_case_graph)
+    g = graph_class(edge_case_graph)
     g.create_contraction_hierarchy()
     g.create_tnr_hierarchy(num_transit_nodes=3)
 
@@ -100,7 +89,7 @@ def test_origin_weights_inversion_all_algorithms(edge_case_graph, GraphClass):
             2,
         ], f"{algo} failed to pick origin with lower total cost"
         assert (
-            abs(res["length"] - 6.0) < 1e-6
+            abs(res["weight"] - 6.0) < 1e-6
         ), f"{algo} computed incorrect total length with start weights"
 
     # Reversed start weights: node 0 has start 1.0 (total 3.0), node 4 has start 100.0 (total 105.0)
@@ -110,16 +99,15 @@ def test_origin_weights_inversion_all_algorithms(edge_case_graph, GraphClass):
         res = fn(origin_id=origin_dict_rev, destination_id=destination)
         assert res["path"] == [0, 1, 2], f"{algo} failed to pick origin 0"
         assert (
-            abs(res["length"] - 3.0) < 1e-6
+            abs(res["weight"] - 3.0) < 1e-6
         ), f"{algo} computed incorrect length for origin 0"
 
 
-@pytest.mark.parametrize("GraphClass", GRAPH_CLASSES)
 def test_combined_origin_and_exit_weights_all_algorithms(
-    edge_case_graph, GraphClass
+    edge_case_graph, graph_class
 ):
     """Test combining both origin start weights and destination exit weights simultaneously."""
-    g = GraphClass(edge_case_graph)
+    g = graph_class(edge_case_graph)
     g.create_contraction_hierarchy()
     g.create_tnr_hierarchy(num_transit_nodes=3)
 
@@ -138,16 +126,15 @@ def test_combined_origin_and_exit_weights_all_algorithms(
             3,
         ], f"{algo} failed combined start/exit weight selection"
         assert (
-            abs(res["length"] - 8.0) < 1e-6
+            abs(res["weight"] - 8.0) < 1e-6
         ), f"{algo} computed incorrect length for combined weights"
 
 
-@pytest.mark.parametrize("GraphClass", GRAPH_CLASSES)
 def test_tree_path_exit_and_start_weight_inversions(
-    edge_case_graph, GraphClass
+    edge_case_graph, graph_class
 ):
     """Test get_tree_path with tree built from node 0 and queried with start distance offset and exit weights."""
-    g = GraphClass(edge_case_graph)
+    g = graph_class(edge_case_graph)
     tree = g.get_shortest_path_tree(origin_id=0)
 
     # 1. Start offset 10.0 on origin 0; exit weights make destination 3 cheaper (10+5+1=16 vs 10+2+100=112)
@@ -157,17 +144,17 @@ def test_tree_path_exit_and_start_weight_inversions(
         tree_data=tree,
     )
     assert res["path"] == [0, 3]
-    assert abs(res["length"] - 16.0) < 1e-6
+    assert abs(res["weight"] - 16.0) < 1e-6
 
     # 2. Length-only mode
     res_len = g.get_tree_path(
         origin_id={0: 10.0},
         destination_id={2: 100.0, 3: 1.0},
         tree_data=tree,
-        length_only=True,
+        weight_only=True,
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 16.0) < 1e-6
+    assert abs(res_len["weight"] - 16.0) < 1e-6
 
     # 3. Swap exit weights so destination 2 is cheaper (10+2+1=13 vs 10+5+100=115)
     res2 = g.get_tree_path(
@@ -176,11 +163,10 @@ def test_tree_path_exit_and_start_weight_inversions(
         tree_data=tree,
     )
     assert res2["path"] == [0, 1, 2]
-    assert abs(res2["length"] - 13.0) < 1e-6
+    assert abs(res2["weight"] - 13.0) < 1e-6
 
 
-@pytest.mark.parametrize("GraphClass", GRAPH_CLASSES)
-def test_overlap_direct_vs_path_with_weights(GraphClass):
+def test_overlap_direct_vs_path_with_weights(graph_class):
     """Test when origin and destination sets overlap, checking whether a direct same-node
 
     or a traversable multi-hop path is selected based on start/exit weights.
@@ -191,7 +177,7 @@ def test_overlap_direct_vs_path_with_weights(GraphClass):
         {2: 2.0},  # 1
         {},  # 2
     ]
-    g = GraphClass(graph)
+    g = graph_class(graph)
 
     # Overlapping node 1 has huge start & exit weights (20.0 + 20.0 = 40.0)
     # Path 0 -> 1 -> 2 has start 1.0 + graph (2+2) + exit 1.0 = 6.0
@@ -208,7 +194,7 @@ def test_overlap_direct_vs_path_with_weights(GraphClass):
             1,
             2,
         ], f"{algo} failed to choose multi-hop over expensive overlap"
-        assert abs(res["length"] - 6.0) < 1e-6
+        assert abs(res["weight"] - 6.0) < 1e-6
 
     # Now make the overlapping node 1 very cheap (1.0 + 1.0 = 2.0) vs path 0 -> 2 (10.0 + 4.0 + 10.0 = 24.0)
     cheap_origin_dict = {1: 1.0, 0: 10.0}
@@ -222,14 +208,13 @@ def test_overlap_direct_vs_path_with_weights(GraphClass):
         assert res["path"] == [
             1
         ], f"{algo} failed to choose cheap direct connection"
-        assert abs(res["length"] - 2.0) < 1e-6
+        assert abs(res["weight"] - 2.0) < 1e-6
 
 
-@pytest.mark.parametrize("GraphClass", GRAPH_CLASSES)
-def test_reduced_graph_with_weight_inversions(edge_case_graph, GraphClass):
+def test_reduced_graph_with_weight_inversions(edge_case_graph, graph_class):
     """Test that graph reduction preserves start and exit weight inversions."""
-    g = GraphClass(edge_case_graph)
-    g.reduce(iterations=1)
+    g = graph_class(edge_case_graph)
+    g.create_reduction(iterations=1)
 
     reduced_algos = [
         "dijkstra",
@@ -253,7 +238,7 @@ def test_reduced_graph_with_weight_inversions(edge_case_graph, GraphClass):
             0,
             3,
         ], f"{algo} failed on reduced graph destination inversion"
-        assert abs(res["length"] - 6.0) < 1e-6
+        assert abs(res["weight"] - 6.0) < 1e-6
 
     # Origin weight inversion on reduced graph:
     origin_dict = {0: 100.0, 4: 1.0}
@@ -264,4 +249,12 @@ def test_reduced_graph_with_weight_inversions(edge_case_graph, GraphClass):
             4,
             2,
         ], f"{algo} failed on reduced graph origin inversion"
-        assert abs(res["length"] - 6.0) < 1e-6
+        assert abs(res["weight"] - 6.0) < 1e-6
+
+
+def test_dijkstra_buckets_with_an_infinite_start_distance_raises_path_not_found(
+    graph_class,
+):
+    g = graph_class([{1: 1.0}, {}])
+    with pytest.raises(PathNotFoundError):
+        g.dijkstra_buckets({0: float("inf")}, 1, max_edge_weight=30.0)

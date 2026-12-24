@@ -1,269 +1,75 @@
-import json, time, platform, os
-from pathlib import Path
-from math import pi, sin, cos, asin
+"""The public module of the distance functions and of `has_cpp`, as in release 3.6.0.
 
-# Constants for haversine and cheap ruler calculations
-earth_radius = {
-    "km": 6371,
-    "m": 6371000,
-    "mi": 3959,
-    "ft": 3959 * 5280,
-}
-radians_per_degree = pi / 180  # radians per degree
-cheap_e2 = (1 / 298.257223563) * (2 - (1 / 298.257223563))
+Users import `haversine`, `cheap_ruler`, `distance_converter` and `has_cpp` from this
+module. It gives every name that `scgraph.utils` gave in release 3.6.0, and no module of
+scgraph imports it.
+
+Five functions live in this module: `print_console`, `adjacency_dict_to_list_tuples`,
+`adjacency_list_tuples_to_dict`, `validate` and `time_test`. scgraph does not call them.
+The other names live in the module of their domain, and this module imports them:
+
+- `scgraph.geometry.distances`: `haversine`, `cheap_ruler`, `distance_converter`, and
+  the constants `earth_radius`, `radians_per_degree` and `cheap_e2`.
+- `scgraph.geometry.coordinates`: `hard_round`.
+- `scgraph.geographs.geograph_io`: `get_line_path`.
+- `scgraph.geographs.geograph_routing`: `get_lat_lon_bound_between_pts`.
+- `scgraph.search.graph_backend`: `has_cpp` and `cpp_check`.
+- `scgraph.network_distribution.cache_directory`: `get_default_cache_path`.
+"""
+
+import logging
+import time
+from collections.abc import Callable, Iterable
+
+from scgraph.geographs.geograph_io import get_line_path
+from scgraph.geographs.geograph_routing import get_lat_lon_bound_between_pts
+from scgraph.geometry.coordinates import hard_round
+from scgraph.geometry.distances import (
+    cheap_e2,
+    cheap_ruler,
+    distance_converter,
+    earth_radius,
+    haversine,
+    radians_per_degree,
+)
+from scgraph.infrastructure.deprecations import warn_deprecated
+from scgraph.network_distribution.cache_directory import get_default_cache_path
+from scgraph.search.graph_backend import cpp_check, has_cpp
+
+# The names of `scgraph.utils` in release 3.6.0
+__all__ = [
+    "adjacency_dict_to_list_tuples",
+    "adjacency_list_tuples_to_dict",
+    "cheap_e2",
+    "cheap_ruler",
+    "cpp_check",
+    "distance_converter",
+    "earth_radius",
+    "get_default_cache_path",
+    "get_line_path",
+    "get_lat_lon_bound_between_pts",
+    "hard_round",
+    "has_cpp",
+    "haversine",
+    "print_console",
+    "radians_per_degree",
+    "time_test",
+    "validate",
+]
+
+logger = logging.getLogger(__name__)
 
 
-def haversine(
-    origin: list[float | int],
-    destination: list[float | int],
-    units: str = "km",
-    circuity: float | int = 1,
-):
+def print_console(*args, silent: bool = False, **kwargs) -> None:
     """
-    Function:
+    Deprecated. Logs a message at INFO, unless `silent` is true.
 
-    - Calculate the great circle distance in kilometers between two points on the earth (specified in decimal degrees)
-
-    Required Arguments:
-
-    - `origin`:
-        - Type: list of two floats | ints
-        - What: The origin point as a list of "latitude" and "longitude"
-    - `destination`:
-        - Type: list of two floats | ints
-        - What: The destination point as a list of "latitude" and "longitude"
-
-    Optional Arguments:
-
-    - `units`:
-        - Type: str
-        - What: units to return the distance in? (one of "km", "m", "mi", or "ft")
-        - Default: "km"
-    - `circuity`:
-        - Type: int | float
-        - What: Multiplier to increase the calculated distance (to account for circuity)
-        - Default: 1
-
+    - `*args`: the parts of the message, joined by spaces
+    - `**kwargs`: the other arguments of `print`, which are ignored
     """
-    # convert decimal degrees to radians
-    lon1 = radians_per_degree * origin[1]
-    lat1 = radians_per_degree * origin[0]
-    lon2 = radians_per_degree * destination[1]
-    lat2 = radians_per_degree * destination[0]
-
-    # haversine formula
-    dlon = lon2 - lon1
-    dlat = lat2 - lat1
-    a = sin(dlat / 2) ** 2 + cos(lat1) * cos(lat2) * sin(dlon / 2) ** 2
-    c = 2 * asin(a**0.5)
-    # Set the radius of earth based on the units specified
-    radius = earth_radius.get(
-        units, 6371
-    )  # Default to kilometers if not specified or invalid
-    return c * radius * circuity
-
-
-def cheap_ruler(origin, destination, units="km", circuity=1):
-    """
-    Function:
-
-    Calculates a fast approximate distance between two lat/lon points using Mapbox's "cheap ruler" method.
-
-    Note: In general, this method is considered faster than the haversine formula, but less accurate, especially near the poles and for long distances.
-    For this implementation, it tests slower than haversine, but it seems like there might be some room for optimization.
-
-    Required Arguments
-    - `origin`
-        - Type: list of two floats | ints
-        - What: The origin point as a list of "latitude" and "longitude"
-    - `destination`
-        - Type: list of two floats | ints
-        - What: The destination point as a list of "latitude" and "longitude"
-
-    Optional Arguments
-
-    - `units`
-        - Type: str
-        - What: units to return the distance in? (one of "km", "m", "mi", or "ft")
-        - Default: "km"
-        origin: [lat, lon] in degrees
-        destination: [lat, lon] in degrees
-        units: 'km', 'm', 'mi', or 'ft'
-    - `circuity`
-        - Type: int | float
-        - What: Multiplier to increase the calculated distance (to account for circuity)
-        - Default: 1
-        - Note: Consider using this as less than 1 when you are writing a heuristic function for
-            A* as this method can overestimate distances, especially near the Earth's poles.
-
-    Returns:
-        Distance in the specified units
-    """
-
-    # Constants
-    radius = earth_radius.get(
-        units, 6371
-    )  # Default to kilometers if not specified
-    lat1, lon1 = origin
-    lat2, lon2 = destination
-    # Get the adjusted longitude difference
-    lon_diff = abs(lon2 - lon1)
-    lon_diff = min(360 - lon_diff, lon_diff)
-
-    # Midpoint latitude in radians
-    mid_lat = (lat1 + lat2) / 2 * radians_per_degree
-    cos_lat = cos(mid_lat)
-
-    # Radius adjustments
-    w_squared = 1 / (1 - cheap_e2 * (1 - cos_lat**2))
-    w = w_squared**0.5
-
-    # Meters per degree at this latitude (scaled for km)
-    m = radians_per_degree * radius
-    kx = m * w * cos_lat
-    ky = m * w * w_squared * (1 - cheap_e2)
-
-    dx = (lon_diff) * kx
-    dy = (lat2 - lat1) * ky
-
-    return (dx**2 + dy**2) ** 0.5 * circuity
-
-
-def hard_round(decimal_places: int, a: [float | int]):
-    """
-    Function:
-
-    - Round a number to a specified number of decimal places
-
-    Required Arguments:
-
-    - `decimal_places`:
-        - Type: int
-        - What: number of decimal places to round to
-    - `a`:
-        - Type: int | float
-        - What: number to round
-    """
-    return int(a * (10**decimal_places) + (0.5 if a > 0 else -0.5)) / (
-        10**decimal_places
-    )
-
-
-def distance_converter(
-    distance: [float | int], input_units: str, output_units: str
-):
-    """
-    Function:
-
-    - Convert a distance from one unit to another
-
-    Required Arguments:
-
-    - `distance`:
-        - Type: int | float
-        - What: distance to convert
-    - `input_units`:
-        - Type: str
-        - What: units of the input distance (one of "mi", "km", "m", or "ft")
-    - `output_units`:
-        - Type: str
-        - What: units of the output distance (one of "mi", "km", "m", or "ft")
-    """
-    assert input_units in ["mi", "km", "m", "ft"]
-    assert output_units in ["mi", "km", "m", "ft"]
-    km_table = {"mi": 0.621371, "m": 1000, "ft": 3280.84, "km": 1}
-    return (distance / km_table[input_units]) * km_table[output_units]
-
-
-def get_line_path(output: [list, dict], filename=None):
-    """
-    Function:
-
-    - Convert a `get_shortest_path` output into a GeoJSON LineString dictionary object
-    - Optionally save the output to a file
-
-    Required Arguments:
-
-    - `output`:
-        - Type: list | dict
-        - What: output of `get_shortest_path`
-
-    Optional Arguments:
-
-    - `filename`:
-        - Type: str
-        - What: path to save the output to
-        - Default: None
-        - Note: if `filename` is not None, the output will be saved to the specified path
-    """
-    if isinstance(output["coordinate_path"], list):
-        if output.get("long_first"):
-            coordinates = output["coordinate_path"]
-        else:
-            coordinates = [[i[1], i[0]] for i in output["coordinate_path"]]
-        linestring = {
-            "type": "LineString",
-            "coordinates": coordinates,
-        }
-    elif isinstance(output["coordinate_path"], dict):
-        linestring = {
-            "type": "LineString",
-            "coordinates": [
-                [i["longitude"], i["latitude"]]
-                for i in output["coordinate_path"]
-            ],
-        }
-    if filename:
-        with open(filename, "w") as f:
-            f.write(json.dumps(linestring))
-    return linestring
-
-
-def print_console(*args, silent: bool = False, **kwargs):
-    """
-    Function:
-
-    - Print messages to the console if `silent` is False
-    - This is a utility function to standardize printing behavior across the codebase
-
-    Args:
-
-    - `*args`: Args to pass to the print function
-    - `silent`: Whether to suppress printing
-        - Default: False
-    - `**kwargs`: Additional keyword arguments to pass to the print function
-
-    """
+    warn_deprecated("scgraph.utils.print_console")
     if not silent:
-        print(*args, **kwargs)
-
-
-def get_lat_lon_bound_between_pts(
-    origin: dict[str, int | float], destination: dict[str, int | float]
-):
-    """
-    Function:
-
-    - Calculate a rough bounding latitude and longitude difference given two points
-    - This is the haversine distance divided by 111, which is roughly the number of kilometers per degree of latitude and longitude at the equator
-
-    Required Arguments:
-
-    - `origin`:
-        - Type: dict
-        - What: Origin point with "latitude" and "longitude" keys
-    - `destination`:
-        - Type: dict
-        - What: Destination point with "latitude" and "longitude" keys
-    """
-    return (
-        haversine(
-            (origin["latitude"], origin["longitude"]),
-            (destination["latitude"], destination["longitude"]),
-            units="km",
-        )
-        / 111
-    )
+        logger.info(" ".join(str(arg) for arg in args))
 
 
 def adjacency_dict_to_list_tuples(
@@ -283,6 +89,11 @@ def adjacency_dict_to_list_tuples(
     - Type: list[list[tuple[int, int | float]]]
     - What: The converted graph in adjacency list representation
     """
+    warn_deprecated(
+        "scgraph.utils.adjacency_dict_to_list_tuples",
+        instead="Nothing replaces it: copy the function into your code. "
+        "Release 5.0 or later removes it.",
+    )
     if not graph:
         return []
 
@@ -309,6 +120,11 @@ def adjacency_list_tuples_to_dict(
     - Type: list[dict[int, int | float]]
     - What: The converted graph in adjacency dictionary representation
     """
+    warn_deprecated(
+        "scgraph.utils.adjacency_list_tuples_to_dict",
+        instead="Nothing replaces it: copy the function into your code. "
+        "Release 5.0 or later removes it.",
+    )
     if not graph:
         return []
 
@@ -318,7 +134,13 @@ def adjacency_list_tuples_to_dict(
     ]
 
 
-def validate(name, realized, expected):
+def validate(name: str, realized: object, expected: object) -> None:
+    """
+    Deprecated. Logs at INFO whether `realized` equals `expected`.
+
+    - The lengths in dictionaries are rounded to 3 decimals before the comparison
+    """
+    warn_deprecated("scgraph.utils.validate")
     # Custom length rounding for floating point precision issues
     if isinstance(realized, dict):
         if "length" in realized:
@@ -327,52 +149,30 @@ def validate(name, realized, expected):
         if "length" in expected:
             expected["length"] = hard_round(3, expected["length"])
     if realized == expected:
-        print(f"{name}: PASS")
+        logger.info("%s: PASS", name)
     else:
-        print(f"{name}: FAIL")
-        print("Expected:", expected)
-        print("Realized:", realized)
+        logger.info(
+            "%s: FAIL\nExpected: %s\nRealized: %s", name, expected, realized
+        )
 
 
-def time_test(name, function, args=None, kwargs=None):
+def time_test(
+    name: str,
+    function: Callable,
+    args: Iterable | None = None,
+    kwargs: dict | None = None,
+) -> None:
+    """
+    Deprecated. Logs at INFO the time that `function(*args, **kwargs)` takes, in
+    milliseconds.
+    """
+    warn_deprecated("scgraph.utils.time_test")
     if args is None:
         args = ()
     if kwargs is None:
         kwargs = {}
-    start = time.time()
+    start = time.perf_counter()
     function(*args, **kwargs)
-    print(f"{name}: {round((time.time()-start)*1000, 4)}ms")
-
-
-def has_cpp():
-    try:
-        from scgraph.cpp import Graph  # noqa: F401
-
-        return True
-    except ImportError:
-        return False
-
-
-def cpp_check():
-    try:
-        from scgraph.cpp import Graph  # noqa: F401
-
-        print("Using C++ & Python implementation of SCGraph.")
-    except ImportError:
-        print("Using Pure Python implementation of SCGraph.")
-
-
-def get_default_cache_path() -> Path:
-    system = platform.system()
-    if system == "Windows":
-        local_app_data = os.environ.get("LOCALAPPDATA")
-        base = (
-            Path(local_app_data)
-            if local_app_data
-            else Path.home() / "AppData" / "Local"
-        )
-        return base.joinpath("scgraph")
-    elif system == "Darwin":
-        return Path.home().joinpath("Library", "Caches", "scgraph")
-    else:
-        return Path.home().joinpath(".cache", "scgraph")
+    logger.info(
+        "%s: %sms", name, round((time.perf_counter() - start) * 1000, 4)
+    )

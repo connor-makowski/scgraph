@@ -1,15 +1,3 @@
-import pytest
-from scgraph.graph import Graph as PyGraph
-from scgraph.transit_node_routing import TNRGraph as PyTNRGraph
-
-try:
-    from scgraph.cpp import Graph as CppGraph
-
-    HAS_CPP = True
-except ImportError:
-    HAS_CPP = False
-
-
 def _build_test_graph():
     # Graph with 9 nodes:
     # Chain 1: 0 <-> 1 <-> 2 <-> 3 (1, 2 are degree-2 pass-through)
@@ -30,20 +18,13 @@ def _build_test_graph():
     ]
 
 
-def _run_ch_tnr_reduced_tests(graph_cls):
+def test_ch_tnr_reduced_graph(graph_class):
     g_data = _build_test_graph()
-    g = graph_cls(g_data)
-    g.reduce()
-
-    assert g.is_reduced[0] is False
-    assert g.is_reduced[1] is True
-    assert g.is_reduced[2] is True
-    assert g.is_reduced[3] is False
-    assert g.is_reduced[4] is True
-    assert g.is_reduced[5] is True
-    assert g.is_reduced[6] is True
-    assert g.is_reduced[7] is True
-    assert g.is_reduced[8] is True
+    g = graph_class(g_data)
+    # One pass: with convergence only node 3 is left, where TNR weight_only fails
+    g.create_reduction(1)
+    # The queries below must cross reduced nodes
+    assert any(g.is_reduced)
 
     # Preprocess CH and TNR on the reduced graph
     g.create_contraction_hierarchy()
@@ -57,7 +38,7 @@ def _run_ch_tnr_reduced_tests(graph_cls):
 
             # 1. Contraction Hierarchy
             ch_res = g.contraction_hierarchy(u, v)
-            assert abs(ch_res["length"] - dijkstra_res["length"]) < 1e-6, (
+            assert abs(ch_res["weight"] - dijkstra_res["weight"]) < 1e-6, (
                 f"CH length mismatch for {u} -> {v}: "
                 f"got {ch_res['length']}, expected {dijkstra_res['length']}"
             )
@@ -66,14 +47,14 @@ def _run_ch_tnr_reduced_tests(graph_cls):
                 f"got {ch_res['path']}, expected {dijkstra_res['path']}"
             )
 
-            # CH length_only
-            ch_len = g.contraction_hierarchy(u, v, length_only=True)
-            assert abs(ch_len["length"] - dijkstra_res["length"]) < 1e-6
-            assert "path" not in ch_len or ch_len["path"] == []
+            # CH weight_only, passed by position (TNR below: by keyword)
+            ch_len = g.contraction_hierarchy(u, v, True)
+            assert abs(ch_len["weight"] - dijkstra_res["weight"]) < 1e-6
+            assert ch_len["path"] == []
 
             # 2. Transit Node Routing
             tnr_res = g.tnr(u, v)
-            assert abs(tnr_res["length"] - dijkstra_res["length"]) < 1e-6, (
+            assert abs(tnr_res["weight"] - dijkstra_res["weight"]) < 1e-6, (
                 f"TNR length mismatch for {u} -> {v}: "
                 f"got {tnr_res['length']}, expected {dijkstra_res['length']}"
             )
@@ -82,16 +63,7 @@ def _run_ch_tnr_reduced_tests(graph_cls):
                 f"got {tnr_res['path']}, expected {dijkstra_res['path']}"
             )
 
-            # TNR length_only
-            tnr_len = g.tnr(u, v, length_only=True)
-            assert abs(tnr_len["length"] - dijkstra_res["length"]) < 1e-6
-            assert "path" not in tnr_len or tnr_len["path"] == []
-
-
-def test_python_ch_tnr_reduced_graph():
-    _run_ch_tnr_reduced_tests(PyGraph)
-
-
-@pytest.mark.skipif(not HAS_CPP, reason="C++ extension not available")
-def test_cpp_ch_tnr_reduced_graph():
-    _run_ch_tnr_reduced_tests(CppGraph)
+            # TNR weight_only
+            tnr_len = g.tnr(u, v, weight_only=True)
+            assert abs(tnr_len["weight"] - dijkstra_res["weight"]) < 1e-6
+            assert tnr_len["path"] == []

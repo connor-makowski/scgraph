@@ -49,7 +49,7 @@ def test_symmetric_connected_connectivity_only():
 
 
 def test_asymmetric_symmetry_raises():
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="not symmetric"):
         _ASYMMETRIC.validate(check_symmetry=True, check_connected=False)
 
 
@@ -62,14 +62,44 @@ def test_disconnected_symmetry_passes():
 
 
 def test_disconnected_connectivity_raises():
-    with pytest.raises(Exception):
+    with pytest.raises(RuntimeError, match="not fully connected"):
         _SYMMETRIC_DISCONNECTED.validate(
             check_symmetry=False, check_connected=True
         )
 
 
 def test_one_way_disconnected_raises():
-    with pytest.raises(Exception):
+    with pytest.raises(RuntimeError, match="not fully connected"):
         _ONE_WAY_DISCONNECTED.validate(
             check_symmetry=False, check_connected=True
         )
+
+
+# `validate` raises the same type with the C++ extension and in pure Python:
+# TypeError for a value of the wrong type, ValueError for a wrong value. With
+# the C++ class, the TypeError comes when the graph is created.
+def test_validate_refuses_a_graph_that_is_not_a_list(graph_class):
+    rows_in_a_dictionary = {0: {1: 1.0}, 1: {0: 1.0}}
+
+    with pytest.raises(TypeError):
+        graph_class(rows_in_a_dictionary).validate()
+
+
+def test_validate_refuses_a_row_that_is_not_a_dictionary(graph_class):
+    with pytest.raises(TypeError):
+        graph_class([[1], [0]]).validate()
+
+
+def test_validate_refuses_a_destination_id_that_is_not_an_integer(graph_class):
+    with pytest.raises(TypeError):
+        graph_class([{"1": 1.0}, {0: 1.0}]).validate()
+
+
+def test_validate_refuses_a_distance_that_is_not_a_number(graph_class):
+    with pytest.raises(TypeError):
+        graph_class([{1: "far"}, {0: "far"}]).validate()
+
+
+def test_validate_refuses_a_negative_distance(graph_class):
+    with pytest.raises(ValueError, match="non-negative"):
+        graph_class([{1: -1.0}, {0: -1.0}]).validate()

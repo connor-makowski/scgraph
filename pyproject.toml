@@ -1,15 +1,50 @@
 [tool.black]
 line-length = 80
-target-version = ['py312']
-exclude = '/.*(migrations|__pycache__|geographs).*/'
+target-version = ['py311']
+exclude = '/.*(migrations|__pycache__).*/'
+
+[tool.ruff]
+line-length = 80
+
+[tool.ruff.lint]
+# The conventions of DEVELOPMENT.md that a tool can check, and likely defects.
+select = [
+    "E4", "E7", "E9",  # errors in imports and statements, and a few rules of form (one import per line, no lambda bound to a name)
+    "F",  # undefined and unused names
+    "B",  # likely defects
+    "BLE001",  # an except that catches everything
+    "TRY002",  # raising a bare Exception
+    "N802", "N803", "N806",  # function, argument and variable names
+    "UP006", "UP007", "UP035", "UP045",  # built-in types and X | Y in annotations
+    "PYI041",  # a number parameter is float; int | float stays in returns and in containers of weights
+    "RUF012",  # a list or a dict of a class, which all its objects share
+    "RUF013",  # a parameter whose default is None says | None
+    "T201",  # print in library code
+]
+# A zip may pair two sequences of different lengths on purpose.
+ignore = ["B905"]
+# Not adopted: PT011 would tie tests to the text of error messages; C4, SIM, RET and
+# PERF are style preferences that prevent no defect here; PLR (magic values, size
+# limits) gives many findings of unproven value; D, D417 included, expects a
+# docstring form that scgraph does not use.
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]  # imports that make the public names
+"utils/validation_references/*.py" = ["T201"]  # command-line scripts
+# Tests may print; an argument that holds a class is named as a class (GraphClass);
+# a test server keeps the list of its requests in its class
+"test/*" = ["T201", "N803", "RUF012"]
 
 [build-system]
-requires = ["scikit-build-core", "nanobind>=3.1.0"]
+requires = ["scikit-build-core>=1.2", "nanobind>=3.1.0"]
 build-backend = "scikit_build_core.build"
 
 [tool.scikit-build]
 build.verbose = false
 build-dir = "build/{wheel_tag}"
+# A wheel holds what installed code reads. The C++ source files are compiled into the
+# extension, so only the source distribution holds them.
+wheel.exclude = ["scgraph/cpp/**"]
 
 [[tool.scikit-build.overrides]]
 if.env.SCGRAPH_NO_BUILD = true
@@ -21,26 +56,47 @@ if.not.env.SCGRAPH_REQUIRE_CPP = true
 wheel.cmake = false
 
 [tool.scikit-build.sdist]
+# scikit-build-core also puts in the wheel the files of `scgraph/` that this list
+# names. A line that starts with `/` names a file at the root only. Without the `/`,
+# the line `README.md` also matches the guide `scgraph/pipelines/README.md`.
 exclude = ["*"]
 include = [
-    "scgraph/*.py",
-    "scgraph/helpers/*.py",
+    "scgraph/**/*.py",
+    "scgraph/pipelines/steps/step4_validation_cases/cases/*.csv",
     "scgraph/cpp/*",
     "pyproject.toml",
     "CMakeLists.txt",
-    "README.md",
-    "LICENSE",
+    "/README.md",
+    "/LICENSE",
 ]
+
+# The links of the README are relative, so each branch on GitHub shows its own files.
+# PyPI needs full addresses: the build gives each link the tag of the version.
+[[tool.dynamic-metadata]]
+provider = "scikit_build_core.metadata.fancy_pypi_readme"
+
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+fragments = [{ path = "README.md" }]
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((static/[^)]+)\)'
+replacement = '](https://raw.githubusercontent.com/connor-makowski/scgraph/$HFPR_VERSION/\1)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#)([^)]+)\)'
+replacement = '](https://github.com/connor-makowski/scgraph/blob/$HFPR_VERSION/\1)'
 
 
 [project]
 name = "scgraph"
-version = "3.6.0"
+version = "4.0.0"
 description = "Determine an approximate distance and route between two points on earth."
 authors = [
-    {name="Connor Makowski", email="conmak@mit.edu"}
+    {name="Connor Makowski", email="conmak@mit.edu"},
+    {name="Rémi Soulignac", email="remi_soulignac@hotmail.com"},
 ]
-readme = "README.md"
+dynamic = ["readme"]
 requires-python = ">=3.11"
 license="MIT"
 classifiers = [
@@ -50,15 +106,19 @@ classifiers = [
 ]
 dependencies = [
     "geokdtree>=1.3.0",
-    "bmsspy>=2.2.1,<3.0.0",
     "requests>=2.32.0,<3.0.0"
 ]
 
 [project.optional-dependencies]
+osm = ["osmium>=4.0"]
+bmssp = ["bmsspy>=2.4.0,<3.0.0"]
 dev = [
+    "osmium>=4.0; platform_python_implementation == 'CPython'",
+    "bmsspy>=2.4.0,<3.0.0",
     "pytest>=9.0.3",
     "pamda>=2.10.0",
-    "autoflake>=2.3.1",
+    "ruff>=0.17",
+    "pyrefly>=1.4",
     "black>=25.1.0",
     "build>=1.2.2",
     "nox>=2026.4.10",
@@ -71,6 +131,12 @@ dev = [
 testpaths = ["test"]
 pythonpath = ["test"]
 python_files = ["*_test.py"]
+# The tests of the networks and of the values that release 4.0 deprecates stay: they
+# check that these still give the results of 3.6.0. Their warnings are expected.
+filterwarnings = [
+    "ignore:The network .* of scgraph 3.6.0 is deprecated:DeprecationWarning",
+    "ignore:The snap type .* is deprecated:DeprecationWarning",
+]
 
 [tool.uv]
 no-build-isolation-package = []
@@ -81,10 +147,12 @@ no-build-isolation-package = []
 "Documentation" = "https://connor-makowski.github.io/scgraph/scgraph.html"
 
 [tool.cibuildwheel]
-build = "cp311-* cp312-* cp313-* cp314-*"
+build = "cp311-* cp312-* cp313-* cp314-* cp315-*"
 skip = "*-win32 *_i686 pp*"
 test-command = "pytest {project}/test"
 test-requires = ["pytest>=9.0.3"]
+# The tests of `Graph.bmssp` need the optional dependency bmsspy.
+test-extras = ["bmssp"]
 
 [tool.cibuildwheel.linux]
 manylinux-x86_64-image = "manylinux_2_28"
