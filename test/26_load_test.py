@@ -44,10 +44,9 @@ def test_marnet_not_cached_before_load():
         assert entry["cached"] is False
 
 
-def test_load_geograph_returns_geograph():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp)
-        assert isinstance(geo, GeoGraph)
+def test_load_geograph_returns_geograph(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+    assert isinstance(geo, GeoGraph)
 
 
 def test_marnet_cached_after_load():
@@ -58,11 +57,10 @@ def test_marnet_cached_after_load():
         assert entry["cached"] is True
 
 
-def test_load_from_cache():
-    with tempfile.TemporaryDirectory() as tmp:
-        GeoGraph.load_geograph("marnet", cache_dir=tmp)
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp)
-        assert isinstance(geo, GeoGraph)
+def test_load_from_cache(tmp_path):
+    GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+    assert isinstance(geo, GeoGraph)
 
 
 def test_clear_cache():
