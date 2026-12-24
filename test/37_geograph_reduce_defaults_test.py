@@ -114,11 +114,10 @@ def test_a_query_after_a_failed_build_runs_on_the_graph_that_is_not_reduced():
     assert geo.get_route(start, end)["length"] == pytest.approx(77.7)
 
 
-def test_reduce_load_geograph_default_false():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp)
-        geo.remove_reduction()
-        assert getattr(geo.graph_object, "reduced_graph", None) is None
+def test_reduce_load_geograph_default_false(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+    geo.remove_reduction()
+    assert getattr(geo.graph_object, "reduced_graph", None) is None
 
 
 def test_geograph_reduce_default_runs_until_convergence():
@@ -140,12 +139,9 @@ def test_geograph_reduce_default_runs_until_convergence():
     )
 
 
-def test_reduce_load_geograph_true():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp)
-        assert (
-            getattr(geo.get_graph_object(), "reduced_graph", None) is not None
-        )
+def test_reduce_load_geograph_true(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+    assert getattr(geo.get_graph_object(), "reduced_graph", None) is not None
 
 
 def test_reduce_load_from_graphjson_default_false():
@@ -249,12 +245,9 @@ def test_reduce_load_from_osmnx_true():
     assert getattr(geo.get_graph_object(), "reduced_graph", None) is not None
 
 
-def test_geograph_reduce_method():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp)
-        geo.remove_reduction()
-        assert getattr(geo.graph_object, "reduced_graph", None) is None
-        geo.create_reduction()
-        assert (
-            getattr(geo.get_graph_object(), "reduced_graph", None) is not None
-        )
+def test_geograph_reduce_method(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+    geo.remove_reduction()
+    assert getattr(geo.graph_object, "reduced_graph", None) is None
+    geo.create_reduction()
+    assert getattr(geo.get_graph_object(), "reduced_graph", None) is not None

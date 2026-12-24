@@ -1,110 +1,104 @@
 import json
 import tempfile
 import threading
-from pathlib import Path
 from scgraph import GeoGraph
 from scgraph.geographs.geograph import LazyGeoGraph
 from helpers import assert_result
 
 
-def test_lazy_load_geograph_defers_download():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        assert isinstance(geo, GeoGraph)
-        assert isinstance(geo, LazyGeoGraph)
-        assert geo._initialized is False
+def test_lazy_load_geograph_defers_download(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), lazy=True)
+    assert isinstance(geo, GeoGraph)
+    assert isinstance(geo, LazyGeoGraph)
+    assert geo._initialized is False
 
-        # Verify nothing was downloaded yet
-        cached_file = Path(tmp).joinpath("marnet.graphjson")
-        assert not cached_file.exists()
+    # Verify nothing was downloaded yet
+    cached_file = tmp_path.joinpath("marnet.graphjson")
+    assert not cached_file.exists()
 
-        # Query shortest path - triggers load
-        result = geo.get_route(
-            origin={"latitude": 30, "longitude": 160},
-            destination={"latitude": 30, "longitude": -160},
-        )
-        assert geo._initialized is True
-        assert cached_file.exists()
-        assert_result(
-            result,
-            {
-                "length": 4477.148,
-                "coordinate_path": [
-                    [30, 160],
-                    [30.0, 160.0],
-                    [35.1041, 164.6948],
-                    [35.3857, 165.0],
-                    [36.6002, 166.316],
-                    [37.695, 169.999],
-                    [38.2345, 171.814],
-                    [40.0, 180.0],
-                    [40.0, -180.0],
-                    [40.1067, -174.9996],
-                    [40.0, -170.0],
-                    [35.3857, -165.0],
-                    [35.1023, -164.6929],
-                    [30.0, -160.0],
-                    [30, -160],
-                ],
-            },
-        )
-
-
-def test_lazy_load_explicit_load():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        assert geo._initialized is False
-        loaded = geo.load()
-        assert loaded is geo
-        assert geo._initialized is True
-        assert len(geo.nodes) > 0
+    # Query shortest path - triggers load
+    result = geo.get_route(
+        origin={"latitude": 30, "longitude": 160},
+        destination={"latitude": 30, "longitude": -160},
+    )
+    assert geo._initialized is True
+    assert cached_file.exists()
+    assert_result(
+        result,
+        {
+            "length": 4477.148,
+            "coordinate_path": [
+                [30, 160],
+                [30.0, 160.0],
+                [35.1041, 164.6948],
+                [35.3857, 165.0],
+                [36.6002, 166.316],
+                [37.695, 169.999],
+                [38.2345, 171.814],
+                [40.0, 180.0],
+                [40.0, -180.0],
+                [40.1067, -174.9996],
+                [40.0, -170.0],
+                [35.3857, -165.0],
+                [35.1023, -164.6929],
+                [30.0, -160.0],
+                [30, -160],
+            ],
+        },
+    )
 
 
-def test_lazy_load_attribute_access():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        assert geo._initialized is False
-        # Direct attribute access triggers load
-        nodes = geo.nodes
-        assert geo._initialized is True
-        assert len(nodes) > 0
-        assert geo.graph_object is not None
-        assert geo.snap_index is not None
+def test_lazy_load_explicit_load(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), lazy=True)
+    assert geo._initialized is False
+    loaded = geo.load()
+    assert loaded is geo
+    assert geo._initialized is True
+    assert len(geo.nodes) > 0
 
 
-def test_lazy_load_distance_matrix():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        matrix = geo.get_weight_matrix(
-            [
-                {"latitude": 30, "longitude": 160},
-                {"latitude": 30, "longitude": -160},
-            ]
-        )
-        assert geo._initialized is True
-        assert len(matrix) == 2
-        assert len(matrix[0]) == 2
-        assert round(matrix[0][1], 3) == 4477.148
+def test_lazy_load_attribute_access(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), lazy=True)
+    assert geo._initialized is False
+    # Direct attribute access triggers load
+    nodes = geo.nodes
+    assert geo._initialized is True
+    assert len(nodes) > 0
+    assert geo.graph_object is not None
+    assert geo.snap_index is not None
 
 
-def test_lazy_load_repr_and_dir():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        # repr should NOT trigger load
-        r = repr(geo)
-        assert "not loaded" in r
-        assert geo._initialized is False
+def test_lazy_load_distance_matrix(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), lazy=True)
+    matrix = geo.get_weight_matrix(
+        [
+            {"latitude": 30, "longitude": 160},
+            {"latitude": 30, "longitude": -160},
+        ]
+    )
+    assert geo._initialized is True
+    assert len(matrix) == 2
+    assert len(matrix[0]) == 2
+    assert round(matrix[0][1], 3) == 4477.148
 
-        # dir SHOULD trigger load
-        d = dir(geo)
-        assert "get_route" in d
-        assert "nodes" in d
-        assert geo._initialized is True
 
-        # repr after load
-        r2 = repr(geo)
-        assert "loaded" in r2
-        assert "not loaded" not in r2
+def test_lazy_load_repr_and_dir(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), lazy=True)
+    # repr should NOT trigger load
+    r = repr(geo)
+    assert "not loaded" in r
+    assert geo._initialized is False
+
+    # dir SHOULD trigger load
+    d = dir(geo)
+    assert "get_route" in d
+    assert "nodes" in d
+    assert geo._initialized is True
+
+    # repr after load
+    r2 = repr(geo)
+    assert "loaded" in r2
+    assert "not loaded" not in r2
 
 
 def test_lazy_load_from_graphjson():
@@ -159,43 +153,40 @@ def test_lazy_load_from_geojson():
         assert geo._initialized is True
 
 
-def test_lazy_load_multi_path_geojson():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        routes = [
-            {
-                "geograph": geo,
-                "origin": {"latitude": 30, "longitude": 160},
-                "destination": {"latitude": 30, "longitude": -160},
-                "properties": {"id": "route1"},
-            }
-        ]
-        geojson = GeoGraph.get_multi_path_geojson(routes)
-        assert geo._initialized is True
-        assert geojson["type"] == "FeatureCollection"
-        assert len(geojson["features"]) == 1
+def test_lazy_load_multi_path_geojson(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), lazy=True)
+    routes = [
+        {
+            "geograph": geo,
+            "origin": {"latitude": 30, "longitude": 160},
+            "destination": {"latitude": 30, "longitude": -160},
+            "properties": {"id": "route1"},
+        }
+    ]
+    geojson = GeoGraph.get_multi_path_geojson(routes)
+    assert geo._initialized is True
+    assert geojson["type"] == "FeatureCollection"
+    assert len(geojson["features"]) == 1
 
 
-def test_lazy_load_join():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo1 = GeoGraph(
-            nodes=[[10.0, 20.0], [10.0, 21.0]],
-            graph=[{1: 100}, {0: 100}],
-        )
-        geo2 = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        assert geo2._initialized is False
+def test_lazy_load_join(tmp_path):
+    geo1 = GeoGraph(
+        nodes=[[10.0, 20.0], [10.0, 21.0]],
+        graph=[{1: 100}, {0: 100}],
+    )
+    geo2 = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), lazy=True)
+    assert geo2._initialized is False
 
-        GeoGraph.join([geo1, geo2], connection_points=[[30, 160]])
-        assert geo2._initialized is True
+    GeoGraph.join([geo1, geo2], connection_points=[[30, 160]])
+    assert geo2._initialized is True
 
 
-def test_lazy_load_setattr():
-    with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        assert geo._initialized is False
-        geo.default_off_graph_circuity = 2.5
-        assert geo._initialized is True
-        assert geo.default_off_graph_circuity == 2.5
+def test_lazy_load_setattr(tmp_path):
+    geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), lazy=True)
+    assert geo._initialized is False
+    geo.default_off_graph_circuity = 2.5
+    assert geo._initialized is True
+    assert geo.default_off_graph_circuity == 2.5
 
 
 class MockOSMNxGraph:
