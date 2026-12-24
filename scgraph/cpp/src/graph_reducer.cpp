@@ -5,6 +5,7 @@
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include "graph_reducer.hpp"
 #include "graph.hpp"
 #include "reduction_rules.hpp"

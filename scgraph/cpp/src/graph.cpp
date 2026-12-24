@@ -2,6 +2,7 @@
 #include <cmath>
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 #include <limits>
 #include <set>
 #include <tuple>
