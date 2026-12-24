@@ -5,6 +5,7 @@
 #include <memory>
 #include <queue>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <utility>
 #include "searches_in_chain.hpp"

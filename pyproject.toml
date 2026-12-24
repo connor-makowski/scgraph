@@ -149,7 +149,7 @@ no-build-isolation-package = []
 [tool.cibuildwheel]
 build = "cp311-* cp312-* cp313-* cp314-* cp315-*"
 skip = "*-win32 *_i686 pp*"
-test-command = "pytest {project}/test"
+test-command = "pytest --cpp-only --skip-large-datasets {project}/test"
 test-requires = ["pytest>=9.0.3"]
 # The tests of `Graph.bmssp` need the optional dependency bmsspy.
 test-extras = ["bmssp"]

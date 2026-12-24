@@ -3,6 +3,7 @@
 #include <limits>
 #include <queue>
 #include <stdexcept>
+#include <string>
 #include "pareto_paths.hpp"
 #include "searches_in_chain.hpp"
 
