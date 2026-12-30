@@ -49,7 +49,11 @@ from scgraph.sources.osm.way_filter import (
 )
 from scgraph.geometry.hilbert import get_hilbert_order
 from scgraph.network_model.node_modes import build_node_mode_ids
-from scgraph.pipelines import eurostat_sea_lanes, osm_region_multimodal
+from scgraph.pipelines import (
+    eurostat_sea_lanes,
+    osm_region_multimodal,
+    validate_network,
+)
 from scgraph.pipelines import __main__ as command_line
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.utils import get_line_path, has_cpp
@@ -1810,6 +1814,33 @@ def coast_network(coast_cache):
         cache_dir=coast_cache,
         offline=True,
     )
+
+
+# The port Near, at (0, 0.02), is close to node 3. The one-way roads 2, 3 and 4 go from
+# node 2 to node 3, to node 4 and to node 1. The turn from way 3 to way 4 is forbidden,
+# so a trip that arrives at node 3 cannot come back. Way 1 joins the nodes 1 and 2.
+_FILES["/forbidden-turn.osm"] = b"""<osm version="0.6">
+<node id="1" version="1" lat="0.01" lon="0"/>
+<node id="2" version="1" lat="-0.01" lon="0"/>
+<node id="3" version="1" lat="0" lon="0.015"/>
+<node id="4" version="1" lat="0.005" lon="0.01"/>
+<way id="1" version="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/></way>
+<way id="2" version="1"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way>
+<way id="3" version="1"><nd ref="3"/><nd ref="4"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way>
+<way id="4" version="1"><nd ref="4"/><nd ref="1"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way>
+<relation id="1" version="1"><member type="way" ref="3" role="from"/><member type="node" ref="4" role="via"/><member type="way" ref="4" role="to"/><tag k="type" v="restriction"/><tag k="restriction" v="no_straight_on"/></relation>
+</osm>"""
+
+
+def test_a_port_beside_a_forbidden_turn_has_a_round_trip_by_road(tmp_path):
+    network = _build_coast_network(tmp_path, region="forbidden-turn")
+
+    result = validate_network(
+        network,
+        [{"id": "every_hub", "kind": "every_hub", "travel_profile": "car"}],
+    )
+
+    assert result.is_success, result.failures
 
 
 # The select functions of the pipeline of main roads give no class.
