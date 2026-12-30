@@ -574,11 +574,11 @@ my_network = GeoGraph.load_from_graphjson("my_network.graphjson")
 GeoGraph.get_scgraph_info("my_network.scgraph")  # what the file holds, without loading the network
 ```
 
-| Format | Graph, nodes and shapes | Node modes, classes, metrics, elevations | Build metadata and sources |
+| Format | Graph, nodes and shapes | Node modes, classes, metrics, speed limits, elevations | Build metadata and sources |
 |---|---|---|---|
 | `.scgraph` | Yes, with the external ids of the nodes | Yes | Yes |
 | `.graphjson` | Yes | No: `save_as_graphjson` warns when the geograph has them | No |
-| GeoJSON | One line for each edge, with its shape and its length | Classes and metrics; no node modes and no elevations | No |
+| GeoJSON | One line for each edge, with its shape and its length | Classes and metrics; no node modes, no speed limits and no elevations | No |
 
 A GeoJSON file holds one feature for each edge. Its properties are `origin_idx`, `destination_idx` and `distance`, the keys of scgraph 3.6. A geograph with classes adds `edge_class` and `edge_mode`. Each metric adds `metric_<name>`, such as `metric_hours`, with `null` for an edge that the metric closes. The argument `metrics` of `save_as_geojson` chooses the metrics to write.
 
