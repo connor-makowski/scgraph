@@ -1,4 +1,5 @@
 import copy
+import math
 from itertools import permutations
 import pytest
 from scgraph import GeoGraph, Graph
@@ -204,6 +205,27 @@ def test_route_between_two_points_far_from_the_network_is_a_straight_line():
     )
 
     assert route["coordinate_path"] == [(10, 10), (10, 10.01)]
+
+
+@pytest.mark.parametrize("weight_only", [False, True])
+@pytest.mark.parametrize("snap_type", ["closest", "quadrant", "all"])
+def test_route_between_two_points_of_one_node_is_as_long_as_the_straight_line(
+    snap_type, weight_only
+):
+    geograph = GeoGraph(nodes=[[0, 0], [0, 1]], graph=[{1: 111.2}, {0: 111.2}])
+
+    # The points are 0.045 degree north and 0.045 degree east of node 0
+    route = geograph.get_route(
+        origin=(0.045, 0),
+        destination=(0, 0.045),
+        origin_snap_type=snap_type,
+        snap_circuity=1,
+        weight_only=weight_only,
+    )
+
+    # The third side of a right triangle whose two other sides meet at node 0
+    expected_km = 6371 * math.radians(0.045 * math.sqrt(2))
+    assert route["metric_weights"] == {"length": pytest.approx(expected_km)}
 
 
 def test_route_from_an_added_node_starts_with_that_node():

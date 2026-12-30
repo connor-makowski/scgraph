@@ -376,7 +376,9 @@ In each metric, the weight of 1 km of an off-graph leg is `off_graph_weight_per_
 Example: the metric `hours` gives 1 / 30 hour to 1 km of an off-graph leg. The weight of an off-graph leg of 2 km is then 2 × 4 / 30 hour in the search, and 2 × 1 / 30 hour in the result.
 
 ### 3. Shortest Path Search
-If the straight line from origin to destination is not longer than the shortest connection of either point to the network, `scgraph` returns the straight line and runs no search. Both lengths include `snap_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
+`scgraph` returns the straight line from origin to destination in two cases:
+* **The network is far.** The straight line is not longer than the shortest connection of either point to the network. Both lengths include `snap_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
+* **The path has one node.** The way through this node is two off-graph legs. By the triangle inequality, they are never shorter than the straight line. When each point has one candidate node, `scgraph` can compare the two nodes and run no search. When a point has several, the search chooses the nodes, and `scgraph` reads the path that it returns.
 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
 * The search runs on the graph of the metric and of the travel profile of the query: `get_graph_object(metric, travel_profile)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
