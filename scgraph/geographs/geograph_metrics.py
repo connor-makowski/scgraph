@@ -848,7 +848,10 @@ class GeoGraphMetrics:
             if definition.weight_per_km is None:
                 need = "weight_per_km: the time of 1 km without a speed limit"
             elif not has_speed_limits:
-                need = "speed limits: load_from_osm(load_speed_limits=True)"
+                need = (
+                    "speed limits: load_from_osm(load_speed_limits=True), or "
+                    "build_geograph(pipeline_options={'load_speed_limits': True})"
+                )
             elif is_one_number and len(self.travel_profiles) > 1:
                 values = dict.fromkeys(self.travel_profiles, speed)
                 need = f"a number or None for each travel profile: {values}"
