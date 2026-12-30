@@ -1,2 +1,2 @@
 id,travel_profile,source,name
-every_hub,,"property of every network: a road connector goes to a node that the travel profile can leave and reach (rule of a land connector, scgraph.network_assembly.network_joining)","Every port, airport and rail terminal"
+every_hub,,"property of every network: a road connector goes to a node that the travel profile can leave and reach (rule of a land connector, scgraph.network_assembly.network_joining)","Every port, airport and rail terminal with a road connector"
