@@ -56,7 +56,7 @@ Subsets (--only) and the changes that need them:
                state (weight_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       weight matrix, cached shortest path, a metric and a query by it,
-               Visvalingam, the selection of the main roads of a synthetic network
+               Visvalingam, the selection of the primary roads of a synthetic network
                with ports (scgraph/network_assembly/); Western Europe with
                automatic levels: weight matrix, also in another metric, and cached
                shortest path, also by the method of Graph (C++ build only)
@@ -1043,7 +1043,7 @@ def bench_misc(results):
     )
     ms, part = timed(geograph.select, classes=["primary", "road_connector"])
     name = f"{len(geograph.nodes):,} nodes"
-    results.cell("misc", ["Select the Main Roads", name], "Time", ms)
+    results.cell("misc", ["Select the Primary Roads", name], "Time", ms)
     results.check("misc", "select|nodes", len(part.nodes))
 
 
@@ -1052,7 +1052,7 @@ def build_roads_with_ports(side):
     the grid is a primary road, and the other lines are secondary roads. A port joins a
     secondary road at one node in 400. The built-in networks have no classes.
 
-    The row *Select the Main Roads* keeps the primary roads and the connectors of the
+    The row *Select the Primary Roads* keeps the primary roads and the connectors of the
     ports, without the secondary roads."""
     from scgraph import GeoGraph
 

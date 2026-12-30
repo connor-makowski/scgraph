@@ -425,26 +425,40 @@ class GeoGraph(
             () if node_mode is None else [node_mode],
             "node_mode",
         )
-        if bbox is None:
-            bbox = (-inf, -inf, inf, inf)
-        network_selection.check_bbox(bbox)
-        nodes = []
-        for node_id, (point, node_mode_id) in enumerate(
-            zip(self.nodes, self.node_mode_ids)
-        ):
-            if node_mode in (
-                None,
-                node_mode_names[node_mode_id],
-            ) and network_selection.is_inside_bbox(point[0], point[1], bbox):
-                nodes.append(
-                    {
-                        "node_id": node_id,
-                        "latitude": point[0],
-                        "longitude": point[1],
-                        "node_mode": node_mode_names[node_mode_id],
-                    }
+        is_node_mode_wanted = [
+            node_mode in (None, name) for name in node_mode_names
+        ]
+        if bbox is not None:
+            network_selection.check_bbox(bbox)
+        if bbox is not None and self._has_nodes_in_order_of_network_file():
+            node_ids = network_selection.find_nodes_inside_bbox(
+                self._read_node_points(),
+                bytes(self.node_mode_ids),
+                is_node_mode_wanted,
+                bbox,
+            )
+            nodes = ((node_id, self.nodes[node_id]) for node_id in node_ids)
+        else:
+            nodes = (
+                (node_id, point)
+                for node_id, point in enumerate(self.nodes)
+                if is_node_mode_wanted[self.node_mode_ids[node_id]]
+                and (
+                    bbox is None
+                    or network_selection.is_inside_bbox(
+                        point[0], point[1], bbox
+                    )
                 )
-        return nodes
+            )
+        return [
+            {
+                "node_id": node_id,
+                "latitude": point[0],
+                "longitude": point[1],
+                "node_mode": node_mode_names[self.node_mode_ids[node_id]],
+            }
+            for node_id, point in nodes
+        ]
 
     def select(
         self,
@@ -467,7 +481,7 @@ class GeoGraph(
         - The part is not the network file of this geograph: its `scgraph_file` is None
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
-        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
+        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", weight_per_km=1, class_weight_per_km={"rail_branch": None})`
         - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of the world
 
         Optional Arguments:
@@ -481,7 +495,7 @@ class GeoGraph(
             - What: The names of the classes of the edges to keep (see `class_table`). An edge of another class, or without a class, is dropped, with one exception
             - Exception: A port, an airport, a rail terminal or a ferry often joins a small road. When its own class is kept, the part also keeps a path from it to the kept roads and a path back, on roads of any class. For a port or an airport, its own class is `road_connector`. `scgraph.network_assembly.paths_to_hubs_and_ferries` gives the rule. A `UserWarning` tells that the kept roads are too far from many of these places to find every path
             - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. Without `road_connector`, the ports are cut from the roads, and `select` gives a `UserWarning`
-            - Note: The sea lanes, the flights and the railways have classes too. To drop some roads only, start from all the classes: `select(classes=[name for name in network.classes if name not in ("secondary", "secondary_link")])`
+            - Note: The sea lanes, the flights and the railways have classes too. Start from all the classes, and leave out the roads that you do not want: `select(classes=[name for name in network.classes if name not in ("secondary", "secondary_link")])`
             - Default: None (every edge)
         - `bbox`
             - Type: Sequence[float] | None
