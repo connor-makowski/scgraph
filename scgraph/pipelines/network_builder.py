@@ -34,7 +34,7 @@ from scgraph.infrastructure.files import (
     resolve_offline,
 )
 from scgraph.pipelines.steps.step4_validation_cases import (
-    keep_cases_of_travel_profiles,
+    keep_cases_that_can_be_checked,
     load_validation_cases,
     validate_network,
 )
@@ -80,6 +80,7 @@ def validate_built_network(
     regions: Sequence[str] | None = None,
     *,
     pipeline: types.ModuleType | None = None,
+    offline: bool = False,
 ) -> None:
     """Check the geograph of a network that a pipeline built against the validation
     cases that the pipeline lists for the regions of the build. A pipeline without
@@ -90,6 +91,7 @@ def validate_built_network(
         name: The name of a pipeline of scgraph. Give `name` or `pipeline`.
         regions: The regions of the build, as `build_network_file` takes them.
         pipeline: A pipeline module of the caller, in place of `name`.
+        offline: True leaves out a case that needs a download, and warns.
 
     Raises:
         ValueError: As `build_network_file`, for `name`, `pipeline` and `regions`.
@@ -101,9 +103,11 @@ def validate_built_network(
     if not validation:
         logger.warning("Pipeline %s has no validation cases", name)
         return
-    cases = keep_cases_of_travel_profiles(
+    cases = keep_cases_that_can_be_checked(
         load_validation_cases(validation, regions=regions),
         geograph.travel_profiles,
+        geograph.intermediate_nodes is not None,
+        offline,
     )
     if not cases:
         logger.warning(

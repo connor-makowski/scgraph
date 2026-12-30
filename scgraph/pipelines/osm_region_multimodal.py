@@ -195,12 +195,15 @@ from scgraph.pipelines.steps import (
     step2_hub_connectors,
     step3_elevation,
 )
-from scgraph.pipelines.steps.step2_land_mask import LandMask
+from scgraph.pipelines.steps.step2_land_mask import (
+    NATURAL_EARTH_SOURCE_TABLE,
+    LandMask,
+)
 from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 8
+PIPELINE_VERSION = 9
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = (
@@ -258,24 +261,11 @@ def resolve_options(options: dict) -> dict:
     return {**options, "classes": class_names}
 
 
-def _natural_earth(name, layer):
-    return {
-        "name": name,
-        "url": f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_10m_{layer}.geojson",
-        "credit": "Natural Earth (1:10m)",
-        "version": "5.1.2",
-        "license": "LicenseRef-public-domain",
-        "license_url": "https://github.com/nvkelso/natural-earth-vector/blob/f1890d9f152c896d250a77557a5751a93d494776/LICENSE.md",
-    }
-
-
 # The small sources come first. When one of them fails, the extract is not yet
 # downloaded.
 SOURCE_TABLE = [
     {**eurostat_sea_lanes.SOURCE_TABLE[0], "name": "sea"},
-    _natural_earth("land", "land"),
-    _natural_earth("lakes", "lakes"),
-    _natural_earth("rivers", "rivers_lake_centerlines"),
+    *NATURAL_EARTH_SOURCE_TABLE,
     *step1_hub_tables.HUB_SOURCE_TABLE,
     {"name": "osm", **step1_osm_sources.GEOFABRIK},
 ]

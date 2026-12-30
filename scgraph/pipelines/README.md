@@ -193,6 +193,11 @@ The sea lanes are 72,444 lines. The pipeline makes a graph of 42,250 nodes from 
 the sea lanes of the whole world, not only those around Denmark: a route by sea may leave the
 region and come back.
 
+Some lanes of the source cross an island or a peninsula. The pipeline leads 143 of them around
+the land, with the points of the table `steps/sea_lane_corrections.csv`.
+
+Where to read more: the docstring at the top of `steps/step2_sea_lane_corrections.py`.
+
 #### 4. Telling Land from Water
 
 `LandMask.from_natural_earth` computes a raster of the land around the roads of the region.
@@ -319,6 +324,10 @@ The cases of Denmark check `car`. The cases of `world_multimodal` also check `tr
 | The large cities of a landmass are joined by road | `car`, `truck` |
 | A trip by road can leave each port, airport and rail terminal and come back | `car`, `truck` |
 | Some known routes have the length of a published source | `car`, `truck`, `bike` |
+
+The case `every_sea_lane` of `eurostat_sea_lanes` and of `world_multimodal` checks that no sea
+lane crosses land. It downloads three maps of Natural Earth (7.5 MB).
+`validate_network` leaves this case out, with a warning, offline and for a network without shapes.
 
 Where to read more: the docstring of `validate_network` in `scgraph.pipelines`.
 

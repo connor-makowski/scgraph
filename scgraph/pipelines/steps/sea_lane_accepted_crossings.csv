@@ -1,0 +1,4 @@
+name,start_lat,start_lon,end_lat,end_lon,source
+"Cape Cod Canal, Massachusetts",41.73225,-70.6305,41.78125,-70.481,"the canal joins Cape Cod Bay to Buzzards Bay, and commercial ships use it: https://en.wikipedia.org/wiki/Cape_Cod_Canal, read 2026-12-30; ends: Eurostat SeaRoute"
+"Calcasieu Ship Channel, Louisiana, from the Gulf of Mexico to Lake Charles",29.6255,-93.32075,29.98975,-93.33375,"the channel joins Lake Charles to the Gulf of Mexico, west of Calcasieu Lake: https://en.wikipedia.org/wiki/Calcasieu_Ship_Channel, read 2026-12-30; ends: Eurostat SeaRoute"
+"Kuskokwim River, Alaska, from its mouth to Bethel",60.135,-162.43175,60.76325,-161.722,"the port of Bethel is on the river, 80 km from its mouth: https://en.wikipedia.org/wiki/Bethel,_Alaska, read 2026-12-30; ends: Eurostat SeaRoute"

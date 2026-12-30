@@ -101,7 +101,7 @@ info["data_up_to"]   # the time of the newest source data
 europe = GeoGraph.load_geograph("europe", network_release=tag, content_sha256=digest)
 ```
 
-**Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The flights table is under CC BY 4.0.
+**Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The table `scgraph/pipelines/steps/sea_lane_corrections.csv` of the package also comes from Eurostat SeaRoute, under the EUPL 1.2. The flights table is under CC BY 4.0.
 
 A result that uses a released network cites the credit line of the file, `info["attribution"]` above. The header of the file lists each source with its license (`info["sources"]`).
 

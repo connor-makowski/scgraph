@@ -10,8 +10,12 @@ the reference comes from. A kind adds the columns that its rule reads:
 names the travel profile that the case checks, such as `truck`. The other columns of a
 file describe the case for a reader. A row is disabled when its id starts with `#`.
 
-Most cases are places. A row of `hubs.csv` without coordinates checks a property of the
-whole network: a trip by road can leave each hub and come back.
+Most cases are places. A row without coordinates checks a property of the whole network:
+
+- `hubs.csv`: a trip by road can leave each hub and come back;
+- `sea_lanes.csv`: no sea lane crosses land. The file
+  `steps/sea_lane_accepted_crossings.csv` lists the segments that may cross land, such
+  as a canal, with their sources.
 
 A pipeline lists the cases for its network in `VALIDATION = {"cases": [...]}`.
 An entry of this list is one of:
@@ -31,7 +35,7 @@ from scgraph.pipelines.steps.step4_validation_cases.validation import (
     RULES as RULES,
     ValidationResult as ValidationResult,
     find_validation_cases_of_metadata as find_validation_cases_of_metadata,
-    keep_cases_of_travel_profiles as keep_cases_of_travel_profiles,
+    keep_cases_that_can_be_checked as keep_cases_that_can_be_checked,
     load_validation_cases as load_validation_cases,
     validate_network as validate_network,
 )
