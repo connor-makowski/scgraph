@@ -1022,6 +1022,120 @@ def test_the_removal_of_a_node_keeps_the_speed_limits_of_the_other_edges(
     }
 
 
+# From node 1 to node 2, a road at 30 km/h is shorter than the two roads at 110 km/h
+# through node 4. The road from node 2 to node 3 has no speed limit.
+ROADS_WITH_AND_WITHOUT_LIMIT = [
+    (1, [1, 2], {"highway": "primary", "maxspeed": "30"}),
+    (2, [1, 4], {"highway": "primary", "maxspeed": "110"}),
+    (3, [4, 2], {"highway": "primary", "maxspeed": "110"}),
+    (4, [2, 3], {"highway": "secondary"}),
+]
+HOURS_AT_SPEED_LIMITS = {
+    "share_of_speed_limit": {"car": 0.8, "truck": 0.8, "bike": None},
+    "highest_vehicle_speed_kmh": {"car": None, "truck": 70},
+    "weight_per_km": {"road": {"car": 1 / 40, "truck": 1 / 35, "bike": 1 / 15}},
+    "off_graph_weight_per_km": 1 / 30,
+}
+IN_HOURS = HOURS_AT_SPEED_LIMITS | {"units": "h"}
+IN_MINUTES = IN_HOURS | {"units": "min", "weight_per_km": {"road": 60 / 40}}
+
+
+@pytest.fixture
+def roads(tmp_path):
+    return _load_with_speed_limits(
+        tmp_path,
+        ROADS_WITH_AND_WITHOUT_LIMIT,
+        travel_profiles=["car", "truck", "bike"],
+    )
+
+
+def _speeds(network, travel_profile):
+    """The km of a travel profile in one unit of time on each edge, by the OSM ids of
+    its nodes."""
+    osm_id = list(network.external_node_ids)
+    return {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): (
+            edge["length"] / edge["metric_weights"]["hours"]
+        )
+        for edge in network.get_edges(travel_profile=travel_profile)
+    }
+
+
+@pytest.mark.parametrize(
+    "travel_profile, arguments, at_limit_30, at_limit_110, without_limit",
+    [
+        ("car", IN_HOURS, 24, 88, 40),
+        ("truck", IN_HOURS, 24, 70, 35),
+        ("bike", IN_HOURS, 15, 15, 15),
+        # The same car in km per minute
+        ("car", IN_MINUTES, 24 / 60, 88 / 60, 40 / 60),
+    ],
+)
+def test_a_vehicle_has_a_share_of_the_speed_limit_up_to_its_highest_speed(
+    roads, travel_profile, arguments, at_limit_30, at_limit_110, without_limit
+):
+    roads.create_metric("hours", **arguments)
+
+    speeds = _speeds(roads, travel_profile)
+    assert speeds[1, 2] == pytest.approx(at_limit_30)
+    assert speeds[1, 4] == pytest.approx(at_limit_110)
+    assert speeds[2, 3] == pytest.approx(without_limit)
+
+
+def test_the_fastest_route_takes_the_longer_road_with_the_higher_limit(roads):
+    roads.create_metric("hours", **IN_HOURS)
+
+    route = roads.get_route(_NODES[1], _NODES[2], metric="hours")
+
+    assert route["length"] == pytest.approx(_km(1, 4) + _km(4, 2))
+
+
+def test_a_road_with_a_speed_limit_stays_closed_when_its_class_is_closed(roads):
+    roads.create_metric(
+        "hours", class_weight_per_km={"primary": None}, **IN_HOURS
+    )
+
+    assert _speeds(roads, "car")[1, 4] == 0
+
+
+def test_a_saved_network_keeps_the_speeds_of_its_metric(roads, tmp_path):
+    roads.create_metric("hours", **IN_HOURS)
+    roads.save_as_scgraph(tmp_path / "roads.scgraph")
+
+    loaded = GeoGraph.load_from_scgraph(tmp_path / "roads.scgraph")
+
+    assert loaded.metric_table[1]["definition"] == HOURS_AT_SPEED_LIMITS
+
+
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        ({"share_of_speed_limit": 0.8}, "None for each travel profile"),
+        ({"share_of_speed_limit": {"car": 1, "truck": 1}}, "no .*'bike'"),
+        ({"share_of_speed_limit": {"car": 80}}, "at most 1"),
+        ({"highest_vehicle_speed_kmh": {"car": 0}}, "above 0, in km/h"),
+        ({"share_of_speed_limit": None}, "needs a share_of_speed_limit"),
+        (
+            {"weight_per_km": None, "weighted_sum_of": {"length": 1}},
+            "needs weight_per_km",
+        ),
+        ({"units": None}, "units='h', units='min' or units='s'"),
+    ],
+)
+def test_a_speed_that_breaks_a_rule_is_refused(roads, arguments, message):
+    with pytest.raises(ValueError, match=message):
+        roads.create_metric("hours", **IN_HOURS | arguments)
+
+
+def test_a_share_of_the_speed_limit_needs_a_network_with_speed_limits():
+    street = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[8, 0], [8, 0.01]])
+
+    with pytest.raises(ValueError, match="load_speed_limits=True"):
+        street.create_metric(
+            "hours", weight_per_km=1 / 40, share_of_speed_limit=0.8, units="h"
+        )
+
+
 def test_a_ferry_closed_to_motor_vehicles_carries_a_person_on_foot(tmp_path):
     # A road on each bank, from node 1 to node 2 and from node 3 to node 4, and
     # a ferry for persons on foot between nodes 2 and 3
