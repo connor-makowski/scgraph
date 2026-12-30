@@ -3,7 +3,7 @@
 WHAT IT ANSWERS
 
 A lane of Eurostat SeaRoute is a chain of straight segments, and some segments cross an
-island or a peninsula. `find_crossing` finds the part of a segment that crosses land.
+island or a peninsula. `find_land_between` finds the part of a segment that crosses land.
 `correct_sea_lane` leads a lane around this land, with the points of a table.
 
 WHEN A SEGMENT CROSSES LAND
@@ -30,7 +30,7 @@ gives the two ends of the segment, and `water_points`: the points of a path over
 that go between these two ends. For the segment of the example, 17 points lead the lane
 through the strait, and add 9.7 km to it.
 
-A crossing that stays has a row in `accepted_exceptions.csv`, with its source. An example
+A crossing that stays has a row in `accepted_exceptions.csv`, with its reason. An example
 is the Cape Cod Canal, which the maps of Natural Earth do not show.
 
 `utils/build_sea_lane_corrections.py` writes the table of the corrections. The build of a network only reads
@@ -178,7 +178,7 @@ def _is_far_from_water(land_mask, point):
     return True
 
 
-def find_crossing(
+def find_land_between(
     land_mask: "LandMask", start: Sequence[float], end: Sequence[float]
 ) -> list[tuple[float, float]]:
     """Find where the segment from `start` to `end` crosses land (see the module

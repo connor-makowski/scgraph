@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
-from scgraph.infrastructure.files import is_offline
+from scgraph.infrastructure.files import resolve_offline
 from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.network_selection import is_inside_bbox
 from scgraph.network_model.node_modes import ROAD_NODE_MODE
@@ -29,7 +29,7 @@ from scgraph.network_model.travel_profile_access import (
     get_default_travel_profile,
 )
 from scgraph.pipelines.steps.step2_land_mask import download_land_mask
-from scgraph.pipelines.steps.step2_sea_lane_corrections import find_crossing
+from scgraph.pipelines.steps.step2_sea_lane_corrections import find_land_between
 from scgraph.search.components import (
     build_graph_of_flagged_edges,
     find_strongly_connected_components,
@@ -146,18 +146,19 @@ def _find_closest_node(network, point, node_mode=None) -> tuple:
     )
 
 
-def _find_groups_of_roads_at_hubs(
+def _find_road_component_of_each_hub(
     network, travel_profile: str | None
 ) -> dict[int, tuple[int, int, int]]:
-    """Return, for the node id of each hub that has a road connector, the group of
+    """Return, for the node id of each hub that has a road connector, the component of
     roads of the hub: `(count of road nodes, count of road nodes of the largest other
-    group, group id)`. A connector counts even if it is closed to `travel_profile`.
+    component, component id)`. A connector counts even if it is closed to
+    `travel_profile`.
 
-    The groups are the strongly connected components of the roads and of the road
-    connectors that `travel_profile` may take: in one group, a trip can go from any
-    node to any other node and back. The other groups are those that roads join to the
-    group of the hub, in any direction and through any count of groups. The second value
-    is 0 when there is none, as on an island.
+    The components are the strongly connected components of the roads and of the road
+    connectors that `travel_profile` may take: in one component, a trip can go from any
+    node to any other node and back. The other components are those that roads join to
+    the component of the hub, in any direction and through any count of components. The
+    second value is 0 when there is none, as on an island.
     """
     node_modes = network.node_modes
     node_mode_ids = network.node_mode_ids
@@ -203,36 +204,41 @@ def _find_groups_of_roads_at_hubs(
         )
         is_edge_kept = bytes(map(and_, is_edge_kept, is_open))
     roads = build_graph_of_flagged_edges(*edges, is_edge_kept)
-    group_ids, _ = find_strongly_connected_components(*roads)
-    road_node_counts = Counter(compress(group_ids, is_road))
+    component_ids, _ = find_strongly_connected_components(*roads)
+    road_node_counts = Counter(compress(component_ids, is_road))
     joined_ids = defaultdict(set)
-    for a, b in list_ends_of_edges(group_ids, *roads):
+    for a, b in list_ends_of_edges(component_ids, *roads):
         if a != b:
             joined_ids[a].add(b)
             joined_ids[b].add(a)
 
     @cache
-    def count_road_nodes_of_largest_other_group(group_id):
-        seen, to_visit = {group_id}, [group_id]
+    def count_road_nodes_of_largest_other_component(component_id):
+        seen, to_visit = {component_id}, [component_id]
         while to_visit:
             new_ids = joined_ids[to_visit.pop()] - seen
             seen |= new_ids
             to_visit += new_ids
-        return max((road_node_counts[i] for i in seen - {group_id}), default=0)
+        return max(
+            (road_node_counts[i] for i in seen - {component_id}), default=0
+        )
 
-    groups = {}
+    component_of_each_hub = {}
     for hub_id in sorted(hub_ids):
-        group_id = group_ids[hub_id]
-        count_of_other = count_road_nodes_of_largest_other_group(group_id)
-        groups[hub_id] = (road_node_counts[group_id], count_of_other, group_id)
-    return groups
+        component_id = component_ids[hub_id]
+        component_of_each_hub[hub_id] = (
+            road_node_counts[component_id],
+            count_road_nodes_of_largest_other_component(component_id),
+            component_id,
+        )
+    return component_of_each_hub
 
 
 def read_accepted_exceptions(case_id: str) -> dict[tuple, str]:
     """Return the places where a case of the whole network accepts what its rule finds,
     from the table `accepted_exceptions.csv`: `{place: name}`. A place is a tuple of
     points `(latitude, longitude)`: the point of a hub, or the two ends of a segment in
-    ascending order. The column `source` says why the place is accepted: the network is
+    ascending order. The column `reason` says why the place is accepted: the network is
     correct there, or it has a known fault."""
     with open(ACCEPTED_EXCEPTIONS_FILE, newline="", encoding="utf-8") as file:
         return {
@@ -411,16 +417,27 @@ def _check_route_length(network, case) -> str | None:
 
 def _check_roads_of_hubs(network, case, point=None) -> str | None:
     # The check of the hub at `point`, or of every hub without `point`
-    groups = _find_groups_of_roads_at_hubs(network, case.get("travel_profile"))
-    hub_ids = [i for i in groups if point in (None, network.nodes[i])]
+    component_of_each_hub = _find_road_component_of_each_hub(
+        network, case.get("travel_profile")
+    )
+    hub_ids = [
+        hub_id
+        for hub_id in component_of_each_hub
+        if point in (None, network.nodes[hub_id])
+    ]
     if not hub_ids:
         return "no connector to the road network"
     # The place of each hub, as in the table of the accepted exceptions
     place_of_hub = {
         i: (tuple(round(x, 5) for x in network.nodes[i]),) for i in hub_ids
     }
-    # A group of one road node or less has no round trip
-    failed = [i for i in hub_ids if groups[i][0] <= max(1, groups[i][1])]
+    # A component of one road node or less has no round trip
+    failed = [
+        hub_id
+        for hub_id in hub_ids
+        if component_of_each_hub[hub_id][0]
+        <= max(1, component_of_each_hub[hub_id][1])
+    ]
     accepted = set()
     if point is None:
         accepted = _find_accepted_places(
@@ -430,32 +447,36 @@ def _check_roads_of_hubs(network, case, point=None) -> str | None:
             case.get("travel_profile")
             or next(iter(network.travel_profiles), None),
         )
-    places = defaultdict(list)  # the hubs to report, by group of roads
+    reported_hubs = defaultdict(list)  # by component of roads
     for hub_id in failed:
         if place_of_hub[hub_id] not in accepted:
             mode = network.node_modes[network.node_mode_ids[hub_id]]
             latitude, longitude = network.nodes[hub_id]
-            # A hub without a connector in both directions is alone in its group
-            group = groups[hub_id] if groups[hub_id][0] else (0, 0, 0)
-            places[group].append(f"{mode} at ({latitude:.4f}, {longitude:.4f})")
-    if not places:
+            # A hub without a connector in both directions is alone in its component
+            component = component_of_each_hub[hub_id]
+            reported_hubs[component if component[0] else (0, 0, 0)].append(
+                f"{mode} at ({latitude:.4f}, {longitude:.4f})"
+            )
+    if not reported_hubs:
         return None
-    reported = sum(map(len, places.values()))
+    reported = sum(map(len, reported_hubs.values()))
     message = (
         f"{reported} of {len(hub_ids)} hubs have no round trip by road to the "
-        "largest group of roads around them"
+        "largest component of roads around them"
     )
     if accepted:
-        message += f", and {len(failed) - reported} more with a known fault"
-    for (count, count_of_other, _), places_of_group in sorted(places.items()):
         message += (
-            f"\n- group of {count} road node(s)"
+            f", and {len(failed) - reported} more in accepted_exceptions.csv"
+        )
+    for (count, count_of_other, _), hubs in sorted(reported_hubs.items()):
+        message += (
+            f"\n- component of {count} road node(s)"
             if count
             else "\n- no connector open in both directions"
         )
         if count_of_other:
-            message += f", joined one way to a group of {count_of_other}"
-        message += f": {', '.join(places_of_group)}"
+            message += f", joined one way to a component of {count_of_other}"
+        message += f": {', '.join(hubs)}"
     return message
 
 
@@ -505,9 +526,7 @@ def _check_hub(network, case) -> str | None:
             return "no direct flight to the airport of the case"
 
 
-def _check_sea_lanes(network, case) -> str | None:
-    if is_offline():
-        return "the maps of Natural Earth need a download: SCGRAPH_OFFLINE is 1"
+def _check_every_sea_lane(network, case) -> str | None:
     # The segments of an edge join its two nodes, through its shape points
     segments = set()
     first_edge_ids, destination_ids, _ = network._read_edge_arrays()
@@ -536,14 +555,27 @@ def _check_sea_lanes(network, case) -> str | None:
             min(180, max(longitudes) + 1),
         )
     )
-    crossings = {
-        segment for segment in segments if find_crossing(land_mask, *segment)
+    segments_across_land = {
+        segment
+        for segment in segments
+        if find_land_between(land_mask, *segment)
     }
-    crossings -= _find_accepted_places("every_sea_lane", segments, crossings)
-    if crossings:
+    segments_across_land -= _find_accepted_places(
+        "every_sea_lane", segments, segments_across_land
+    )
+    if segments_across_land:
+        without_shapes = (
+            " (the network has no shapes, so each lane is a straight line "
+            "between two nodes)"
+            if network.intermediate_nodes is None
+            else ""
+        )
+        list_of_segments = ", ".join(
+            f"{start} to {end}" for start, end in sorted(segments_across_land)
+        )
         return (
-            f"{len(crossings)} of {len(segments)} segments cross land: "
-            f"{', '.join(f'{start} to {end}' for start, end in sorted(crossings))}"
+            f"{len(segments_across_land)} of {len(segments)} segments cross "
+            f"land{without_shapes}: {list_of_segments}"
         )
 
 
@@ -560,7 +592,7 @@ RULES = {
     "river_ports": (("port", "sea"), _check_river_port),
     "route_lengths": ((), _check_route_length),
     "hubs": ((), _check_hub),
-    "sea_lanes": (("sea",), _check_sea_lanes),
+    "every_sea_lane": (("sea",), _check_every_sea_lane),
     "every_hub": ((), _check_roads_of_hubs),
 }
 # The source of the coverage cases places a few cities in the sea, and a few
@@ -674,18 +706,19 @@ def keep_cases_that_can_be_checked(
     cases: Sequence[dict],
     travel_profiles: Sequence[str],
     has_shapes: bool,
-    offline: bool = False,
+    offline: bool | None = None,
 ) -> list[dict]:
     """Return the built-in cases that can be checked on a network. A case that names a
     travel profile needs a network with this travel profile: the log gives the count of
-    the cases left out. A case of the kind `sea_lanes` needs a download, and the shapes of
-    the edges: the function warns when it leaves out such a case.
+    the cases left out. A case of the kind `every_sea_lane` needs a download, and the
+    shapes of the edges: the function warns when it leaves out such a case.
 
     Args:
         cases: The cases, as `load_validation_cases` returns them.
         travel_profiles: The travel profiles of the network.
         has_shapes: Whether the network holds the shapes of its edges.
-        offline: True forbids a download, as `SCGRAPH_OFFLINE=1` does.
+        offline: True leaves out a case that needs a download. None lets the
+            environment variable `SCGRAPH_OFFLINE` decide.
     """
     left_out = {case.get("travel_profile") for case in cases}
     left_out -= {None, *travel_profiles}
@@ -698,7 +731,7 @@ def keep_cases_that_can_be_checked(
             len(cases) - len(kept),
             ", ".join(sorted(left_out)),
         )
-    if offline or is_offline():
+    if resolve_offline(offline):
         reason = "it downloads maps. Check the network again, not offline"
     elif not has_shapes:
         reason = (
@@ -708,11 +741,11 @@ def keep_cases_that_can_be_checked(
     else:
         return kept
     for case in kept:
-        if case["kind"] == "sea_lanes":
+        if case["kind"] == "every_sea_lane":
             warnings.warn(
                 f"The case {case['id']} is not checked: {reason}", stacklevel=3
             )
-    return [case for case in kept if case["kind"] != "sea_lanes"]
+    return [case for case in kept if case["kind"] != "every_sea_lane"]
 
 
 def _select_node_modes(
@@ -754,12 +787,13 @@ def _normalize_case(case: dict) -> dict:
             f"Unknown validation case kind {kind!r}: expected one of "
             f"{', '.join(RULES)}"
         )
-    if kind == "every_hub":
-        fields = {key for key, value in case.items() if value}
-        fields -= {"id", "kind", "travel_profile", "name", "source"}
+    if kind in ("every_hub", "every_sea_lane"):
+        known = {"id", "kind", "travel_profile", "name", "source"}
+        fields = {key for key, value in case.items() if value} - known
         if fields:
             raise ValueError(
-                f"The kind every_hub reads no field {sorted(fields)}"
+                f"The kind {kind} reads no field {sorted(fields)}. Its "
+                f"fields are {', '.join(sorted(known))}"
             )
     normalized = dict(case)
     for end in ("origin", "destination"):
@@ -774,10 +808,10 @@ def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
 
     When `metadata` holds a `selection`, the function filters the cases. It
     keeps a case only when its ends lie inside the bbox of the selection. A case
-    without ends checks the whole network, so a selection with a bbox omits it. It
-    also checks that the node modes of the case are in `node_modes`. A kind
-    without node modes searches on every node mode, so it stays only when the
-    selection kept every node mode.
+    without ends checks the whole network, so a selection with a bbox omits it, and
+    the log names it. The function also checks that the node modes of the case are
+    in `node_modes`. A kind without node modes searches on every node mode, so it
+    stays only when the selection kept every node mode.
 
     Args:
         metadata: The header metadata of a network file or of a `GeoGraph`.
@@ -815,6 +849,7 @@ def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
         return cases
     node_modes = selection.get("node_modes")
     bbox = selection.get("bbox") or _WHOLE_GLOBE
+    left_out = []
 
     def is_selected(case):
         # A kind without node modes searches its routes on every node mode
@@ -827,25 +862,36 @@ def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
             for end in ("origin", "destination")
             if case.get(end) is not None
         ]
-        if not points:  # a bbox cuts roads, so it can cut a hub from them
-            return has_the_modes and selection.get("bbox") is None
+        if not points and selection.get("bbox") is not None and has_the_modes:
+            left_out.append(case["id"])
+            return False
         is_inside_the_bbox = all(
             is_inside_bbox(*point, bbox) for point in points
         )
         return has_the_modes and is_inside_the_bbox
 
-    return [case for case in cases if is_selected(case)]
+    selected = [case for case in cases if is_selected(case)]
+    if left_out:
+        # A bbox cuts roads, so it can cut a hub from them
+        logger.info(
+            "Not checked, because a bbox cut the network: %s",
+            ", ".join(left_out),
+        )
+    return selected
 
 
 def validate_network(
-    geograph: "GeoGraph", cases: Sequence[dict] | None = None
+    geograph: "GeoGraph",
+    cases: Sequence[dict] | None = None,
+    *,
+    offline: bool | None = None,
 ) -> ValidationResult:
     """Check `geograph` against known routes of the real world.
 
     A case describes one known route. It gives the two ends of the route and a
     reference value from a published source. A case of the kind `every_hub` or
-    `sea_lanes` checks a property of the whole network instead. When `cases` is None,
-    the function loads the built-in cases of the pipeline recorded in
+    `every_sea_lane` checks a property of the whole network instead. When `cases` is
+    None, the function loads the built-in cases of the pipeline recorded in
     `geograph.metadata`. For a derived network file, it keeps only the cases inside
     that derivation.
 
@@ -885,34 +931,38 @@ def validate_network(
                                       connector of the hub to it. For `"air"`, the route
                                       is a direct flight to the airport of the case.
                                       With `travel_profile`, `"road"` means that the
-                                      hub passes the rule of `every_hub`.
+                                      hub passes the rule of `every_hub`. To check
+                                      the round trip of a car, write
+                                      `travel_profile="car"`.
         every_hub         all         Each hub with a road connector has a round trip by
-                                      road to the largest group of roads around it,
+                                      road to the largest component of roads around it,
                                       except the accepted exceptions.
-        sea_lanes         sea         No lane crosses land more than 3 km from water,
-                                      except the accepted exceptions. The rule reads no
-                                      `origin` and no `destination`.
+        every_sea_lane    sea         No lane crosses land more than 3 km from water,
+                                      except the accepted exceptions.
 
-    A group of roads is a part of the roads where a trip can go from any place to any
-    other place and come back. A hub passes the rule of `every_hub` when its group has two
-    road nodes or more, and is larger than each other group that roads join to it, even in
-    one direction. A small island passes, because no road joins it to another group. A hub
-    whose connectors are all closed to the travel profile fails. An example is a port that
-    only motorways reach, for a bike. A case of this kind has no `origin` and no
-    `reference`: a field that the rule does not read raises an error.
+    A component of roads is a part of the roads where a trip can go from any place to any
+    other place and come back. A hub passes the rule of `every_hub` when its component has
+    two road nodes or more, and is larger than each other component that roads join to it,
+    even in one direction. A small island passes, because no road joins it to another
+    component. A hub whose connectors are all closed to the travel profile fails. An
+    example is a port that only motorways reach, for a bike. A case of the kind
+    `every_hub` or `every_sea_lane` has no `origin` and no `reference`: a field that the
+    rule does not read raises an error. In a case of another kind, a field that no
+    built-in case has, such as a misspelt field, gives a warning.
 
     The table `steps/accepted_exceptions.csv` lists the accepted exceptions of these two
     kinds. A row is a correct place, such as a canal that the maps do not show, or a known
-    fault: a truck cannot reach the airport of Kansai by road. The column `source` says
+    fault: a truck cannot reach the airport of Kansai by road. The column `reason` says
     which. The function logs the names of the exceptions that it uses. It logs a warning
     when the network has the place of a row without a fault for the travel profile of the
     case. The row is no longer needed when no travel profile has the fault.
 
-    The kind `sea_lanes` downloads three maps of Natural Earth (7.5 MB). For the lanes of
-    the world, it takes about 30 s and 600 MB of memory. It also needs the shapes of the
-    edges. Without them, a lane is a straight line between two nodes, and this line can
-    cross land. When `SCGRAPH_OFFLINE` is 1, or when `geograph` has no shapes, the function
-    leaves out the built-in case of this kind, and warns. The result does not count it.
+    The kind `every_sea_lane` downloads three maps of Natural Earth (7.5 MB). For the
+    lanes of the world, it takes about 30 s and 600 MB of memory. It also needs the shapes
+    of the edges. Without them, a lane is a straight line between two nodes, and this line
+    can cross land. When the check is offline, or when `geograph` has no shapes, the
+    function leaves out the built-in case of this kind, and warns. The result does not
+    count it. A case of `cases` stays: it fails when the check is offline.
 
     The points of a case snap to the nodes of the node modes of its kind. A road
     distance uses road nodes, and a hub uses any node. The default snapping rule
@@ -930,6 +980,8 @@ def validate_network(
             snapping index may grow.
         cases: The cases to check, or None to use the built-in cases of the
             pipeline recorded in `geograph.metadata`.
+        offline: Download nothing. None takes True from the environment variable
+            `SCGRAPH_OFFLINE`.
 
     Returns:
         A `ValidationResult` with the counts, the checked `cases`, and one
@@ -941,8 +993,9 @@ def validate_network(
             metadata, comes from `select()`, uses a custom pipeline, or has no
             matching built-in case. Also raised for an unknown `kind`, an
             out-of-range coordinate, a `travel_profile` that the network does not
-            have, or a field that the kind `every_hub` does not read.
-        TypeError: `origin` or `destination` of a case has the wrong type.
+            have, or a field that the kind `every_hub` or `every_sea_lane` does not read.
+        TypeError: `origin` or `destination` of a case has the wrong type, or
+            `offline` is neither a bool nor None.
         requests.RequestException: The download of a map fails.
     """
     if cases is None:
@@ -972,6 +1025,7 @@ def validate_network(
             resolved_cases,
             geograph.travel_profiles,
             geograph.intermediate_nodes is not None,
+            offline,
         )
         if not resolved_cases:
             pipeline_header = metadata["pipeline"]
@@ -990,6 +1044,13 @@ def validate_network(
         resolved_cases = list(cases)
     result = ValidationResult(total=len(resolved_cases), cases=resolved_cases)
     normalized_cases = [_normalize_case(case) for case in resolved_cases]
+    known = {name for case in _read_all_cases().values() for name in case}
+    unknown = {name for case in resolved_cases for name in case} - known
+    if unknown:
+        warnings.warn(
+            f"No rule reads the fields {sorted(unknown)} of the cases",
+            stacklevel=2,
+        )
 
     def modes_and_travel_profile_of(case):
         return RULES[case["kind"]][0], case.get("travel_profile") or ""
@@ -1027,11 +1088,14 @@ def validate_network(
             ):
                 part.reset_cache(["shortest_path_trees"])
                 main_city_of_the_kept_tree = case["destination"]
-            reason = (
-                RULES[case["kind"]][1](part, case)
-                if has_open_edge
-                else f"no edge is open to the travel profile {travel_profile}"
-            )
+            if not has_open_edge:
+                reason = (
+                    f"no edge is open to the travel profile {travel_profile}"
+                )
+            elif case["kind"] == "every_sea_lane" and resolve_offline(offline):
+                reason = "the check is offline, and its maps need a download"
+            else:
+                reason = RULES[case["kind"]][1](part, case)
             if reason:
                 failures.append(
                     {"id": case["id"], "kind": case["kind"], "error": reason}

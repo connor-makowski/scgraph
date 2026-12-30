@@ -1,7 +1,7 @@
 """Build the table of the sea lanes that cross land.
 
 The script reads the lanes of Eurostat SeaRoute, and finds each segment that crosses land
-(`step2_sea_lane_corrections.find_crossing`). It searches a path over water around the
+(`step2_sea_lane_corrections.find_land_between`). It searches a path over water around the
 land, and writes one row for each segment into
 `scgraph/pipelines/steps/sea_lane_corrections.csv`:
 
@@ -39,7 +39,7 @@ from scgraph.pipelines.steps.step2_land_mask import download_land_mask
 from scgraph.pipelines.steps.step2_sea_lane_corrections import (
     CORRECTIONS_FILE,
     KM_BETWEEN_SAMPLES,
-    find_crossing,
+    find_land_between,
     list_points_along,
 )
 from scgraph.pipelines.steps.step4_validation_cases.validation import (
@@ -55,12 +55,13 @@ def find_water_points(land_mask, start, end) -> list[list[float]] | None:
     """Return the points that lead the segment from `start` to `end` around the land that
     it crosses, or None when no path over water does. The list is empty for a segment
     that crosses no land."""
-    crossing = find_crossing(land_mask, start, end)
-    if not crossing:
+    points_on_land = find_land_between(land_mask, start, end)
+    if not points_on_land:
         return []
     points = list_points_along(start, end)
     margin = round(KM_BEFORE_LAND / KM_BETWEEN_SAMPLES)
-    first, last = points.index(crossing[0]), points.index(crossing[-1])
+    first = points.index(points_on_land[0])
+    last = points.index(points_on_land[-1])
     at_sea = [i for i, p in enumerate(points) if not land_mask.is_on_land(*p)]
     leaves = max((i for i in at_sea if i <= first - margin), default=at_sea[0])
     returns = min((i for i in at_sea if i >= last + margin), default=at_sea[-1])
@@ -100,8 +101,8 @@ def main() -> None:
     rows = []
     accepted_crossings = read_accepted_exceptions("every_sea_lane").keys()
     for segment in sorted(segments - accepted_crossings):
-        crossing = find_crossing(land_mask, *segment)
-        if not crossing:
+        points_on_land = find_land_between(land_mask, *segment)
+        if not points_on_land:
             continue
         water_points = find_water_points(land_mask, *segment)
         if water_points is None:
@@ -110,7 +111,7 @@ def main() -> None:
         lane = [segment[0], *water_points, segment[1]]
         km = sum(map(haversine, lane, lane[1:]))
         (start_lat, start_lon), (end_lat, end_lon) = segment
-        land_lat, land_lon = crossing[len(crossing) // 2]
+        land_lat, land_lon = points_on_land[len(points_on_land) // 2]
         rows.append(
             {
                 "start_lat": start_lat,
@@ -125,7 +126,9 @@ def main() -> None:
             }
         )
     with open(CORRECTIONS_FILE, "w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(
+            file, fieldnames=list(rows[0]), lineterminator="\n"
+        )
         writer.writeheader()
         writer.writerows(rows)
     print(f"{len(rows)} segments corrected")

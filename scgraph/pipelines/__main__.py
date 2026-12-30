@@ -91,7 +91,7 @@ def main(argv: list[str] | None = None) -> None:
             GeoGraph.load_from_scgraph(file),
             args.name,
             args.regions,
-            offline=args.offline,
+            offline=args.offline or None,
         )
 
     logging.basicConfig(
