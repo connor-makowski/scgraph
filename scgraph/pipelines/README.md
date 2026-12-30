@@ -317,7 +317,7 @@ The cases of Denmark check `car`. The cases of `world_multimodal` also check `tr
 | What the cases check | Travel profiles |
 |---|---|
 | The large cities of a landmass are joined by road | `car`, `truck` |
-| A trip by road can leave each port, airport and rail terminal and come back | `car`, `truck` |
+| Each port, airport and rail terminal has a round trip by road to the largest group of roads around it | `car`, `truck` |
 | Some known routes have the length of a published source | `car`, `truck`, `bike` |
 
 Where to read more: the docstring of `validate_network` in `scgraph.pipelines`.
