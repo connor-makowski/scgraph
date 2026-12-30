@@ -1,2 +1,2 @@
 id,origin_lat,origin_lon,destination_lat,destination_lon,reference,source,tolerance,tolerance_reason,name
-every_sea_lane,,,,,,"property of the whole network: no segment of a sea lane crosses land more than 3 km from water, except the segments of steps/sea_lane_accepted_crossings.csv; land, lakes and rivers of Natural Earth 1:10m",,,Every sea lane
+every_sea_lane,,,,,,"property of the whole network: no segment of a sea lane crosses land more than 3 km from water, except the segments of steps/accepted_exceptions.csv; land, lakes and rivers of Natural Earth 1:10m",,,Every sea lane

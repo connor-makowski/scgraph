@@ -531,6 +531,25 @@ def test_every_hub_fails_when_an_airport_is_cut_from_the_roads(
     assert lines[-1].endswith(": airport at (0.1000, 0.0000)")
 
 
+def test_every_hub_accepts_the_known_fault_of_kansai_and_reports_another_hub():
+    # No road goes to the airport of Kansai, nor to the port beside it
+    kansai, other_port = [34.4273, 135.244], [34.5, 135.3]
+    network = GeoGraph(
+        graph=[{1: 1.0}, {0: 1.0}, {0: 1.0}, {0: 1.0}],
+        nodes=[[34.4, 135.4], [34.4, 135.5], kansai, other_port],
+        node_mode_ids=[0, 0, 1, 2],
+        node_mode_table=[{"name": n} for n in ("road", "airport", "port")],
+    )
+
+    result = validate_network(network, [EVERY_HUB])
+
+    assert result.failures[0]["error"].splitlines() == [
+        "1 of 2 hubs have no round trip by road to the largest group of roads "
+        "around them, and 1 more with a known fault",
+        "- no connector open in both directions: port at (34.5000, 135.3000)",
+    ]
+
+
 def test_a_case_of_every_hub_refuses_a_field_that_its_rule_does_not_read():
     with pytest.raises(ValueError, match="no field .'hub_kind'"):
         validate_network(
@@ -541,7 +560,7 @@ def test_a_case_of_every_hub_refuses_a_field_that_its_rule_does_not_read():
 # The case that checks every sea lane uses a map of three lands: an island, 22 km wide
 # from longitude 0.4 to 0.6 on the equator, an islet, 4 km wide at longitude 1.5, and
 # the land that the Cape Cod Canal cuts. The canal is a row of
-# `sea_lane_accepted_crossings.csv`.
+# `accepted_exceptions.csv`.
 LANDS = [
     (-0.1, 0.4, 0.1, 0.6),  # south, west, north, east
     (-0.1, 1.48, 0.1, 1.52),

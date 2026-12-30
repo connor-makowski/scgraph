@@ -29,10 +29,7 @@ from scgraph.network_model.travel_profile_access import (
     get_default_travel_profile,
 )
 from scgraph.pipelines.steps.step2_land_mask import download_land_mask
-from scgraph.pipelines.steps.step2_sea_lane_corrections import (
-    find_crossing,
-    read_accepted_crossings,
-)
+from scgraph.pipelines.steps.step2_sea_lane_corrections import find_crossing
 from scgraph.search.components import (
     build_graph_of_flagged_edges,
     find_strongly_connected_components,
@@ -46,6 +43,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CASES_DIR = Path(__file__).parent / "cases"
+ACCEPTED_EXCEPTIONS_FILE = Path(__file__).parents[1] / "accepted_exceptions.csv"
 # The bbox of a selection without a bbox: every point is inside it.
 _WHOLE_GLOBE = (-90, -180, 90, 180)
 
@@ -230,6 +228,40 @@ def _find_groups_of_roads_at_hubs(
     return groups
 
 
+def read_accepted_exceptions(case_id: str) -> dict[tuple, str]:
+    """Return the places where a case of the whole network accepts what its rule finds,
+    from the table `accepted_exceptions.csv`: `{place: name}`. A place is a tuple of
+    points `(latitude, longitude)`: the point of a hub, or the two ends of a segment in
+    ascending order. The column `source` says why the place is accepted: the network is
+    correct there, or it has a known fault."""
+    with open(ACCEPTED_EXCEPTIONS_FILE, newline="", encoding="utf-8") as file:
+        return {
+            tuple(
+                sorted(
+                    (float(row[f"{end}_lat"]), float(row[f"{end}_lon"]))
+                    for end in ("start", "end")
+                    if row[f"{end}_lat"]
+                )
+            ): row["name"]
+            for row in csv.DictReader(file)
+            if row["case"] == case_id
+        }
+
+
+def _find_accepted_places(case_id: str, places: set[tuple]) -> set[tuple]:
+    """Return the places of `places`, where the rule of a case finds a fault, that the
+    table of the exceptions accepts. Log a warning for each other row of the case: the
+    network does not hold its place, or has no fault there any more."""
+    accepted = read_accepted_exceptions(case_id)
+    for place in accepted.keys() - places:
+        logger.warning(
+            "Case %s: the accepted exception %s matches no fault of this network",
+            case_id,
+            accepted[place],
+        )
+    return accepted.keys() & places
+
+
 # ----------------------------------------------------------------------------
 # The rules. Each rule returns None when the case passes, or a message that
 # says why the case fails.
@@ -381,22 +413,32 @@ def _check_roads_of_hubs(network, case, point=None) -> str | None:
     hub_ids = [i for i in groups if point in (None, network.nodes[i])]
     if not hub_ids:
         return "no connector to the road network"
-    places = defaultdict(list)  # the hubs that fail, by group of roads
-    for hub_id in hub_ids:
-        count, count_of_other, _ = group = groups[hub_id]
-        if count < 2 or count <= count_of_other:
+    # The hubs that fail, each with its point as a place of the accepted exceptions
+    failed = {
+        hub_id: (tuple(round(x, 5) for x in network.nodes[hub_id]),)
+        for hub_id in hub_ids
+        if groups[hub_id][0] < 2 or groups[hub_id][0] <= groups[hub_id][1]
+    }
+    accepted = set()
+    if point is None:
+        accepted = _find_accepted_places("every_hub", set(failed.values()))
+    places = defaultdict(list)  # the hubs to report, by group of roads
+    for hub_id, place in failed.items():
+        if place not in accepted:
             mode = network.node_modes[network.node_mode_ids[hub_id]]
             latitude, longitude = network.nodes[hub_id]
             # A hub without a connector in both directions is alone in its group
-            places[group if count else (0, 0, 0)].append(
-                f"{mode} at ({latitude:.4f}, {longitude:.4f})"
-            )
+            group = groups[hub_id] if groups[hub_id][0] else (0, 0, 0)
+            places[group].append(f"{mode} at ({latitude:.4f}, {longitude:.4f})")
     if not places:
         return None
+    reported = sum(map(len, places.values()))
     message = (
-        f"{sum(map(len, places.values()))} of {len(hub_ids)} hubs have no round "
-        "trip by road to the largest group of roads around them"
+        f"{reported} of {len(hub_ids)} hubs have no round trip by road to the "
+        "largest group of roads around them"
     )
+    if accepted:
+        message += f", and {len(failed) - reported} more with a known fault"
     for (count, count_of_other, _), places_of_group in sorted(places.items()):
         message += (
             f"\n- group of {count} road node(s)"
@@ -486,15 +528,14 @@ def _check_sea_lanes(network, case) -> str | None:
             min(180, max(longitudes) + 1),
         )
     )
-    crossings = [
-        segment
-        for segment in sorted(segments - read_accepted_crossings())
-        if find_crossing(land_mask, *segment)
-    ]
+    crossings = {
+        segment for segment in segments if find_crossing(land_mask, *segment)
+    }
+    crossings -= _find_accepted_places("every_sea_lane", crossings)
     if crossings:
         return (
             f"{len(crossings)} of {len(segments)} segments cross land: "
-            f"{', '.join(f'{start} to {end}' for start, end in crossings)}"
+            f"{', '.join(f'{start} to {end}' for start, end in sorted(crossings))}"
         )
 
 
@@ -838,11 +879,11 @@ def validate_network(
                                       With `travel_profile`, `"road"` means that the
                                       hub passes the rule of `every_hub`.
         every_hub         all         Each hub with a road connector has a round trip by
-                                      road to the largest group of roads around it.
+                                      road to the largest group of roads around it,
+                                      except the accepted exceptions.
         sea_lanes         sea         No lane crosses land more than 3 km from water,
-                                      except the segments of
-                                      `steps/sea_lane_accepted_crossings.csv`. The
-                                      rule reads no `origin` and no `destination`.
+                                      except the accepted exceptions. The rule reads no
+                                      `origin` and no `destination`.
 
     A group of roads is a part of the roads where a trip can go from any place to any
     other place and come back. A hub passes the rule of `every_hub` when its group has two
@@ -851,6 +892,14 @@ def validate_network(
     whose connectors are all closed to the travel profile fails. An example is a port that
     only motorways reach, for a bike. A case of this kind has no `origin` and no
     `reference`: a field that the rule does not read raises an error.
+
+    The table `steps/accepted_exceptions.csv` lists the accepted exceptions of these two
+    kinds. A row is a place where the network is correct, such as a canal that the maps do
+    not show, or a hub with a known fault. The column `source` says which. A known fault
+    is not a correct result: a truck cannot reach the airport of Kansai by road. The message
+    of a failed `every_hub` counts the accepted hubs. The function logs a warning for each row
+    that matches no fault of the network. On the network of a region, this is normal for a
+    place out of the region. On the network of the world, the row is no longer needed.
 
     The kind `sea_lanes` downloads three maps of Natural Earth (7.5 MB). For the lanes of
     the world, it takes about 30 s and 600 MB of memory. It also needs the shapes of the

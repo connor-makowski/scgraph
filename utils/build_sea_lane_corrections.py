@@ -17,7 +17,7 @@ land, and comes back to it KM_BEFORE_LAND after the land. The script then keeps 
 points where the path must turn to stay on water. The mask does not know the depth of the
 water, so a path can cross a bank that is too shallow for a ship.
 
-The script does not correct the crossings of `sea_lane_accepted_crossings.csv`, such as a
+The script does not correct the crossings of `accepted_exceptions.csv`, such as a
 canal. It prints each crossing without a path over water. Add such a crossing to that file,
 with a source.
 
@@ -41,7 +41,9 @@ from scgraph.pipelines.steps.step2_sea_lane_corrections import (
     KM_BETWEEN_SAMPLES,
     find_crossing,
     list_points_along,
-    read_accepted_crossings,
+)
+from scgraph.pipelines.steps.step4_validation_cases.validation import (
+    read_accepted_exceptions,
 )
 
 KM_BEFORE_LAND = 10
@@ -96,7 +98,8 @@ def main() -> None:
         for segment in zip(line, line[1:])
     }
     rows = []
-    for segment in sorted(segments - read_accepted_crossings()):
+    accepted_crossings = read_accepted_exceptions("every_sea_lane").keys()
+    for segment in sorted(segments - accepted_crossings):
         crossing = find_crossing(land_mask, *segment)
         if not crossing:
             continue

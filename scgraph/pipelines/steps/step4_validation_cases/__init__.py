@@ -14,9 +14,11 @@ Most cases are places. A row without coordinates checks a property of the whole 
 
 - `every_hub.csv`: each hub has a round trip by road to the largest group of roads around
   it;
-- `sea_lanes.csv`: no sea lane crosses land. The file
-  `steps/sea_lane_accepted_crossings.csv` lists the segments that may cross land, such
-  as a canal, with their sources.
+- `sea_lanes.csv`: no sea lane crosses land.
+
+The file `steps/accepted_exceptions.csv` lists the places that these two cases accept. Its
+column `case` gives the id of the case. A place is a correct lane, such as a canal, or a
+hub with a known fault. The column `source` says which, with the cause.
 
 A pipeline lists the cases for its network in `VALIDATION = {"cases": [...]}`.
 An entry of this list is one of:

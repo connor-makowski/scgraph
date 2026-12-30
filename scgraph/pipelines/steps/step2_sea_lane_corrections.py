@@ -30,8 +30,8 @@ gives the two ends of the segment, and `water_points`: the points of a path over
 that go between these two ends. For the segment of the example, 17 points lead the lane
 through the strait, and add 9.7 km to it.
 
-A crossing that stays has a row in `sea_lane_accepted_crossings.csv`, with its source. An
-example is the Cape Cod Canal, which the maps of Natural Earth do not show.
+A crossing that stays has a row in `accepted_exceptions.csv`, with its source. An example
+is the Cape Cod Canal, which the maps of Natural Earth do not show.
 
 `utils/build_sea_lane_corrections.py` writes the table of the corrections. The build of a network only reads
 it, so a build needs neither a land mask of the world nor a search. The table comes from
@@ -50,37 +50,12 @@ if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask
 
 CORRECTIONS_FILE = Path(__file__).parent / "sea_lane_corrections.csv"
-ACCEPTED_CROSSINGS_FILE = (
-    Path(__file__).parent / "sea_lane_accepted_crossings.csv"
-)
 # A person looked at maps of the lanes. Each segment with a point more than 3 km from water
 # crosses an island or a peninsula (14 maps). Between 2 and 3 km, a segment can follow a
 # coast (3 maps).
 MAX_KM_FROM_WATER = 3
 # About the size of a cell of the land mask at the equator
 KM_BETWEEN_SAMPLES = 0.5
-
-
-def _read_segments(filename):
-    """Yield `(start, end, row)` for each row of a table of segments. `start` and `end`
-    are the two ends, as `(latitude, longitude)`."""
-    with open(filename, newline="", encoding="utf-8") as file:
-        for row in csv.DictReader(file):
-            start, end = (
-                (float(row[f"{name}_lat"]), float(row[f"{name}_lon"]))
-                for name in ("start", "end")
-            )
-            yield start, end, row
-
-
-def read_accepted_crossings() -> set[tuple]:
-    """Return the segments that may cross land, such as a canal, from the table
-    `sea_lane_accepted_crossings.csv`. A segment is its two ends, `((latitude, longitude),
-    (latitude, longitude))`, in ascending order."""
-    return {
-        tuple(sorted((start, end)))
-        for start, end, _ in _read_segments(ACCEPTED_CROSSINGS_FILE)
-    }
 
 
 def read_sea_lane_corrections() -> dict[tuple, list[list[float]]]:
@@ -92,13 +67,18 @@ def read_sea_lane_corrections() -> dict[tuple, list[list[float]]]:
         both directions.
     """
     corrections = {}
-    for start, end, row in _read_segments(CORRECTIONS_FILE):
-        points = [
-            [float(x) for x in point.split()]
-            for point in row["water_points"].split(";")
-        ]
-        corrections[start, end] = points
-        corrections[end, start] = points[::-1]
+    with open(CORRECTIONS_FILE, newline="", encoding="utf-8") as file:
+        for row in csv.DictReader(file):
+            start, end = (
+                (float(row[f"{name}_lat"]), float(row[f"{name}_lon"]))
+                for name in ("start", "end")
+            )
+            points = [
+                [float(x) for x in point.split()]
+                for point in row["water_points"].split(";")
+            ]
+            corrections[start, end] = points
+            corrections[end, start] = points[::-1]
     return corrections
 
 
