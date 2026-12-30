@@ -153,7 +153,10 @@ ARRAYS = {
         value_without_data=OPEN_TO_EVERY_TRAVEL_PROFILE,
     ),
     "edge_speed_limits_in_hundredths_of_kmh": ArrayFormat(
-        "edge", ("uint16",), value_without_data=0
+        "edge",
+        ("uint16",),
+        is_equal_along_chain=True,
+        value_without_data=0,
     ),
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
     "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),

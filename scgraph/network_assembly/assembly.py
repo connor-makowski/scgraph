@@ -65,8 +65,8 @@ HOW A RUN GOES
    steepest of their steepest grades. A node of a junction with several nodes is never
    removed. A node is also kept where a route through it changes its value in
    another array of the edges whose format in `network_file.ARRAYS` has
-   `is_equal_along_chain`, such as the travel profile access. This rule compares the
-   values in each direction (`flag_nodes_where_values_change`).
+   `is_equal_along_chain`, such as the travel profile access or the speed limits.
+   This rule compares the values in each direction (`flag_nodes_where_values_change`).
 4. `build_chain_shapes` gives each contracted edge the shape points of its members,
    with the removed nodes between them.
 5. `assemble_network` numbers the nodes by node mode, then along a Hilbert curve. A
@@ -989,9 +989,13 @@ def _flag_nodes_to_keep(graph, arrays_equal_along_chain):
         graph["external_node_ids"], graph.get("node_mode_ids")
     ):
         flags[junction.start : junction.stop] = bytes([1]) * len(junction)
-    # `contract_chains` compares the classes itself
     for name, values in arrays_equal_along_chain.items():
-        if name != "edge_class_ids":
+        if name == "edge_class_ids":
+            continue  # `contract_chains` compares the classes itself
+        # The kernel compares values of one byte. Two speed limits of two bytes
+        # differ when their first bytes or their second bytes differ.
+        for first_byte in range(values.itemsize):
+            bytes_of_values = values.cast("B")[first_byte :: values.itemsize]
             flags = bytearray(
                 map(
                     max,
@@ -999,7 +1003,7 @@ def _flag_nodes_to_keep(graph, arrays_equal_along_chain):
                     flag_nodes_where_values_change(
                         graph["node_first_edge_ids"],
                         graph["edge_destination_node_ids"],
-                        values,
+                        bytes_of_values.tobytes(),
                     ),
                 )
             )
