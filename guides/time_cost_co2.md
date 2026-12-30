@@ -150,6 +150,7 @@ route["metric_weights"]  # {'length': ..., 'hours': ...}
 sum(edge["length"] for edge in monaco.get_path_edges(route["path"]) if edge["speed_limit_kmh"])
 ```
 
+- **The share of the limit.** A vehicle is slower than the limit on average, because of the crossings, the lights and the traffic. scgraph has no measure of this speed, so 80 % is only an example. Choose the share that gives the duration of some trips that you know.
 - **The unit of time.** `units` must be `"h"`, `"min"` or `"s"`, and `weight_per_km` must be in this unit. With `units="h"`, `1 / 25` is 25 km/h. With `units="min"`, write `60 / 25`. For a cost, create the hours first, then a sum: `weighted_sum_of={"hours": 30, "length": 0.5}`.
 - **A road without a known limit** has its weight per km: that of its class in `class_weight_per_km`, else that of its edge mode. Many roads have no `maxspeed` in OpenStreetMap, or a value such as `none` or `FR:urban`. A ferry and a railway line have no limit either.
   - This speed can change the routes, so give each class its usual speed on your network: `class_weight_per_km={"residential": 1 / 25, "primary": 1 / 50}`.
