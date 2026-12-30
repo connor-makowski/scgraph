@@ -19,5 +19,3 @@ poznan_terminal,52.374444,16.989167,52.374444,16.989167,road rail,"terminal: Wik
 oslo_terminal,59.9315,10.8375,59.9315,10.8375,road rail,"terminal: Wikidata item Q76079 (CC0), table rail_terminals.csv of scgraph, query of 2026-11-16",,,rail_terminal,"Alnabru, Oslo (Q76079)",
 venlo_terminal,51.391409,6.132315,51.391409,6.132315,road rail,"terminal: Wikidata item Q122459880 (CC0), table rail_terminals.csv of scgraph, query of 2026-11-16",,,rail_terminal,Hutchison Ports Venlo (Q122459880),
 kutaisi_airport_bike,42.177448,42.485353,42.177448,42.485353,road,"airport: OurAirports (commit 1cdbf9cb), table airports.csv of scgraph",,,airport,Kutaisi UGKO,bike
-every_hub_car,,,,,road,"property of every network: a road connector goes to a node that the travel profile can leave and reach (rule of a land connector, scgraph.network_assembly.network_joining)",,,,"Every port, airport and rail terminal",car
-every_hub_truck,,,,,road,"property of every network: a road connector goes to a node that the travel profile can leave and reach (rule of a land connector, scgraph.network_assembly.network_joining)",,,,"Every port, airport and rail terminal",truck

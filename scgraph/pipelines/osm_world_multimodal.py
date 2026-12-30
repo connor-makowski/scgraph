@@ -107,5 +107,7 @@ VALIDATION = {
         "every_sea_lane",
         "river_ports",
         "hubs",
+        "every_hub",
+        "every_hub:truck",
     ]
 }
