@@ -179,11 +179,11 @@ def keep_paths_to_hubs_and_ferries(
         )
         if is_road == _flag_all(is_road, is_edge_kept):
             continue  # every road is kept, so no hub and no ferry lost its road
-        is_away_from_roads = flag_edges_between_flagged_nodes(
+        has_no_road_node = flag_edges_between_flagged_nodes(
             *edges, is_road_node.translate(_OPPOSITE_FLAG)
         )
         is_kept_connector_or_ferry = _flag_all(
-            bytes(is_away_from_roads).translate(_OPPOSITE_FLAG),
+            bytes(has_no_road_node).translate(_OPPOSITE_FLAG),
             is_road.translate(_OPPOSITE_FLAG),
             is_between_kept_nodes,
             is_edge_kept,
