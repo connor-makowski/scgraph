@@ -1,6 +1,7 @@
 """A save that fails, for example on a full disk, keeps the previous file."""
 
 import json
+import os
 from contextlib import contextmanager
 
 import pytest
@@ -153,3 +154,16 @@ def test_a_save_onto_a_file_protected_against_writing_is_refused(tmp_path):
         geograph.save_as_graphjson(network_file)
 
     assert network_file.read_text() == "previous file"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no folder /dev/fd")
+def test_a_save_to_a_pipe_sends_the_network_to_its_reader():
+    pipe_to_read, pipe_to_write = os.pipe()
+
+    GeoGraph(graph=_TWO_NODES, nodes=[[0, 0], [0, 1]]).save_as_geojson(
+        f"/dev/fd/{pipe_to_write}"
+    )
+
+    os.close(pipe_to_write)
+    with open(pipe_to_read) as reader:
+        assert json.load(reader)["type"] == "FeatureCollection"

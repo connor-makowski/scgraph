@@ -12,6 +12,7 @@ import logging
 import os
 import secrets
 import shutil
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -81,6 +82,7 @@ def write_atomically(
     Args:
         filename: The path of the file to write. Its folder is created if it is
             missing when the block ends.
+            A pipe or a device, such as `/dev/stdout`, receives the content.
         suffix: The end of the name of the temporary file, such as `saving`.
         folder: The folder of the temporary file. The default is the folder of
             `filename`.
@@ -98,12 +100,22 @@ def write_atomically(
         # The move below replaces a protected file without an error. This raises one,
         # and changes nothing in the file.
         open(target, "ab").close()
+    # A pipe or a device, such as /dev/stdout, holds no previous file, and a move would
+    # replace it. It receives the content of the temporary file instead.
+    is_stream = os.path.exists(filename) and not os.path.isfile(filename)
+    if is_stream:
+        folder = tempfile.gettempdir()
     folder = target.parent if folder is None else Path(folder)
     temporary = folder.joinpath(
         f".{target.name}.{os.getpid()}.{secrets.token_hex(4)}.{suffix}"
     )
     try:
         yield temporary
+        if is_stream:
+            with open(temporary, "rb") as written, open(filename, "wb") as to:
+                shutil.copyfileobj(written, to)
+            temporary.unlink()
+            return
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             shutil.copymode(target, temporary)
