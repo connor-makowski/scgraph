@@ -621,7 +621,7 @@ class GeoGraphNetworks:
         - `RuntimeError` if `work_dir` holds the files of a build of another version and `rebuild` is false
         - `RuntimeError` if `work_dir` holds files but no `scgraph_work.json`, or if another call builds this network or uses this `work_dir` now
         - `ValueError` if `work_dir` holds the cache directory
-        - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild` or `lazy` is not a bool
+        - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `load_speed_limits` or `add_elevations` is not a bool, or if `rebuild` or `lazy` is not a bool
         - `ValueError` when the call gives neither `name` nor `pipeline`, or gives both
         - `ValueError` for an unknown `name`, or for a pipeline module that has the name of a network of scgraph
         - `ValueError` for regions that are missing, refused or invalid, for a region without a source, or for several regions with a pipeline whose download takes one URL
