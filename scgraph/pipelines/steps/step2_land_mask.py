@@ -52,12 +52,33 @@ version gives the same answers. It stays reachable as `python.find_water_path_ce
 
 import json
 import math
+import tempfile
 from array import array
 from bisect import bisect_left
 from collections.abc import Sequence
 from heapq import heappop, heappush
 
 from scgraph.geometry.distances import haversine
+from scgraph.infrastructure.files import download_file
+
+
+def _describe_map(name, layer):
+    return {
+        "name": name,
+        "url": f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_10m_{layer}.geojson",
+        "credit": "Natural Earth (1:10m)",
+        "version": "5.1.2",
+        "license": "LicenseRef-public-domain",
+        "license_url": "https://github.com/nvkelso/natural-earth-vector/blob/f1890d9f152c896d250a77557a5751a93d494776/LICENSE.md",
+    }
+
+
+# The three maps that `LandMask.from_natural_earth` reads
+NATURAL_EARTH_SOURCE_TABLE = [
+    _describe_map("land", "land"),
+    _describe_map("lakes", "lakes"),
+    _describe_map("rivers", "rivers_lake_centerlines"),
+]
 
 # The steps to the 8 neighbours of a cell, as (rows, columns), in the order of the
 # search
@@ -328,6 +349,26 @@ class LandMask:
         if found is None:
             return None
         return first[0] + found[0], [self.get_cell_centre(c) for c in found[1]]
+
+
+def download_land_mask(
+    bbox: tuple[float, float, float, float] | None = None,
+) -> LandMask:
+    """Download the three maps of Natural Earth (7.5 MB) into a temporary folder, and
+    build the land mask of `bbox`, as `LandMask.from_natural_earth` does. The mask of
+    the world takes 470 MB.
+
+    Raises:
+        requests.RequestException: A download fails.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        files = {
+            source["name"]: f"{folder}/{source['name']}.geojson"
+            for source in NATURAL_EARTH_SOURCE_TABLE
+        }
+        for source in NATURAL_EARTH_SOURCE_TABLE:
+            download_file(source["url"], files[source["name"]])
+        return LandMask.from_natural_earth(**files, bbox=bbox)
 
 
 def _read_parts(filename):

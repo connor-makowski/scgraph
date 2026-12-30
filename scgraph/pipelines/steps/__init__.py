@@ -8,6 +8,7 @@ of its step in a build.
   flights from the hub tables.
 - Step 2, join the networks. `step2_hub_connectors` joins the road, rail and sea
   networks at hubs, with the land and the water of `step2_land_mask`.
+  `step2_sea_lane_corrections` leads the sea lanes around the land that they cross.
 - Step 3, assemble the network. `scgraph.network_assembly.assembly` keeps the connected
   components, contracts the chains and orders the nodes. `step3_elevation` gives each
   edge its elevation gain, its elevation loss and its steepest grade.

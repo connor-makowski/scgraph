@@ -49,7 +49,11 @@ from scgraph.sources.osm.way_filter import (
 )
 from scgraph.geometry.hilbert import get_hilbert_order
 from scgraph.network_model.node_modes import build_node_mode_ids
-from scgraph.pipelines import eurostat_sea_lanes, osm_region_multimodal
+from scgraph.pipelines import (
+    eurostat_sea_lanes,
+    osm_region_multimodal,
+    validate_network,
+)
 from scgraph.pipelines import __main__ as command_line
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.utils import get_line_path, has_cpp
@@ -1213,6 +1217,23 @@ def test_build_command_with_validate_stops_when_a_case_fails(
     assert "validation failed for eurostat_sea_lanes" in capsys.readouterr().err
 
 
+def test_build_command_offline_leaves_out_the_case_that_needs_a_download(
+    tmp_path, sea_lanes_are_the_local_lines, monkeypatch
+):
+    GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
+    monkeypatch.setattr("requests.get", None)  # any download fails at once
+
+    # The other cases of the pipeline fail on the two lines of the local source
+    with (
+        pytest.warns(UserWarning, match="every_sea_lane is not checked"),
+        pytest.raises(SystemExit),
+    ):
+        command_line.main(
+            ["eurostat_sea_lanes", "--cache-dir", str(tmp_path)]
+            + ["--validate", "--offline"]
+        )
+
+
 # A source's own download hook is called for that source only, and its record says
 # what identifies the source, in place of the downloaded file's sha256 and size
 def test_build_geograph_calls_the_download_hook_of_a_source(tmp_path):
@@ -1793,6 +1814,33 @@ def coast_network(coast_cache):
         cache_dir=coast_cache,
         offline=True,
     )
+
+
+# The port Near, at (0, 0.02), is close to node 3. The one-way roads 2, 3 and 4 go from
+# node 2 to node 3, to node 4 and to node 1. The turn from way 3 to way 4 is forbidden,
+# so a trip that arrives at node 3 cannot come back. Way 1 joins the nodes 1 and 2.
+_FILES["/forbidden-turn.osm"] = b"""<osm version="0.6">
+<node id="1" version="1" lat="0.01" lon="0"/>
+<node id="2" version="1" lat="-0.01" lon="0"/>
+<node id="3" version="1" lat="0" lon="0.015"/>
+<node id="4" version="1" lat="0.005" lon="0.01"/>
+<way id="1" version="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/></way>
+<way id="2" version="1"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way>
+<way id="3" version="1"><nd ref="3"/><nd ref="4"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way>
+<way id="4" version="1"><nd ref="4"/><nd ref="1"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way>
+<relation id="1" version="1"><member type="way" ref="3" role="from"/><member type="node" ref="4" role="via"/><member type="way" ref="4" role="to"/><tag k="type" v="restriction"/><tag k="restriction" v="no_straight_on"/></relation>
+</osm>"""
+
+
+def test_a_port_beside_a_forbidden_turn_has_a_round_trip_by_road(tmp_path):
+    network = _build_coast_network(tmp_path, region="forbidden-turn")
+
+    result = validate_network(
+        network,
+        [{"id": "every_hub", "kind": "every_hub", "travel_profile": "car"}],
+    )
+
+    assert result.is_success, result.failures
 
 
 # The select functions of the pipeline of main roads give no class.
@@ -2441,6 +2489,43 @@ def test_eurostat_sea_lanes_lists_the_classes_of_a_lane_in_alphabetical_order(
         "panama",
         "suez",
     ]
+
+
+# A lane of Eurostat goes straight across the Oshima peninsula of Japan. It is a row
+# of `sea_lane_corrections.csv`.
+@pytest.mark.parametrize(
+    "lane",
+    [
+        pytest.param([139.4, 41.2, 141.25, 41.9], id="drawn to the east"),
+        pytest.param([141.25, 41.9, 139.4, 41.2], id="drawn to the west"),
+    ],
+)
+def test_eurostat_sea_lanes_leads_a_lane_around_the_land_that_it_crosses(
+    lane, tmp_path, sea_lanes_are_the_local_lines, monkeypatch
+):
+    monkeypatch.setitem(_FILES, "/lines.gpkg", _sea_gpkg([(lane, None)]))
+
+    geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
+
+    route = geo.get_route((41.2, 139.4), (41.9, 141.25))
+    # The west entrance of the Tsugaru Strait, south of the peninsula
+    assert any(
+        41.2 < latitude < 41.42 and 140.1 < longitude < 140.5
+        for latitude, longitude in route["coordinate_path"]
+    )
+    # The straight lane is 172.5 km long
+    assert route["length"] == pytest.approx(182.2, abs=1)
+
+
+def test_eurostat_sea_lanes_refuses_a_source_where_a_corrected_segment_moved(
+    tmp_path, sea_lanes_are_the_local_lines, monkeypatch
+):
+    # The lane across the Oshima peninsula, with one end moved by 0.00001 degree
+    lane = [139.4, 41.2, 141.25, 41.90001]
+    monkeypatch.setitem(_FILES, "/lines.gpkg", _sea_gpkg([(lane, None)]))
+
+    with pytest.raises(ValueError, match="build_sea_lane_corrections.py"):
+        GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
 
 
 # Eurostat stores a lane that crosses the antimeridian as two lines. One

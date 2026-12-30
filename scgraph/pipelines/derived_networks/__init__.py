@@ -53,6 +53,7 @@ from scgraph.network_model import network_file
 from scgraph.network_distribution.cache_directory import get_released_file_name
 from scgraph.pipelines.steps.step4_validation_cases import (
     find_validation_cases_of_metadata,
+    keep_cases_that_can_be_checked,
 )
 
 # The node modes that the bbox of a derived network cuts. The nodes of the other node
@@ -228,7 +229,11 @@ def list_validation_cases_of_derived_file(
             f"{derived_file} has no selection or no pipeline in its header: "
             "it is not a file that derive_network_file wrote"
         )
-    return find_validation_cases_of_metadata(info)
+    return keep_cases_that_can_be_checked(
+        find_validation_cases_of_metadata(info),
+        [row["name"] for row in info.get("travel_profiles") or ()],
+        info["has_shapes"],
+    )
 
 
 def derive_network_release_files(

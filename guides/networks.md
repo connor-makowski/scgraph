@@ -39,7 +39,7 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 
 The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck. `world_sea` and `world_rail` hold no road, so they have no travel profile.
 
-Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air.
+Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air. A sea route gives a distance, and not a way to navigate.
 
 Distances are in kilometers. `GeoGraph.list_geographs()` lists every network that `load_geograph` takes. For a released network, it gives the numbers of nodes and of edges. It also gives the sizes of the downloads and the date of the newest source data. The [releases page](https://github.com/connor-makowski/scgraph/releases) of the repository shows the files of each network release.
 
@@ -101,7 +101,7 @@ info["data_up_to"]   # the time of the newest source data
 europe = GeoGraph.load_geograph("europe", network_release=tag, content_sha256=digest)
 ```
 
-**Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The flights table is under CC BY 4.0.
+**Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The table `scgraph/pipelines/steps/sea_lane_corrections.csv` of the package also comes from Eurostat SeaRoute, under the EUPL 1.2. The flights table is under CC BY 4.0.
 
 A result that uses a released network cites the credit line of the file, `info["attribution"]` above. The header of the file lists each source with its license (`info["sources"]`).
 
@@ -427,6 +427,24 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **A bike can take a train, a ship or a flight.** The railways, the sea lanes and the flights are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. `europe.select(node_modes=["road"], travel_profiles=["bike"])` keeps the roads of a bike only. A route between two separate parts of these roads then raises `PathNotFoundError`.
 - **A truck has no size.** A low bridge or a weight limit closes a road only in a build whose `travel_profile_rules` give the size of the truck.
 - **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives these roads only.
+
+**Known faults.** At three hubs of the released networks, a car and a truck can take the roads in one direction only. The route in the other direction uses a flight or a ship, or it does not exist. scgraph gives no warning.
+
+| Hub | Direction without a road |
+|---|---|
+| The airport of Kansai, Japan | To the airport |
+| The port of Dili, Timor-Leste | From Indonesia to the port |
+| The port of Puerto Cabezas, Nicaragua | From the port to the other towns |
+
+The call of `add_coord_edge` below adds the missing road from the mainland to the airport of Kansai. As each edit of a network, it removes the elevations.
+
+```py
+asia = GeoGraph.load_geograph("east_southeast_asia")
+asia.add_coord_edge((34.4150, 135.3009), (34.4428, 135.2533), symmetric=False, edge_class="motorway")
+
+osaka, kansai_airport = (34.6937, 135.5023), (34.4273, 135.2440)
+route = asia.get_route(osaka, kansai_airport, travel_profile="truck", snap_to_node_modes=["road", "airport"])
+```
 
 A network file can hold several travel profiles. For each edge, it holds the travel profiles that may take the edge, in its direction. `load_from_osm` and the OpenStreetMap pipelines build such a network in one read of the file:
 

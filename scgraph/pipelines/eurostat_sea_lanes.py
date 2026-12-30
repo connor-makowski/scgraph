@@ -6,6 +6,10 @@ Eurostat stores the ends of a lane cut at the antimeridian twice, at -180 and at
 Route, Northwest Passage) are dropped: no query can avoid a passage yet, and these are
 open only part of the year.
 
+Some lanes of Eurostat cross an island or a peninsula. The pipeline leads them around the
+land, with the points of a table. The docstring of `steps/step2_sea_lane_corrections.py`
+gives the rule, the source of the table and its limits.
+
 The class of an edge is the `pass` of its lane, for example `suez`. It is `open_sea`
 for a lane outside a passage.
 
@@ -29,12 +33,19 @@ from scgraph.sources.geojson import format_coord_list
 from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.geometry.coordinates import hard_round
 from scgraph.geometry.distances import haversine
+from scgraph.pipelines.steps.step2_sea_lane_corrections import (
+    check_corrections_are_used,
+    correct_sea_lane,
+    read_sea_lane_corrections,
+)
 
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2
 
 SOURCE_TABLE = [
     {
         "name": "sea_lanes",
+        # A change of this address needs a new run of
+        # utils/build_sea_lane_corrections.py
         "url": "https://raw.githubusercontent.com/eurostat/searoute/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901/modules/core/src/main/resources/marnet/marnet_plus_5km.gpkg",
         "credit": "Eurostat, SeaRoute maritime network (from the Oak Ridge National Laboratory Global Shipping Lane Network, 2000, enriched with AIS-based lines around European coasts)",
         "license": "EUPL-1.2",
@@ -45,10 +56,22 @@ SOURCE_TABLE = [
 COORDINATE_DECIMALS = 5
 
 
-def _read_lines(files):
-    """Return the lines of the source file as pairs `(line, passage)`, without the
-    lines of the Arctic passages. A "line" is a row of the source file: a part of a
-    lane, as a GeoJSON LineString. `passage` is the `pass` of the line, or None.
+def read_lines(
+    files: dict[str, str],
+) -> list[tuple[list[list[float]], str | None]]:
+    """Read the lines of the source file, without the lines of the Arctic passages.
+
+    Each point of a line is rounded to COORDINATE_DECIMALS decimals, as
+    `GeoGraph.load_from_geojson` rounds it. A point equal to the point before it is
+    left out.
+
+    Args:
+        files: The path of the downloaded file of the source `sea_lanes`.
+
+    Returns:
+        A list of pairs `(points, passage)`, one for each row of the source file: a
+        part of a lane. `points` holds its `[latitude, longitude]` points, in
+        degrees, and `passage` is its `pass`, or None.
     """
     import sqlite3  # optional in a Python build: only the networks of Eurostat lanes need it
 
@@ -62,14 +85,14 @@ def _read_lines(files):
         # (40 bytes), then a big-endian WKB LineString
         (count,) = struct.unpack_from(">I", geometry, 45)
         xy = struct.unpack_from(f">{2 * count}d", geometry, 49)
-        line = {
-            "type": "LineString",
-            "coordinates": [
-                [180.0 if x == -180 else x, y]
-                for x, y in zip(xy[::2], xy[1::2])
-            ],
-        }
-        lines.append((line, passage))
+        points = []
+        for x, y in zip(xy[::2], xy[1::2]):
+            point = format_coord_list(
+                [180.0 if x == -180 else x, y], COORDINATE_DECIMALS
+            )[::-1]
+            if not points or point != points[-1]:
+                points.append(point)
+        lines.append((points, passage))
     return lines
 
 
@@ -77,11 +100,10 @@ def _read_lane_edges(files, class_ids):
     """Return the edges of the lines, with the nodes in the order of their first
     point in the lines.
 
-    Each point of a line is rounded to COORDINATE_DECIMALS decimals, as
-    `GeoGraph.load_from_geojson` rounds it. The points with the same rounded value
-    are one node. Two consecutive points that differ give one edge each way, with
-    their great-circle distance in km, rounded to 3 decimals. The edge has the class
-    of its line.
+    A line that crosses land is first corrected (`step2_sea_lane_corrections`). The
+    points with the same rounded value are one node. Two consecutive points that
+    differ give one edge each way, with their great-circle distance in km, rounded to
+    3 decimals. The edge has the class of its line.
 
     Example: two lines meet at the point (36.000001, 14.5). Both lines round it to
     (36.0, 14.5), so they share one node there.
@@ -96,16 +118,12 @@ def _read_lane_edges(files, class_ids):
     points = []
     origins, destinations, weights = array("q"), array("q"), array("d")
     edge_class_ids = array("B")
-    for line, passage in _read_lines(files):
-        rounded = []
-        for lon_lat in line["coordinates"]:
-            point = format_coord_list(lon_lat, COORDINATE_DECIMALS)[::-1]
-            if not rounded or point != rounded[-1]:
-                rounded.append(point)
-        if len(rounded) < 2:  # a line that rounds to one point gives no edge
+    corrections = read_sea_lane_corrections()
+    for line, passage in read_lines(files):
+        if len(line) < 2:  # a line that rounds to one point gives no edge
             continue
         nodes = []
-        for point in rounded:
+        for point in correct_sea_lane(line, corrections):
             node_id = node_ids.setdefault(tuple(point), len(points))
             if node_id == len(points):
                 points.append(point)
@@ -122,6 +140,7 @@ def _read_lane_edges(files, class_ids):
                     )
                 )
                 edge_class_ids.append(class_id)
+    check_corrections_are_used(corrections, node_ids.keys())
     return points, origins, destinations, weights, edge_class_ids
 
 
@@ -219,5 +238,10 @@ def build_sea_lane_arrays(
 # The kind `sea_distances` measures between ports. This network has no port
 # node, so that kind is checked on the network of `osm_world_multimodal`.
 VALIDATION = {
-    "cases": ["passages", "rotterdam_to_new_york", "rotterdam_to_singapore"],
+    "cases": [
+        "passages",
+        "every_sea_lane",
+        "rotterdam_to_new_york",
+        "rotterdam_to_singapore",
+    ],
 }

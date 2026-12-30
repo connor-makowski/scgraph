@@ -98,10 +98,16 @@ VALIDATION = {
         "road_distances",
         "crossings",
         "coverage",
+        # Not for a bike: it may not take most trunk roads, so the main roads do
+        # not join its cities
+        "coverage:truck",
         "rail_corridors",
         "sea_distances",
         "passages",
+        "every_sea_lane",
         "river_ports",
         "hubs",
+        "every_hub",
+        "every_hub:truck",
     ]
 }

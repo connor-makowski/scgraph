@@ -195,7 +195,10 @@ from scgraph.pipelines.steps import (
     step2_hub_connectors,
     step3_elevation,
 )
-from scgraph.pipelines.steps.step2_land_mask import LandMask
+from scgraph.pipelines.steps.step2_land_mask import (
+    NATURAL_EARTH_SOURCE_TABLE,
+    LandMask,
+)
 from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
@@ -258,24 +261,11 @@ def resolve_options(options: dict) -> dict:
     return {**options, "classes": class_names}
 
 
-def _natural_earth(name, layer):
-    return {
-        "name": name,
-        "url": f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_10m_{layer}.geojson",
-        "credit": "Natural Earth (1:10m)",
-        "version": "5.1.2",
-        "license": "LicenseRef-public-domain",
-        "license_url": "https://github.com/nvkelso/natural-earth-vector/blob/f1890d9f152c896d250a77557a5751a93d494776/LICENSE.md",
-    }
-
-
 # The small sources come first. When one of them fails, the extract is not yet
 # downloaded.
 SOURCE_TABLE = [
     {**eurostat_sea_lanes.SOURCE_TABLE[0], "name": "sea"},
-    _natural_earth("land", "land"),
-    _natural_earth("lakes", "lakes"),
-    _natural_earth("rivers", "rivers_lake_centerlines"),
+    *NATURAL_EARTH_SOURCE_TABLE,
     *step1_hub_tables.HUB_SOURCE_TABLE,
     {"name": "osm", **step1_osm_sources.GEOFABRIK},
 ]
@@ -386,8 +376,8 @@ def build(
     if len(pieces["rail"].km):
         layers["rail"] = assembly.build_graph_from_pieces(pieces["rail"])
     del pieces  # the graphs hold their own arrays
-    # 2. The forbidden turns of the roads, as node ids of the road layer. The road layer
-    # comes first in the join at the hubs (6), so its node ids do not change.
+    # 2. Forbid the turns of the roads. It comes before the hubs: the connector of a hub
+    # then goes to a junction that the turn restrictions do not cut from the roads.
     with log_step(logger, "read the turn restrictions", {}) as counts:
         restrictions = read_turn_restrictions(
             step1_osm_sources.get_source(files["osm"]), travel_profile_table
@@ -395,6 +385,7 @@ def build(
         forbidden_turns = list_forbidden_turns(roads, restrictions, classes)
         counts["turn_restrictions"] = len(restrictions)
         counts["forbidden_turns"] = len(forbidden_turns)
+    layers["road"] = roads = assembly.forbid_turns(roads, forbidden_turns)
     # 3. The sea lanes, with the passage of each lane as its class
     with log_step(logger, "read the sea lanes", {}) as counts:
         sea = eurostat_sea_lanes.build_sea_lane_arrays(
@@ -437,11 +428,7 @@ def build(
             flights=step1_hub_tables.read_flights(files["flights"]),
         )
         counts.update(joined)
-    # 7. Forbid the turns. It comes after the hubs: a hub is then joined to
-    # a junction that still has one node, and each added node gets the connectors
-    # of its junction.
-    graph = assembly.forbid_turns(graph, forbidden_turns)
-    # 8. The elevations of the nodes and of the edges, before the contraction.
+    # 7. The elevations of the nodes and of the edges, before the contraction.
     # The flag of the bridges and the tunnels leaves the graph in every case.
     flags = graph.pop("edge_is_bridge_or_tunnel", None)
     if add_elevations:
@@ -456,14 +443,14 @@ def build(
                 keep_tiles,
             )
             counts["edges"] = len(graph["edge_destination_node_ids"])
-    # 9. Keep the connected network, contract its chains, number its nodes
+    # 8. Keep the connected network, contract its chains, number its nodes
     arrays = assembly.assemble_network(
         graph,
         max_km_between_nodes=max_km_between_nodes,
         min_node_count_of_component=min_node_count_of_component,
         travel_profile_count=len(travel_profile_table),
     )
-    # 10. A region that no road, ferry or hub joins to the others may keep no node
+    # 9. A region that no road, ferry or hub joins to the others may keep no node
     if regions and len(regions) > 1:
         _warn_of_regions_without_nodes(files["osm"], regions, arrays)
     return (
