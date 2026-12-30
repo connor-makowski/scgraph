@@ -29,7 +29,8 @@ HOW THE WEIGHTS ARE COMPUTED
   `resolve_weights_per_km` gives its arrays to the kernel `compute_weights_from_km`.
 - From the speed limits. An edge with a speed limit has the time of its km at the
   speed of the vehicle, in the `units` of the metric, in place of its weight per km
-  (`split_km_by_speed_limit`).
+  (`split_km_by_speed_limit`). On the other roads, the weight per km is at least the
+  time of 1 km at the highest speed of the vehicle (`apply_highest_vehicle_speed`).
 - As a weighted sum of other metrics (`compute_weights_from_weighted_sum`).
 - From a function of the caller (`compute_weights_from_function`).
 
@@ -79,7 +80,7 @@ import numbers
 from operator import mul, not_, truediv
 from typing import TYPE_CHECKING, Any
 
-from scgraph.network_model.edge_classes import find_edge_id
+from scgraph.network_model.edge_classes import FERRIES, find_edge_id
 from scgraph.network_model.network_file import NO_CLASS_ID
 from scgraph.network_model.node_modes import list_node_mode_names
 from scgraph.geometry.distances import check_units, distance_converter
@@ -109,8 +110,8 @@ ARGUMENTS_OF_DEFINITION_IN_FILE = frozenset(
         "highest_vehicle_speed_kmh",
     }
 )
-# The arguments that give the speed of a vehicle on an edge with a speed limit. For
-# each one, the largest value and the rule that an error message gives.
+# The arguments that give the speed of a vehicle from the speed limits. For each one,
+# the largest value and the rule that an error message gives.
 ARGUMENTS_OF_VEHICLE_SPEED = {
     "share_of_speed_limit": (1, "a number above 0 and at most 1: 0.8 is 80 %"),
     "highest_vehicle_speed_kmh": (inf, "a speed above 0, in km/h"),
@@ -535,6 +536,35 @@ def resolve_weights_per_km(
                         weight
                     )
     return class_weights_per_km, hub_weights, off_graph_weight_per_km
+
+
+def apply_highest_vehicle_speed(
+    class_weights_per_km: array,
+    class_table: list[dict],
+    definition: MetricDefinition,
+    units: str,
+) -> array:
+    """Return the weight per km of each class id, for a vehicle that is never faster
+    than `highest_vehicle_speed_kmh`. On a road, the weight per km is at least the time
+    of 1 km at this speed, in `units`.
+
+    A class of `FERRIES` keeps its weight, because a ferry or a train carries the
+    vehicle. A class of another edge mode keeps its weight too. So does an edge without
+    a class: nothing says that it is a road. A closed class has the weight infinity and stays closed.
+
+    Example: with a highest speed of 80 km/h and the unit `h`, a `motorway` at 1 / 120
+    gets 1 / 80. A `track` at 1 / 20 and a `ferry` at 1 / 120 keep their weights.
+    """
+    shortest_time_per_km = TIME_UNITS_IN_HOUR[units] / (
+        definition.highest_vehicle_speed_kmh or inf
+    )
+    weights_per_km = array("d", class_weights_per_km)
+    for class_id, row in enumerate(class_table):
+        if row["edge_mode"] == "road" and row["name"] not in FERRIES:
+            weights_per_km[class_id] = max(
+                weights_per_km[class_id], shortest_time_per_km
+            )
+    return weights_per_km
 
 
 def split_km_by_speed_limit(

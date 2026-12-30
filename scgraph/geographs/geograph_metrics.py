@@ -22,6 +22,7 @@ from scgraph.metrics.metric import (
     ARGUMENTS_OF_VEHICLE_SPEED,
     TIME_UNITS_IN_HOUR,
     MetricDefinition,
+    apply_highest_vehicle_speed,
     copy_weights,
     decode_definition,
     parse_off_graph_weight_per_km,
@@ -226,6 +227,9 @@ class GeoGraphMetrics:
             )
             time_at_speed_limits = None
             if definition.share_of_speed_limit is not None:
+                class_weights_per_km = apply_highest_vehicle_speed(
+                    class_weights_per_km, self.class_table, definition, units
+                )
                 lengths, time_at_speed_limits = split_km_by_speed_limit(
                     lengths,
                     self._read_values_of_edges(
@@ -517,10 +521,13 @@ class GeoGraphMetrics:
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
         - `share_of_speed_limit`: With `weight_per_km` and `units`, the speed of the vehicle on an edge with a speed limit, as a share of this limit: `0.8` is 80 %. It is above 0 and at most 1. The weight of the edge is then the time of its km at this speed, in place of its weight per km. A network has speed limits when `load_from_osm` read it with `load_speed_limits=True`
             - `units` must be `"h"`, `"min"` or `"s"`: this time is in hours, in minutes or in seconds. Give `weight_per_km` and the other weights in the same unit. For a cost, create a `weighted_sum_of` this metric
-            - An edge without a speed limit keeps its weight per km: that of its class, else of its edge mode. A class or an edge mode that is closed stays closed
+            - An edge without a speed limit has its weight per km: that of its class, else of its edge mode. A class or an edge mode that is closed stays closed
             - A geograph of two travel profiles or more needs a dictionary with a share for each one: `{"car": 0.8, "truck": 0.8, "bike": None}`. None says that the travel profile ignores the speed limits
-        - `highest_vehicle_speed_kmh`: With `share_of_speed_limit`, the highest speed of the vehicle in km/h, such as `{"car": 130, "truck": 85}`. The speed is `min(share_of_speed_limit * speed limit, highest_vehicle_speed_kmh)`. None is for a vehicle without a highest speed
-            - It does **not** apply to an edge without a speed limit, not even to a road, because such an edge can also be a ferry or a railway line that carries the vehicle. On these edges, the truck has the speed of `weight_per_km` and `class_weight_per_km`: give its own weights there
+        - `highest_vehicle_speed_kmh`: With `share_of_speed_limit`, the highest speed of the vehicle in km/h, such as `{"car": None, "truck": 85}`. None is for a vehicle without a highest speed
+            - On a road with a speed limit, the speed is `min(share_of_speed_limit * speed limit, highest_vehicle_speed_kmh)`
+            - On a road without a speed limit, the weight of 1 km is the larger of its weight per km and the time of 1 km at the highest speed. A road is an edge of the edge mode `road`, a road connector included
+            - It does not apply where something carries the vehicle: the classes `ferry` and `shuttle_train`, and the other edge modes. These edges keep their weight per km. So does an edge without a class and without a speed limit, because nothing says that it is a road
+            - A weight at a hub is added after this comparison
         - `units`: The units of the weights, as free text. With `share_of_speed_limit`, one of `"h"`, `"min"` and `"s"`
         - `description`: Where the weights come from, as free text; the text of this call when None
         - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.

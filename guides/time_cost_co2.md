@@ -136,7 +136,7 @@ monaco = GeoGraph.build_geograph(
 monaco.create_metric(
     "hours",
     share_of_speed_limit=0.8,
-    weight_per_km={"road": 1 / 25},
+    weight_per_km={"road": 1 / 25},  # the hours of 1 km, in the same unit as `units`
     off_graph_weight_per_km=1 / 20,
     units="h",
 )
@@ -151,8 +151,10 @@ sum(edge["length"] for edge in monaco.get_path_edges(route["path"]) if edge["spe
 ```
 
 - **The unit of time.** `units` must be `"h"`, `"min"` or `"s"`, and `weight_per_km` must be in this unit. With `units="h"`, `1 / 25` is 25 km/h. With `units="min"`, write `60 / 25`. For a cost, create the hours first, then a sum: `weighted_sum_of={"hours": 30, "length": 0.5}`.
-- **A road without a known limit** keeps its weight per km: that of its class in `class_weight_per_km`, else that of its edge mode. Many roads have no `maxspeed` in OpenStreetMap, or a value such as `none` or `FR:urban`. A ferry and a railway line have no limit either.
-- **A truck** is slower than the limit of a motorway. `highest_vehicle_speed_kmh=85` gives its highest speed on a road with a known limit. It does not apply to the other edges, because a ferry or a train can carry the truck there. Give the speed of the truck on these edges in `weight_per_km` and `class_weight_per_km`. scgraph does not read the limits of trucks (`maxspeed:hgv`).
+- **A road without a known limit** has its weight per km: that of its class in `class_weight_per_km`, else that of its edge mode. Many roads have no `maxspeed` in OpenStreetMap, or a value such as `none` or `FR:urban`. A ferry and a railway line have no limit either.
+  - This speed can change the routes, so give each class its usual speed on your network: `class_weight_per_km={"residential": 1 / 25, "primary": 1 / 50}`.
+  - A German motorway with `maxspeed=none` also counts as a road without a known limit, so give the class `motorway` its own weight, such as `1 / 110`.
+- **A truck** is slower than the limit of a motorway. `highest_vehicle_speed_kmh=85` gives its highest speed on every road, with or without a known limit. It does not apply to the classes `ferry` and `shuttle_train` and to the other edge modes, because something carries the truck there. scgraph does not read the limits of trucks (`maxspeed:hgv`).
 - **The networks.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. The released networks have no speed limits.
 
 On a network of two travel profiles or more, a dictionary gives the value of each travel profile. None says that a bike ignores the speed limits:
@@ -169,7 +171,7 @@ streets = GeoGraph.build_geograph(
 streets.create_metric(
     "hours",
     share_of_speed_limit={"car": 0.8, "truck": 0.8, "bike": None},
-    highest_vehicle_speed_kmh={"car": 130, "truck": 85},
+    highest_vehicle_speed_kmh={"car": None, "truck": 85},  # a car at 80 % of a limit needs no highest speed
     weight_per_km={"road": {"car": 1 / 25, "truck": 1 / 20, "bike": 1 / 15}},
     off_graph_weight_per_km=1 / 20,
     units="h",

@@ -1023,12 +1023,14 @@ def test_the_removal_of_a_node_keeps_the_speed_limits_of_the_other_edges(
 
 
 # From node 1 to node 2, a road at 30 km/h is shorter than the two roads at 110 km/h
-# through node 4. The road from node 2 to node 3 has no speed limit.
+# through node 4. The road from node 2 to node 3 has no speed limit, nor has the ferry
+# from node 3 to node 4.
 ROADS_WITH_AND_WITHOUT_LIMIT = [
     (1, [1, 2], {"highway": "primary", "maxspeed": "30"}),
     (2, [1, 4], {"highway": "primary", "maxspeed": "110"}),
     (3, [4, 2], {"highway": "primary", "maxspeed": "110"}),
     (4, [2, 3], {"highway": "secondary"}),
+    (5, [3, 4], {"route": "ferry"}),
 ]
 HOURS_AT_SPEED_LIMITS = {
     "share_of_speed_limit": {"car": 0.8, "truck": 0.8, "bike": None},
@@ -1096,6 +1098,20 @@ def test_a_road_with_a_speed_limit_stays_closed_when_its_class_is_closed(roads):
     )
 
     assert _speeds(roads, "car")[1, 4] == 0
+
+
+def test_the_highest_speed_holds_on_a_road_without_limit_and_not_on_a_ferry(
+    roads,
+):
+    # The highest speed of the truck is 70 km/h
+    classes_at_90_kmh = {"secondary": 1 / 90, "ferry": 1 / 90}
+    roads.create_metric(
+        "hours", class_weight_per_km=classes_at_90_kmh, **IN_HOURS
+    )
+
+    speeds = _speeds(roads, "truck")
+    assert speeds[2, 3] == pytest.approx(70)
+    assert speeds[3, 4] == pytest.approx(90)
 
 
 def test_a_saved_network_keeps_the_speeds_of_its_metric(roads, tmp_path):
