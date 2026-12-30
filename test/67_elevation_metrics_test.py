@@ -6,6 +6,9 @@ test downloads a tile. A test tile has 11 x 11 grid points, 0.1 degree apart, in
 place of the 3,601 x 3,601 grid points of a real tile. Row 0 of a tile is its
 north edge, and column 0 its west edge. A point at 0.5 N and 0.2 E is in row 5
 and column 2 of the tile `N00E000`.
+
+A grid point is read as the mean of the 5 x 5 grid points around it. So a test with a
+valley or a ridge has a finer tile, whose nodes are 3 grid points or more from a wall.
 """
 
 import io
@@ -20,10 +23,11 @@ from scgraph.sources import elevation_tiles
 from scgraph.utils import haversine
 
 VOID = -32768
-# A valley at 0 m in the columns 4 to 6, and ground at 100 m elsewhere
-VALLEY = [[0 if 4 <= column <= 6 else 100 for column in range(11)]] * 11
-# A ridge of 100 m in the columns 4 to 6, and flat ground at 0 m elsewhere
-RIDGE = [[100 if 4 <= column <= 6 else 0 for column in range(11)]] * 11
+# 41 x 41 grid points, 0.025 degree apart. A valley at 0 m from 0.4 E to 0.6 E, and
+# ground at 100 m elsewhere
+VALLEY = [[0 if 16 <= column <= 24 else 100 for column in range(41)]] * 41
+# The same grid. A ridge of 100 m from 0.4 E to 0.6 E, and flat ground at 0 m elsewhere
+RIDGE = [[100 if 16 <= column <= 24 else 0 for column in range(41)]] * 41
 
 
 def _two_way_road(start, end, shape=None, edge_class=None, edge_mode="road"):
@@ -88,6 +92,43 @@ def test_add_elevations_gives_the_gain_the_loss_and_the_steepest_grade(
         # The reverse edge only descends: it climbs no grade
         (1, 0): (pytest.approx(0), pytest.approx(3300), 0),
     }
+
+
+def _write_noisy_plain_beside_a_slope(tmp_path):
+    # 41 x 41 grid points. West of 0.5 E, a plain at 100 m where every second
+    # grid point reads 10 m too much. East of it, a slope of 10 m for each column.
+    write_elevation_tile(
+        tmp_path,
+        "N00E000",
+        [
+            [
+                100 + 10 * (column - 20 if column > 20 else (row + column) % 2)
+                for column in range(41)
+            ]
+            for row in range(41)
+        ],
+    )
+
+
+def test_a_street_on_a_noisy_plain_climbs_little(tmp_path):
+    _write_noisy_plain_beside_a_slope(tmp_path)
+    street = _two_way_road([0.5, 0.05], [0.5, 0.4])
+
+    street.add_elevations(cache_dir=tmp_path)
+
+    # The street crosses 14 steps of the grid. The grid points alone give 7
+    # climbs of 10 m.
+    assert _elevation_changes(street)[0, 1][0] < 70 / 10
+
+
+def test_a_street_on_a_slope_beside_a_noisy_plain_keeps_its_climb(tmp_path):
+    _write_noisy_plain_beside_a_slope(tmp_path)
+    street = _two_way_road([0.5, 0.6], [0.5, 0.9])
+
+    street.add_elevations(cache_dir=tmp_path)
+
+    # From column 24 to column 36, 10 m for each column
+    assert _elevation_changes(street)[0, 1] == (pytest.approx(120), 0)
 
 
 def test_a_metric_of_the_caller_reads_the_elevations_of_an_edge(tmp_path):
@@ -270,8 +311,9 @@ def test_a_void_grid_point_adds_no_climb(tmp_path, void):
 
 
 def test_a_road_beside_the_water_does_not_dive_to_the_sea_floor(tmp_path):
-    # Land at 10 m, and the bed of a fjord at -600 m in column 4, under the road
-    fjord = [[-600 if column == 4 else 10 for column in range(11)]] * 11
+    # Land at 10 m, and the bed of a fjord at -600 m from 0.3 E to 0.5 E, under
+    # the road
+    fjord = [[-600 if 12 <= column <= 20 else 10 for column in range(41)]] * 41
     write_elevation_tile(tmp_path, "N00E000", fjord)
     road = _two_way_road([0.5, 0.2], [0.5, 0.6])
     road.add_elevations(cache_dir=tmp_path)
@@ -283,20 +325,21 @@ def test_a_road_beside_the_water_does_not_dive_to_the_sea_floor(tmp_path):
 
 
 def test_a_sea_node_is_at_0_m_and_a_node_on_a_void_has_no_elevation(tmp_path):
-    # Ground at 50 m, with a void at row 5 and column 3, under the first node
+    # Ground at 50 m, with a void at row 5 and column 3, under the first node.
+    # The third node is 2 grid points from the void.
     ground_with_a_void = [[50] * 11 for _ in range(11)]
     ground_with_a_void[5][3] = VOID
     write_elevation_tile(tmp_path, "N00E000", ground_with_a_void)
     road_and_sea = GeoGraph(
-        graph=[{1: 100}, {0: 100}],
-        nodes=[[0.5, 0.3], [0.5, 0.6]],
+        graph=[{1: 100}, {0: 100}, {}],
+        nodes=[[0.5, 0.3], [0.5, 0.6], [0.5, 0.5]],
         node_mode_table=[{"name": "road"}, {"name": "sea"}],
-        node_mode_ids=[0, 1],
+        node_mode_ids=[0, 1, 0],
     )
 
     elevations = road_and_sea.get_node_elevations(cache_dir=tmp_path)
 
-    assert elevations == [None, 0]
+    assert elevations == [None, 0, 50]
 
 
 def test_the_elevation_of_a_node_reads_the_tile_of_this_node_only(
@@ -405,12 +448,12 @@ def test_a_part_of_a_geograph_keeps_its_bridges(tmp_path):
 
 def test_a_node_inside_a_tunnel_lies_on_the_line_between_its_ends(tmp_path):
     pytest.importorskip("osmium")
-    # Ground that rises 10 m in each column to the east, and a ridge of 1,000 m
-    # in column 4
+    # Ground that rises 5 m in each column to the east, 0.05 degree wide, and a
+    # ridge of 1,000 m at 0.4 E
     write_elevation_tile(
         tmp_path,
         "N00E000",
-        [[1000 if column == 4 else 10 * column for column in range(11)]] * 11,
+        [[1000 if column == 8 else 5 * column for column in range(21)]] * 21,
     )
     # A one-way tunnel, as each tube of a motorway tunnel is, from 0.2 E at
     # 20 m to 0.8 E at 80 m. It is mapped as two ways that meet under the ridge
