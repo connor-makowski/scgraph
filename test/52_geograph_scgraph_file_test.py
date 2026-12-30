@@ -6,7 +6,11 @@ import pickle
 from array import array
 
 import pytest
-from helpers import write_elevation_tile, write_network_of_two_nodes
+from helpers import (
+    write_elevation_tile,
+    write_network_of_points_and_edges,
+    write_network_of_two_nodes,
+)
 
 from scgraph import GeoGraph
 from scgraph.geometry import coordinates
@@ -1236,6 +1240,43 @@ def test_a_part_keeps_the_strongly_connected_components_of_each_travel_profile(
         (edge["origin_id"], edge["destination_id"], edge["travel_profiles"])
         for edge in part.get_edges()
     ] == [(0, 1, ["foot"]), (1, 0, ["foot"])]
+
+
+def _write_street_of_car_and_street_of_foot(path):
+    """Two streets that do not touch, of the class `primary`: only car may take the
+    street of the nodes 0 and 1, and only foot the street of the nodes 2 and 3.
+    """
+    return write_network_of_points_and_edges(
+        path,
+        CAR_AND_FOOT,
+        [(0.0, 0.01 * i) for i in range(4)],
+        [(0, 1, 0b01), (1, 0, 0b01), (2, 3, 0b10), (3, 2, 0b10)],
+        header={"classes": [{"name": "primary", "edge_mode": "road"}]},
+    )
+
+
+def test_a_part_keeps_the_component_of_one_travel_profile_only(tmp_path):
+    path = _write_street_of_car_and_street_of_foot(tmp_path / "a.scgraph")
+
+    part = GeoGraph.load_from_scgraph(path).select(
+        min_node_count_of_component=2
+    )
+
+    assert list(part.external_node_ids) == [0, 1, 2, 3]
+
+
+def test_a_part_of_a_class_and_a_travel_profile_keeps_the_edges_of_both(
+    tmp_path,
+):
+    path = _write_street_of_car_and_street_of_foot(tmp_path / "a.scgraph")
+
+    part = GeoGraph.load_from_scgraph(path).select(
+        classes=["primary"],
+        travel_profiles=["car"],
+        min_node_count_of_component=2,
+    )
+
+    assert list(part.external_node_ids) == [0, 1]
 
 
 def test_a_part_without_roads_has_no_travel_profile(tmp_path):

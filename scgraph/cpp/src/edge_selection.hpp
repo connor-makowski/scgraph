@@ -133,3 +133,17 @@ EdgeSelection select_edges(std::span<const int32_t> node_first_edge_ids,
                            std::span<const int32_t> labels,
                            std::span<const int32_t> edge_first_shape_point_ids,
                            std::span<const uint8_t> edge_has_reversed_shape);
+
+// flag_edges_between_flagged_nodes returns one byte for each edge of a network: 1 when the
+// origin and the destination of the edge are flagged and have the same label, 0 otherwise.
+// `is_node_flagged` holds one byte for each node. `labels` is empty, or holds the label of each
+// node. The function visits the edges of each flagged node once.
+//   Example: in the network of select_edges above, with the road nodes 0 and 1 flagged, the
+//   edges 0 -> 1 and 1 -> 0 get 1, and the five other edges get 0. With labels = [0, 5, 1, 2, 3],
+//   these two edges also get 0.
+// A damaged file throws std::invalid_argument for a wrong first edge id, and std::out_of_range
+// for an edge to a missing node.
+std::vector<uint8_t> flag_edges_between_flagged_nodes(std::span<const int32_t> node_first_edge_ids,
+                                                      std::span<const int32_t> edge_destination_node_ids,
+                                                      std::span<const uint8_t> is_node_flagged,
+                                                      std::span<const int32_t> labels);

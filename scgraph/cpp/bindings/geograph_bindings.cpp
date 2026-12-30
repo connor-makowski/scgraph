@@ -213,6 +213,19 @@ void bind_geograph(nb::module_& m) {
        "edge_first_shape_point_ids, node_runs, edge_runs, shape_point_runs, edges_with_dropped_reverse_edge); explained in scgraph/cpp/src/edge_selection.hpp, "
        "same result as scgraph.network_assembly.edge_selection.select_edges");
 
+    m.def("flag_edges_between_flagged_nodes", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
+                                                 Uint8Array is_node_flagged, std::optional<Int32Array> labels) {
+        return owned_view(flag_edges_between_flagged_nodes(
+            {node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
+            {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)},
+            {is_node_flagged.data(), is_node_flagged.shape(0)},
+            labels ? std::span(labels->data(), labels->shape(0)) : std::span<const int32_t>()));
+    }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("is_node_flagged"),
+       nb::arg("labels") = nb::none(),
+       "One byte for each edge: 1 between two flagged nodes with the same label; explained in "
+       "scgraph/cpp/src/edge_selection.hpp, same result as "
+       "scgraph.network_assembly.edge_selection.flag_edges_between_flagged_nodes");
+
     m.def("compute_weights_from_km", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray lengths_km,
                                           Uint8Array edge_class_ids, Uint8Array node_mode_ids,
                                           DoubleArray class_weights_per_km, DoubleArray hub_weights) {

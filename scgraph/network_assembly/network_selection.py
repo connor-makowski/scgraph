@@ -281,7 +281,8 @@ def select_part(
     part = dict(arrays)
     # The id of a node in the network, which the node keeps in the part. The
     # junctions of step 3 also read it.
-    part.setdefault("external_node_ids", array("q", range(node_count)))
+    if "external_node_ids" not in part:
+        part["external_node_ids"] = array("q", range(node_count))
     # The id of the node mode of each node, in the rows of `node_mode_table`
     part["node_mode_ids"] = node_mode_ids
     with log_step(
@@ -315,7 +316,10 @@ def select_part(
             is_edge_kept = (
                 is_open
                 if is_edge_kept is None
-                else bytes(map(and_, is_edge_kept, is_open))
+                # As one large integer, an array of flags takes one `&`
+                else (
+                    int.from_bytes(is_edge_kept) & int.from_bytes(is_open)
+                ).to_bytes(len(is_open))
             )
         travel_profile_count = len(travel_profile_table or ())
         if is_class_kept is not None:
