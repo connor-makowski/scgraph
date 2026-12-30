@@ -15,7 +15,7 @@ coordinates checks a property of the whole network:
 
 - `every_hub.csv`: each hub with a road connector has a round trip by road to the largest
   component of roads around it;
-- `sea_lanes.csv`: no sea lane crosses land. The file
+- `every_sea_lane.csv`: no sea lane crosses land. The file
   `steps/sea_lane_accepted_crossings.csv` lists the segments that may cross land, such
   as a canal, with their sources.
 

@@ -555,7 +555,7 @@ LANDS = [
     (41.7, -70.6, 41.81, -70.51),
 ]
 CAPE_COD_CANAL = [(41.73225, -70.6305), (41.78125, -70.481)]
-EVERY_SEA_LANE = {"id": "every_sea_lane", "kind": "sea_lanes"}
+EVERY_SEA_LANE = {"id": "every_sea_lane", "kind": "every_sea_lane"}
 
 
 @pytest.fixture
