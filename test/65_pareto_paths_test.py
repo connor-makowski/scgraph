@@ -390,6 +390,18 @@ def test_length_is_a_metric_of_the_pareto_routes():
     ] == [([0, 3], 1, 1)]
 
 
+def test_two_points_of_one_node_have_one_pareto_route_the_straight_line():
+    north_of_node_0, east_of_node_0 = (0.045, 0), (0, 0.045)
+
+    results = _example_geograph().get_pareto_routes(
+        north_of_node_0, east_of_node_0, ["hours", "euros"]
+    )
+
+    assert [result["coordinate_path"] for result in results] == [
+        [north_of_node_0, east_of_node_0]
+    ]
+
+
 @pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("reduction_rule", ["star_triangle", "pass_through"])
 @pytest.mark.parametrize(
