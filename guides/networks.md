@@ -279,8 +279,6 @@ main_europe = europe.select(
 
 **`select` or a metric.** `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops the edges of another class, also the connectors between a rail terminal and its line. To route a freight train on the main lines only, close the other classes in a metric:
 
-**A long trip with less memory.** The first route in a metric prepares a graph of the whole network, and the geograph keeps it. So the memory grows with the size of the network and with the number of metrics. A trip across a continent changes little without the secondary roads: the code above drops them. Give `travel_profiles` too, with the travel profile of your trip only. Keep the secondary roads for a trip inside a region, and for a bike.
-
 ```py
 rail = GeoGraph.load_geograph("world_rail").select(bbox=(43.0, -2.0, 54.0, 12.0))
 rail.create_metric(
@@ -295,9 +293,24 @@ milan = {"latitude": 45.46, "longitude": 9.19}
 route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hours")
 ```
 
+**A long trip with less memory.** The first route in a metric prepares a graph of the whole network, and the geograph keeps it. So the memory grows with the size of the network and with the number of metrics. A trip across a continent changes little without the secondary roads: `main_europe` above does not hold them. Give `travel_profiles` too, with the travel profile of your trip only. Keep the secondary roads for a trip inside a region, and for a bike.
+
 `select(travel_profiles=[name])` gives the network of one travel profile. [*The Travel Profiles*](#the-travel-profiles) below gives the rules of a network of several travel profiles.
 
-**A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
+**A part for each start of a program.** A selection can take several seconds on a large network, and a program that starts again repeats it. Save the part once, and load the file at each start:
+
+```py
+from pathlib import Path
+
+if not Path("france.scgraph").exists():
+    france = GeoGraph.load_geograph("europe").select(bbox=(41.0, -6.0, 52.0, 10.0))
+    france.save_as_scgraph("france.scgraph")
+france = GeoGraph.load_from_scgraph("france.scgraph")
+```
+
+The file holds the data of one network release. After an upgrade of scgraph, delete it to get a part of the new release.
+
+**A part of a file on disk.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
 ```py
 from scgraph.pipelines import derive_network_file

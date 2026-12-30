@@ -41,12 +41,15 @@ edge of the network. Step 4 then takes the part in one pass.
 
 1. Keep the node modes. A node of a kept node mode is flagged.
 2. Cut by the bbox, by the classes and by the travel profiles. A node of a node mode
-   that the bbox cuts stays flagged when it is inside the bbox. An edge is flagged
-   when its class is one of `classes`, and a travel profile of `travel_profiles` may
-   take it. The access of each edge then names the kept travel profiles only. When
-   the classes drop roads, `keep_paths_to_hubs_and_ferries` also flags the paths to the
-   hubs and to the ferries. The connector of the hub must have a kept class: without
-   `road_connector`, the ports join no road.
+   that the bbox cuts stays flagged when it is inside the bbox. The order of the
+   nodes makes this short: `find_curve_ranges_that_cover` gives the ranges of the curve
+   that hold the bbox, and a binary search in the points of a node mode turns each one
+   into a range of nodes. Only the points of these nodes are compared with the bbox.
+   An edge is flagged when its class is one of `classes`, and a travel profile of
+   `travel_profiles` may take it. The access of each edge then names the kept travel
+   profiles only. When the classes drop roads, `keep_paths_to_hubs_and_ferries` also
+   flags the paths to the hubs and to the ferries. The connector of the hub must have
+   a kept class: without `road_connector`, the ports join no road.
 3. Keep each strongly connected component of at least `min_node_count_of_component`
    nodes, as a read of a source does. `select_edges` gives the graph of the flagged
    nodes and edges, and `keep_strongly_connected_components` finds its components.
@@ -119,12 +122,17 @@ WHAT THE HEADER OF A PART RECORDS
 
 import logging
 from array import array
+from bisect import bisect_left
 from collections.abc import Iterable, Sequence
-from itertools import compress, repeat
+from itertools import repeat
 from math import isnan
-from operator import add, and_
+from operator import add
 
 from scgraph.geometry.coordinates import encode_coordinate, get_units_per_degree
+from scgraph.geometry.hilbert import (
+    find_curve_ranges_that_cover,
+    hilbert_key,
+)
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
@@ -430,17 +438,45 @@ def _flag_nodes_by_node_mode_and_bbox(
     node_points = memoryview(part["node_points"])
     latitudes, longitudes = node_points[0::2], node_points[1::2]
     # The bbox takes the unit of the points: degrees, or int32 units of 1e-7 degree
-    if get_units_per_degree(node_points) != 1:
+    units_per_degree = get_units_per_degree(node_points)
+    if units_per_degree != 1:
         bbox = [encode_coordinate(degrees) for degrees in bbox]
-    is_node_cut = node_mode_ids.translate(
-        bytes(is_node_mode_cut).ljust(256, b"\0")
+    # The ranges come from the rounded bbox, which is the one that the points meet
+    curve_ranges = find_curve_ranges_that_cover(
+        [value / units_per_degree for value in bbox]
     )
-    for node_id in compress(
-        range(len(is_node_kept)), map(and_, is_node_kept, is_node_cut)
-    ):
-        if not is_inside_bbox(latitudes[node_id], longitudes[node_id], bbox):
-            is_node_kept[node_id] = 0
+    first_id = 0
+    for node_mode_id, is_cut in enumerate(is_node_mode_cut):
+        end_id = first_id + node_mode_ids.count(node_mode_id)
+        if is_node_mode_kept[node_mode_id] and is_cut:
+            is_node_kept[first_id:end_id] = bytes(end_id - first_id)
+            for node_ids in _find_node_ranges(
+                latitudes, longitudes, range(first_id, end_id), curve_ranges
+            ):
+                for node_id in node_ids:
+                    is_node_kept[node_id] = is_inside_bbox(
+                        latitudes[node_id], longitudes[node_id], bbox
+                    )
+        first_id = end_id
     return is_node_kept
+
+
+def _find_node_ranges(latitudes, longitudes, node_ids, curve_ranges):
+    """The ranges of the nodes of `node_ids` whose points are in one of
+    `curve_ranges`. `node_ids` is the range of the ids of one node mode, whose nodes
+    are in the order of the Hilbert curve."""
+    units_per_degree = get_units_per_degree(latitudes)
+
+    def find_position(node_id):
+        return hilbert_key(
+            latitudes[node_id] / units_per_degree,
+            longitudes[node_id] / units_per_degree,
+        )
+
+    for first_position, end_position in curve_ranges:
+        first = bisect_left(node_ids, first_position, key=find_position)
+        end = bisect_left(node_ids, end_position, first, key=find_position)
+        yield node_ids[first:end]
 
 
 def _flag_nodes_of_kept_components(

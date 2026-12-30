@@ -1,8 +1,10 @@
 import copy
 import hashlib
 import json
+import math
 import os
 import pickle
+import random
 from array import array
 
 import pytest
@@ -1277,6 +1279,56 @@ def test_a_part_of_a_class_and_a_travel_profile_keeps_the_edges_of_both(
     )
 
     assert list(part.external_node_ids) == [0, 1]
+
+
+def _list_random_boxes(count):
+    """Bounding boxes `(south, west, north, east)` of all sizes. A box can cross
+    longitude 180."""
+    rng = random.Random(0)
+    boxes = []
+    for _ in range(count):
+        south, west = rng.uniform(-90, 90), rng.uniform(-180, 180)
+        side = 10 ** rng.uniform(-1, 2.5)
+        north, east = min(90.0, south + side / 2), west + min(359, side)
+        boxes.append((south, west, north, east - 360 * (east > 180)))
+    return boxes
+
+
+@pytest.mark.parametrize(
+    "bbox",
+    [
+        (-90, -180, 90, 180),
+        (-20, 177, -16, -178),  # Fiji, across longitude 180
+        (45, 5, 45, 5),  # holds no node
+        (0, -math.inf, math.inf, math.inf),  # the northern half
+        *_list_random_boxes(30),
+    ],
+)
+def test_a_part_of_a_bbox_holds_the_same_nodes_as_a_test_of_every_node(bbox):
+    rng = random.Random(1)
+    points = [
+        (rng.uniform(-90, 90), rng.uniform(-180, 180)) for _ in range(3000)
+    ]
+    network = GeoGraph(
+        graph=[{} for _ in points],
+        nodes=points,
+        node_mode_ids=[0] * 2999 + [1],
+        node_mode_table=[{"name": "road"}, {"name": "sea"}],
+    )
+
+    part = network.select(
+        bbox=bbox,
+        node_modes_cut_by_bbox=["road"],
+        min_node_count_of_component=0,
+    )
+
+    # `get_nodes` compares the point of every node with the bbox
+    roads_inside = {
+        (node["latitude"], node["longitude"])
+        for node in network.get_nodes("road", bbox)
+    }
+    sea_node = points[2999]  # the bbox does not cut the node mode `sea`
+    assert {tuple(point) for point in part.nodes} == {*roads_inside, sea_node}
 
 
 def test_a_part_without_roads_has_no_travel_profile(tmp_path):
