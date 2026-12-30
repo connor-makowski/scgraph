@@ -481,7 +481,7 @@ class GeoGraph(
         - The part is not the network file of this geograph: its `scgraph_file` is None
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
-        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
+        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", weight_per_km=1, class_weight_per_km={"rail_branch": None})`
         - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of the world
 
         Optional Arguments:

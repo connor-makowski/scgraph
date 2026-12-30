@@ -339,7 +339,7 @@ def select_part(
         travel_profile_count = len(travel_profile_table or ())
         if is_class_kept is not None:
             kept_node_mode_ids = set(compress(node_mode_ids, is_node_kept))
-            _warn_when_hubs_lose_their_roads(
+            _warn_when_classes_drop_the_road_connectors(
                 metadata["classes"],
                 classes,
                 [node_mode_names[i] for i in sorted(kept_node_mode_ids)],
@@ -622,7 +622,9 @@ def _flag_kept_classes(metadata, classes):
     )
 
 
-def _warn_when_hubs_lose_their_roads(class_table, classes, node_modes):
+def _warn_when_classes_drop_the_road_connectors(
+    class_table, classes, node_modes
+):
     """Warn when the part has roads and hubs, but `classes` drops the connectors between
     them. `node_modes` names the node modes of the part."""
     hub_node_modes = [name for name in node_modes if name in HUB_NODE_MODES]

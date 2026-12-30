@@ -1052,7 +1052,7 @@ def build_roads_with_ports(side):
     the grid is a primary road, and the other lines are secondary roads. A port joins a
     secondary road at one node in 400. The built-in networks have no classes.
 
-    The row *Select the Main Roads* keeps the primary roads and the connectors of the
+    The row *Select the Primary Roads* keeps the primary roads and the connectors of the
     ports, without the secondary roads."""
     from scgraph import GeoGraph
 
