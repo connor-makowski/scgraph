@@ -1003,8 +1003,8 @@ def _flag_nodes_to_keep(graph, arrays_equal_along_chain):
             continue  # `contract_chains` compares the classes itself
         # The kernel compares values of one byte. Two speed limits of two bytes
         # differ when their first bytes or their second bytes differ.
-        for first_byte in range(values.itemsize):
-            bytes_of_values = values.cast("B")[first_byte :: values.itemsize]
+        for byte_index in range(values.itemsize):
+            bytes_of_values = values.cast("B")[byte_index :: values.itemsize]
             flags = bytearray(
                 map(
                     max,
