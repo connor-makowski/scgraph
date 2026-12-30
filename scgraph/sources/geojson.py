@@ -12,6 +12,7 @@ import os
 from collections import Counter
 
 from scgraph.geometry.coordinates import hard_round
+from scgraph.infrastructure.files import write_json
 from scgraph.network_assembly.polylines import PieceArrays, cut_polylines
 from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
 from scgraph.geometry.douglas_peucker import douglas_peucker
@@ -170,19 +171,18 @@ def simplify_geojson(
     )
 
     if isinstance(filename_out, str):
-        with open(filename_out, "w") as f:
-            json.dump(
-                {
-                    "type": "GeometryCollection",
-                    "geometries": [
-                        {
-                            "type": "MultiLineString",
-                            "coordinates": single_multi_line,
-                        }
-                    ],
-                },
-                f,
-            )
+        write_json(
+            filename_out,
+            {
+                "type": "GeometryCollection",
+                "geometries": [
+                    {
+                        "type": "MultiLineString",
+                        "coordinates": single_multi_line,
+                    }
+                ],
+            },
+        )
         logger.info("Wrote %s", filename_out)
     return single_multi_line
 

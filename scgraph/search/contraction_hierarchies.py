@@ -125,6 +125,7 @@ import os
 from heapq import heappush, heappop, heapify
 from math import isfinite
 from collections.abc import Callable
+from scgraph.infrastructure.files import write_json
 from scgraph.search.errors import PathNotFoundError
 from scgraph.search.graph_utils import (
     DEFAULT_SETTLED_LIMIT,
@@ -198,19 +199,18 @@ class CHGraphIO:
             str(key): via_node_id for key, via_node_id in self.shortcuts.items()
         }
 
-        with open(filename, "w") as f:
-            json.dump(
-                {
-                    "type": "CHGraph",
-                    "nodes_count": self.nodes_count,
-                    "ranks": self.ranks,
-                    "forward_graph": self.forward_graph,
-                    "backward_graph": self.backward_graph,
-                    "shortcuts": shortcuts_str,
-                    "original_graph": self.original_graph,
-                },
-                f,
-            )
+        write_json(
+            filename,
+            {
+                "type": "CHGraph",
+                "nodes_count": self.nodes_count,
+                "ranks": self.ranks,
+                "forward_graph": self.forward_graph,
+                "backward_graph": self.backward_graph,
+                "shortcuts": shortcuts_str,
+                "original_graph": self.original_graph,
+            },
+        )
 
     @classmethod
     def load_from_chjson(cls, filename: str | os.PathLike) -> "CHGraph":

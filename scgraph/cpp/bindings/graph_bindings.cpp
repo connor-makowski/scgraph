@@ -1267,11 +1267,7 @@ NB_MODULE(cpp, m) {
             d["shortcuts"] = shortcuts_str;
             d["original_graph"] = self.get_original_graph();
 
-            nb::module_ json = nb::module_::import_("json");
-            nb::module_ builtins = nb::module_::import_("builtins");
-            nb::object f = builtins.attr("open")(filename, "w");
-            json.attr("dump")(d, f);
-            f.attr("close")();
+            nb::module_::import_("scgraph.infrastructure.files").attr("write_json")(filename, d);
         }, nb::arg("filename"), "Save the current CHGraph as a JSON file.")
         .def_static("load_from_chjson", [](const nb::object& path) {
             std::string filename = read_file_name(path);
@@ -1446,11 +1442,7 @@ NB_MODULE(cpp, m) {
 
                 d["ch_data"] = ch_data;
 
-                nb::module_ json = nb::module_::import_("json");
-                nb::module_ builtins = nb::module_::import_("builtins");
-                nb::object f = builtins.attr("open")(filename, "w");
-                json.attr("dump")(d, f);
-                f.attr("close")();
+                nb::module_::import_("scgraph.infrastructure.files").attr("write_json")(filename, d);
             }, nb::arg("filename"), "Save the current TNRGraph as a JSON file.")
             .def_static("load_from_tnrjson", [](const nb::object& path) {
                 std::string filename = read_file_name(path);

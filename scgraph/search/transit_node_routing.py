@@ -74,6 +74,7 @@ import os
 from heapq import heappush, heappop, heapify
 from math import isfinite
 from collections.abc import Callable
+from scgraph.infrastructure.files import write_json
 from scgraph.search.contraction_hierarchies import (
     CHGraph,
     _MAX_RATIO_OF_EQUAL_LENGTHS,
@@ -123,26 +124,25 @@ class TNRGraphIO:
             str(key): via_node_id for key, via_node_id in self.shortcuts.items()
         }
 
-        with open(filename, "w") as f:
-            json.dump(
-                {
-                    "type": "TNRGraph",
+        write_json(
+            filename,
+            {
+                "type": "TNRGraph",
+                "nodes_count": self.nodes_count,
+                "transit_nodes": list(self.transit_nodes),
+                "distance_table": dist_table_str,
+                "forward_access_nodes": f_access_str,
+                "backward_access_nodes": b_access_str,
+                "ch_data": {
+                    "ranks": self.ranks,
+                    "forward_graph": self.forward_graph,
+                    "backward_graph": self.backward_graph,
+                    "shortcuts": shortcuts_str,
+                    "original_graph": self.original_graph,
                     "nodes_count": self.nodes_count,
-                    "transit_nodes": list(self.transit_nodes),
-                    "distance_table": dist_table_str,
-                    "forward_access_nodes": f_access_str,
-                    "backward_access_nodes": b_access_str,
-                    "ch_data": {
-                        "ranks": self.ranks,
-                        "forward_graph": self.forward_graph,
-                        "backward_graph": self.backward_graph,
-                        "shortcuts": shortcuts_str,
-                        "original_graph": self.original_graph,
-                        "nodes_count": self.nodes_count,
-                    },
                 },
-                f,
-            )
+            },
+        )
 
     @classmethod
     def load_from_tnrjson(cls, filename: str | os.PathLike) -> "TNRGraph":

@@ -7,6 +7,7 @@ This module is internal.
 """
 
 import hashlib
+import json
 import logging
 import os
 import secrets
@@ -89,7 +90,8 @@ def write_atomically(
         PermissionError: On Windows, a process has mapped `filename`, so the move
             cannot replace it.
     """
-    target = Path(os.path.abspath(filename))
+    # A write through a symbolic link replaces the file that the link names, not the link
+    target = Path(os.path.realpath(filename))
     folder = target.parent if folder is None else Path(folder)
     temporary = folder.joinpath(
         f".{target.name}.{os.getpid()}.{secrets.token_hex(4)}.{suffix}"
@@ -101,6 +103,18 @@ def write_atomically(
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+
+
+def write_json(filename: str | os.PathLike, value: object) -> None:
+    """Write a value to a JSON file. A write that fails leaves the previous file whole.
+
+    Args:
+        filename: The path of the file to write.
+        value: A value that `json.dump` accepts.
+    """
+    with write_atomically(filename, "saving") as temporary:
+        with open(temporary, "x", encoding="utf-8") as file:
+            json.dump(value, file)
 
 
 def create_retry_session() -> requests.Session:

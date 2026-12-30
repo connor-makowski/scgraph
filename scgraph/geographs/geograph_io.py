@@ -10,6 +10,7 @@ from scgraph.infrastructure.argument_checks import (
     check_is_not_string,
     check_node_latitudes,
 )
+from scgraph.infrastructure.files import write_atomically, write_json
 from scgraph.infrastructure.read_only_values import build_read_only_table
 from scgraph.metrics.metric import check_weights
 from scgraph.infrastructure.step_logs import log_step
@@ -161,8 +162,7 @@ def get_line_path(
     geometry = _build_route_geometry(coordinates)
     if filename:
         check_save_path(filename)
-        with open(filename, "w") as f:
-            f.write(json.dumps(geometry))
+        write_json(filename, geometry)
     return geometry
 
 
@@ -253,7 +253,10 @@ class GeoGraphIO:
         # separators are those of `json.dump`, so a geograph without classes
         # and metrics gives the same file as scgraph 3.6.
         intermediate_nodes = self.intermediate_nodes if save_shapes else None
-        with open(filename, "w") as f:
+        with (
+            write_atomically(filename, "saving") as temporary,
+            open(temporary, "x") as f,
+        ):
             f.write(head)
             separator = ""
             if compact:
@@ -366,19 +369,18 @@ class GeoGraphIO:
             extra_kwargs["external_node_ids"] = list(self.external_node_ids)
             extra_kwargs["node_mode_ids"] = list(self.node_mode_ids)
             extra_kwargs["node_mode_table"] = self.node_mode_table
-        with open(filename, "w") as f:
-            json.dump(
-                {
-                    "type": "GeoGraph",
-                    "graph": list(self.graph_object.graph),
-                    "nodes": list(self.nodes),
-                    "default_off_graph_circuity": self.default_off_graph_circuity,
-                    _GRAPHJSON_SNAP_CIRCUITY_KEY: self.default_snap_circuity,
-                    "geograph_units": self.geograph_units,
-                    **extra_kwargs,
-                },
-                f,
-            )
+        write_json(
+            filename,
+            {
+                "type": "GeoGraph",
+                "graph": list(self.graph_object.graph),
+                "nodes": list(self.nodes),
+                "default_off_graph_circuity": self.default_off_graph_circuity,
+                _GRAPHJSON_SNAP_CIRCUITY_KEY: self.default_snap_circuity,
+                "geograph_units": self.geograph_units,
+                **extra_kwargs,
+            },
+        )
 
     def save_as_scgraph(
         self,
@@ -1334,7 +1336,7 @@ class GeoGraphIO:
             if (idx + 1) * 10 // len_routes > idx * 10 // len_routes:
                 logger.info("Routed %d of %d routes", idx + 1, len_routes)
         if filename is not None:
-            json.dump(output, open(filename, "w"))
+            write_json(filename, output)
         return output
 
 
