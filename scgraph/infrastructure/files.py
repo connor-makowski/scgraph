@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -74,7 +75,8 @@ def write_atomically(
 
     A block that fails removes the temporary file, so that a failed write leaves the
     previous `filename` whole and never leaves a part of a file under the name that a
-    later read uses. The block creates the temporary file itself.
+    later read uses. The block creates the temporary file itself. A previous file keeps
+    its permissions.
 
     Args:
         filename: The path of the file to write. Its folder is created if it is
@@ -87,11 +89,15 @@ def write_atomically(
         The path of the temporary file.
 
     Raises:
-        PermissionError: On Windows, a process has mapped `filename`, so the move
-            cannot replace it.
+        PermissionError: `filename` is protected against writing. Or, on Windows, a
+            process has mapped `filename`, so the move cannot replace it.
     """
     # A write through a symbolic link replaces the file that the link names, not the link
     target = Path(os.path.realpath(filename))
+    if target.exists():
+        # The move below replaces a protected file without an error. This raises one,
+        # and changes nothing in the file.
+        open(target, "ab").close()
     folder = target.parent if folder is None else Path(folder)
     temporary = folder.joinpath(
         f".{target.name}.{os.getpid()}.{secrets.token_hex(4)}.{suffix}"
@@ -99,6 +105,8 @@ def write_atomically(
     try:
         yield temporary
         target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            shutil.copymode(target, temporary)
         os.replace(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)

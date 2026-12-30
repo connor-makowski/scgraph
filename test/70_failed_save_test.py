@@ -128,3 +128,28 @@ def test_a_save_through_a_symbolic_link_writes_the_file_that_the_link_names(
 
     assert link.is_symlink()
     assert GeoGraph.load_from_graphjson(network_file).nodes == [(0, 0), (0, 1)]
+
+
+def test_a_save_onto_a_private_file_keeps_it_private(tmp_path):
+    network_file = tmp_path / "network.graphjson"
+    network_file.write_text("previous file")
+    network_file.chmod(0o600)  # only its owner reads it
+    permissions = network_file.stat().st_mode
+
+    GeoGraph(graph=_TWO_NODES, nodes=[[0, 0], [0, 1]]).save_as_graphjson(
+        network_file
+    )
+
+    assert network_file.stat().st_mode == permissions
+
+
+def test_a_save_onto_a_file_protected_against_writing_is_refused(tmp_path):
+    network_file = tmp_path / "network.graphjson"
+    network_file.write_text("previous file")
+    network_file.chmod(0o444)
+    geograph = GeoGraph(graph=_TWO_NODES, nodes=[[0, 0], [0, 1]])
+
+    with pytest.raises(PermissionError):
+        geograph.save_as_graphjson(network_file)
+
+    assert network_file.read_text() == "previous file"
