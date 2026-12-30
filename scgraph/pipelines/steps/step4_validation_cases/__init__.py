@@ -6,14 +6,20 @@ columns `id`, `origin_lat`, `origin_lon`, `destination_lat`, `destination_lon`,
 `reference`, `source`, `tolerance` and `tolerance_reason`. `source` says where
 the reference comes from. A kind adds the columns that its rule reads:
 `reference_back` (road_distances), `landmass` (coverage), `passage` and the four
-`box_` columns (passages), `hub_kind` (hubs). The other columns of a file
-describe the case for a reader. A row is disabled when its id starts with `#`.
+`box_` columns (passages), `hub_kind` (hubs). The optional column `travel_profile`
+names the travel profile that the case checks, such as `truck`. The other columns of a
+file describe the case for a reader. A row is disabled when its id starts with `#`.
+
+Most cases are places. A row of `hubs.csv` without coordinates checks a property of the
+whole network: a trip by road can leave each hub and come back.
 
 A pipeline lists the cases for its network in `VALIDATION = {"cases": [...]}`.
 An entry of this list is one of:
 
 - the id of a case;
 - the name of a kind, which means all the cases of that kind;
+- the name of a kind, a colon and a travel profile, such as `coverage:truck`: the cases
+  of that kind that name no travel profile, for this travel profile;
 - a dictionary that describes a case directly.
 
 A regional pipeline gives `{"cases": {region: [...]}}`, one such list for each
@@ -25,6 +31,7 @@ from scgraph.pipelines.steps.step4_validation_cases.validation import (
     RULES as RULES,
     ValidationResult as ValidationResult,
     find_validation_cases_of_metadata as find_validation_cases_of_metadata,
+    keep_cases_of_travel_profiles as keep_cases_of_travel_profiles,
     load_validation_cases as load_validation_cases,
     validate_network as validate_network,
 )

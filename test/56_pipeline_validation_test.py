@@ -4,10 +4,17 @@ import importlib
 
 import pytest
 
-from helpers import great_circle_km, write_network_of_two_nodes
+from helpers import (
+    great_circle_km,
+    write_network_of_points_and_edges,
+    write_network_of_two_nodes,
+)
 from scgraph import GeoGraph, pipelines
 from scgraph.pipelines import ValidationResult, validate_network
-from scgraph.pipelines.steps.step4_validation_cases import load_validation_cases
+from scgraph.pipelines.steps.step4_validation_cases import (
+    find_validation_cases_of_metadata,
+    load_validation_cases,
+)
 
 # A pipeline with fixed sources lists its validation cases in `VALIDATION`. A
 # case that a pipeline lists by its id must be a row of the files of cases. The
@@ -127,6 +134,64 @@ def test_a_network_of_several_travel_profiles_is_checked_on_the_edges_of_car(
     assert result.is_success
 
 
+@pytest.mark.parametrize(
+    "access_of_the_way_back",
+    [
+        pytest.param(0b01, id="closed in both directions"),
+        pytest.param(0b11, id="closed in one direction"),
+    ],
+)
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            a_case("road_distances", destination=(0, 0.01), reference=1.0),
+            id="a road distance",
+        ),
+        pytest.param(
+            a_case(
+                "hubs", origin=(0, 0.02), hub_kind="airport", reference="road"
+            ),
+            id="an airport",
+        ),
+    ],
+)
+def test_a_case_of_a_truck_fails_when_the_road_is_closed_to_trucks(
+    tmp_path, case, access_of_the_way_back
+):
+    # The road from node 0 to node 1 is open to car (bit 0) only. A connector open
+    # to every travel profile joins node 1 to the airport.
+    network = GeoGraph.load_from_scgraph(
+        write_network_of_points_and_edges(
+            tmp_path / "airport.scgraph",
+            [{"name": "car"}, {"name": "truck"}],
+            [(0, 0), (0, 0.01), (0, 0.02)],
+            [
+                (0, 1, 0b01),
+                (1, 0, access_of_the_way_back),
+                (1, 2, 255),
+                (2, 1, 255),
+            ],
+            lengths=[1.0, 1.0, 1.0, 1.0],
+            header={
+                "classes": [{"name": "primary", "edge_mode": "road"}],
+                "node_modes": [
+                    {"name": "road", "node_count": 2},
+                    {"name": "airport", "node_count": 1},
+                ],
+            },
+        )
+    )
+    cases = [
+        {**case, "id": name, "travel_profile": name}
+        for name in ("car", "truck")
+    ]
+
+    result = validate_network(network, cases)
+
+    assert [failure["id"] for failure in result.failures] == ["truck"]
+
+
 def test_a_road_distance_fails_when_the_road_goes_one_way_only():
     one_way_road = GeoGraph(
         graph=[{1: ROAD_KM}, {}], nodes=[list(WEST_TOWN), list(EAST_TOWN)]
@@ -201,6 +266,16 @@ def test_coverage_fails_when_two_cities_in_a_hundred_have_no_road(two_towns):
         "far_city_0",
         "far_city_1",
     ]
+
+
+def test_a_pipeline_lists_the_cities_of_a_kind_for_a_travel_profile():
+    cities = load_validation_cases({"cases": ["coverage"]})
+    cities_of_a_truck = load_validation_cases({"cases": ["coverage:truck"]})
+
+    assert [case["id"] for case in cities_of_a_truck] == [
+        f"{city['id']}:truck" for city in cities
+    ]
+    assert {case["travel_profile"] for case in cities_of_a_truck} == {"truck"}
 
 
 def test_a_road_distance_is_not_met_by_a_sea_route():
@@ -360,6 +435,63 @@ def test_an_airport_fails_when_its_flight_makes_a_stop():
     )
 
 
+# The case that checks every hub uses a mainland and an island. The mainland has the
+# road nodes 0 to 4 in a line, and an airport at each end of the line. The island has
+# the road nodes 5 and 6, and a port. No road joins the island to the mainland.
+MAINLAND_AND_ISLAND_ROADS = [(0, 1), (1, 2), (2, 3), (3, 4), (5, 6)]
+WEST_AIRPORT, EAST_AIRPORT, PORT_OF_THE_ISLAND = 7, 8, 9
+EVERY_HUB = {"id": "every_hub", "kind": "hubs", "reference": "road"}
+
+
+def mainland_and_island(without=()):
+    """The geograph of the mainland and of the island, without the directions
+    `without` of the roads. A direction is (origin id, destination id)."""
+    links = [
+        *MAINLAND_AND_ISLAND_ROADS,
+        (WEST_AIRPORT, 0),
+        (EAST_AIRPORT, 4),
+        (PORT_OF_THE_ISLAND, 5),
+        (WEST_AIRPORT, EAST_AIRPORT),  # a flight
+    ]
+    graph = [{} for _ in range(10)]
+    for u, v in links + [(v, u) for u, v in links]:
+        if (u, v) not in without:
+            graph[u][v] = 1.0
+    return GeoGraph(
+        graph=graph,
+        nodes=[[0, n] for n in range(5)]
+        + [[5, 0], [5, 1], [0.1, 0], [0.1, 4], [5.1, 0]],
+        node_mode_ids=[0] * 7 + [1, 1, 2],
+        node_mode_table=[{"name": n} for n in ("road", "airport", "port")],
+    )
+
+
+def test_every_hub_passes_when_a_trip_by_road_can_leave_it_and_come_back():
+    result = validate_network(mainland_and_island(), [EVERY_HUB])
+
+    assert result.is_success, result.failures
+
+
+@pytest.mark.parametrize(
+    "closed_roads",
+    [
+        # The west airport keeps the roads between the nodes 0 and 1
+        pytest.param([(2, 1)], id="no road goes to the airport"),
+        pytest.param([(1, 2)], id="no road leaves the airport"),
+        pytest.param([(0, 1), (1, 0)], id="no road at the airport"),
+    ],
+)
+def test_every_hub_fails_when_an_airport_is_cut_from_the_roads(closed_roads):
+    # The flight still joins the west airport to the roads of the east airport
+    network = mainland_and_island(without=closed_roads)
+
+    result = validate_network(network, [EVERY_HUB])
+
+    assert result.failures[0]["error"] == (
+        "1 of 3 hubs cut from the roads: airport at (0.1000, 0.0000)"
+    )
+
+
 def test_a_case_accepts_query_point_dicts_and_keeps_cases_on_the_result(
     two_towns,
 ):
@@ -436,6 +568,34 @@ def test_validate_network_without_cases_filters_by_derived_selection_in_metadata
         and west <= case["destination"][1] <= east
         for case in result.cases
     )
+
+
+def test_a_derived_network_that_a_bbox_cuts_is_not_checked_for_every_hub():
+    # The bbox can cut a road between a hub and the rest of the network
+    metadata = {"pipeline": {"name": "osm_world_multimodal"}}
+    selection = {"node_modes": None, "bbox": [30.0, -10.0, 60.0, 40.0]}
+
+    def list_ids(metadata):
+        cases = find_validation_cases_of_metadata(metadata)
+        return [case["id"] for case in cases]
+
+    assert "every_hub_car" in list_ids(metadata)
+    assert "every_hub_car" not in list_ids({**metadata, "selection": selection})
+
+
+def test_validate_network_without_cases_omits_the_cases_of_a_truck_for_a_network_of_cars(
+    tmp_path,
+):
+    street = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "street.scgraph", [{"name": "car"}], [1, 1]
+        )
+    )
+    street.metadata = {"pipeline": {"name": "osm_world_multimodal"}}
+
+    result = validate_network(street)
+
+    assert {case["travel_profile"] for case in result.cases} == {None, "car"}
 
 
 def test_validate_network_without_cases_refuses_a_part_from_select():
