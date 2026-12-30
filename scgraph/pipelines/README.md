@@ -322,7 +322,7 @@ The cases of Denmark check `car`. The cases of `world_multimodal` also check `tr
 | What the cases check | Travel profiles |
 |---|---|
 | The large cities of a landmass are joined by road | `car`, `truck` |
-| Each port, airport and rail terminal has a round trip by road to the largest group of roads around it | `car`, `truck` |
+| Each port, airport and rail terminal with a road connector has a round trip by road to the largest component of roads around it | `car`, `truck` |
 | Some known routes have the length of a published source | `car`, `truck`, `bike` |
 
 The case `every_sea_lane` of `eurostat_sea_lanes` and of `world_multimodal` checks that no sea

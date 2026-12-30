@@ -207,8 +207,8 @@ def test_every_hub_fails_for_a_truck_when_a_connector_is_closed_to_trucks(
     )
 
     assert result.failures[0]["error"].splitlines() == [
-        "1 of 1 hubs have no round trip by road to the largest group of roads "
-        "around them",
+        "1 of 1 hubs have no round trip by road to the largest component of "
+        "roads around them",
         "- no connector open in both directions: airport at (0.0000, 0.0200)",
     ]
 
@@ -513,8 +513,8 @@ def test_every_hub_passes_when_a_trip_by_road_can_leave_it_and_come_back():
         ),
         pytest.param(
             [(2, 1), (4, 3)],
-            "2 road node(s), joined one way to a group of 2",
-            id="two groups of the same size",
+            "2 road node(s), joined one way to a component of 2",
+            id="two components of the same size",
         ),
     ],
 )
@@ -527,7 +527,7 @@ def test_every_hub_fails_when_an_airport_is_cut_from_the_roads(
     result = validate_network(network, [EVERY_HUB])
 
     lines = result.failures[0]["error"].splitlines()
-    assert lines[-1].startswith(f"- group of {fault}")
+    assert lines[-1].startswith(f"- component of {fault}")
     assert lines[-1].endswith(": airport at (0.1000, 0.0000)")
 
 
@@ -536,6 +536,13 @@ def test_a_case_of_every_hub_refuses_a_field_that_its_rule_does_not_read():
         validate_network(
             mainland_and_island(), [{**EVERY_HUB, "hub_kind": "port"}]
         )
+
+
+def test_a_misspelt_field_of_a_case_gives_a_warning(two_towns):
+    case = a_case("road_distances", reference=ROAD_KM, tolerence=0.01)
+
+    with pytest.warns(UserWarning, match="tolerence"):
+        validate_network(two_towns, [case])
 
 
 # The case that checks every sea lane uses a map of three lands: an island, 22 km wide
