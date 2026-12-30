@@ -11,13 +11,15 @@ Each notebook shows one problem, the same example on scgraph 4.0.0 and on the br
 | [pr_587_climb_on_flat_ground.ipynb](pr_587_climb_on_flat_ground.ipynb) | A street on flat ground climbs less, and some short steep streets are missed |
 | [pr_588_hours_from_speed_limits.ipynb](pr_588_hours_from_speed_limits.ipynb) | The hours of a car, a truck and a bike come from the speed limits (#588), also in the built network of a region (#591) |
 | [pr_589_sea_lanes_around_the_land.ipynb](pr_589_sea_lanes_around_the_land.ipynb) | The sea lanes go around the land, and the build stops when the source of the lanes changes |
+| [pr_598_hubs_without_a_round_trip.ipynb](pr_598_hubs_without_a_round_trip.ipynb) | Of the 13 ports, airports and stations without a round trip by road, ten should get one at the next build (#598, #599), and three keep a known fault |
 
 ## Order of the merges
 
-No two of these pull requests change the same lines in a different way, so Git merges them without a conflict. Three of them are built on another one: #589 on #584, #588 on #586, and #591 on #588.
+No two of these pull requests change the same lines in a different way, so Git merges them without a conflict. Six of them are built on another one: #589 on #584, #599 on #589, #588 on #586, #591 on #588, #595 on #594, and #596 on #595.
 
-1. [#581](https://github.com/connor-makowski/scgraph/pull/581), [#582](https://github.com/connor-makowski/scgraph/pull/582) and [#587](https://github.com/connor-makowski/scgraph/pull/587), in any order
-2. [#584](https://github.com/connor-makowski/scgraph/pull/584), then [#589](https://github.com/connor-makowski/scgraph/pull/589)
+1. [#581](https://github.com/connor-makowski/scgraph/pull/581), [#582](https://github.com/connor-makowski/scgraph/pull/582), [#587](https://github.com/connor-makowski/scgraph/pull/587) and [#598](https://github.com/connor-makowski/scgraph/pull/598), in any order
+2. [#584](https://github.com/connor-makowski/scgraph/pull/584), then [#589](https://github.com/connor-makowski/scgraph/pull/589), then [#599](https://github.com/connor-makowski/scgraph/pull/599)
 3. [#586](https://github.com/connor-makowski/scgraph/pull/586), then [#588](https://github.com/connor-makowski/scgraph/pull/588), then [#591](https://github.com/connor-makowski/scgraph/pull/591)
+4. [#594](https://github.com/connor-makowski/scgraph/pull/594), then [#595](https://github.com/connor-makowski/scgraph/pull/595), then [#596](https://github.com/connor-makowski/scgraph/pull/596)
 
-#587 and #589 both set `PIPELINE_VERSION` to 9 in two pipelines. One new version is enough for release 4.1. A developer who builds a network between the two merges must build it again after the second one.
+#587, #589 and #598 each set `PIPELINE_VERSION` to 9. One new version is enough for release 4.1. A developer who builds a network between these merges must build it again after the last one.
