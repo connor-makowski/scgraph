@@ -1294,27 +1294,62 @@ def _list_random_boxes(count):
     return boxes
 
 
-@pytest.mark.parametrize(
-    "bbox",
-    [
-        (-90, -180, 90, 180),
-        (-20, 177, -16, -178),  # Fiji, across longitude 180
-        (45, 5, 45, 5),  # holds no node
-        (0, -math.inf, math.inf, math.inf),  # the northern half
-        *_list_random_boxes(30),
-    ],
-)
-def test_a_part_of_a_bbox_holds_the_same_nodes_as_a_test_of_every_node(bbox):
+SEA_NODE = 2999
+BOXES = [
+    (-90, -180, 90, 180),
+    (-20, 177, -16, -178),  # Fiji, across longitude 180
+    (45, 5, 45, 5),  # holds no node
+    (0, -math.inf, math.inf, math.inf),  # the northern half
+    *_list_random_boxes(30),
+]
+
+
+def _list_ids_of_roads_inside(points, bbox):
+    """The ids of the road nodes of `_build_random_points` that a bbox holds. The test
+    of each point does not use scgraph."""
+    south, west, north, east = bbox
+    return [
+        node_id
+        for node_id, (latitude, longitude) in enumerate(points)
+        if node_id != SEA_NODE
+        and south <= latitude <= north
+        and (
+            west <= longitude <= east
+            or (west > east and (longitude >= west or longitude <= east))
+        )
+    ]
+
+
+def _build_random_points():
+    """A geograph of 2,999 road nodes and one sea node, without edges, in the order of
+    the call."""
     rng = random.Random(1)
     points = [
         (rng.uniform(-90, 90), rng.uniform(-180, 180)) for _ in range(3000)
     ]
-    network = GeoGraph(
+    return GeoGraph(
         graph=[{} for _ in points],
         nodes=points,
-        node_mode_ids=[0] * 2999 + [1],
+        node_mode_ids=[0] * SEA_NODE + [1],
         node_mode_table=[{"name": "road"}, {"name": "sea"}],
     )
+
+
+def _load_random_points(tmp_path):
+    path = tmp_path / "points.scgraph"
+    _build_random_points().save_as_scgraph(path, coordinate_dtype="int32")
+    return GeoGraph.load_from_scgraph(path)
+
+
+def _add_node_to_random_points(tmp_path):
+    network = _load_random_points(tmp_path)
+    network.add_coord_node((10.0, 10.0), auto_edge=False, node_mode="road")
+    return network
+
+
+@pytest.mark.parametrize("bbox", BOXES)
+def test_a_part_of_a_bbox_holds_the_same_nodes_as_a_test_of_every_node(bbox):
+    network = _build_random_points()
 
     part = network.select(
         bbox=bbox,
@@ -1322,13 +1357,39 @@ def test_a_part_of_a_bbox_holds_the_same_nodes_as_a_test_of_every_node(bbox):
         min_node_count_of_component=0,
     )
 
-    # `get_nodes` compares the point of every node with the bbox
-    roads_inside = {
-        (node["latitude"], node["longitude"])
-        for node in network.get_nodes("road", bbox)
-    }
-    sea_node = points[2999]  # the bbox does not cut the node mode `sea`
-    assert {tuple(point) for point in part.nodes} == {*roads_inside, sea_node}
+    points = list(network.nodes)
+    ids = _list_ids_of_roads_inside(points, bbox)
+    # The bbox does not cut the node mode `sea`
+    assert set(part.nodes) == {points[i] for i in [*ids, SEA_NODE]}
+
+
+# A network of a file has its nodes in the order of the Hilbert curve. A network built
+# from lists, or with a node added, does not have this order.
+@pytest.mark.parametrize(
+    "build_network",
+    [
+        lambda tmp_path: _build_random_points(),
+        _load_random_points,
+        _add_node_to_random_points,
+    ],
+    ids=["from_lists", "from_a_file", "with_a_node_added"],
+)
+def test_get_nodes_gives_the_nodes_of_a_bbox_in_the_order_of_their_ids(
+    build_network, tmp_path
+):
+    network = build_network(tmp_path)
+    points = list(network.nodes)
+    # The border of the last box goes through two nodes
+    boxes = [*BOXES, (*map(min, *points[:2]), *map(max, *points[:2]))]
+
+    ids_by_box = [
+        [node["node_id"] for node in network.get_nodes("road", bbox)]
+        for bbox in boxes
+    ]
+
+    assert ids_by_box == [
+        _list_ids_of_roads_inside(points, bbox) for bbox in boxes
+    ]
 
 
 def test_a_part_without_roads_has_no_travel_profile(tmp_path):
