@@ -768,14 +768,20 @@ def test_a_general_access_tag_does_not_open_a_class_closed_by_default(tmp_path):
     assert edges == {(2, 3), (3, 2)}
 
 
-# The direction of a reversible way changes with the time of day, so a car
-# leaves it out, as in OSRM.
-@pytest.mark.parametrize("oneway", ["reversible", "alternating"])
-def test_a_way_whose_direction_changes_is_left_out(tmp_path, oneway):
+# The direction of a reversible way changes with the time of day, so a car leaves it
+# out, as in OSRM. The direction of an alternating way, such as a bridge of one lane
+# with traffic lights, changes often. A car then takes it in both directions.
+@pytest.mark.parametrize(
+    "oneway, edges_of_the_changing_street",
+    [("reversible", set()), ("alternating", {(1, 2), (2, 1)})],
+)
+def test_a_car_takes_an_alternating_way_and_no_reversible_way(
+    tmp_path, oneway, edges_of_the_changing_street
+):
     changing_street = {"highway": "primary", "oneway": oneway}
     open_street = {"highway": "primary"}
     edges = _edges_of_streets(tmp_path, [changing_street, open_street])
-    assert edges == {(2, 3), (3, 2)}
+    assert edges == edges_of_the_changing_street | {(2, 3), (3, 2)}
 
 
 # A bike takes neither class without an access tag
