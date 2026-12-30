@@ -31,7 +31,7 @@ from operator import add, itemgetter, le
 from decimal import ROUND_FLOOR, Context
 from math import cos, inf, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from scgraph.search.errors import PathNotFoundError
 from scgraph.search.graph_utils import (
     BUILTIN_WEIGHT_ONLY_ALGORITHMS,
@@ -246,12 +246,11 @@ def _is_direct_route(
 def _find_direct_pairs(
     snapped_origins: list[_SnappedPoint],
     snapped_destinations: list[_SnappedPoint],
-) -> list[tuple[int, int, float]]:
-    """Return `(origin_index, destination_index, direct_km)` for every pair of
+) -> Iterator[tuple[int, int, float]]:
+    """Yield `(origin_index, destination_index, direct_km)` for every pair of
     points where `get_route` takes the direct straight line instead of the
-    network."""
-    if not snapped_origins or not snapped_destinations:
-        return []
+    network. When all the points share one node, every pair is direct: a list of
+    them would take more memory than the matrix."""
     ordered_destinations = sorted(
         enumerate(snapped_destinations),
         key=lambda item: item[1].coordinates[0],
@@ -264,7 +263,6 @@ def _find_direct_pairs(
         destination_indexes_by_node_id.setdefault(
             destination.node_id, []
         ).append(destination_index)
-    direct_pairs: list[tuple[int, int, float]] = []
     for origin_index, origin in enumerate(snapped_origins):
         origin_latitude, origin_longitude = origin.coordinates
         origin_off_graph_km = origin.off_graph_km
@@ -276,7 +274,7 @@ def _find_direct_pairs(
                 origin.coordinates,
                 snapped_destinations[destination_index].coordinates,
             )
-            direct_pairs.append((origin_index, destination_index, direct_km))
+            yield origin_index, destination_index, direct_km
         # A meridian arc is over 111 km per degree, so only destinations inside
         # this latitude band can be within `origin_off_graph_km`.
         latitude_bound = origin_off_graph_km / 111.0 + 1e-12
@@ -317,10 +315,7 @@ def _find_direct_pairs(
             if _is_direct_route(
                 direct_km, origin_off_graph_km, destination.off_graph_km
             ):
-                direct_pairs.append(
-                    (origin_index, destination_index, direct_km)
-                )
-    return direct_pairs
+                yield origin_index, destination_index, direct_km
 
 
 class GeoGraphUtils:
