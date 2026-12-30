@@ -428,6 +428,24 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **A truck has no size.** A low bridge or a weight limit closes a road only in a build whose `travel_profile_rules` give the size of the truck.
 - **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives these roads only.
 
+**Known faults.** At three hubs of the released networks, a car and a truck can take the roads in one direction only. The route in the other direction uses a flight or a ship, or it does not exist. scgraph gives no warning.
+
+| Hub | Direction without a road |
+|---|---|
+| The airport of Kansai, Japan | To the airport |
+| The port of Dili, Timor-Leste | From Indonesia to the port |
+| The port of Puerto Cabezas, Nicaragua | From the port to the other towns |
+
+The call of `add_coord_edge` below adds the missing road from the mainland to the airport of Kansai. As each edit of a network, it removes the elevations.
+
+```py
+asia = GeoGraph.load_geograph("east_southeast_asia")
+asia.add_coord_edge((34.4150, 135.3009), (34.4428, 135.2533), symmetric=False, edge_class="motorway")
+
+osaka, kansai_airport = (34.6937, 135.5023), (34.4273, 135.2440)
+route = asia.get_route(osaka, kansai_airport, travel_profile="truck", snap_to_node_modes=["road", "airport"])
+```
+
 A network file can hold several travel profiles. For each edge, it holds the travel profiles that may take the edge, in its direction. `load_from_osm` and the OpenStreetMap pipelines build such a network in one read of the file:
 
 - `travel_profile_table` lists the travel profiles of the geograph, one row `{"name": ...}` for each, and `travel_profiles` gives their names.

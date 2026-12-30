@@ -325,10 +325,10 @@ The cases of Denmark check `car`. The cases of `world_multimodal` also check `tr
 | Each port, airport and rail terminal has a round trip by road to the largest group of roads around it | `car`, `truck` |
 | Some known routes have the length of a published source | `car`, `truck`, `bike` |
 
-Three hubs of the world have a known fault: a truck cannot make a round trip by road from the
-airport of Kansai, the port of Dili or the port of Puerto Cabezas. The table
-`scgraph/pipelines/steps/accepted_exceptions.csv` gives the cause of each fault. The validation
-accepts these hubs, so a network release can go on. Their routes by road stay wrong.
+The validation accepts some hubs with a known fault, so that a network release can go on. The guide
+[Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles)
+names them (*Known faults*). The table `scgraph/pipelines/steps/accepted_exceptions.csv` gives the
+cause of each fault.
 
 The case `every_sea_lane` of `eurostat_sea_lanes` and of `world_multimodal` checks that no sea
 lane crosses land. It downloads three maps of Natural Earth (7.5 MB).

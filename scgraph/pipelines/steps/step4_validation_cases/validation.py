@@ -248,17 +248,19 @@ def read_accepted_exceptions(case_id: str) -> dict[tuple, str]:
         }
 
 
-def _find_accepted_places(case_id, places, faults) -> set[tuple]:
+def _find_accepted_places(case_id, places, faults, travel_profile=None) -> set:
     """Return the places of `faults` that the table of the exceptions accepts, and log
     their names. `places` holds each place of the network that the rule of the case
-    judged. Log a warning for a row whose place has no fault: it is no longer needed.
-    A row whose place is not in the network gives no message."""
+    judged. Log a warning for a place of the table that is in the network and has no
+    fault for `travel_profile`. Another travel profile can still have the fault.
+    """
     names = read_accepted_exceptions(case_id)
     accepted = names.keys() & faults
+    case = f"{case_id} for {travel_profile}" if travel_profile else case_id
     if accepted:
-        logger.info("%s accepts %s", case_id, sorted(map(names.get, accepted)))
+        logger.info("%s accepts %s", case, sorted(map(names.get, accepted)))
     for place in (names.keys() & places) - accepted:
-        logger.warning("%s: row %s is no longer needed", case_id, names[place])
+        logger.warning("%s finds no fault at %s", case, names[place])
     return accepted
 
 
@@ -422,7 +424,11 @@ def _check_roads_of_hubs(network, case, point=None) -> str | None:
     accepted = set()
     if point is None:
         accepted = _find_accepted_places(
-            "every_hub", place_of_hub.values(), map(place_of_hub.get, failed)
+            "every_hub",
+            place_of_hub.values(),
+            map(place_of_hub.get, failed),
+            case.get("travel_profile")
+            or next(iter(network.travel_profiles), None),
         )
     places = defaultdict(list)  # the hubs to report, by group of roads
     for hub_id in failed:
@@ -899,7 +905,8 @@ def validate_network(
     kinds. A row is a correct place, such as a canal that the maps do not show, or a known
     fault: a truck cannot reach the airport of Kansai by road. The column `source` says
     which. The function logs the names of the exceptions that it uses. It logs a warning
-    when a row is no longer needed, because the network has its place without a fault.
+    when the network has the place of a row without a fault for the travel profile of the
+    case. The row is no longer needed when no travel profile has the fault.
 
     The kind `sea_lanes` downloads three maps of Natural Earth (7.5 MB). For the lanes of
     the world, it takes about 30 s and 600 MB of memory. It also needs the shapes of the
