@@ -40,7 +40,7 @@ the lanes of Eurostat SeaRoute (EUPL-1.2) and the maps of Natural Earth (public 
 
 import csv
 import math
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -100,6 +100,38 @@ def read_sea_lane_corrections() -> dict[tuple, list[list[float]]]:
         corrections[start, end] = points
         corrections[end, start] = points[::-1]
     return corrections
+
+
+def check_corrections_are_used(corrections: dict, points: Set) -> None:
+    """Check that the lanes have the segments that `corrections` correct. A corrected
+    segment that no lane has, while one of its two ends is still a point of the lanes,
+    shows that the source of the lanes changed. The lane can then cross land again.
+
+    A source with a few lanes passes, because it has no end of the other segments. The
+    function does not find a segment whose two ends both moved: only the validation case
+    `every_sea_lane` finds it.
+
+    Args:
+        corrections: The corrections, as `read_sea_lane_corrections` returns them.
+        points: The `(latitude, longitude)` points of all the lanes, after their
+            correction. A lane with a corrected segment has its water points.
+
+    Raises:
+        ValueError: The lanes have an end of a corrected segment, and not the segment.
+    """
+    missing = [
+        (start, end)
+        for (start, end), water_points in corrections.items()
+        if start < end  # `corrections` has each segment in both directions
+        and {start, end} & points
+        and not points >= set(map(tuple, water_points))
+    ]
+    if missing:
+        raise ValueError(
+            f"The source of the sea lanes changed: {len(missing)} segment(s) of "
+            f"{CORRECTIONS_FILE.name} are in no lane, such as {missing[0]}. Run "
+            "utils/build_sea_lane_corrections.py"
+        )
 
 
 def correct_sea_lane(

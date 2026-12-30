@@ -2486,6 +2486,17 @@ def test_eurostat_sea_lanes_leads_a_lane_around_the_land_that_it_crosses(
     assert route["length"] == pytest.approx(182.2, abs=1)
 
 
+def test_eurostat_sea_lanes_refuses_a_source_where_a_corrected_segment_moved(
+    tmp_path, sea_lanes_are_the_local_lines, monkeypatch
+):
+    # The lane across the Oshima peninsula, with one end moved by 0.00001 degree
+    lane = [139.4, 41.2, 141.25, 41.90001]
+    monkeypatch.setitem(_FILES, "/lines.gpkg", _sea_gpkg([(lane, None)]))
+
+    with pytest.raises(ValueError, match="build_sea_lane_corrections.py"):
+        GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
+
+
 # Eurostat stores a lane that crosses the antimeridian as two lines. One
 # ends at longitude 180 and the other starts at longitude -180.
 def test_eurostat_sea_lanes_joins_a_lane_cut_at_the_antimeridian(

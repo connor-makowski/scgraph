@@ -39,7 +39,7 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 
 The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck. `world_sea` and `world_rail` hold no road, so they have no travel profile.
 
-Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air.
+Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air. A sea route gives a distance, and not a way to navigate.
 
 Distances are in kilometers. `GeoGraph.list_geographs()` lists every network that `load_geograph` takes. For a released network, it gives the numbers of nodes and of edges. It also gives the sizes of the downloads and the date of the newest source data. The [releases page](https://github.com/connor-makowski/scgraph/releases) of the repository shows the files of each network release.
 

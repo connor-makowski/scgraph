@@ -34,6 +34,7 @@ from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.geometry.coordinates import hard_round
 from scgraph.geometry.distances import haversine
 from scgraph.pipelines.steps.step2_sea_lane_corrections import (
+    check_corrections_are_used,
     correct_sea_lane,
     read_sea_lane_corrections,
 )
@@ -43,6 +44,8 @@ PIPELINE_VERSION = 2
 SOURCE_TABLE = [
     {
         "name": "sea_lanes",
+        # A change of this address needs a new run of
+        # utils/build_sea_lane_corrections.py
         "url": "https://raw.githubusercontent.com/eurostat/searoute/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901/modules/core/src/main/resources/marnet/marnet_plus_5km.gpkg",
         "credit": "Eurostat, SeaRoute maritime network (from the Oak Ridge National Laboratory Global Shipping Lane Network, 2000, enriched with AIS-based lines around European coasts)",
         "license": "EUPL-1.2",
@@ -137,6 +140,7 @@ def _read_lane_edges(files, class_ids):
                     )
                 )
                 edge_class_ids.append(class_id)
+    check_corrections_are_used(corrections, node_ids.keys())
     return points, origins, destinations, weights, edge_class_ids
 
 
