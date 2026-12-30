@@ -48,7 +48,7 @@ from scgraph.network_assembly.network_joining import (
     MAX_KM_OF_LAND_CONNECTOR,
     LandConnectorSearch,
     append_edges_with_connectors,
-    list_ends_of_connector,
+    list_edges_of_connector,
 )
 from scgraph.geometry.distances import haversine
 from scgraph.network_model import network_file
@@ -235,7 +235,7 @@ def join_networks_at_hubs(
                 nodes = range(
                     first[mode] + junction.start, first[mode] + junction.stop
                 )
-                for u, v in list_ends_of_connector(h, nodes):
+                for u, v in list_edges_of_connector(h, nodes):
                     line = shape if u == h else shape[::-1]
                     add(u, v, km, line, class_id, access)
     # 2. The flights, airport to airport
@@ -353,7 +353,7 @@ def _build_land_connector(
 
     def connect(hub):
         water_km = ROADSTEAD_WATER_KM if hub.open_roadstead else WATER_KM
-        found = search.find_nodes(
+        found = search.find_junctions(
             hub.point,
             max_km,
             lambda u, km: _measure_water_km(

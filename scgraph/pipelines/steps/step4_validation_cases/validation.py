@@ -238,7 +238,7 @@ def read_accepted_exceptions(case_id: str) -> dict[tuple, str]:
     """Return the places where a case of the whole network accepts what its rule finds,
     from the table `accepted_exceptions.csv`: `{place: name}`. A place is a tuple of
     points `(latitude, longitude)`: the point of a hub, or the two ends of a segment in
-    ascending order. The column `source` says why the place is accepted: the network is
+    ascending order. The column `reason` says why the place is accepted: the network is
     correct there, or it has a known fault."""
     with open(ACCEPTED_EXCEPTIONS_FILE, newline="", encoding="utf-8") as file:
         return {
@@ -465,7 +465,9 @@ def _check_roads_of_hubs(network, case, point=None) -> str | None:
         "largest component of roads around them"
     )
     if accepted:
-        message += f", and {len(failed) - reported} more with a known fault"
+        message += (
+            f", and {len(failed) - reported} more in accepted_exceptions.csv"
+        )
     for (count, count_of_other, _), hubs in sorted(reported_hubs.items()):
         message += (
             f"\n- component of {count} road node(s)"
@@ -950,7 +952,7 @@ def validate_network(
 
     The table `steps/accepted_exceptions.csv` lists the accepted exceptions of these two
     kinds. A row is a correct place, such as a canal that the maps do not show, or a known
-    fault: a truck cannot reach the airport of Kansai by road. The column `source` says
+    fault: a truck cannot reach the airport of Kansai by road. The column `reason` says
     which. The function logs the names of the exceptions that it uses. It logs a warning
     when the network has the place of a row without a fault for the travel profile of the
     case. The row is no longer needed when no travel profile has the fault.

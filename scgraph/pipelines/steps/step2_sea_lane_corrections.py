@@ -30,7 +30,7 @@ gives the two ends of the segment, and `water_points`: the points of a path over
 that go between these two ends. For the segment of the example, 17 points lead the lane
 through the strait, and add 9.7 km to it.
 
-A crossing that stays has a row in `accepted_exceptions.csv`, with its source. An example
+A crossing that stays has a row in `accepted_exceptions.csv`, with its reason. An example
 is the Cape Cod Canal, which the maps of Natural Earth do not show.
 
 `utils/build_sea_lane_corrections.py` writes the table of the corrections. The build of a network only reads

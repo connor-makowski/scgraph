@@ -545,7 +545,7 @@ def test_every_hub_accepts_the_known_fault_of_kansai_and_reports_another_hub():
 
     assert result.failures[0]["error"].splitlines() == [
         "1 of 2 hubs have no round trip by road to the largest component of "
-        "roads around them, and 1 more with a known fault",
+        "roads around them, and 1 more in accepted_exceptions.csv",
         "- no connector open in both directions: port at (34.5000, 135.3000)",
     ]
 

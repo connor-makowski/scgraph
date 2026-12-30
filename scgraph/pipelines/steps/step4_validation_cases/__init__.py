@@ -19,7 +19,7 @@ coordinates checks a property of the whole network:
 
 The file `steps/accepted_exceptions.csv` lists the places that these two cases accept. Its
 column `case` gives the id of the case. A place is a correct lane, such as a canal, or a
-hub with a known fault. The column `source` says which, with the cause.
+hub with a known fault. The column `reason` says which, with the cause.
 
 A pipeline lists the cases for its network in `VALIDATION = {"cases": [...]}`.
 An entry of this list is one of:
