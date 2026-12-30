@@ -165,16 +165,18 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 | A geograph loaded with `load_from_scgraph` from a file that `save_as_scgraph` wrote after `add_elevations` | The save writes them |
 | A part of one of these geographs, from `select` | `select` keeps them |
 
-**The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2370]`. With these values, you can close the roads above 2,000 m in winter, or find the depots below the level of a flood.
+**The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2367]`. With these values, you can close the roads above 2,000 m in winter, or find the depots below the level of a flood.
 
 **The credit.** The elevations come from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. `add_elevations` adds the record of the tiles to the `sources` of `city.metadata`. A save writes it, and `GeoGraph.get_scgraph_info(file)["attribution"]` gives the credit line.
 
 **The limits.**
 
+- The tiles often give the top of the buildings and of the trees, on a grid of about 30 m, with an error of a few metres. `add_elevations` reads the mean of 5 x 5 grid points, which lowers the false climb of flat streets and does not remove it. In the five cities that were measured, the streets on flat ground still climb 5 to 10 m for each km.
+- The mean hides some short steep streets. In five hilly cities, `steepest_grade_percent` finds 64 to 79 % of the km that are steeper than 8 %. And 3 to 8 % of all the km read more than 8 % when they are not. So do not close a street to a vehicle with this value alone.
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
 - A bridge, a tunnel and an edge of the class `shuttle_train` climb in a straight line from one end to the other. A shuttle train carries cars through a long tunnel.
 - The tiles give the bed of the sea under water, so a value below sea level reads 0 m. A road beside a fjord does not dive to its bed, and the few roads below sea level, such as at the Dead Sea, read 0 m.
-- In very steep terrain, a few edges climb more than their road can. In a gorge of the Himalaya, a node reads 3,028 m on the slope, between two neighbours that read 1,937 m and 2,088 m on the road.
+- In very steep terrain, a few edges climb more than their road can. In a gorge of the Himalaya, a node reads 3,001 m on the slope, between two neighbours that read 1,950 m and 2,111 m on the road.
 - An edit of the network removes the elevations with a `UserWarning`. It also removes each metric whose `edge_weight_fn` read them. Call `add_elevations` again after the edits, then create the metric again. The call reads the tiles again, and downloads the ones that the cache does not hold.
 
 The docstring of [`add_elevations`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.add_elevations) gives the other rules: the bridges, the tunnels and the connectors, the downloads and their size, and the calls offline.
