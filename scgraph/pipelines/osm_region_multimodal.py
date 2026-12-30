@@ -200,7 +200,7 @@ from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 8
+PIPELINE_VERSION = 9
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = (
