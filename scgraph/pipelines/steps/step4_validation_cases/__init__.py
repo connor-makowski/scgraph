@@ -1,7 +1,7 @@
 """
 Internal step that checks a built network against known routes of the real world.
 
-Each built-in case is one row of a CSV file in `cases/`. Every file of places has the
+Each built-in case is one row of a CSV file in `cases/`. A file of cases with two points has the
 columns `id`, `origin_lat`, `origin_lon`, `destination_lat`, `destination_lon`,
 `reference`, `source`, `tolerance` and `tolerance_reason`. `source` says where
 the reference comes from. A kind adds the columns that its rule reads:
@@ -10,11 +10,12 @@ the reference comes from. A kind adds the columns that its rule reads:
 names the travel profile that the case checks, such as `truck`. The other columns of a
 file describe the case for a reader. A row is disabled when its id starts with `#`.
 
-Most cases are places. A row without coordinates checks a property of the whole network:
+Most cases compare the route between two points with a reference. A row without
+coordinates checks a property of the whole network:
 
-- `every_hub.csv`: each hub has a round trip by road to the largest group of roads around
-  it;
-- `sea_lanes.csv`: no sea lane crosses land.
+- `every_hub.csv`: each hub with a road connector has a round trip by road to the largest
+  component of roads around it;
+- `every_sea_lane.csv`: no sea lane crosses land.
 
 The file `steps/accepted_exceptions.csv` lists the places that these two cases accept. Its
 column `case` gives the id of the case. A place is a correct lane, such as a canal, or a
