@@ -121,9 +121,9 @@ longitudes.
 
 MEMORY
 
-A call holds one decompressed tile (25.9 MB), up to `MEANS_KEPT` means of its grid
-points (up to 26 MB), and the groups: 4 bytes for each pair of
-an edge and a tile. The streets of Mexico City (the classes primary, secondary,
+A call holds one decompressed tile (25.9 MB), up to `MAX_COUNT_OF_KEPT_MEANS` means of
+its grid points (up to 26 MB), and the groups: 4 bytes for each pair of an edge and a
+tile. The streets of Mexico City (the classes primary, secondary,
 tertiary and residential of the BBBike extract `MexicoCity`) have 278,928 edges, so
 their groups take 1.1 MB. A call also holds the elevations of the border edges that
 wait for a tile, three float64 arrays of 8 bytes per edge, and 4 bytes of group and 8
@@ -203,10 +203,10 @@ SAMPLE_SPACING_M = 30
 # The mean of a grid point reads 2 grid points on each side of it. A wider square
 # lowers the climb of flat streets more, and hides more of the short steep streets.
 GRID_POINTS_ON_EACH_SIDE = 2
-# The count of means that a call keeps. Samples that follow each other, and the two
+# The highest count of means that a call keeps. Samples that follow each other, and the two
 # directions of a street, read the same grid points. Without the kept means, the step
 # takes about 3 times longer on the streets of Mexico City.
-MEANS_KEPT = 100_000
+MAX_COUNT_OF_KEPT_MEANS = 100_000
 # The record of the tiles, in the form of a row of the `SOURCE_TABLE` of a pipeline.
 # `add_credit_of_elevation_tiles` puts it in the sources of a network with elevations.
 SOURCE = {
@@ -781,7 +781,7 @@ def _make_mean_reader(
     from its row and its column: the mean of the square of 5 x 5 grid points around
     it. It gives None for a void."""
 
-    @functools.lru_cache(maxsize=MEANS_KEPT)
+    @functools.lru_cache(maxsize=MAX_COUNT_OF_KEPT_MEANS)
     def read_mean(row, column):
         if not VOID < grid[row * side + column] <= HIGHEST_GROUND_M:
             return None
