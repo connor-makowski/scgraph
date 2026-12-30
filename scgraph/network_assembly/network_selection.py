@@ -44,7 +44,8 @@ edge of the network. Step 4 then takes the part in one pass.
    that the bbox cuts stays flagged when it is inside the bbox. The order of the
    nodes makes this short: `find_curve_ranges_that_cover` gives the ranges of the curve
    that hold the bbox, and a binary search in the points of a node mode turns each one
-   into a range of nodes. Only the points of these nodes are compared with the bbox.
+   into a range of nodes. Only the points of these nodes are compared with the bbox
+   (`find_nodes_inside_bbox`, which `GeoGraph.get_nodes` also calls).
    An edge is flagged when its class is one of `classes`, and a travel profile of
    `travel_profiles` may take it. The access of each edge then names the kept travel
    profiles only. When the classes drop roads, `keep_paths_to_hubs_and_ferries` also
@@ -123,12 +124,16 @@ WHAT THE HEADER OF A PART RECORDS
 import logging
 from array import array
 from bisect import bisect_left
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from itertools import repeat
 from math import isnan
-from operator import add
+from operator import add, and_
 
-from scgraph.geometry.coordinates import encode_coordinate, get_units_per_degree
+from scgraph.geometry.coordinates import (
+    decode_coordinate,
+    encode_coordinate,
+    get_units_per_degree,
+)
 from scgraph.geometry.hilbert import (
     find_curve_ranges_that_cover,
     hilbert_key,
@@ -429,36 +434,65 @@ def _flag_nodes_by_node_mode_and_bbox(
     that the bbox keeps, 0 for another node. The bbox keeps each node of a node mode
     that it does not cut, and each node inside it."""
     node_mode_ids = bytes(part["node_mode_ids"])
+    is_node_mode_whole = [
+        is_kept and (bbox is None or not is_cut)
+        for is_kept, is_cut in zip(is_node_mode_kept, is_node_mode_cut)
+    ]
     # `bytes.translate` gives each node the byte of its node mode, in C
     is_node_kept = bytearray(
-        node_mode_ids.translate(bytes(is_node_mode_kept).ljust(256, b"\0"))
+        node_mode_ids.translate(bytes(is_node_mode_whole).ljust(256, b"\0"))
     )
     if bbox is None:
         return is_node_kept
-    node_points = memoryview(part["node_points"])
+    node_points = part["node_points"]
+    # The bbox takes the precision of the points: int32 points are in units of 1e-7 degree
+    if get_units_per_degree(node_points) != 1:
+        bbox = [
+            decode_coordinate(encode_coordinate(degrees)) for degrees in bbox
+        ]
+    is_node_mode_searched = list(map(and_, is_node_mode_kept, is_node_mode_cut))
+    for node_id in find_nodes_inside_bbox(
+        node_points, node_mode_ids, is_node_mode_searched, bbox
+    ):
+        is_node_kept[node_id] = 1
+    return is_node_kept
+
+
+def find_nodes_inside_bbox(
+    node_points: array | memoryview,
+    node_mode_ids: bytes,
+    is_node_mode_searched: Sequence[bool],
+    bbox: Sequence[float],
+) -> Iterator[int]:
+    """Yield the ids of the nodes of some node modes that are inside a bbox, from the
+    lowest to the highest. Step 2 of the module docstring explains the search.
+
+    Args:
+        node_points: The latitude, then the longitude, of each node, as a network file
+            stores them. The nodes must be in the order of a network file.
+        node_mode_ids: The node mode id of each node.
+        is_node_mode_searched: For each node mode, whether to search its nodes.
+        bbox: `(south, west, north, east)`, in degrees, as in `is_inside_bbox`.
+    """
+    node_points = memoryview(node_points)
     latitudes, longitudes = node_points[0::2], node_points[1::2]
-    # The bbox takes the unit of the points: degrees, or int32 units of 1e-7 degree
     units_per_degree = get_units_per_degree(node_points)
-    if units_per_degree != 1:
-        bbox = [encode_coordinate(degrees) for degrees in bbox]
-    # The ranges come from the rounded bbox, which is the one that the points meet
-    curve_ranges = find_curve_ranges_that_cover(
-        [value / units_per_degree for value in bbox]
-    )
+    curve_ranges = find_curve_ranges_that_cover(bbox)
     first_id = 0
-    for node_mode_id, is_cut in enumerate(is_node_mode_cut):
+    for node_mode_id, is_searched in enumerate(is_node_mode_searched):
         end_id = first_id + node_mode_ids.count(node_mode_id)
-        if is_node_mode_kept[node_mode_id] and is_cut:
-            is_node_kept[first_id:end_id] = bytes(end_id - first_id)
+        if is_searched:
             for node_ids in _find_node_ranges(
                 latitudes, longitudes, range(first_id, end_id), curve_ranges
             ):
                 for node_id in node_ids:
-                    is_node_kept[node_id] = is_inside_bbox(
-                        latitudes[node_id], longitudes[node_id], bbox
-                    )
+                    if is_inside_bbox(
+                        latitudes[node_id] / units_per_degree,
+                        longitudes[node_id] / units_per_degree,
+                        bbox,
+                    ):
+                        yield node_id
         first_id = end_id
-    return is_node_kept
 
 
 def _find_node_ranges(latitudes, longitudes, node_ids, curve_ranges):

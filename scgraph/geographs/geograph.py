@@ -425,26 +425,40 @@ class GeoGraph(
             () if node_mode is None else [node_mode],
             "node_mode",
         )
-        if bbox is None:
-            bbox = (-inf, -inf, inf, inf)
-        network_selection.check_bbox(bbox)
-        nodes = []
-        for node_id, (point, node_mode_id) in enumerate(
-            zip(self.nodes, self.node_mode_ids)
-        ):
-            if node_mode in (
-                None,
-                node_mode_names[node_mode_id],
-            ) and network_selection.is_inside_bbox(point[0], point[1], bbox):
-                nodes.append(
-                    {
-                        "node_id": node_id,
-                        "latitude": point[0],
-                        "longitude": point[1],
-                        "node_mode": node_mode_names[node_mode_id],
-                    }
+        is_node_mode_wanted = [
+            node_mode in (None, name) for name in node_mode_names
+        ]
+        if bbox is not None:
+            network_selection.check_bbox(bbox)
+        if bbox is not None and self._has_nodes_in_order_of_network_file():
+            node_ids = network_selection.find_nodes_inside_bbox(
+                self._read_node_points(),
+                bytes(self.node_mode_ids),
+                is_node_mode_wanted,
+                bbox,
+            )
+            nodes = ((node_id, self.nodes[node_id]) for node_id in node_ids)
+        else:
+            nodes = (
+                (node_id, point)
+                for node_id, point in enumerate(self.nodes)
+                if is_node_mode_wanted[self.node_mode_ids[node_id]]
+                and (
+                    bbox is None
+                    or network_selection.is_inside_bbox(
+                        point[0], point[1], bbox
+                    )
                 )
-        return nodes
+            )
+        return [
+            {
+                "node_id": node_id,
+                "latitude": point[0],
+                "longitude": point[1],
+                "node_mode": node_mode_names[self.node_mode_ids[node_id]],
+            }
+            for node_id, point in nodes
+        ]
 
     def select(
         self,

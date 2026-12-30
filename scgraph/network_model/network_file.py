@@ -358,8 +358,12 @@ def build_header_metadata(
                 f"that name in its 'sources'"
             )
     node_mode_ids = bytes(node_mode_ids)
-    node_counts = [node_mode_ids.count(i) for i in range(len(node_mode_table))]
-    if sum(node_counts) != len(node_mode_ids) or not is_sorted(node_mode_ids):
+    rows = [
+        {**row, "node_count": node_mode_ids.count(node_mode_id)}
+        for node_mode_id, row in enumerate(node_mode_table)
+    ]
+    # Sorted ids of rows are the ids that the counts give
+    if node_mode_ids != bytes(build_node_mode_ids(rows)):
         raise ValueError(
             "node_mode_ids must give each node a row of node_mode_table, and the nodes "
             "must be sorted by node mode"
@@ -368,12 +372,7 @@ def build_header_metadata(
         "crs": CRS,
         "metrics": metric_table or [{"name": "length", "units": "km"}],
         **(
-            {
-                "node_modes": [
-                    {**row, "node_count": node_count}
-                    for row, node_count in zip(node_mode_table, node_counts)
-                ]
-            }
+            {"node_modes": rows}
             if node_mode_table != get_default_node_mode_table()
             else {}
         ),

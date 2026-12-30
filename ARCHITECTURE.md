@@ -758,7 +758,7 @@ The row of a metric by travel profile has a `definition` in place of `off_graph_
     "off_graph_weight_per_km": {"car": 0.0333, "bike": 0.0667}}}
 ```
 
-**The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve. scgraph writes this order and does not check it when it reads a file. `GeoGraph.select` relies on it to find the nodes of a bounding box. A file that another program writes in another order gives a part that lacks some nodes.
+**The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve. scgraph writes this order and does not check it when it reads a file. `GeoGraph.select` and `GeoGraph.get_nodes` rely on it to find the nodes of a bounding box. With a file that another program writes in another order, their result lacks some nodes.
 
 **One node mode.** The file has no `node_modes` only if its one node mode is the row with `name: None` and no other key.
 
