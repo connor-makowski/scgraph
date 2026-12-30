@@ -548,9 +548,17 @@ def _has_limit_below(
     return False
 
 
-def _read_number(value, factor_of_unit):
-    """Return the number of a value such as `7.5 t`, times the factor of its
-    unit. Return None for a value without a number or with another unit."""
+def read_number_with_unit(
+    value: str | None, factor_of_unit: dict[str, float]
+) -> float | None:
+    """Return the number of a tag value such as `7.5 t`, times the factor of its
+    unit. Return None for a value without a number or with another unit.
+
+    Args:
+        value: The value of the tag, or None for a way without the tag.
+        factor_of_unit: The factor of each unit that the value may have. The key
+            `""` is the unit of a number alone.
+    """
     match = _NUMBER_AND_UNIT.fullmatch(value or "")
     if match is None or match[2] not in factor_of_unit:
         return None
@@ -566,12 +574,12 @@ def _read_meters(value):
     if feet_and_inches:
         inches = float(feet_and_inches[2] or 0)
         return int(feet_and_inches[1]) * 0.3048 + inches * 0.0254
-    return _read_number(value, _METERS_IN_UNIT)
+    return read_number_with_unit(value, _METERS_IN_UNIT)
 
 
 def _read_tonnes(value):
     """Return a weight in tonnes, or None (rule 3 of the module docstring)."""
-    return _read_number(value, _TONNES_IN_UNIT)
+    return read_number_with_unit(value, _TONNES_IN_UNIT)
 
 
 # The function that reads a limit tag for each value of a vehicle. Its keys are the

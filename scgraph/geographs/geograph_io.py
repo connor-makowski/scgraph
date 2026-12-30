@@ -325,7 +325,7 @@ class GeoGraphIO:
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
         - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
-        - The format of release 3.6.0 keeps the graph, the nodes and the shapes only. A geograph with classes, with travel profiles, with metrics other than `length`, with elevations or with sources gives a `UserWarning` that names what the file loses. `save_as_scgraph` keeps all of them
+        - The format of release 3.6.0 keeps the graph, the nodes and the shapes only. A geograph with classes, with travel profiles, with speed limits, with metrics other than `length`, with elevations or with sources gives a `UserWarning` that names what the file loses. `save_as_scgraph` keeps all of them
 
         Required Arguments:
 
@@ -395,7 +395,7 @@ class GeoGraphIO:
 
         - Save the current geograph as a binary network file, much faster to load than graphjson
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
-        - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics and the GeoGraph defaults are saved; `default_metric` and `default_travel_profile` are not saved. A metric has its weights in the file, and a metric by travel profile has its definition (see `create_metric`)
+        - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes, the travel profiles and the speed limits of the edges, the metrics and the GeoGraph defaults are saved; `default_metric` and `default_travel_profile` are not saved. A metric has its weights in the file, and a metric by travel profile has its definition (see `create_metric`)
         - The elevations of the nodes and of the edges are saved, if the geograph has them (see `add_elevations`)
         - The nodes are written node mode by node mode, in the order of `node_modes`, and in Hilbert order within each node mode (nodes close on the globe get close ids); the geograph itself is not renumbered, and each node keeps its id in `external_node_ids`
         - A geograph loaded from a network file or from OpenStreetMap already has this order, until an edit adds a node. While its edges and its nodes are not edited, the save writes the arrays that it holds, without a copy
@@ -611,6 +611,7 @@ class GeoGraphIO:
         max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
         min_node_count_of_component: int | None = None,
         load_shapes: bool = True,
+        load_speed_limits: bool = False,
         node_mode: str | None = None,
         lazy: bool = False,
     ) -> "GeoGraph":
@@ -709,6 +710,14 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to keep the shape of each edge, to draw routes
             - Default: True
+        - `load_speed_limits`
+            - Type: bool
+            - What: Whether to keep the speed limit of each edge in its direction, from the tag `maxspeed` of its way. `get_edges` and the function `edge_weight_fn` of `create_metric` then give it in km/h, under the key `speed_limit_kmh`. The guide *Routes by Time, Cost and CO2* makes hours from it
+                - `maxspeed:forward` and `maxspeed:backward` replace `maxspeed` in their direction. A number is in km/h, and `30 mph` is 48.28 km/h
+                - `speed_limit_kmh` is None for a way without the tag, or with a value that is not a number, such as `none`, `signals`, `walk` or `FR:urban`. It is None for a ferry, a railway line or another way without the tag `highway`
+                - The read ignores the limits of one kind of vehicle or of some hours: `maxspeed:hgv` and `maxspeed:conditional`
+            - Default: False: the edges have no key `speed_limit_kmh`
+            - Note: Many roads have no `maxspeed` in OpenStreetMap, so a metric also needs a speed for an edge without a limit
         - `node_mode`
             - Type: str | None
             - What: The name of the node mode of every node, such as `"road"` for the ways of a `way_filter_fn`. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`
@@ -764,6 +773,7 @@ class GeoGraphIO:
                 "not with way_filter_fn"
             )
         check_is_bool(load_shapes, "load_shapes")
+        check_is_bool(load_speed_limits, "load_speed_limits")
         check_node_mode_name(node_mode)
         check_is_bool(lazy, "lazy")
         if lazy:
@@ -782,6 +792,7 @@ class GeoGraphIO:
                     max_km_between_nodes=max_km_between_nodes,
                     min_node_count_of_component=min_node_count_of_component,
                     load_shapes=load_shapes,
+                    load_speed_limits=load_speed_limits,
                     node_mode=node_mode,
                     lazy=False,
                 )
@@ -799,6 +810,7 @@ class GeoGraphIO:
             way_filter_tag_keys=way_filter_tag_keys,
             max_km_between_nodes=max_km_between_nodes,
             min_node_count_of_component=min_node_count_of_component,
+            load_speed_limits=load_speed_limits,
         )
         set_node_mode_name(node_mode_table, node_mode)
         metadata = network_file.build_header_metadata(
@@ -1352,6 +1364,10 @@ def _list_what_graphjson_loses(geograph: "GeoGraph") -> str:
         lost.append("classes")
     if geograph.travel_profile_table:
         lost.append("travel profiles")
+    if geograph._edge_classes.has_array(
+        "edge_speed_limits_in_hundredths_of_kmh"
+    ):
+        lost.append("speed limits")
     if geograph._read_metrics(compute_weights=False):
         lost.append("metrics other than length")
     if geograph.has_elevations:

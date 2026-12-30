@@ -19,7 +19,10 @@ from scgraph.geometry.distances import get_units_per_km
 from scgraph.metrics.metric import (
     Metric,
     ARGUMENTS_OF_DEFINITION_IN_FILE,
+    ARGUMENTS_OF_VEHICLE_SPEED,
+    TIME_UNITS_IN_HOUR,
     MetricDefinition,
+    apply_highest_vehicle_speed,
     copy_weights,
     decode_definition,
     parse_off_graph_weight_per_km,
@@ -31,6 +34,7 @@ from scgraph.metrics.metric import (
     resolve_weights_per_km,
     copy_with_edge_weights,
     check_weights,
+    split_km_by_speed_limit,
 )
 from scgraph.network_model import network_file
 from scgraph.search.graph_utils import check_node_id
@@ -155,6 +159,7 @@ class GeoGraphMetrics:
         self,
         name: str,
         definition: MetricDefinition,
+        units: str | None,
         computing: frozenset[str] = frozenset(),
         records: dict[str, Metric] | None = None,
     ) -> tuple[array | memoryview, float, frozenset[str] | None, bool]:
@@ -220,6 +225,19 @@ class GeoGraphMetrics:
                     edge_class_ids,
                 )
             )
+            time_at_speed_limits = None
+            if definition.share_of_speed_limit is not None:
+                class_weights_per_km = apply_highest_vehicle_speed(
+                    class_weights_per_km, self.class_table, definition, units
+                )
+                lengths, time_at_speed_limits = split_km_by_speed_limit(
+                    lengths,
+                    self._read_values_of_edges(
+                        "edge_speed_limits_in_hundredths_of_kmh"
+                    ),
+                    definition,
+                    units,
+                )
             weights = compute_weights_from_km(
                 node_first_edge_ids,
                 edge_destination_node_ids,
@@ -229,6 +247,10 @@ class GeoGraphMetrics:
                 class_weights_per_km,
                 hub_weights,
             )
+            if time_at_speed_limits is not None:
+                weights = compute_weighted_sum(
+                    [weights, time_at_speed_limits], array("d", [1.0, 1.0])
+                )
         if definition.edge_weights:
             weights = copy_with_edge_weights(
                 weights,
@@ -266,6 +288,7 @@ class GeoGraphMetrics:
             self._compute_weights_from_definition(
                 metric_record.name,
                 metric_record.definition,
+                metric_record.units,
                 computing=next_computing,
             )
         )
@@ -384,7 +407,7 @@ class GeoGraphMetrics:
                     )
                     weights, off_graph_weight_per_km, _, _ = (
                         self._compute_weights_from_definition(
-                            name, definition, records=records
+                            name, definition, record.units, records=records
                         )
                     )
                 else:
@@ -457,6 +480,8 @@ class GeoGraphMetrics:
         edge_weight_fn: Callable | None = None,
         off_graph_weight_per_km: float | dict | None = None,
         edge_weights: dict | None = None,
+        share_of_speed_limit: float | dict | None = None,
+        highest_vehicle_speed_kmh: float | dict | None = None,
         units: str | None = None,
         description: str | None = None,
         lazy: bool = False,
@@ -494,7 +519,16 @@ class GeoGraphMetrics:
             - `edge_weight_fn` and a dict of `weight_per_km` need it
             - When it is None, a number of `weight_per_km` gives this weight, and a sum adds the weights per km of the off-graph legs of its metrics
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
-        - `units`: The units of the weights, as free text
+        - `share_of_speed_limit`: With `weight_per_km` and `units`, the speed of the vehicle on an edge with a speed limit, as a share of this limit: `0.8` is 80 %. It is above 0 and at most 1. The weight of the edge is then the time of its km at this speed, in place of its weight per km. A network has speed limits when `load_from_osm` read it with `load_speed_limits=True`
+            - `units` must be `"h"`, `"min"` or `"s"`: this time is in hours, in minutes or in seconds. Give `weight_per_km` and the other weights in the same unit. For a cost, create a `weighted_sum_of` this metric
+            - An edge without a speed limit has its weight per km: that of its class, else of its edge mode. A class or an edge mode that is closed stays closed
+            - A geograph of two travel profiles or more needs a dictionary with a share for each one: `{"car": 0.8, "truck": 0.8, "bike": None}`. None says that the travel profile ignores the speed limits
+        - `highest_vehicle_speed_kmh`: With `share_of_speed_limit`, the highest speed of the vehicle in km/h, such as `{"car": None, "truck": 85}`. None is for a vehicle without a highest speed
+            - On a road with a speed limit, the speed is `min(share_of_speed_limit * speed limit, highest_vehicle_speed_kmh)`
+            - On a road without a speed limit, the weight of 1 km is the larger of its weight per km and the time of 1 km at the highest speed. A road is an edge of the edge mode `road`, a road connector included
+            - It does not apply where something carries the vehicle: the classes `ferry` and `shuttle_train`, and the other edge modes. These edges keep their weight per km. So does an edge without a class and without a speed limit, because nothing says that it is a road
+            - A weight at a hub is added after this comparison
+        - `units`: The units of the weights, as free text. With `share_of_speed_limit`, one of `"h"`, `"min"` and `"s"`
         - `description`: Where the weights come from, as free text; the text of this call when None
         - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
 
@@ -538,6 +572,8 @@ class GeoGraphMetrics:
             edge_weight_fn=edge_weight_fn,
             off_graph_weight_per_km=off_graph_weight_per_km,
             edge_weights=edge_weights,
+            share_of_speed_limit=share_of_speed_limit,
+            highest_vehicle_speed_kmh=highest_vehicle_speed_kmh,
         )
         replaces_self_in_sum = (
             weighted_sum_of is not None
@@ -559,7 +595,10 @@ class GeoGraphMetrics:
             off_graph_weight_per_km=copy_weights(off_graph_weight_per_km),
             edge_weights=copy_weights(edge_weights),
             available_metrics=available_metrics,
+            share_of_speed_limit=copy_weights(share_of_speed_limit),
+            highest_vehicle_speed_kmh=copy_weights(highest_vehicle_speed_kmh),
         )
+        self._check_vehicle_speed_arguments(definition, units)
         definitions = [
             resolve_definition_for_travel_profile(name, definition, profile)
             for profile in self.travel_profiles or [None]
@@ -606,7 +645,7 @@ class GeoGraphMetrics:
                 resolved_off_graph_weight_per_km,
                 used_metrics,
                 reads_elevations,
-            ) = self._compute_weights_from_definition(name, definition)
+            ) = self._compute_weights_from_definition(name, definition, units)
         # Replacing a metric with a definition that reads its own prior weights
         # detaches the new metric, because the prior version no longer exists.
         if replaces_self_in_sum or (
@@ -791,6 +830,39 @@ class GeoGraphMetrics:
                 "weight_per_km needs lengths in km: the lengths of this "
                 f"geograph are in {self.geograph_units!r}"
             )
+
+    def _check_vehicle_speed_arguments(
+        self, definition: MetricDefinition, units: str | None
+    ) -> None:
+        """Raise a ValueError when an argument of `ARGUMENTS_OF_VEHICLE_SPEED` comes
+        without `weight_per_km`, on a network without speed limits, as one number for
+        two travel profiles or more, or without a unit of time."""
+        has_speed_limits = self._edge_classes.has_array(
+            "edge_speed_limits_in_hundredths_of_kmh"
+        )
+        for argument in ARGUMENTS_OF_VEHICLE_SPEED:
+            speed = getattr(definition, argument)
+            if speed is None:
+                continue
+            is_one_number = not isinstance(speed, Mapping)
+            if definition.weight_per_km is None:
+                need = "weight_per_km: the time of 1 km without a speed limit"
+            elif not has_speed_limits:
+                need = (
+                    "speed limits: load_from_osm(load_speed_limits=True), or "
+                    "build_geograph(pipeline_options={'load_speed_limits': True})"
+                )
+            elif is_one_number and len(self.travel_profiles) > 1:
+                values = dict.fromkeys(self.travel_profiles, speed)
+                need = f"a number or None for each travel profile: {values}"
+            elif units not in TIME_UNITS_IN_HOUR:
+                need = (
+                    "units='h', units='min' or units='s', with weight_per_km in the "
+                    f"same unit: got units={units!r}"
+                )
+            else:
+                continue
+            raise ValueError(f"{argument} needs {need}")
 
     def _check_edge_weight_fn_arguments(
         self,

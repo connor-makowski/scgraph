@@ -3,8 +3,9 @@ rail terminals: `osm_region_multimodal` for the OpenStreetMap planet.
 
 - Distances, node modes, classes, travel profiles, hubs and connectors are
   as in `osm_region_multimodal`.
-- The options are those of `osm_region_multimodal`, without `add_elevations`: the
-  network always has the elevations of its nodes and of its edges. The defaults differ for two
+- The options are those of `osm_region_multimodal`, without `load_speed_limits` and
+  `add_elevations`: the network has no speed limits, and it always has the elevations of
+  its nodes and of its edges. The defaults differ for two
   options: `max_km_between_nodes` is 10, and `min_node_count_of_component` is 1,000.
 - A shortest route in km takes any edge mode. Between two distant places it takes a
   flight, because a flight is a straight line. To compare the edge modes, derive a
@@ -49,7 +50,9 @@ download = regional.download
 
 # The options that a caller may give: keyword parameters of `build`
 OPTIONS = tuple(
-    option for option in regional.OPTIONS if option != "add_elevations"
+    option
+    for option in regional.OPTIONS
+    if option not in ("load_speed_limits", "add_elevations")
 )
 resolve_options = regional.resolve_options
 

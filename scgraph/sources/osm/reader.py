@@ -194,7 +194,10 @@ from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
 from scgraph.network_model.node_modes import build_node_mode_table_from_classes
 from scgraph.network_model.turn_restrictions import forbid_u_turns_in_streets
 from scgraph.geometry.near_nodes import NearNodes
-from scgraph.sources.osm.travel_profiles import get_turn_restriction_kind
+from scgraph.sources.osm.travel_profiles import (
+    get_turn_restriction_kind,
+    read_number_with_unit,
+)
 from scgraph.sources.osm.way_filter import (
     WaySelection,
     build_way_filter,
@@ -223,6 +226,8 @@ OPENSTREETMAP_CREDIT = {
     "license": "ODbL-1.0",
     "license_url": "https://www.openstreetmap.org/copyright",
 }
+# The km/h in each unit of a speed limit. OpenStreetMap writes no unit for km/h.
+_KMH_IN_UNIT = {"": 1, "mph": 1.609344}
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
 
@@ -300,6 +305,30 @@ def _is_bridge_or_tunnel(tags):
     return tags.get("bridge", "no") != "no" or tags.get("tunnel", "no") != "no"
 
 
+def _read_speed_limits(tags):
+    """Return the speed limits of a way forward, then backward, in hundredths of
+    km/h, as a network file holds them. 0 says that the direction has no known limit.
+
+    `maxspeed:forward` and `maxspeed:backward` replace `maxspeed` in their direction.
+    A value that is not a number, such as `none`, `signals` or `FR:urban`, gives no
+    limit. Neither does a number above 655.35 km/h, the largest that two bytes hold.
+    A way without the tag `highway` has no limit: the `maxspeed` of a railway line
+    is a limit for trains.
+
+    Example: `maxspeed=30 mph` and `maxspeed:backward=50` give `(4828, 5000)`.
+    """
+    if "highway" not in tags:
+        return 0, 0
+    limits = []
+    for key in ("maxspeed:forward", "maxspeed:backward"):
+        kmh = read_number_with_unit(
+            tags.get(key, tags.get("maxspeed")), _KMH_IN_UNIT
+        )
+        limit = round(100 * (kmh or 0))
+        limits.append(limit if limit < 1 << 16 else 0)
+    return limits[0], limits[1]
+
+
 def _read_sorted_ids(filename):
     """Return the sorted ids that a file of the work folder holds, 8 bytes each."""
     ids = array("q")
@@ -314,10 +343,19 @@ def locate_ways(
     tag_keys: tuple[str, ...] = (),
     work_dir: str | os.PathLike | None = None,
     class_names: Container[str] = (),
+    load_speed_limits: bool = False,
 ) -> tuple[
     dict[str, SortedIds],
     Iterator[
-        tuple[str, str, WaySelection, list[tuple[int, list[float]]], int, bool]
+        tuple[
+            str,
+            str,
+            WaySelection,
+            list[tuple[int, list[float]]],
+            int,
+            bool,
+            tuple[int, int] | None,
+        ]
     ],
 ]:
     """Locate the ways of `source` that the select functions keep.
@@ -349,18 +387,21 @@ def locate_ways(
             of a way. A pipeline gives the names of
             `scgraph.network_model.edge_classes.CLASS_TABLE`. Empty
             by default: a select function then gives the direction alone.
+        load_speed_limits: Whether to read the speed limits of each way.
 
     Returns:
         `(junctions, polylines)`. `junctions[mode]` holds the OSM ids of the nodes
         where kept ways of the node mode `mode` meet, or where one of them crosses
         itself. `id in junctions[mode]` tests one id. `polylines` is a generator of
-        `(node mode, kind, selection, vertices, way_id, flag)`. `selection` is the
-        `WaySelection` of the way: its direction, its class or None, and its access
-        or None. `vertices` is a list of `(id, [latitude, longitude])`. The pair
+        `(node mode, kind, selection, vertices, way_id, flag, speed_limits)`.
+        `selection` is the `WaySelection` of the way: its direction, its class or
+        None, and its access or None. `vertices` is a list of `(id, [latitude, longitude])`. The pair
         `(selection.direction, vertices)` is a polyline, in the form that
         `cut_polylines` takes. `way_id` is
         the id of the way in the file. `flag` is true for a way on a bridge or in a
-        tunnel. A way is split where one of its nodes is missing from the file.
+        tunnel. `speed_limits` gives the limits of the way forward, then backward, in
+        hundredths of km/h, or None without `load_speed_limits`. A way is split where
+        one of its nodes is missing from the file.
 
     Memory: 8 bytes for each node of each kept way while pass 1 sorts them, then 8
     bytes for each node id that pass 2 looks for, 16 bytes for each node position in
@@ -469,8 +510,11 @@ def locate_ways(
                 class_names=class_names,
             ):
                 flag = _is_bridge_or_tunnel(way.tags)
+                limits = (
+                    _read_speed_limits(way.tags) if load_speed_limits else None
+                )
                 for piece in _split_at_unlocated_nodes(way.nodes):
-                    yield mode, kind, selection, piece, way.id, flag
+                    yield mode, kind, selection, piece, way.id, flag, limits
 
     return junctions, polylines(osmium.NodeLocationsForWays(store))
 
@@ -485,6 +529,7 @@ def build_way_pieces(
     shape_tolerance_meters: float | None = 50,
     ferry_selects: dict[str, Callable] | None = None,
     class_ids: dict[str, int] | None = None,
+    load_speed_limits: bool = False,
 ) -> dict[str, PieceArrays]:
     """Read the ways of `source` that the select functions keep, and cut them into pieces.
 
@@ -503,7 +548,9 @@ def build_way_pieces(
     gave to its way, if it gave one. `class_ids` gives the id of each class that
     a select function may give, as `{name: id}`. None takes the ids of
     `scgraph.network_model.edge_classes.CLASS_TABLE`. A piece keeps the access of its way forward
-    and backward, if the select function gave it. The shape of a piece is
+    and backward, if the select function gave it. With `load_speed_limits`, a piece
+    also keeps the speed limits of its way (`_read_speed_limits`), and a ferry has
+    none. The shape of a piece is
     simplified to within `shape_tolerance_meters`, and None keeps every shape
     point. With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
@@ -545,6 +592,7 @@ def build_way_pieces(
             tag_keys,
             work_dir=work_dir,
             class_names=class_ids,
+            load_speed_limits=load_speed_limits,
         )
         pieces = {
             mode: PieceArrays(shape_tolerance_meters, pieces_dirs[mode])
@@ -553,7 +601,7 @@ def build_way_pieces(
         # The ferries of each node mode, as (class id, flag of a bridge or a
         # tunnel, selection, vertices)
         ferries = {mode: [] for mode in kinds}
-        for mode, kind, selection, vertices, way_id, flag in ways:
+        for mode, kind, selection, vertices, way_id, flag, speed_limits in ways:
             # A way without a class has no row
             class_id = class_ids.get(selection.class_name)
             if kind == "ferries":
@@ -579,6 +627,7 @@ def build_way_pieces(
                     way_id,
                     flag,
                     travel_profile_access=selection.travel_profile_access,
+                    speed_limits=speed_limits,
                 )
         for mode_pieces in pieces.values():
             mode_pieces.flush()
@@ -689,6 +738,7 @@ def build_way_pieces(
                     0,
                     flag,
                     travel_profile_access=access,
+                    speed_limits=(0, 0) if load_speed_limits else None,
                 )
             mode_pieces.flush()
             counts["edges"] = len(edges)
@@ -1095,6 +1145,7 @@ def read_network_arrays(
     way_filter_tag_keys: tuple[str, ...] | None = None,
     max_km_between_nodes: float,
     min_node_count_of_component: int | None,
+    load_speed_limits: bool = False,
 ) -> tuple[dict, list[dict], list[dict] | None, list[dict] | None]:
     """Read the ways of an OpenStreetMap file into the arrays of a network with one
     node mode.
@@ -1123,8 +1174,8 @@ def read_network_arrays(
             `read_travel_profile_table` returns them. With `way_filter_fn`, the
             table has one row, which chooses the turn restrictions only.
         classes, way_filter_fn, way_filter_tag_keys, max_km_between_nodes,
-            min_node_count_of_component: The arguments of `GeoGraph.load_from_osm`,
-            which checks them first.
+            min_node_count_of_component, load_speed_limits: The arguments of
+            `GeoGraph.load_from_osm`, which checks them first.
 
     Returns:
         `(arrays, node_mode_table, class_table, travel_profile_table)`. `arrays`
@@ -1167,6 +1218,7 @@ def read_network_arrays(
         shape_tolerance_meters=None,
         ferry_selects={"ways": select_ferries} if select_ferries else None,
         class_ids=class_ids,
+        load_speed_limits=load_speed_limits,
     )["ways"]
     if not len(pieces.km):
         raise ValueError(

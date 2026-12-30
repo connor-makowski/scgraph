@@ -1627,8 +1627,41 @@ _FILES["/hill.osm"] = b"""<osm version="0.6">
 <node id="1" version="1" lat="0" lon="0"/>
 <node id="2" version="1" lat="0.004" lon="0.0005"/>
 <node id="3" version="1" lat="0" lon="0.001"/>
-<way id="1" version="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/></way>
+<way id="1" version="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/><tag k="maxspeed" v="70"/></way>
 </osm>"""
+
+
+def test_osm_extract_ways_gives_the_speed_limits_that_its_option_asks_for(
+    source, tmp_path
+):
+    pytest.importorskip("osmium")
+    options = {"url": f"{source}/hill.osm", "load_speed_limits": True}
+
+    hill = GeoGraph.build_geograph(
+        "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
+    )
+
+    assert [edge["speed_limit_kmh"] for edge in hill.get_edges()] == [70, 70]
+
+
+def test_the_roads_of_a_region_have_the_speed_limits_that_the_option_asks_for(
+    source, tmp_path, monkeypatch
+):
+    pytest.importorskip("osmium")
+    for name, path in _LOCAL_SOURCES.items():
+        monkeypatch.setitem(
+            find_source(osm_region_multimodal, name), "url", source + path
+        )
+
+    hill = GeoGraph.build_geograph(
+        "osm_region_multimodal",
+        regions=["hill"],
+        pipeline_options={"load_speed_limits": True},
+        cache_dir=tmp_path,
+    )
+
+    roads = hill.get_edges(edge_class="primary")
+    assert [edge["speed_limit_kmh"] for edge in roads] == [70, 70]
 
 
 def test_a_network_built_without_shapes_has_the_elevations_of_its_shapes(
@@ -1738,6 +1771,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "max_km_between_nodes": 2,
         "min_node_count_of_component": None,
         "load_shapes": True,
+        "load_speed_limits": False,
         "add_elevations": False,
     }
     # `osm_region_multimodal` reads the main roads and the ferries by default
@@ -1747,6 +1781,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "classes": sorted(MAIN_ROADS + FERRIES),
         "max_km_between_nodes": 2,
         "min_node_count_of_component": None,
+        "load_speed_limits": False,
         "add_elevations": False,
     }
 
