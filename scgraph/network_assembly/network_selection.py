@@ -121,10 +121,11 @@ WHAT THE HEADER OF A PART RECORDS
 """
 
 import logging
+import warnings
 from array import array
 from bisect import bisect_left
 from collections.abc import Iterable, Sequence
-from itertools import repeat
+from itertools import compress, repeat
 from math import isnan
 from operator import add
 
@@ -136,6 +137,7 @@ from scgraph.geometry.hilbert import (
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
+from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.paths_to_hubs_and_ferries import (
     keep_paths_to_hubs_and_ferries,
 )
@@ -331,6 +333,12 @@ def select_part(
             )
         travel_profile_count = len(travel_profile_table or ())
         if is_class_kept is not None:
+            kept_node_mode_ids = set(compress(node_mode_ids, is_node_kept))
+            _warn_when_hubs_lose_their_roads(
+                metadata["classes"],
+                classes,
+                [node_mode_names[i] for i in sorted(kept_node_mode_ids)],
+            )
             is_edge_kept = keep_paths_to_hubs_and_ferries(
                 part,
                 metadata,
@@ -578,6 +586,26 @@ def _flag_kept_classes(metadata, classes):
         class_id < len(class_names) and class_names[class_id] in classes
         for class_id in range(256)
     )
+
+
+def _warn_when_hubs_lose_their_roads(class_table, classes, node_modes):
+    """Warn when the part has roads and hubs, but `classes` drops the connectors between
+    them. `node_modes` names the node modes of the part."""
+    hub_node_modes = [name for name in node_modes if name in HUB_NODE_MODES]
+    edge_modes = {row["name"]: row["edge_mode"] for row in class_table}
+    if (
+        hub_node_modes
+        and "road_connector" in edge_modes
+        and "road_connector" not in classes
+        and any(edge_modes[name] == "road" for name in classes)
+    ):
+        warnings.warn(
+            "The part has no connector between its roads and its hubs "
+            f"({', '.join(hub_node_modes)}). Add 'road_connector' to `classes`. For "
+            "a part without hubs, also give its node modes, such as "
+            "node_modes=['road'].",
+            stacklevel=4,
+        )
 
 
 def _has_no_road(part, class_table):
