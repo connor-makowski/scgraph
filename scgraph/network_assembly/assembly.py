@@ -98,7 +98,7 @@ A piece is split when one of its edges is a parallel edge. A two-way piece is sp
 both directions. The middle of a piece with `k` shape points is its shape point number
 `k // 2`, counted from 0. The middle of a piece without a shape point is the point
 halfway between its two ends. The new node is at the middle. Each half has the class,
-the access and the direction of the piece. The polyline of a half is the line through its two ends and
+the access, the speed limits and the direction of the piece. The polyline of a half is the line through its two ends and
 its shape points. The two halves share the length of the piece, and its weight in
 each other metric, in proportion to the great-circle lengths of their polylines. The new nodes get the ids below zero and below
 every id of the pieces: -1, then -2, when no piece has a negative id.
@@ -624,6 +624,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
         is_bridge_or_tunnel = flags[i] if len(flags) else None
         access = pieces.travel_profile_access
         access_of_piece = access[2 * i : 2 * i + 2] if len(access) else None
+        speed_limits = pieces.speed_limits[2 * i : 2 * i + 2]
         halves.append(
             pieces.origins[i],
             new_id,
@@ -636,6 +637,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
             is_bridge_or_tunnel,
             first_weights,
             access_of_piece,
+            speed_limits,
         )
         halves.append(
             new_id,
@@ -649,6 +651,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
             is_bridge_or_tunnel,
             [weight - first for weight, first in zip(weights, first_weights)],
             access_of_piece,
+            speed_limits,
         )
     halves.flush()
     return halves
@@ -677,6 +680,8 @@ def build_graph_from_pieces(
         of each edge. It is not an array of a network file: the caller removes it
         when the turn restrictions are applied. `edge_is_bridge_or_tunnel` gives
         the flag of the piece of each edge, when the pieces come from ways.
+        `edge_speed_limits_in_hundredths_of_kmh` gives the speed limit of each edge
+        in its direction, when the pieces have speed limits.
         `metric_<name>` gives the weight of each edge in each metric of the
         `metrics` of the pieces.
 
@@ -730,6 +735,7 @@ def build_graph_from_pieces(
     node_points = array("i", bytes(8 * len(external_node_ids)))
     points, edge_first_shape_point_ids = array("i"), array("i", [0])
     edge_way_ids, edge_is_bridge_or_tunnel = array("q"), array("B")
+    edge_speed_limits = array("H")
     metric_count = len(pieces.metrics)
     metric_weights = [array("d") for _ in pieces.metrics]
     for u in range(len(external_node_ids)):
@@ -745,6 +751,8 @@ def build_graph_from_pieces(
             if len(pieces.is_bridge_or_tunnel):
                 flag = source_pieces.is_bridge_or_tunnel[i]
                 edge_is_bridge_or_tunnel.append(flag)
+            if len(pieces.speed_limits):
+                edge_speed_limits.append(source_pieces.speed_limits[2 * i + b])
             e = source_pieces.ends[4 * i : 4 * i + 4]
             # e holds the points of the two ends of the piece, in the order of the
             # piece. For an edge that goes against the piece, the ends swap.
@@ -780,6 +788,8 @@ def build_graph_from_pieces(
         graph["edge_way_ids"] = edge_way_ids
     if edge_is_bridge_or_tunnel:
         graph["edge_is_bridge_or_tunnel"] = edge_is_bridge_or_tunnel
+    if edge_speed_limits:
+        graph["edge_speed_limits_in_hundredths_of_kmh"] = edge_speed_limits
     for name, weights_of_metric in zip(pieces.metrics, metric_weights):
         graph[f"metric_{name}"] = weights_of_metric
     return graph

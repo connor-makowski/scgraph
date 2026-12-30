@@ -21,7 +21,7 @@ THE OPTIONS
   (https://download.geofabrik.de) publishes an extract for each country and for many
   regions, and BBBike (https://download.bbbike.org/osm/bbbike/) for many cities.
 - `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`,
-  `min_node_count_of_component` and `load_shapes`: the arguments of
+  `min_node_count_of_component`, `load_shapes` and `load_speed_limits`: the arguments of
   `GeoGraph.load_from_osm`, with the same meanings and the same defaults. The
   classes and the travel profiles may come in any order. On the command line a
   value is JSON, so a rule is
@@ -53,8 +53,8 @@ SOURCES AND LIMITS
 - The build takes the memory of `GeoGraph.load_from_osm`: its docstring gives the
   figure. A later call loads the network from the cache.
 - An address with another ending, a name that is not a class, an unknown travel
-  profile or rule, or a `load_shapes` or an `add_elevations` that is not true or false raises an error
-  before any download.
+  profile or rule, or a `load_shapes`, a `load_speed_limits` or an `add_elevations` that is
+  not true or false raises an error before any download.
 """
 
 from collections.abc import Sequence
@@ -84,6 +84,7 @@ OPTIONS = (
     "max_km_between_nodes",
     "min_node_count_of_component",
     "load_shapes",
+    "load_speed_limits",
     "add_elevations",
 )
 
@@ -111,8 +112,8 @@ def resolve_options(options: dict) -> dict:
 
     Raises:
         TypeError: `classes` or `travel_profiles` is a string: a list of names is
-            expected. A rule of a travel profile has the wrong type. `load_shapes`
-            or `add_elevations` is not true or false.
+            expected. A rule of a travel profile has the wrong type. `load_shapes`,
+            `load_speed_limits` or `add_elevations` is not true or false.
         ValueError: The address has another ending. `classes` holds a name that is
             not a class, or names that `GeoGraph.load_from_osm` does not load
             together, such as roads with railway lines. A travel profile or a
@@ -123,7 +124,7 @@ def resolve_options(options: dict) -> dict:
             f"The address of an extract ends with one of {_EXTRACT_SUFFIXES}: "
             f"got {options['url']}"
         )
-    for flag in ("load_shapes", "add_elevations"):
+    for flag in ("load_shapes", "load_speed_limits", "add_elevations"):
         if flag in options:
             check_is_bool(options[flag], flag)
     travel_profile_table = read_travel_profile_table(
@@ -150,6 +151,7 @@ def build(
     max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
     min_node_count_of_component: int | None = None,
     load_shapes: bool = True,
+    load_speed_limits: bool = False,
     add_elevations: bool = False,
     cache_dir: str | None = None,
     offline: bool | None = None,
@@ -160,8 +162,8 @@ def build(
     Args:
         files: The path of the downloaded extract, under the name `extract`.
         travel_profiles, travel_profile_rules, classes, max_km_between_nodes,
-            min_node_count_of_component, load_shapes: The arguments of
-            `GeoGraph.load_from_osm`, with its defaults. `resolve_options` sorts the
+            min_node_count_of_component, load_shapes, load_speed_limits: The arguments
+            of `GeoGraph.load_from_osm`, with its defaults. `resolve_options` sorts the
             classes.
         add_elevations: Whether the build adds the elevations of the nodes and of
             the edges. The build reads the elevations along the shapes of the
@@ -182,6 +184,7 @@ def build(
             classes=classes,
             max_km_between_nodes=max_km_between_nodes,
             min_node_count_of_component=min_node_count_of_component,
+            load_speed_limits=load_speed_limits,
         )
     )
     edge_is_bridge_or_tunnel = arrays.pop("edge_is_bridge_or_tunnel", None)

@@ -119,6 +119,8 @@ NO_CLASS_ID = 255
 # edge_travel_profile_access (optional, with metadata["travel_profiles"]): for each
 # edge, the bits of the travel profiles that may take it, or 255 for every travel
 # profile (`scgraph.network_model.travel_profile_access`).
+# edge_speed_limits_in_hundredths_of_kmh (optional): for each edge, its speed limit in
+# its direction in hundredths of km/h, or 0 for an edge without a limit.
 # edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
 # together): the elevation gain and loss of each edge in decimetres, and the
 # elevation of each node in metres (`GeoGraph.add_elevations`).
@@ -149,6 +151,9 @@ ARRAYS = {
         ("uint8",),
         is_equal_along_chain=True,
         value_without_data=OPEN_TO_EVERY_TRAVEL_PROFILE,
+    ),
+    "edge_speed_limits_in_hundredths_of_kmh": ArrayFormat(
+        "edge", ("uint16",), value_without_data=0
     ),
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
     "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),
@@ -896,6 +901,11 @@ def _check(filename, arrays, metadata, should_check_values=True):
     require(
         "edge_class_ids" not in arrays or len(arrays["edge_class_ids"]) == m,
         "one edge class per edge expected",
+    )
+    require(
+        len(arrays.get("edge_speed_limits_in_hundredths_of_kmh", range(m)))
+        == m,
+        "one speed limit per edge expected",
     )
     # The steepest grades are optional beside the three other elevation arrays
     elevation_names = {name for name in ELEVATION_ARRAYS if name in arrays}

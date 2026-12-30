@@ -179,9 +179,10 @@ class GeoGraphEdges:
     ) -> None:
         # Keep the arrays of the edges of `graph_object` for `_read_edge_arrays`:
         # `node_first_edge_ids`, `edge_destination_node_ids` and the lengths.
-        # `values_of_edges` gives the arrays `edge_class_ids` and
-        # `edge_travel_profile_access` of these edges, by name, when a network
-        # file holds them. `_read_values_of_edges` computes a missing one.
+        # `values_of_edges` gives the arrays `edge_class_ids`,
+        # `edge_travel_profile_access` and `edge_speed_limits_in_hundredths_of_kmh`
+        # of these edges, by name, when a network file holds them.
+        # `_read_values_of_edges` computes a missing one.
         # `arrays_of_loaded_edges` gives the other arrays of these edges that
         # the geograph passes on, by name, such as `edge_is_bridge_or_tunnel`
         # (`load_from_osm`). `elevations` gives the elevation arrays of the
@@ -203,9 +204,9 @@ class GeoGraphEdges:
     def _read_values_of_edges(
         self, array_name: str, edges: list[tuple[int, int]] | None = None
     ) -> array | memoryview | dict[int, int] | None:
-        """Return the value of each edge in the array `edge_class_ids` or
-        `edge_travel_profile_access`, by edge id. Return None for a geograph without
-        classes, or without travel profiles.
+        """Return the value of each edge in an array of `EdgeClasses`, such as
+        `edge_class_ids`, by edge id. Return None for a geograph without this array:
+        without classes, without travel profiles, or without speed limits.
 
         `edges` gives a few edges to read as (origin id, edge id), or None for every
         edge. The array of every edge is computed once and kept until an edit. A read
@@ -215,12 +216,7 @@ class GeoGraphEdges:
             self._read_edge_arrays()
         )
         values = self._values_of_edges.get(array_name)
-        table = (
-            self.class_table
-            if array_name == "edge_class_ids"
-            else self.travel_profile_table
-        )
-        if values is not None or not table:
+        if values is not None or not self._edge_classes.has_array(array_name):
             return values
         if edges is not None:
             return {
@@ -258,6 +254,7 @@ class GeoGraphEdges:
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
         - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric. A metric by travel profile (see `create_metric`) is included only when `travel_profile` is given
         - A geograph with travel profiles (see `travel_profile_table`) also gives `travel_profiles`, the names of the travel profiles that may take the edge in its direction
+        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_kmh`, the speed limit of the edge in its direction, in km/h. It is None for an edge without a known limit
         - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
         node_first_edge_ids, edge_destination_node_ids, _ = (
@@ -322,6 +319,9 @@ class GeoGraphEdges:
         edge_class_ids = self._read_values_of_edges("edge_class_ids", edges)
         edge_access = self._read_values_of_edges(
             "edge_travel_profile_access", edges
+        )
+        edge_speed_limits = self._read_values_of_edges(
+            "edge_speed_limits_in_hundredths_of_kmh", edges
         )
         class_rows_by_id = self._edge_classes.class_rows_by_id
         class_id_to_keep = (
@@ -399,6 +399,11 @@ class GeoGraphEdges:
             }
             for key, values in elevation_values:
                 edge[key] = values[edge_id] / 10
+            if edge_speed_limits is not None:
+                # 0 is the value of an edge without a limit
+                edge["speed_limit_kmh"] = (
+                    edge_speed_limits[edge_id] / 100 or None
+                )
             if travel_profiles:
                 access = edge_access[edge_id]
                 if access not in travel_profiles_by_access:
