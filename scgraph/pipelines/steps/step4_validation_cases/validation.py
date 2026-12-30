@@ -248,18 +248,18 @@ def read_accepted_exceptions(case_id: str) -> dict[tuple, str]:
         }
 
 
-def _find_accepted_places(case_id: str, places: set[tuple]) -> set[tuple]:
-    """Return the places of `places`, where the rule of a case finds a fault, that the
-    table of the exceptions accepts. Log a warning for each other row of the case: the
-    network does not hold its place, or has no fault there any more."""
-    accepted = read_accepted_exceptions(case_id)
-    for place in accepted.keys() - places:
-        logger.warning(
-            "Case %s: the accepted exception %s matches no fault of this network",
-            case_id,
-            accepted[place],
-        )
-    return accepted.keys() & places
+def _find_accepted_places(case_id, places, faults) -> set[tuple]:
+    """Return the places of `faults` that the table of the exceptions accepts, and log
+    their names. `places` holds each place of the network that the rule of the case
+    judged. Log a warning for a row whose place has no fault: it is no longer needed.
+    A row whose place is not in the network gives no message."""
+    names = read_accepted_exceptions(case_id)
+    accepted = names.keys() & faults
+    if accepted:
+        logger.info("%s accepts %s", case_id, sorted(map(names.get, accepted)))
+    for place in (names.keys() & places) - accepted:
+        logger.warning("%s: row %s is no longer needed", case_id, names[place])
+    return accepted
 
 
 # ----------------------------------------------------------------------------
@@ -413,18 +413,20 @@ def _check_roads_of_hubs(network, case, point=None) -> str | None:
     hub_ids = [i for i in groups if point in (None, network.nodes[i])]
     if not hub_ids:
         return "no connector to the road network"
-    # The hubs that fail, each with its point as a place of the accepted exceptions
-    failed = {
-        hub_id: (tuple(round(x, 5) for x in network.nodes[hub_id]),)
-        for hub_id in hub_ids
-        if groups[hub_id][0] < 2 or groups[hub_id][0] <= groups[hub_id][1]
+    # The place of each hub, as in the table of the accepted exceptions
+    place_of_hub = {
+        i: (tuple(round(x, 5) for x in network.nodes[i]),) for i in hub_ids
     }
+    # A group of one road node or less has no round trip
+    failed = [i for i in hub_ids if groups[i][0] <= max(1, groups[i][1])]
     accepted = set()
     if point is None:
-        accepted = _find_accepted_places("every_hub", set(failed.values()))
+        accepted = _find_accepted_places(
+            "every_hub", place_of_hub.values(), map(place_of_hub.get, failed)
+        )
     places = defaultdict(list)  # the hubs to report, by group of roads
-    for hub_id, place in failed.items():
-        if place not in accepted:
+    for hub_id in failed:
+        if place_of_hub[hub_id] not in accepted:
             mode = network.node_modes[network.node_mode_ids[hub_id]]
             latitude, longitude = network.nodes[hub_id]
             # A hub without a connector in both directions is alone in its group
@@ -531,7 +533,7 @@ def _check_sea_lanes(network, case) -> str | None:
     crossings = {
         segment for segment in segments if find_crossing(land_mask, *segment)
     }
-    crossings -= _find_accepted_places("every_sea_lane", crossings)
+    crossings -= _find_accepted_places("every_sea_lane", segments, crossings)
     if crossings:
         return (
             f"{len(crossings)} of {len(segments)} segments cross land: "
@@ -894,12 +896,10 @@ def validate_network(
     `reference`: a field that the rule does not read raises an error.
 
     The table `steps/accepted_exceptions.csv` lists the accepted exceptions of these two
-    kinds. A row is a place where the network is correct, such as a canal that the maps do
-    not show, or a hub with a known fault. The column `source` says which. A known fault
-    is not a correct result: a truck cannot reach the airport of Kansai by road. The message
-    of a failed `every_hub` counts the accepted hubs. The function logs a warning for each row
-    that matches no fault of the network. On the network of a region, this is normal for a
-    place out of the region. On the network of the world, the row is no longer needed.
+    kinds. A row is a correct place, such as a canal that the maps do not show, or a known
+    fault: a truck cannot reach the airport of Kansai by road. The column `source` says
+    which. The function logs the names of the exceptions that it uses. It logs a warning
+    when a row is no longer needed, because the network has its place without a fault.
 
     The kind `sea_lanes` downloads three maps of Natural Earth (7.5 MB). For the lanes of
     the world, it takes about 30 s and 600 MB of memory. It also needs the shapes of the
