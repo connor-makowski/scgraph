@@ -120,3 +120,32 @@ EdgeSelection select_edges(std::span<const int32_t> node_first_edge_ids,
             std::move(node_runs), std::move(edge_runs), std::move(shape_point_runs),
             std::move(edges_with_dropped_reverse_edge)};
 }
+
+std::vector<uint8_t> flag_edges_between_flagged_nodes(std::span<const int32_t> node_first_edge_ids,
+                                                      std::span<const int32_t> edge_destination_node_ids,
+                                                      std::span<const uint8_t> is_node_flagged,
+                                                      std::span<const int32_t> labels) {
+    const int64_t node_count = (int64_t)node_first_edge_ids.size() - 1;
+    const int64_t edge_count = (int64_t)edge_destination_node_ids.size();
+    if (node_count < 0 || (int64_t)is_node_flagged.size() != node_count ||
+        (!labels.empty() && (int64_t)labels.size() != node_count)) {
+        throw std::invalid_argument("one flag and one label per node expected");
+    }
+    std::vector<uint8_t> is_edge_flagged(edge_count, 0);
+    for (int64_t node = 0; node < node_count; ++node) {
+        if (!is_node_flagged[node]) continue;
+        const int64_t first = node_first_edge_ids[node], last = node_first_edge_ids[node + 1];
+        if (first < 0 || first > last || last > edge_count) {
+            throw std::invalid_argument("invalid node_first_edge_ids");
+        }
+        for (int64_t edge = first; edge < last; ++edge) {
+            const int32_t destination_id = edge_destination_node_ids[edge];
+            if (destination_id < 0 || destination_id >= node_count) {
+                throw std::out_of_range("destination id out of range");
+            }
+            is_edge_flagged[edge] =
+                is_node_flagged[destination_id] && (labels.empty() || labels[node] == labels[destination_id]);
+        }
+    }
+    return is_edge_flagged;
+}

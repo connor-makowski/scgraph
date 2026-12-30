@@ -5,7 +5,26 @@ compact area.
 
 The curve has order 16: longitude is scaled to x in [0, 2^16) and latitude to y in [0, 2^16),
 cells of about 600 m by 300 m at the equator. Nodes in the same cell keep their relative order.
+
+THE RANGES OF THE CURVE THAT COVER A BBOX
+
+A bbox is a rectangle `(south, west, north, east)`. Its nodes are not one range of ids, but
+they are in a few ranges, because of a property of the curve. Cut the grid into 4 squares,
+then each square into 4, and so on. The curve visits every cell of such a square before it
+leaves the square. So a square of 128 x 128 cells is one range of 16384 positions, and this
+range starts at a multiple of 16384.
+
+`find_curve_ranges_that_cover` starts with the whole grid. It drops a square outside the
+bbox, and keeps the range of a square inside it. It cuts any other square into 4, down to
+squares of 128 x 128 cells: smaller squares would give more ranges to read, for few nodes
+less. So the ranges hold every point of the bbox, and also some points near its border.
+
+Example: the bbox `(0, 0, 90, 180)` is the north-east quarter of the grid. The curve visits
+the quarters in the order south-west, north-west, north-east, south-east. So the bbox is
+the range from 2 x 4^15 to 3 x 4^15.
 """
+
+from collections.abc import Sequence
 
 __all__ = ["get_hilbert_order"]
 
@@ -13,6 +32,19 @@ CURVE_ORDER = 16
 # Recorded in network files' headers; changing it means raising PIPELINE_VERSION in each
 # scgraph/pipelines/*.py, so that cached builds are built again
 NODE_ORDER = "hilbert"
+# The side, in cells, of the smallest squares of `find_curve_ranges_that_cover`: about
+# 80 km by 40 km at the equator
+SIDE_OF_SMALLEST_SQUARE = 128
+
+
+def _find_cell(latitude, longitude):
+    """The column and the row of the grid cell that holds a point. A point outside the
+    grid takes the closest cell."""
+    side = 1 << CURVE_ORDER
+    return (
+        min(side - 1, max(0, int((longitude + 180.0) / 360.0 * side))),
+        min(side - 1, max(0, int((latitude + 90.0) / 180.0 * side))),
+    )
 
 
 def hilbert_key(
@@ -26,10 +58,8 @@ def hilbert_key(
     `1 << 32 | 5`, which is 4294967301. With the default node mode id 0, the key is
     the position.
     """
-    side = 1 << CURVE_ORDER
-    x = min(side - 1, max(0, int((longitude + 180.0) / 360.0 * side)))
-    y = min(side - 1, max(0, int((latitude + 90.0) / 180.0 * side)))
-    key, s = 0, side >> 1
+    x, y = _find_cell(latitude, longitude)
+    key, s = 0, 1 << CURVE_ORDER - 1
     while s:
         rx = 1 if x & s else 0
         ry = 1 if y & s else 0
@@ -65,3 +95,75 @@ def get_hilbert_order(
         range(len(points)),
         key=lambda i: hilbert_key(*points[i], node_mode_ids[i]),
     )
+
+
+def find_curve_ranges_that_cover(
+    bbox: Sequence[float],
+) -> list[tuple[int, int]]:
+    """Return the ranges of positions on the Hilbert curve that hold every point of a
+    bbox.
+
+    Args:
+        bbox: `(south, west, north, east)`, in degrees. A west larger than the east
+            crosses longitude 180.
+
+    Returns:
+        The ranges, as `(first position, position after the last one)`. They rise, and
+        a gap separates two ranges. The module docstring explains them. A position is
+        the `hilbert_key` of a point.
+    """
+    south, west, north, east = bbox
+    crosses_longitude_180 = west > east
+    # An infinite value has no cell, so it becomes the border of the grid
+    south, north = (min(90.0, max(-90.0, value)) for value in (south, north))
+    west, east = (min(180.0, max(-180.0, value)) for value in (west, east))
+    side_of_grid = 1 << CURVE_ORDER
+    first_x, first_y = _find_cell(south, west)
+    last_x, last_y = _find_cell(north, east)
+    # The first and the last column of each part of the bbox, on both sides of
+    # longitude 180
+    columns_of_parts = (
+        [(0, last_x), (first_x, side_of_grid - 1)]
+        if crosses_longitude_180
+        else [(first_x, last_x)]
+    )
+    ranges = []
+    squares = [(0, 0, side_of_grid, *columns) for columns in columns_of_parts]
+    while squares:
+        x, y, side, first_x, last_x = squares.pop()
+        if (
+            x > last_x
+            or y > last_y
+            or x + side <= first_x
+            or y + side <= first_y
+        ):
+            continue
+        is_inside = (
+            first_x <= x
+            and x + side - 1 <= last_x
+            and first_y <= y
+            and y + side - 1 <= last_y
+        )
+        if is_inside or side == SIDE_OF_SMALLEST_SQUARE:
+            # The position of one cell of the square gives the range of the square
+            position = hilbert_key(
+                (y + 0.5) / side_of_grid * 180.0 - 90.0,
+                (x + 0.5) / side_of_grid * 360.0 - 180.0,
+            )
+            first = position // side**2 * side**2
+            ranges.append((first, first + side**2))
+        else:
+            half = side // 2
+            squares += [
+                (x + dx, y + dy, half, first_x, last_x)
+                for dx in (0, half)
+                for dy in (0, half)
+            ]
+    # Join the ranges that touch
+    joined = []
+    for first, last in sorted(ranges):
+        if joined and first <= joined[-1][1]:
+            joined[-1] = joined[-1][0], max(last, joined[-1][1])
+        else:
+            joined.append((first, last))
+    return joined

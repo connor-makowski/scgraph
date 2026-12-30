@@ -17,7 +17,9 @@ from scgraph.infrastructure.array_checks import is_sorted_from_zero
 
 
 def find_strongly_connected_components_python(
-    node_first_edge_ids: Sequence[int], edge_destination_node_ids: Sequence[int]
+    node_first_edge_ids: Sequence[int],
+    edge_destination_node_ids: Sequence[int],
+    is_edge_flagged: bytes | None = None,
 ) -> tuple[array, array]:
     """Find the strongly connected components of a graph, with Kosaraju's algorithm.
 
@@ -28,6 +30,9 @@ def find_strongly_connected_components_python(
         node_first_edge_ids: For each node, the id of its first edge, and one more
             value at the end: the count of the edges (int32).
         edge_destination_node_ids: The destination id of each edge (int32).
+        is_edge_flagged: One byte for each edge. The search follows only the edges
+            that have a 1, such as the edges that one travel profile may take. None
+            follows every edge.
 
     Returns:
         `(labels, sizes)`. `labels[u]` is the number of the component of node `u`. The
@@ -42,6 +47,14 @@ def find_strongly_connected_components_python(
     ):
         raise ValueError(
             "node_first_edge_ids must rise from 0 to the number of items"
+        )
+    if is_edge_flagged is not None:
+        if len(is_edge_flagged) != len(edge_destination_node_ids):
+            raise ValueError("expected one flag per edge")
+        node_first_edge_ids, edge_destination_node_ids = (
+            build_graph_of_flagged_edges(
+                node_first_edge_ids, edge_destination_node_ids, is_edge_flagged
+            )
         )
     if edge_destination_node_ids and not (
         0 <= min(edge_destination_node_ids)
@@ -137,6 +150,7 @@ def keep_strongly_connected_components(
     node_first_edge_ids: array | memoryview,
     edge_destination_node_ids: array | memoryview,
     min_node_count_of_component: int | None = None,
+    is_edge_flagged: bytes | None = None,
 ) -> tuple[bytes, array | memoryview]:
     """Choose the nodes to keep, by strongly connected component.
 
@@ -151,6 +165,7 @@ def keep_strongly_connected_components(
             component. None keeps only the largest component. Example:
             `osm_world_multimodal` gives 1000, so that an island with roads of its
             own stays in the network.
+        is_edge_flagged: As in `find_strongly_connected_components`.
 
     Returns:
         `(is_node_kept, labels)`. `is_node_kept` holds one byte for each node: 1 for a
@@ -158,7 +173,7 @@ def keep_strongly_connected_components(
         node `u`, kept or not.
     """
     labels, sizes = find_strongly_connected_components(
-        node_first_edge_ids, edge_destination_node_ids
+        node_first_edge_ids, edge_destination_node_ids, is_edge_flagged
     )
     if min_node_count_of_component is None:
         largest = max(range(len(sizes)), key=sizes.__getitem__, default=-1)

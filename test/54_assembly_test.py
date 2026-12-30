@@ -8,7 +8,10 @@ import pytest
 from helpers import great_circle_km, needs_the_cpp_extension
 
 from scgraph.network_assembly import assembly
-from scgraph.network_assembly.edge_selection import select_edges
+from scgraph.network_assembly.edge_selection import (
+    flag_edges_between_flagged_nodes,
+    select_edges,
+)
 from scgraph.geometry.douglas_peucker import simplify_shapes
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.network_assembly.polylines import PieceArrays
@@ -18,6 +21,7 @@ PYTHON = SimpleNamespace(
     **vars(assembly.python),
     simplify_shapes=simplify_shapes,
     select_edges=select_edges,
+    flag_edges_between_flagged_nodes=flag_edges_between_flagged_nodes,
 )
 BACKENDS = {"python": PYTHON}
 if has_cpp():
@@ -238,6 +242,42 @@ def test_strongly_connected_components_groups_nodes_that_reach_each_other(
     # Numbered in the order of their smallest node
     assert list(dict.fromkeys(labels)) == list(range(len(sizes)))
     assert sizes == [labels.count(label) for label in range(len(sizes))]
+
+
+# The nodes 0, 1 and 2 of a street, and its edges 0 -> 1, 1 -> 0, 1 -> 2 and 2 -> 1
+STREET = array("i", [0, 1, 3, 4]), array("i", [1, 0, 2, 1])
+
+
+@both_backends
+def test_the_components_of_flagged_edges_do_not_follow_the_other_edges(backend):
+    without_the_edge_2_to_1 = bytes([1, 1, 1, 0])
+
+    labels, sizes = backend.find_strongly_connected_components(
+        *STREET, without_the_edge_2_to_1
+    )
+
+    assert labels[0] == labels[1] != labels[2]
+    assert [sizes[label] for label in labels] == [2, 2, 1]
+
+
+@both_backends
+@pytest.mark.parametrize(
+    "is_node_flagged, labels, is_edge_flagged",
+    [
+        ([1, 1, 0], None, [1, 1, 0, 0]),
+        ([1, 1, 0], [7, 7, 7], [1, 1, 0, 0]),
+        ([1, 1, 1], [7, 8, 8], [0, 0, 1, 1]),
+        ([0, 0, 1], [7, 7, 7], [0, 0, 0, 0]),
+    ],
+)
+def test_an_edge_between_two_flagged_nodes_with_the_same_label_is_flagged(
+    backend, is_node_flagged, labels, is_edge_flagged
+):
+    flags = backend.flag_edges_between_flagged_nodes(
+        *STREET, bytes(is_node_flagged), labels and array("i", labels)
+    )
+
+    assert list(flags) == is_edge_flagged
 
 
 # A graph of 6 nodes in three components. Node 0 is alone: its one edge goes

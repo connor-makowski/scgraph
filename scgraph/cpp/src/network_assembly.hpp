@@ -220,15 +220,18 @@ struct Components {
     std::vector<int32_t> labels, sizes;
 };
 
+// `is_edge_flagged` holds one byte for each edge, and the search follows the flagged edges only.
+// It is null when the search follows every edge.
 inline Components find_strongly_connected_components(const int32_t* node_first_edge_ids,
                                                      const int32_t* edge_destination_node_ids, int64_t node_count,
-                                                     int64_t edge_count) {
+                                                     int64_t edge_count, const uint8_t* is_edge_flagged) {
     check_first_ids(node_first_edge_ids, node_count, edge_count);
     const int32_t n = static_cast<int32_t>(node_count);
     for (int64_t a = 0; a < edge_count; ++a) {
         if (edge_destination_node_ids[a] < 0 || edge_destination_node_ids[a] >= n)
             throw std::out_of_range("destination id out of range");
     }
+    const auto follows = [is_edge_flagged](int64_t edge) { return !is_edge_flagged || is_edge_flagged[edge]; };
     // Kosaraju: order the nodes by the end of a depth-first search, then search the
     // reverse graph from the last one finished
     std::vector<int32_t> finished;
@@ -246,19 +249,21 @@ inline Components find_strongly_connected_components(const int32_t* node_first_e
                 continue;
             }
             path.back().second = edge + 1;
-            if (!seen[edge_destination_node_ids[edge]]) {
+            if (follows(edge) && !seen[edge_destination_node_ids[edge]]) {
                 seen[edge_destination_node_ids[edge]] = 1;
                 path.push_back({edge_destination_node_ids[edge], node_first_edge_ids[edge_destination_node_ids[edge]]});
             }
         }
     }
     std::vector<int32_t> reverse_start(static_cast<size_t>(n) + 1, 0), reverse(edge_count);
-    for (int64_t a = 0; a < edge_count; ++a) ++reverse_start[edge_destination_node_ids[a] + 1];
+    for (int64_t a = 0; a < edge_count; ++a) {
+        if (follows(a)) ++reverse_start[edge_destination_node_ids[a] + 1];
+    }
     for (int32_t u = 0; u < n; ++u) reverse_start[u + 1] += reverse_start[u];
     std::vector<int32_t> next(reverse_start.begin(), reverse_start.end() - 1);
     for (int32_t u = 0; u < n; ++u) {
         for (int32_t a = node_first_edge_ids[u]; a < node_first_edge_ids[u + 1]; ++a)
-            reverse[next[edge_destination_node_ids[a]]++] = u;
+            if (follows(a)) reverse[next[edge_destination_node_ids[a]]++] = u;
     }
     std::vector<int32_t> component(n, -1), stack;
     int32_t count = 0;

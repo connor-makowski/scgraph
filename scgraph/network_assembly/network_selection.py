@@ -41,12 +41,15 @@ edge of the network. Step 4 then takes the part in one pass.
 
 1. Keep the node modes. A node of a kept node mode is flagged.
 2. Cut by the bbox, by the classes and by the travel profiles. A node of a node mode
-   that the bbox cuts stays flagged when it is inside the bbox. An edge is flagged
-   when its class is one of `classes`, and a travel profile of `travel_profiles` may
-   take it. The access of each edge then names the kept travel profiles only. When
-   the classes drop roads, `keep_paths_to_hubs_and_ferries` also flags the paths to the
-   hubs and to the ferries. The connector of the hub must have a kept class: without
-   `road_connector`, the ports join no road.
+   that the bbox cuts stays flagged when it is inside the bbox. The order of the
+   nodes makes this short: `find_curve_ranges_that_cover` gives the ranges of the curve
+   that hold the bbox, and a binary search in the points of a node mode turns each one
+   into a range of nodes. Only the points of these nodes are compared with the bbox.
+   An edge is flagged when its class is one of `classes`, and a travel profile of
+   `travel_profiles` may take it. The access of each edge then names the kept travel
+   profiles only. When the classes drop roads, `keep_paths_to_hubs_and_ferries` also
+   flags the paths to the hubs and to the ferries. The connector of the hub must have
+   a kept class: without `road_connector`, the ports join no road.
 3. Keep each strongly connected component of at least `min_node_count_of_component`
    nodes, as a read of a source does. `select_edges` gives the graph of the flagged
    nodes and edges, and `keep_strongly_connected_components` finds its components.
@@ -118,16 +121,23 @@ WHAT THE HEADER OF A PART RECORDS
 """
 
 import logging
+import warnings
 from array import array
+from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from itertools import compress, repeat
 from math import isnan
-from operator import add, and_
+from operator import add
 
 from scgraph.geometry.coordinates import encode_coordinate, get_units_per_degree
+from scgraph.geometry.hilbert import (
+    find_curve_ranges_that_cover,
+    hilbert_key,
+)
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
+from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.paths_to_hubs_and_ferries import (
     keep_paths_to_hubs_and_ferries,
 )
@@ -281,7 +291,8 @@ def select_part(
     part = dict(arrays)
     # The id of a node in the network, which the node keeps in the part. The
     # junctions of step 3 also read it.
-    part.setdefault("external_node_ids", array("q", range(node_count)))
+    if "external_node_ids" not in part:
+        part["external_node_ids"] = array("q", range(node_count))
     # The id of the node mode of each node, in the rows of `node_mode_table`
     part["node_mode_ids"] = node_mode_ids
     with log_step(
@@ -315,10 +326,19 @@ def select_part(
             is_edge_kept = (
                 is_open
                 if is_edge_kept is None
-                else bytes(map(and_, is_edge_kept, is_open))
+                # As one large integer, an array of flags takes one `&`
+                else (
+                    int.from_bytes(is_edge_kept) & int.from_bytes(is_open)
+                ).to_bytes(len(is_open))
             )
         travel_profile_count = len(travel_profile_table or ())
         if is_class_kept is not None:
+            kept_node_mode_ids = set(compress(node_mode_ids, is_node_kept))
+            _warn_when_hubs_lose_their_roads(
+                metadata["classes"],
+                classes,
+                [node_mode_names[i] for i in sorted(kept_node_mode_ids)],
+            )
             is_edge_kept = keep_paths_to_hubs_and_ferries(
                 part,
                 metadata,
@@ -426,17 +446,45 @@ def _flag_nodes_by_node_mode_and_bbox(
     node_points = memoryview(part["node_points"])
     latitudes, longitudes = node_points[0::2], node_points[1::2]
     # The bbox takes the unit of the points: degrees, or int32 units of 1e-7 degree
-    if get_units_per_degree(node_points) != 1:
+    units_per_degree = get_units_per_degree(node_points)
+    if units_per_degree != 1:
         bbox = [encode_coordinate(degrees) for degrees in bbox]
-    is_node_cut = node_mode_ids.translate(
-        bytes(is_node_mode_cut).ljust(256, b"\0")
+    # The ranges come from the rounded bbox, which is the one that the points meet
+    curve_ranges = find_curve_ranges_that_cover(
+        [value / units_per_degree for value in bbox]
     )
-    for node_id in compress(
-        range(len(is_node_kept)), map(and_, is_node_kept, is_node_cut)
-    ):
-        if not is_inside_bbox(latitudes[node_id], longitudes[node_id], bbox):
-            is_node_kept[node_id] = 0
+    first_id = 0
+    for node_mode_id, is_cut in enumerate(is_node_mode_cut):
+        end_id = first_id + node_mode_ids.count(node_mode_id)
+        if is_node_mode_kept[node_mode_id] and is_cut:
+            is_node_kept[first_id:end_id] = bytes(end_id - first_id)
+            for node_ids in _find_node_ranges(
+                latitudes, longitudes, range(first_id, end_id), curve_ranges
+            ):
+                for node_id in node_ids:
+                    is_node_kept[node_id] = is_inside_bbox(
+                        latitudes[node_id], longitudes[node_id], bbox
+                    )
+        first_id = end_id
     return is_node_kept
+
+
+def _find_node_ranges(latitudes, longitudes, node_ids, curve_ranges):
+    """The ranges of the nodes of `node_ids` whose points are in one of
+    `curve_ranges`. `node_ids` is the range of the ids of one node mode, whose nodes
+    are in the order of the Hilbert curve."""
+    units_per_degree = get_units_per_degree(latitudes)
+
+    def find_position(node_id):
+        return hilbert_key(
+            latitudes[node_id] / units_per_degree,
+            longitudes[node_id] / units_per_degree,
+        )
+
+    for first_position, end_position in curve_ranges:
+        first = bisect_left(node_ids, first_position, key=find_position)
+        end = bisect_left(node_ids, end_position, first, key=find_position)
+        yield node_ids[first:end]
 
 
 def _flag_nodes_of_kept_components(
@@ -538,6 +586,27 @@ def _flag_kept_classes(metadata, classes):
         class_id < len(class_names) and class_names[class_id] in classes
         for class_id in range(256)
     )
+
+
+def _warn_when_hubs_lose_their_roads(class_table, classes, node_modes):
+    """Warn when the part has roads and hubs, but `classes` drops the connectors between
+    them. `node_modes` names the node modes of the part."""
+    hub_node_modes = [name for name in node_modes if name in HUB_NODE_MODES]
+    edge_modes = {row["name"]: row["edge_mode"] for row in class_table}
+    if (
+        hub_node_modes
+        and "road_connector" in edge_modes
+        and "road_connector" not in classes
+        and any(edge_modes[name] == "road" for name in classes)
+    ):
+        warnings.warn(
+            "`classes` has no 'road_connector', so no road joins the hubs "
+            f"({', '.join(hub_node_modes)}). Start from all the classes, and leave "
+            "out the roads that you do not want: classes=[name for name in "
+            "network.classes if name not in (...)]. For a part without hubs, add "
+            "node_modes=['road'].",
+            stacklevel=4,
+        )
 
 
 def _has_no_road(part, class_table):

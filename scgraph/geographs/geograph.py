@@ -480,11 +480,13 @@ class GeoGraph(
             - Type: Iterable[str] | None
             - What: The names of the classes of the edges to keep (see `class_table`). An edge of another class, or without a class, is dropped, with one exception
             - Exception: A port, an airport, a rail terminal or a ferry often joins a small road. When its own class is kept, the part also keeps a path from it to the kept roads and a path back, on roads of any class. For a port or an airport, its own class is `road_connector`. `scgraph.network_assembly.paths_to_hubs_and_ferries` gives the rule. A `UserWarning` tells that the kept roads are too far from many of these places to find every path
-            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. Without `road_connector`, the ports are cut from the roads
+            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. Without `road_connector`, the ports are cut from the roads, and `select` gives a `UserWarning`
+            - Note: The sea lanes, the flights and the railways have classes too. To drop some roads only, start from all the classes: `select(classes=[name for name in network.classes if name not in ("secondary", "secondary_link")])`
             - Default: None (every edge)
         - `bbox`
             - Type: Sequence[float] | None
             - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`: a west larger than the east crosses longitude 180. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
+            - Note: The box also cuts the roads that lead to a port or an airport near its border. Give a box with a margin of 20 km around your area, the longest straight line of a connector to a road
             - Default: None (no node is cut)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None

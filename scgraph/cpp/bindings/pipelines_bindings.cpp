@@ -57,14 +57,18 @@ void bind_pipelines(nb::module_& m) {
             node_first_edge_ids.data(), edge_destination_node_ids.data(), values.data(),
             (int64_t)node_first_edge_ids.shape(0) - 1, (int64_t)edge_destination_node_ids.shape(0)));
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("values"));
-    auto bind_scc = [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids) {
+    auto bind_scc = [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
+                       std::optional<Uint8Array> is_edge_flagged) {
+        if (is_edge_flagged && is_edge_flagged->shape(0) != edge_destination_node_ids.shape(0))
+            throw std::invalid_argument("expected one flag per edge");
         auto c = assembly::find_strongly_connected_components(
             node_first_edge_ids.data(), edge_destination_node_ids.data(),
-            (int64_t)node_first_edge_ids.shape(0) - 1, (int64_t)edge_destination_node_ids.shape(0));
+            (int64_t)node_first_edge_ids.shape(0) - 1, (int64_t)edge_destination_node_ids.shape(0),
+            is_edge_flagged ? is_edge_flagged->data() : nullptr);
         return nb::make_tuple(owned_view(std::move(c.labels)), owned_view(std::move(c.sizes)));
     };
     m.def("find_strongly_connected_components", bind_scc, nb::arg("node_first_edge_ids"),
-          nb::arg("edge_destination_node_ids"));
+          nb::arg("edge_destination_node_ids"), nb::arg("is_edge_flagged") = nb::none());
     // A network file stores its external ids as int32 or int64
     m.def("keep_junctions_whole", &bind_keep_junctions_whole<int64_t>, nb::arg("external_node_ids"),
           nb::arg("node_mode_ids"), nb::arg("is_node_kept"), nb::arg("labels"));

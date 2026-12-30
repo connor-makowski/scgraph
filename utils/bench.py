@@ -56,9 +56,10 @@ Subsets (--only) and the changes that need them:
                state (weight_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       weight matrix, cached shortest path, a metric and a query by it,
-               Visvalingam; Western Europe with automatic levels: weight matrix,
-               also in another metric, and cached shortest path, also by the
-               method of Graph (C++ build only)
+               Visvalingam, the selection of the main roads of a synthetic network
+               with ports (scgraph/network_assembly/); Western Europe with
+               automatic levels: weight matrix, also in another metric, and cached
+               shortest path, also by the method of Graph (C++ build only)
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
                cpp/src/float4.hpp, snapping/snap_index.py, geometry/hilbert.py)
@@ -256,6 +257,9 @@ REDUCTION_STATES = [
     ("Star-Mesh, 2 Levels (Full)", -1, "star_mesh", 2),
     ("Star-Mesh, Automatic Levels (Full)", -1, "star_mesh", "auto"),
 ]
+
+# The road nodes on each side of the grid of `build_roads_with_ports`
+ROAD_NODES_PER_SIDE = 200
 
 # The state that a comparison reads in its first version, for a state that this
 # version does not have. Release 3.6.0 has the pass-through rule only, so a row of
@@ -1026,6 +1030,62 @@ def bench_misc(results):
         ["Visvalingam Line Simplification", "10,000 coordinates"],
         "Time",
         ms,
+    )
+
+    # A version without `select`, or without its argument `classes`, gets no row
+    select = getattr(type(uf_geo), "select", None)
+    if not select or "classes" not in inspect.signature(select).parameters:
+        return
+    # A part has its nodes in the order of a network file, as a released network has.
+    # So the row does not time this sort, which a geograph built in memory needs.
+    geograph = build_roads_with_ports(ROAD_NODES_PER_SIDE).select(
+        min_node_count_of_component=0
+    )
+    ms, part = timed(geograph.select, classes=["primary", "road_connector"])
+    name = f"{len(geograph.nodes):,} nodes"
+    results.cell("misc", ["Select the Main Roads", name], "Time", ms)
+    results.check("misc", "select|nodes", len(part.nodes))
+
+
+def build_roads_with_ports(side):
+    """A geograph of `side` x `side` road nodes in a square grid. Every tenth line of
+    the grid is a primary road, and the other lines are secondary roads. A port joins a
+    secondary road at one node in 400. The built-in networks have no classes.
+
+    The row *Select the Main Roads* keeps the primary roads and the connectors of the
+    ports, without the secondary roads."""
+    from scgraph import GeoGraph
+
+    points = [[i * 0.01, j * 0.01] for i in range(side) for j in range(side)]
+    graph = [{} for _ in points]
+    edge_classes = [{} for _ in points]
+
+    def add_two_way_edge(u, v, edge_class):
+        graph[u][v] = graph[v][u] = 1.0
+        edge_classes[u][v] = edge_classes[v][u] = edge_class
+
+    for i in range(side):
+        for j in range(side - 1):
+            edge_class = "secondary" if i % 10 else "primary"
+            add_two_way_edge(i * side + j, i * side + j + 1, edge_class)
+            add_two_way_edge(j * side + i, (j + 1) * side + i, edge_class)
+    road_node_count = len(points)
+    for i in range(5, side, 20):
+        for j in range(5, side, 20):
+            points.append([i * 0.01 + 0.001, j * 0.01 + 0.001])
+            graph.append({})
+            edge_classes.append({})
+            add_two_way_edge(i * side + j, len(points) - 1, "road_connector")
+    return GeoGraph(
+        graph=graph,
+        nodes=points,
+        node_mode_ids=[int(u >= road_node_count) for u in range(len(points))],
+        node_mode_table=[{"name": "road"}, {"name": "port"}],
+        class_table=[
+            {"name": name, "edge_mode": "road"}
+            for name in ("primary", "road_connector", "secondary")
+        ],
+        edge_classes=edge_classes,
     )
 
 
