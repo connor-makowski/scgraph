@@ -272,6 +272,7 @@ RESERVED_METADATA_KEYS = frozenset(
         "coordinate_dtype",
         "has_shapes",
         "has_elevations",
+        "has_speed_limits",
         "has_external_node_ids",
         "attribution",
         "data_up_to",
@@ -665,6 +666,7 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
         "coordinate_dtype": get_coordinate_dtype(arrays),
         "has_shapes": "shape_points" in arrays,
         "has_elevations": ELEVATION_ARRAYS[0] in arrays,
+        "has_speed_limits": "edge_speed_limits_in_hundredths_of_kmh" in arrays,
         "has_external_node_ids": "external_node_ids" in arrays,
     }
     if "sources" in info:
