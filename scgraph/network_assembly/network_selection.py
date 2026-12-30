@@ -600,9 +600,10 @@ def _warn_when_hubs_lose_their_roads(class_table, classes, node_modes):
         and any(edge_modes[name] == "road" for name in classes)
     ):
         warnings.warn(
-            "The part has no connector between its roads and its hubs "
-            f"({', '.join(hub_node_modes)}). Add 'road_connector' to `classes`. For "
-            "a part without hubs, also give its node modes, such as "
+            "`classes` has no 'road_connector', so no road joins the hubs "
+            f"({', '.join(hub_node_modes)}). Start from all the classes, and leave "
+            "out the roads that you do not want: classes=[name for name in "
+            "network.classes if name not in (...)]. For a part without hubs, add "
             "node_modes=['road'].",
             stacklevel=4,
         )

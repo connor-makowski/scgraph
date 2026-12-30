@@ -1050,7 +1050,10 @@ def bench_misc(results):
 def build_roads_with_ports(side):
     """A geograph of `side` x `side` road nodes in a square grid. Every tenth line of
     the grid is a primary road, and the other lines are secondary roads. A port joins a
-    secondary road at one node in 400. The built-in networks have no classes."""
+    secondary road at one node in 400. The built-in networks have no classes.
+
+    The row *Select the Main Roads* keeps the primary roads and the connectors of the
+    ports, without the secondary roads."""
     from scgraph import GeoGraph
 
     points = [[i * 0.01, j * 0.01] for i in range(side) for j in range(side)]
