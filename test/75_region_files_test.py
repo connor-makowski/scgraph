@@ -112,7 +112,9 @@ def folder(tmp_path_factory):
         "land": json.dumps({"features": land}),
         "lakes": '{"features": []}',
         "rivers": '{"features": []}',
-        "ports": "id,latitude,longitude,harbor_type,rail\n1,0,0.029,,1\n2,0,0.112,,0",
+        # The table has the port 1 twice, as the World Port Index has the port 400
+        "ports": "id,latitude,longitude,harbor_type,rail\n1,0,0.029,,1\n"
+        "1,0,0.029,,0\n2,0,0.112,,0",
         # The closest road of the airport 100 is beyond the border of its region. The airport
         # 102 has no flight
         "airports": "id,latitude,longitude\n100,0.0025,-0.0005\n101,0.01,0.125\n102,0.001,0.02",
