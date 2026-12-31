@@ -1,7 +1,7 @@
 """Build a multimodal network region by region, then merge the files of the regions.
 
 `osm_region_multimodal` builds one network from one OpenStreetMap file, and the whole graph is
-in memory. The streets of the world need more memory than one computer of a public runner has.
+in memory. The streets of the world need more memory than one machine of GitHub has.
 This module cuts such a build in jobs. `scgraph.pipelines.osm_world_streets` runs them.
 
 THE TWO STEPS
