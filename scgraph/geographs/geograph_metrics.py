@@ -552,7 +552,13 @@ class GeoGraphMetrics:
         )
 
     def _create_metric_from_definition(
-        self, name, definition, travel_profile, units, description, lazy
+        self,
+        name: str,
+        definition: MetricDefinition,
+        travel_profile: str | None,
+        units: str | None,
+        description: str | None,
+        lazy: bool,
     ) -> None:
         # The common part of `create_metric` and `create_hours_metric`. An error leaves
         # the previous metric of this name as it was.
@@ -775,6 +781,10 @@ class GeoGraphMetrics:
                 )
         if max_vehicle_speed_kmh is not None:
             check_speed("max_vehicle_speed_kmh", max_vehicle_speed_kmh)
+        if not isinstance(class_speed_kmh or {}, Mapping):
+            raise TypeError(
+                f"class_speed_kmh must be a dict, not {class_speed_kmh!r}"
+            )
         description = description or (
             f"create_hours_metric({speed_kmh=}, {class_speed_kmh=}, "
             f"{hours_at_hub=}, {share_of_speed_limit=}, "
@@ -808,7 +818,8 @@ class GeoGraphMetrics:
                 name, definition, travel_profile, "h", description, lazy
             )
         except (TypeError, ValueError) as error:
-            # The checks of a weight per km name the arguments of `create_metric`
+            # The checks of a weight per km name the arguments of `create_metric`,
+            # and may end with a sentence on its dictionaries by travel profile
             message = str(error).partition(". A weight per km by travel")[0]
             message = message.replace("weight_per_km", "speed_kmh")
             raise type(error)(
