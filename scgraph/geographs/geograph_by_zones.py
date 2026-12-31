@@ -70,6 +70,9 @@ from scgraph.network_assembly.zone_joining import (
     get_name_of_contracted_edges,
     join_zones,
 )
+from scgraph.network_distribution.released_files import (
+    is_published_as_zones_only,
+)
 from scgraph.network_model.network_zones import (
     find_zones_near_bbox,
     list_first_node_ids,
@@ -490,12 +493,12 @@ class GeoGraphByZones:
 
 
 def describe_other_loads(name: str) -> str:
-    """Return the sentence of an error message that gives the two loads of the network
+    """Return the sentence of an error message that gives the loads of the network
     `name` whose geograph has every method."""
-    return (
-        f"Load an area with load_geograph({name!r}, bbox=...), or the whole network "
-        f"with load_geograph({name!r})"
-    )
+    load_of_area = f"Load an area with load_geograph({name!r}, bbox=...)"
+    if is_published_as_zones_only(name):
+        return load_of_area
+    return f"{load_of_area}, or the whole network with load_geograph({name!r})"
 
 
 def _build_bbox_around(

@@ -498,6 +498,10 @@ region before and after the change, and compare the `content_sha256` of the two 
 A **run** is one execution of a workflow. This run has three **jobs**, one after the other, and
 each job has a machine of its own. Job 2 gives the world file to job 3 as a file of the run.
 
+Beside job 2, the jobs `streets-*` build `world_streets`: one job copies its ways out of the
+planet, one job for each region builds this region, and one job merges the regions, writes the
+zones file and checks routes on it. Job 3 adds this zones file to the draft.
+
 ```mermaid
 flowchart TD
     T["A maintainer pushes the tag networks-YYYY.MM.DD"]
@@ -554,7 +558,8 @@ The network release `networks-2026.12.22` holds 23 files.
 A network release after `networks-2026.12.22` also holds one **zones file** for each network,
 such as `oceania.zones`. `load_geograph("oceania", bbox=...)` downloads one area from it, and
 `load_geograph("oceania", load_zones_when_needed=True)` the zones of each route. A
-zones file serves the loads with and without the shapes.
+zones file serves the loads with and without the shapes. Of `world_streets`, the network release
+holds the zones file only.
 
 `utils/draft_network_release.py` compresses the files, and writes the zones files, the index and
 the notes of the network release. The notes give the classes of roads and railways that the networks hold, with

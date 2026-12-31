@@ -236,6 +236,20 @@ def test_a_load_without_zones_downloads_the_whole_network_file(
     assert server.requested == ["world_sea.zones", "world_sea.scgraph.gz"]
 
 
+def test_a_network_release_without_the_whole_file_names_the_loads_by_zones(
+    server, tmp_path
+):
+    del server.files["world_sea.scgraph.gz"]
+
+    with pytest.raises(FileNotFoundError) as error:
+        GeoGraph.load_geograph(
+            "world_sea", cache_dir=tmp_path, network_release=TAG
+        )
+
+    assert "load_zones_when_needed=True" in str(error.value)
+    assert "bbox=(south, west, north, east)" in str(error.value)
+
+
 def test_a_load_after_a_stopped_download_downloads_the_missing_blocks_only(
     server, load_area, tmp_path
 ):

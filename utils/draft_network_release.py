@@ -20,6 +20,12 @@ previous network release, or nothing. The script writes the draft into RELEASE:
   networks hold, with their OpenStreetMap tags, then a table of the files and the
   credit line of each file.
 
+A network of `NAMES_OF_NETWORKS_WITH_ZONES_ONLY` is too large to load whole. It gets a
+zones file and an entry in `networks.json`, and no compressed network file. Its network file
+does not fit on the disk of the job that drafts the release. So another job runs the script
+on this file alone. FILES then holds the RELEASE folder of that job, under the name of the
+network: `FILES/world_streets/networks.json` and `FILES/world_streets/world_streets.zones`.
+
 The script stops in two cases:
 
 - The license of a source is `NOASSERTION`: the license could not be established, so the
@@ -46,6 +52,7 @@ from scgraph.pipelines.derived_networks import (
 from scgraph.pipelines.osm_world_multimodal import MIN_NODE_COUNT_OF_COMPONENT
 from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 
+NAMES_OF_NETWORKS_WITH_ZONES_ONLY = ("world_streets",)
 # The name of a class of railway lines is not a value of OpenStreetMap.
 # `way_filter.select_rail_with_class` gives these classes from these tags.
 TAG_OF_EACH_CLASS_OF_RAILWAY_LINES = {
@@ -202,7 +209,8 @@ def format_contents_of_networks(world_info: dict, commit: str) -> list[str]:
         "|---|---|---|",
         *rows,
         "",
-        "- The networks hold no other value of `highway`. They leave out "
+        "- `world_streets` also holds the other streets. The other networks hold no "
+        "other value of `highway`. They leave out "
         f"{', '.join(values_left_out)}.",
         "- The networks leave out the sidings, the spurs and the yard tracks of the "
         "railways.",
@@ -258,19 +266,23 @@ def write_release_draft(
                     f"{file.name}: the license of the source "
                     f"'{source['name']}' is not established"
                 )
-        compressed_file = Path(release, file.name + ".gz")
-        compress(file, compressed_file)
         # A network has one zones file, for a load with the shapes and without them
+        zones_file = Path(release, get_zones_file_name(file.stem))
         zones_index_sha256 = None
         if info["has_shapes"]:
-            zones_index_sha256 = write_zones_file(
-                file, Path(release, get_zones_file_name(file.stem))
-            )
+            zones_index_sha256 = write_zones_file(file, zones_file)
+        if file.stem in NAMES_OF_NETWORKS_WITH_ZONES_ONLY:
+            published_files = sorted(Path(release).glob(f"{zones_file.name}*"))
+        else:
+            published_files = [Path(release, file.name + ".gz")]
+            compress(file, published_files[0])
         is_carried_over = info["content_sha256"] in previous_commits
         networks.append(
             {
-                "file": compressed_file.name,
-                "compressed_bytes": compressed_file.stat().st_size,
+                "file": published_files[0].name,
+                "compressed_bytes": sum(
+                    published.stat().st_size for published in published_files
+                ),
                 "bytes": file.stat().st_size,
                 "status": "carried over" if is_carried_over else "new",
                 "commit": previous_commits.get(info["content_sha256"], commit),
@@ -293,16 +305,20 @@ def write_release_draft(
                 "zones_index_sha256": zones_index_sha256,
             }
         )
+    for draft in sorted(Path(files).glob("*/networks.json")):
+        networks += json.loads(draft.read_text())["networks"]
+        for zones_file in draft.parent.glob("*.zones*"):
+            zones_file.rename(Path(release, zones_file.name))
     index = {"tag": tag, "networks": networks}
     Path(release, "networks.json").write_text(
         json.dumps(index, indent=1) + "\n"
     )
-    world_info = GeoGraph.get_scgraph_info(
-        Path(files, "world_multimodal.scgraph")
-    )
-    Path(release, "notes.md").write_text(
-        format_notes(networks, world_info, commit)
-    )
+    world_file = Path(files, "world_multimodal.scgraph")
+    if world_file.is_file():
+        world_info = GeoGraph.get_scgraph_info(world_file)
+        Path(release, "notes.md").write_text(
+            format_notes(networks, world_info, commit)
+        )
 
 
 def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
@@ -335,7 +351,11 @@ def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
         [
             "`world_multimodal.scgraph` holds the roads, the railways, the sea "
             "lanes and the flights of the world. Ports, airports and rail "
-            "terminals join them. Every other file is a part of this network. A "
+            "terminals join them. `world_streets.zones` holds another network: the "
+            "same with every street of the world, for "
+            '`GeoGraph.load_geograph("world_streets", ...)` with `bbox` or '
+            "`load_zones_when_needed`. Every other file is a part of "
+            "`world_multimodal.scgraph`. A "
             "file named for a part of the world holds the roads, the railways and "
             "the rail terminals inside a rectangle. It also holds every sea lane, "
             "port and airport of the world. A route of such a file stays inside "

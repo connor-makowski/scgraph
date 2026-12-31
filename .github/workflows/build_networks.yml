@@ -7,11 +7,13 @@ name: Build the reference networks
 # release as a draft. A maintainer reads the draft, then publishes it. The files of a
 # published release never change: a correction is a new tag.
 #
-# One network is built from its sources: `world_multimodal`, by the pipeline
-# `osm_world_multimodal`. Every other file is derived from it by
+# Two networks are built from their sources. The pipeline `osm_world_multimodal` builds
+# `world_multimodal` in one job. The pipeline `osm_world_streets` builds `world_streets`, which
+# is too large for one job: its docstring explains the jobs `streets-*`. The release has the
+# zones of this network only. Every other file is derived from `world_multimodal` by
 # `scgraph.pipelines.derived_networks`, with no download: `DERIVED_NETWORKS` of that module
-# names the derived networks. Every run builds the world network: a tag is the choice
-# of a maintainer to build it, and the tag names the network release.
+# names the derived networks. Every run builds the two networks: a tag is the choice of a
+# maintainer to build them, and the tag names the network release.
 on:
   push:
     tags:
@@ -125,9 +127,140 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
+  streets-ways:
+    name: world_streets, copy the ways out of the planet
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      SCGRAPH_REQUIRE_CPP: "1"
+    outputs:
+      regions: ${{ steps.regions.outputs.regions }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Read the planet from the us-west-2 mirror
+        run: |
+          sed -i 's/osm-planet-eu-central-1\.s3\.dualstack\.eu-central-1/osm-planet-us-west-2.s3.dualstack.us-west-2/' \
+            scgraph/pipelines/steps/step1_osm_sources.py
+          grep -n 'osm-planet-us-west-2' scgraph/pipelines/steps/step1_osm_sources.py
+      # The preinstalled tools that no job uses take about 20 GB of the disk
+      - &free-disk
+        name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          free -m; df -h .
+      - name: Install scgraph with the C++ extension and osmium
+        run: uv sync --extra osm
+      - name: List the regions
+        id: regions
+        run: |
+          regions=$(uv run python -c "import json; from scgraph.pipelines.osm_world_streets import read_boxes; print(json.dumps(list(read_boxes())))")
+          echo "regions=$regions" >> "$GITHUB_OUTPUT"
+      - name: Copy the ways
+        run: |
+          uv run python -m scgraph.pipelines.osm_world_streets copy-ways streets
+          mkdir ways
+          mv streets/sources/streets.osm.pbf ways/
+          ls -l ways streets/sources
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streets-ways
+          path: ways
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streets-sources
+          path: streets/sources
+          retention-days: 7
+
+  streets-region:
+    name: world_streets, region ${{ matrix.region }}
+    needs: streets-ways
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      # A new run of the failed jobs keeps the other regions
+      fail-fast: false
+      matrix:
+        region: ${{ fromJSON(needs.streets-ways.outputs.regions) }}
+    env:
+      SCGRAPH_REQUIRE_CPP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - *free-disk
+      - name: Install osmium-tool, and scgraph with the C++ extension and osmium
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes osmium-tool
+          uv sync --extra osm
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{streets-ways,streets-sources}"
+          path: streets/sources
+          merge-multiple: true
+      - name: Build the region
+        run: |
+          uv run python -m scgraph.pipelines.osm_world_streets build-region streets ${{ matrix.region }}
+          ls -l streets/regions
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streets-region-${{ matrix.region }}
+          path: streets/regions/${{ matrix.region }}.scgraph
+          retention-days: 7
+
+  streets-zones:
+    name: world_streets, merge the regions and write the zones
+    needs: streets-region
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      SCGRAPH_REQUIRE_CPP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - *free-disk
+      - name: Install scgraph with the C++ extension and osmium
+        run: uv sync --extra osm
+      - uses: actions/download-artifact@v4
+        with:
+          name: streets-sources
+          path: streets/sources
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: streets-region-*
+          path: streets/regions
+          merge-multiple: true
+      - name: Merge the regions
+        run: |
+          uv run python -m scgraph.pipelines.osm_world_streets merge streets
+          mkdir files previous
+          mv streets/world_streets.scgraph files/
+          df -h .
+      - name: Write the zones
+        run: uv run python utils/draft_network_release.py files previous release "$TAG" "$GITHUB_SHA"
+      - name: Check routes by road on each continent
+        run: |
+          set -o pipefail
+          uv run python utils/check_world_streets.py release | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streets-release
+          path: release
+          compression-level: 0
+          retention-days: 14
+
   release:
     name: Derive the files and create the draft release
-    needs: world
+    needs: [world, streets-zones]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -151,6 +284,10 @@ jobs:
         run: |
           uv run python -m scgraph.pipelines.derived_networks files/world_multimodal.scgraph files
           ls -l files
+      - uses: actions/download-artifact@v4
+        with:
+          name: streets-release
+          path: files/world_streets
       # A run that is started again replaces its own draft
       - name: Delete the draft of an earlier run
         run: |

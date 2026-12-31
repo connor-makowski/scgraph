@@ -27,6 +27,7 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 | Name | What it holds |
 |---|---|
 | `world_multimodal` | The main and secondary roads, the railways, the sea lanes and the regular flights of the world. Ports, airports and rail terminals join them |
+| `world_streets` | `world_multimodal` with every street that a car, a truck or a bike may take. Load an area of it, or the zones of each route: the whole network is too large to load |
 | `world_sea` | The sea lanes and the ports of the world |
 | `world_rail` | The railways and the rail terminals of the world |
 | `europe` | Latitudes 34 to 72, longitudes -32 to 45 |
@@ -37,6 +38,8 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 | `east_southeast_asia` | Latitudes -11 to 55, longitudes 92 to 150 |
 | `north_asia` | Latitudes 40 to 78, longitudes 45 east to -169, across longitude 180 |
 | `oceania` | Latitudes -50 to 0, longitudes 110 east to -134, across longitude 180 |
+
+`load_geograph("world_streets", load_zones_when_needed=True)` and `load_geograph("world_streets", bbox=...)` load the streets ([Selecting a Part of a Network](#selecting-a-part-of-a-network)). The network holds no service way, such as a private drive or a way of a car park, and no track of a field. A bike takes a path only when a tag such as `bicycle=yes` opens it.
 
 The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck. `world_sea` and `world_rail` hold no road, so they have no travel profile.
 
@@ -170,6 +173,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 | `osm_extract_ways` | The ways of some classes of one extract: roads with their ferries, or railway lines. Each edge has its class and every point of its way, and each edge keeps the travel profiles that may take it, with their turn restrictions. It is the network that `load_from_osm` loads from the same file with the same arguments | The OpenStreetMap extract at the address that you give, for example of [Geofabrik](https://download.geofabrik.de) or of [BBBike](https://download.bbbike.org/osm/bbbike/) |
 | `osm_region_multimodal` | Main and secondary roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from the hub tables of the scgraph repository, which a build downloads (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
 | `osm_world_multimodal` | `osm_region_multimodal` for the world, with the elevations (needs the C++ extension). This pipeline builds the released network `world_multimodal` | The sources of `osm_region_multimodal`, with the OpenStreetMap planet in place of the extracts, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the elevations. The planet is read by byte ranges and never stored |
+| `osm_world_streets` | `osm_world_multimodal` with every street that a car, a truck or a bike may take. Only the workflow of a network release builds it, because its source is a file of 96 GB, so `build_geograph` does not take this name. Load the released network `world_streets` with `load_zones_when_needed=True` or with `bbox` ([Released Networks](#released-networks)) | The sources of `osm_world_multimodal` |
 
 **The regions.** A region of `osm_region_multimodal` is the path of a [Geofabrik extract](https://download.geofabrik.de) in its download URL: `europe/luxembourg`, `europe/france/bretagne`, `north-america/us/texas`. Geofabrik lists [all its extracts](https://download.geofabrik.de/index-v1-nogeom.json) in a JSON file. A region that Geofabrik does not have raises a `ValueError` when scgraph requests its extract.
 

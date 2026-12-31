@@ -46,6 +46,16 @@ def resolve_tag(tag: str | None) -> str:
     return tag
 
 
+def is_published_as_zones_only(name: str) -> bool:
+    """Return whether the pinned network release has a zones file of a network, and no
+    network file: the whole network is too large to load. Example: `world_streets`.
+    """
+    return (
+        name in pinned_network_release.ZONES_INDEX_SHA256
+        and name not in pinned_network_release.CONTENT_SHA256
+    )
+
+
 def fetch_released_file(
     name: str,
     tag: str | None,
@@ -97,6 +107,8 @@ def fetch_released_file(
     # `network_release` lists the digest of a file under its name without `.scgraph`
     stem = file_name.removesuffix(".scgraph")
     file = cache_path.joinpath(RELEASES_FOLDER, tag, file_name)
+    if tag == pinned_network_release.TAG and is_published_as_zones_only(name):
+        raise FileNotFoundError(f"{tag} publishes {name!r} as zones only")
     if not file.is_file():
         if offline:
             raise FileNotFoundError(
