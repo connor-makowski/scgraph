@@ -958,13 +958,13 @@ def test_the_two_halves_of_a_split_road_have_the_limit_of_its_direction(
 
 @pytest.fixture
 def road_ferry_road(tmp_path):
-    """A road at 50 km/h between the nodes 1 and 2, a ferry between 2 and 3, and
-    a road at 90 km/h between 3 and 7."""
+    """A road at 50 km/h between the nodes 1 and 2, a ferry at 30 km/h between 2 and
+    3, and a road at 90 km/h between 3 and 7."""
     return _load_with_speed_limits(
         tmp_path,
         [
             (1, [1, 2], {"highway": "primary", "maxspeed": "50"}),
-            (2, [2, 3], {"route": "ferry"}),
+            (2, [2, 3], {"route": "ferry", "maxspeed": "30"}),
             (3, [3, 7], {"highway": "primary", "maxspeed": "90"}),
         ],
     )
@@ -974,6 +974,7 @@ LIMITS_OF_THE_ROADS = {(1, 2): 50, (2, 1): 50, (3, 7): 90, (7, 3): 90}
 LIMITS_OF_ROAD_FERRY_ROAD = LIMITS_OF_THE_ROADS | {(2, 3): None, (3, 2): None}
 
 
+# The limit of a ferry is not one that a vehicle drives at
 def test_a_ferry_has_no_speed_limit(road_ferry_road):
     assert _speed_limits(road_ferry_road) == LIMITS_OF_ROAD_FERRY_ROAD
 
@@ -991,7 +992,8 @@ def test_an_edge_joined_from_a_network_without_speed_limits_has_none(
 ):
     street = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[8, 0], [8, 0.01]])
 
-    joined = GeoGraph.join([road_ferry_road, street])
+    with pytest.warns(UserWarning, match="The join adds no connector"):
+        joined = GeoGraph.join([road_ferry_road, street])
 
     speed_limits = [edge["speed_limit_kmh"] for edge in joined.get_edges()]
     assert sorted(speed_limits, key=str) == [50, 50, 90, 90] + [None] * 4
