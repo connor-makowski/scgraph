@@ -776,8 +776,9 @@ class GeoGraphMetrics:
             check_speed("share_of_speed_limit", share_of_speed_limit, largest=1)
             if not self.has_speed_limits:
                 raise ValueError(
-                    "share_of_speed_limit needs a network with speed limits: "
-                    "see load_speed_limits of load_from_osm"
+                    "share_of_speed_limit needs a network with speed limits. Load "
+                    "the roads with load_from_osm(..., load_speed_limits=True), or "
+                    "leave out share_of_speed_limit"
                 )
         if max_vehicle_speed_kmh is not None:
             check_speed("max_vehicle_speed_kmh", max_vehicle_speed_kmh)
