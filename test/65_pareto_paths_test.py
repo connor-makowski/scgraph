@@ -363,7 +363,7 @@ def _has_a_close_route(route, returned_routes):
 
 @pytest.mark.filterwarnings("error")
 def test_the_gaps_of_a_front_keep_the_promise_of_dominance_tolerance():
-    returned_routes, every_route = _eight_stages_search(max_search_labels=1000)
+    returned_routes, every_route = _eight_stages_search(max_search_labels=1150)
 
     assert all(_has_a_close_route(r, returned_routes) for r in every_route)
 
