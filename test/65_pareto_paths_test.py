@@ -213,16 +213,23 @@ def test_max_routes_keeps_the_routes_with_the_smallest_first_weight():
 
 
 def test_dominance_tolerance_drops_a_route_close_to_a_returned_route():
-    # A (1, 10) is at most twice B (6, 6) in hours and in euros
+    # A (1, 10) is at most 1.9 times B (6, 6) in hours and in euros
     results = _example_geograph().get_pareto_routes(
         ORIGIN,
         DESTINATION,
         ["hours", "euros"],
-        dominance_tolerance=1,
+        dominance_tolerance=0.9,
         output_path=True,
     )
 
     assert _paths_and_weights(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
+
+
+def test_a_dominance_tolerance_written_as_a_percentage_warns():
+    with pytest.warns(UserWarning, match="For 1 %, give 0.01"):
+        _example_geograph().get_pareto_routes(
+            ORIGIN, DESTINATION, ["hours", "euros"], dominance_tolerance=1
+        )
 
 
 def test_each_pareto_route_has_a_returned_route_within_dominance_tolerance():
@@ -246,6 +253,8 @@ def test_each_pareto_route_has_a_returned_route_within_dominance_tolerance():
         )
 
 
+# The weights are small integers, so the tolerance must be 1 to merge some routes
+@pytest.mark.filterwarnings("ignore:dominance_tolerance=1 is 100%")
 def test_routes_with_dominance_tolerance_are_in_order_and_none_dominates_another():
     # The (hours, euros, kg) of each edge. The search finds the route of (4, 0, 1)
     # before the route of (3, 1, 0), and this second route dominates a third route

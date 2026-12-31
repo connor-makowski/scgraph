@@ -1561,7 +1561,7 @@ class GeoGraphRouting:
             - What: Each Pareto route has a returned route whose weight, in every metric of `metrics`, is at most `1 + dominance_tolerance` times its own. With a larger value, the search makes fewer labels, so it ends on longer trips, and it returns fewer routes
             - Default: 0 (every Pareto route)
             - Note: EG: With 0.01, each Pareto route has a returned route within 1 % of it in every metric. The first route can then have up to 1 % more hours than the fastest route
-            - Note: The value is a fraction, not a percentage: 0.05 is 5 %, and 1 is 100 %
+            - Note: The value is a fraction, not a percentage: 0.05 is 5 %. A value of 1 or more gives a warning, because 1 is 100 %
         - `max_search_labels`
             - Type: int | None
             - What: The count of labels that the search holds at most, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric. A search that reaches this count stops, except with two metrics, a `dominance_tolerance` above 0 and no `max_routes`. The search then divides the front into parts, and searches each part with this count of labels. So a trip between continents ends, and takes minutes
@@ -1910,7 +1910,8 @@ class GeoGraphRouting:
         dominance_tolerance: float,
         max_search_labels: int | None,
     ) -> tuple[int | None, int | None]:
-        """Raise the error that names a wrong argument of `get_pareto_routes`."""
+        """Raise the error that names a wrong argument of `get_pareto_routes`, and
+        warn of a `dominance_tolerance` that looks like a percentage."""
         check_is_not_string(metrics, "metrics")
         if len(metrics) < 2 or len(set(metrics)) != len(metrics):
             raise ValueError(
@@ -1954,6 +1955,13 @@ class GeoGraphRouting:
             raise ValueError(
                 "dominance_tolerance must be a finite number of 0 or more: "
                 f"got {dominance_tolerance!r}"
+            )
+        if dominance_tolerance >= 1:
+            warnings.warn(
+                f"dominance_tolerance={dominance_tolerance} is "
+                f"{dominance_tolerance:.0%}: the value is a fraction. For "
+                f"{dominance_tolerance:g} %, give {dominance_tolerance / 100:g}",
+                stacklevel=3,
             )
         return normalized_limits[0], normalized_limits[1]
 
