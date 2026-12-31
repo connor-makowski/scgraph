@@ -40,6 +40,11 @@ HOW THE FILE IS STORED
 | next | The reduced block of each zone, then of each group |
 | next | The graph block of each zone, then the shapes block of each zone |
 
+An asset of a GitHub release holds less than 2 GiB. So the blocks of a large network are
+in several "parts". The first part is the file above. Each other part is a file of
+blocks only, with its number after its name, such as `world.zones.1`. A block is in one
+part.
+
 A "block" is a part of the arrays of one zone or of one group, compressed with zlib. The
 graph block holds the arrays of the nodes and of the edges. The shapes block holds the
 three arrays of the shapes. The reduced block holds the reduced graph of a zone or of a
@@ -55,9 +60,11 @@ The keys of the index:
 
 - `format_version`: the version of this format (`ARCHITECTURE.md`, section 7);
 - `metadata`: the header of the network file;
-- `class_ids_of_node_modes`: for each node mode, the ids of the classes of the edges that
-  the reduced graphs contract. The class id of a contracted edge is the count of the
-  classes, plus the id of its node mode;
+- `classes_of_contracted_edges`: for each node mode, one row for each class of the edges
+  that its contracted edges stand for. A row gives the `class_id`, and the
+  `highest_speed_limit_in_hundredths_of_kmh` of these edges, or 0 when none has a limit.
+  The class id of a contracted edge itself is the count of the classes, plus the id of
+  its node mode;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph",
   "shapes" or "reduced"), its `name`, the `dtype` of its values (a key of
   `network_file.DTYPES`), the `entity` ("node", "edge", "shape_point", "kept_node" or
@@ -65,8 +72,10 @@ The keys of the index:
 - `zones`: one row for each zone, in the order of the nodes. A row gives the
   `node_mode_id`, the `node_count`, the `edge_count`, the `shape_point_count`, the
   positions on the Hilbert curve of its first and of its last node (`first_position`,
-  `last_position`), and the blocks `graph` and `shapes`. A block has its `offset` after
-  the index, its size in `bytes`, and its `sha256`;
+  `last_position`), and the blocks `graph` and `shapes`. A block has its size in
+  `bytes`, its `sha256`, and its `offset`: the count of the bytes of all the blocks
+  before it;
+- `first_offsets_of_parts`: the `offset` of the first block of each part;
 - `reduced_graphs`: one row for the reduced graph of each zone, in the order of `zones`,
   then one row for the reduced graph of each group. A row gives the `first_zone_id` and
   the `zone_count` of the zones that the graph stands for, its `kept_node_count` and its
@@ -88,6 +97,7 @@ counts of the row also give the size of the decompressed block, so the
 decompression stops at this size.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -136,6 +146,7 @@ def write_zones_file(
     zones_filename: str | os.PathLike,
     *,
     max_node_count_of_zone: int = 12_000,
+    max_bytes_of_blocks_in_part: int = 2_000_000_000,
 ) -> str:
     """Write the zones file of a network. The module docstring gives its format.
 
@@ -152,6 +163,8 @@ def write_zones_file(
             a node mode, which can be smaller. With the default, the arrays of a zone
             take about 1 MiB. A smaller zone makes more requests for the same area, and
             a larger zone reads more nodes outside the area.
+        max_bytes_of_blocks_in_part: The largest size of the blocks of one part. With the
+            default, the first part has room for the longest index below 2 GiB.
 
     Returns:
         The SHA-256 digest of the index, in hexadecimal.
@@ -177,7 +190,7 @@ def write_zones_file(
     zones = _cut_into_zones(
         arrays, metadata["node_modes"], max_node_count_of_zone
     )
-    reduced_graphs, rows_of_reduced_graphs, class_ids_of_node_modes = (
+    reduced_graphs, rows_of_reduced_graphs, classes_of_contracted_edges = (
         _reduce_zones(arrays, zones, metadata)
     )
     dtype_of_each_typecode = {
@@ -186,7 +199,7 @@ def write_zones_file(
     index = {
         "format_version": FORMAT_VERSION,
         "metadata": metadata,
-        "class_ids_of_node_modes": class_ids_of_node_modes,
+        "classes_of_contracted_edges": classes_of_contracted_edges,
         "arrays": [
             {
                 "block": (
@@ -211,9 +224,14 @@ def write_zones_file(
         ],
         "zones": zones,
         "reduced_graphs": rows_of_reduced_graphs,
+        "first_offsets_of_parts": [0],
     }
     folder = os.path.dirname(os.path.abspath(zones_filename))
-    with tempfile.TemporaryFile(dir=folder) as blocks:
+    offset, first_offsets = 0, index["first_offsets_of_parts"]
+    with contextlib.ExitStack() as open_files:
+        blocks = part = open_files.enter_context(
+            tempfile.TemporaryFile(dir=folder)
+        )
         for block_name in ("reduced", "graph", "shapes"):
             # The first node, edge and shape point of the zone
             first = {"node": 0, "edge": 0, "shape_point": 0}
@@ -231,12 +249,21 @@ def write_zones_file(
                         values = arrays[row["name"]][start:end]
                     content += compressor.compress(values)
                 content += compressor.flush()
+                end = offset + len(content)
+                if end - first_offsets[-1] > max_bytes_of_blocks_in_part:
+                    name = get_name_of_part(zones_filename, len(first_offsets))
+                    first_offsets.append(offset)
+                    temporary = open_files.enter_context(
+                        files.write_atomically(name, "saving")
+                    )
+                    part = open_files.enter_context(open(temporary, "xb"))
                 zone_or_graph[block_name] = {
-                    "offset": blocks.tell(),
+                    "offset": offset,
                     "bytes": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 }
-                blocks.write(content)
+                part.write(content)
+                offset += len(content)
                 for entity in first:
                     first[entity] += zone_or_graph.get(f"{entity}_count", 0)
         text = zlib.compress(json.dumps(index, sort_keys=True).encode())
@@ -250,6 +277,12 @@ def write_zones_file(
             file.write(MAGIC + digest.digest() + text)
             shutil.copyfileobj(blocks, file)
     return digest.hexdigest()
+
+
+def get_name_of_part(zones_filename: str | os.PathLike, part_id: int) -> str:
+    """Return the name, or the URL, of a part of a zones file. The part 0 begins with the
+    index."""
+    return f"{zones_filename}.{part_id}" if part_id else str(zones_filename)
 
 
 def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
@@ -284,9 +317,9 @@ def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
 
 
 def _reduce_zones(arrays, zones, metadata):
-    """`(reduced_graphs, rows, class_ids_of_node_modes)`: the reduced graph of each zone,
-    then of each group, their rows of the index without the blocks, and the ids of the
-    classes that the contracted edges of each node mode stand for."""
+    """`(reduced_graphs, rows, classes_of_contracted_edges)`: the reduced graph of each
+    zone, then of each group, their rows of the index without the blocks, and the list
+    of the same name of the index."""
     first_node_ids = list_first_node_ids(zones)
     first_zone_ids_of_groups = []
     for _, zone_ids in groupby(
@@ -294,7 +327,8 @@ def _reduce_zones(arrays, zones, metadata):
     ):
         first_zone_ids_of_groups += list(zone_ids)[::MAX_ZONE_COUNT_OF_A_GROUP]
     reduced_graphs, rows = [], []
-    class_ids_of_node_modes = [set() for _ in metadata["node_modes"]]
+    # The highest speed limit of each class, by class id, for each node mode
+    highest_limits_of_node_modes = [{} for _ in metadata["node_modes"]]
     for are_groups, first_zone_ids in (
         (False, range(len(zones) + 1)),
         (True, [*first_zone_ids_of_groups, len(zones)]),
@@ -319,7 +353,7 @@ def _reduce_zones(arrays, zones, metadata):
                 }
                 node_ids = range(first, end)
             node_mode_id = zones[first_zone_id]["node_mode_id"]
-            reduced_graph, class_ids = build_reduced_graph(
+            reduced_graph, highest_limits = build_reduced_graph(
                 graph,
                 node_ids,
                 is_border_node,
@@ -334,8 +368,22 @@ def _reduce_zones(arrays, zones, metadata):
                     "kept_edge_count": len(reduced_graph["metric_length"]),
                 }
             )
-            class_ids_of_node_modes[node_mode_id] |= class_ids
-    return reduced_graphs, rows, list(map(sorted, class_ids_of_node_modes))
+            highest_of_node_mode = highest_limits_of_node_modes[node_mode_id]
+            for class_id, limit in highest_limits.items():
+                highest_of_node_mode[class_id] = max(
+                    limit, highest_of_node_mode.get(class_id, 0)
+                )
+    classes_of_contracted_edges = [
+        [
+            {
+                "class_id": class_id,
+                "highest_speed_limit_in_hundredths_of_kmh": limit,
+            }
+            for class_id, limit in sorted(highest_limits.items())
+        ]
+        for highest_limits in highest_limits_of_node_modes
+    ]
+    return reduced_graphs, rows, classes_of_contracted_edges
 
 
 def get_rows_with_block(index: dict, block_name: str) -> list[dict]:

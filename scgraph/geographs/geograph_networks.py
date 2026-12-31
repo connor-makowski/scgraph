@@ -297,7 +297,7 @@ class GeoGraphNetworks:
         - `load_zones_when_needed`
             - Type: bool
             - What: Whether to download, for each route, only the zones of the network that this route needs. Choose it for some routes anywhere in a large network. For many routes in one region, `bbox` is faster
-            - The call then returns a `GeoGraphByZones`, also when the cache holds the whole network file. It answers `get_route`, with the metrics of `create_metric`. For anything else, load an area with `bbox`, or the whole network
+            - The call then returns a `GeoGraphByZones`, also when the cache holds the whole network file. It answers `get_route`, with the metrics of `create_metric` and of `create_hours_metric`. For anything else, load an area with `bbox`, or the whole network
             - Default: False
         - `load_shapes`
             - Type: bool

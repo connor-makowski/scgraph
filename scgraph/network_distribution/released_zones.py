@@ -24,6 +24,7 @@ neighbors in the file, so a few requests read many blocks.
 import hashlib
 import logging
 from array import array
+from bisect import bisect_right
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import NoReturn
@@ -122,6 +123,7 @@ class ReleasedZones:
         """
         _fetch_blocks(
             self._url,
+            self.index,
             self._index_bytes,
             [
                 (
@@ -185,22 +187,29 @@ def _fetch_index(url, folder, recorded, offline):
     return fetched
 
 
-def _fetch_blocks(url, index_bytes, blocks, offline):
+def _fetch_blocks(zones_url, index, index_bytes, blocks, offline):
     """Put in the cache each block that it does not hold. `blocks` gives the file of
     each block in the cache, and its row in the index."""
-    # The missing blocks: one list for each range of consecutive bytes
+    # The missing blocks: one list for each range of consecutive bytes of a part
     runs, end_of_run = [], None
+    first_offsets = index["first_offsets_of_parts"]
     for file, block in blocks:  # in the order of the zones file
         if file.is_file() and _has_digest(file.read_bytes(), block["sha256"]):
             continue
         if offline:
             _refuse_download(file)
-        if block["offset"] != end_of_run:
+        if block["offset"] != end_of_run or end_of_run in first_offsets:
             runs.append([])
         runs[-1].append((file, block))
         end_of_run = block["offset"] + block["bytes"]
     for run in runs:
-        start = index_bytes + run[0][1]["offset"]
+        offset = run[0][1]["offset"]
+        part_id = bisect_right(first_offsets, offset) - 1
+        url = network_zones.get_name_of_part(zones_url, part_id)
+        # The part 0 begins with the index
+        start = (
+            offset - first_offsets[part_id] + (0 if part_id else index_bytes)
+        )
         sizes = [block["bytes"] for _, block in run]
         counts = {"url": url, "blocks": len(run), "bytes": sum(sizes)}
         with log_step(logger, "download the zones", counts):
@@ -246,10 +255,21 @@ def _download_pieces(url, start, sizes) -> Iterator[bytes]:
 
 def _refuse_download(file) -> NoReturn:
     """Raise the error of a block, or of the index, that an offline call needs."""
+    name = file.parent.stem
+    if file.parent.with_suffix(".scgraph").is_file():
+        advice = (
+            f"The cache holds the whole network: load_geograph({name!r}, "
+            "offline=True) loads it"
+        )
+    else:  # some networks are published as zones only
+        advice = (
+            f"With a connection, load_geograph({name!r}, load_zones_when_needed=True) "
+            f"and load_geograph({name!r}, bbox=(south, west, north, east)) keep in the "
+            "cache the zones that they read"
+        )
     raise FileNotFoundError(
         f"The cache does not hold {file}, and offline=True (or SCGRAPH_OFFLINE=1) "
-        "forbids downloading it. When the cache holds the whole network, "
-        f"load_geograph({file.parent.stem!r}, offline=True) loads it"
+        f"forbids downloading it. {advice}"
     ) from None
 
 

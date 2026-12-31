@@ -430,8 +430,14 @@ def resolve_weights_per_km(
         _check_weight_per_km_value(
             f"class_weight_per_km[{class_name!r}]", weight
         )
+    # An edge that a contracted edge stands for needs a weight too
+    contracted_class_ids = bytes(
+        row["class_id"]
+        for class_row in class_table
+        for row in class_row.get("classes_of_contracted_edges", ())
+    )
     count_edges_of_class_id = (
-        bytes(edge_class_ids).count
+        (bytes(edge_class_ids) + contracted_class_ids).count
         if edge_class_ids is not None
         else (lambda _class_id: 0)
     )
@@ -450,6 +456,8 @@ def resolve_weights_per_km(
             weight = class_weight_per_km[class_name]
         elif edge_mode in weight_per_km_of_edge_mode:
             weight = weight_per_km_of_edge_mode[edge_mode]
+        elif "classes_of_contracted_edges" in class_row:
+            weight = inf  # `set_weights_of_contracted_edges` gives the weight
         elif count_edges_of_class_id(class_id):
             raise ValueError(
                 "weight_per_km gives no weight for the edge mode "
@@ -495,6 +503,42 @@ def resolve_weights_per_km(
                         weight
                     )
     return class_weights_per_km, hub_weights, off_graph_weight_per_km
+
+
+def set_weights_of_contracted_edges(
+    class_weights_per_km: array,
+    class_table: list[dict],
+    definition: MetricDefinition,
+) -> None:
+    """Set the weight per km of each class of contracted edges in
+    `class_weights_per_km`: the smallest weight per km of the edges that they stand for
+    (`scgraph.network_assembly.zone_joining`). A network file has no such class.
+
+    Example: the contracted edges stand for motorways of 100 km/h, with a highest limit
+    of 130 km/h, and for paths of 5 km/h without a limit. With a share of 0.9, they have
+    the weight per km 1 / 117.
+    """
+    for class_id, class_row in enumerate(class_table):
+        rows = class_row.get("classes_of_contracted_edges")
+        if rows is None:
+            continue
+        weights = [class_weights_per_km[row["class_id"]] for row in rows]
+        if definition.share_of_speed_limit is not None:
+            _, hours = split_lengths_into_km_and_hours(
+                [1.0] * len(rows),
+                [
+                    row["highest_speed_limit_in_hundredths_of_kmh"]
+                    for row in rows
+                ],
+                definition.share_of_speed_limit,
+                definition.max_vehicle_speed_kmh,
+            )
+            # Some edges of a class have no limit. A closed class stays closed
+            weights = [
+                min(weight, hours_per_km or inf) if weight < inf else inf
+                for weight, hours_per_km in zip(weights, hours)
+            ]
+        class_weights_per_km[class_id] = min(weights, default=0.0)
 
 
 def split_lengths_into_km_and_hours(
