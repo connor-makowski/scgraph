@@ -627,7 +627,7 @@ flowchart TD
 scgraph keeps the networks that it builds or downloads in a cache directory (default on Linux: `~/.cache/scgraph`). The module `scgraph/geographs/geograph_networks.py` loads, builds, lists and clears the networks of scgraph, and downloads the file of a network of a network release into the cache. The module `scgraph/network_distribution/built_in_geographs.py` downloads the seven networks of release 3.6.0 and warns that they are deprecated. `geograph_networks.py` converts each one. The module `scgraph/network_distribution/cache_directory.py` holds the names of the folders below, the read and the write of `cache.json`, and the guard that refuses a save into `networks/`. The cache directory holds:
 * **Built networks**: `networks/<name>/<region>/<content_sha256>.scgraph` next to a `cache.json` that names the file and gives the download time. A build of several regions has the folder `regions_<digest of the regions>` in place of `<region>`. A build with options has one more folder, `options_<digest of the options>`, and the header of its file holds the options. The folder `networks/` holds a `CACHEDIR.TAG` file, so a backup tool can leave it out. A save also reads this tag: `save_as_scgraph` and `save_as_graphjson` refuse a file under a folder `networks/` that holds it.
 * **Built-in networks**: `<name>.graphjson` is a built-in network of release 3.6.0 that `load_geograph` downloaded. `<name>.scgraph` is its conversion, which the first load writes and later loads read. A damaged conversion is made again from the `.graphjson`.
-* **Network Releases**: `releases/<tag>/<name>.scgraph` is a network file that `load_geograph` downloaded from the network release `<tag>`, and `<name>.no_shapes.scgraph` is the same network without edge shapes. A file gets this name only after its content is checked, so a later load does not check it again. The guide [scgraph/pipelines/README.md](scgraph/pipelines/README.md), Part 4, shows the steps of a load.
+* **Network Releases**: `releases/<tag>/<name>.scgraph` is a network file that `load_geograph` downloaded from the network release `<tag>`, and `<name>.no_shapes.scgraph` is the same network without edge shapes. A file gets this name only after its content is checked, so a later load does not check it again. The guide [scgraph/pipelines/README.md](scgraph/pipelines/README.md), Part 4, shows the steps of a load. `releases/<tag>/<name>.zones/` holds the zones of the areas that `load_geograph` downloaded (section 7, *Zones File*): the file `index`, and one file for each block.
 * **Atomic Writes**: A build writes into its work folder: `.work/<name>.<region>` of the cache directory, or the `work_dir` of the caller. The name of this folder is the path of the network in `networks/`, with a dot between its parts, also for a build with options. It then moves the finished `.scgraph` file into the cache.
   * The file arrives beside its final place and takes its name in one step. `cache.json` is written the same way, after the file. `cache.json` therefore always names a whole file.
   * A build that succeeds removes its work folder. A build that fails keeps its work folder, with the downloaded sources. The next build resumes from it, and `rebuild=True` empties it first.
@@ -849,6 +849,25 @@ shape_points (4): [495300000, 4500000, 495200000, 8000000]
 A mapped read does not check the values; the C++ graph checks node_first_edge_ids and edge_destination_node_ids when built. The read of a shape checks each edge with a reversed shape: it must have no shape point of its own, and its reverse edge must have some. Otherwise the read raises a `ValueError`.
 
 `read` does not check the weights. `GeoGraph._from_network_arrays` calls `metric.check_weights` for each metric other than `length`, and `load_from_scgraph` calls it for `length`. This function refuses a weight below zero or not a number, with the kernel `check_edge_weights` (`metric_weights.hpp`). It reads each weight once, also in a mapped file. `read` does not check the digest (`content_sha256`), which names a cached file. `network_file.check_content` computes it again, to find a file cut or changed after its writing. `load_geograph` calls it after a download, and a user calls it with `GeoGraph.check_scgraph_file`.
+
+### Zones File
+
+A network release may publish a second file for each network, such as `europe.zones`. It holds the arrays of the network file, cut into **zones**, so that `load_geograph(name, bbox=...)` downloads one area. A zone is a range of consecutive nodes of one node mode, 12,000 at most, with the edges that leave them and the shape points of these edges. The order of the nodes along the Hilbert curve puts near nodes in the same zone.
+
+| Part | Content |
+| :--- | :--- |
+| Start | The magic bytes `SCGZONE1`, the SHA-256 digest of the index, and the length of the index |
+| Index | JSON: the `metadata` of the network file, the format of the arrays, and one row for each zone. A row gives the counts of the zone, its range on the Hilbert curve, and the offset, the size and the digest of its two blocks |
+| Blocks | The graph block of each zone, then the shapes block of each zone. A block is compressed with zlib |
+
+A load of an area has four steps:
+
+1. `released_zones.fetch_zones_of_area` reads the index, and checks its digest against `network_release.ZONES_INDEX_SHA256`.
+2. `network_zones.find_zones_of_area` gives the zones that can hold a node of the area. One request downloads each run of consecutive blocks that the cache does not hold. The digest of each block is checked before its decompression.
+3. `zone_joining.join_zones` puts the zones one after the other, gives new ids to their nodes, and drops the edges to the other zones.
+4. `network_selection.select_part` takes the area, as from a whole network. The result has the same arrays and the same header.
+
+The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file.
 
 ### Node Mode Counts and Edge Class Ids
 

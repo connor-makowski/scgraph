@@ -6,7 +6,7 @@ The cache directory holds four folders:
 | Folder | What it holds | Who writes it |
 |---|---|---|
 | `networks/` | One folder for each built network, list of regions and set of options, with a `cache.json` and the network file that it names | `build_network_file` |
-| `releases/` | One folder for each network release, with the files that `load_geograph` downloaded | `fetch_released_file` |
+| `releases/` | One folder for each network release, with the files that `load_geograph` downloaded, and one folder of zones for each network of which it downloaded an area | `fetch_released_file`, `fetch_zones_of_area` |
 | `.work/` | The work folder of each build that runs or that failed | `build_network_file` |
 | `elevation/` | The elevation tiles that `add_elevations` downloaded, in `elevation/skadi/` | `scgraph.sources.elevation_tiles` |
 
@@ -108,6 +108,16 @@ def get_released_file_name(name: str, has_shapes: bool) -> str:
         has_shapes: False for the file without the shapes of the edges.
     """
     return f"{name}.scgraph" if has_shapes else f"{name}.no_shapes.scgraph"
+
+
+def get_zones_file_name(name: str) -> str:
+    """Return the name of the zones file of a network in a network release, such as
+    `europe.zones`. In the cache, a folder of this name holds the downloaded zones.
+
+    Args:
+        name: The name of the network, such as `europe`.
+    """
+    return f"{name}.zones"
 
 
 def resolve_regions(regions: Sequence[str]) -> list[str]:

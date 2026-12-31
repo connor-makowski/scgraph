@@ -14,7 +14,7 @@ The maintainer then runs this script with the tag of that release, for example
 merged, scgraph loads the release that was pinned before.
 
 The script downloads `networks.json`, the index of the release, and writes the module
-again: the tag, the digest of each file, and what `list_geographs` says of each network.
+again: the tag, the digest of each file and of each zones file, and what `list_geographs` says of each network.
 """
 
 import json
@@ -50,6 +50,10 @@ TAG = "{tag}"
 CONTENT_SHA256 = {{
 {rows}
 }}
+# The digest of the index of the zones file of each network of this release. A load of
+# one area downloads the zones of this area (`scgraph.network_model.network_zones`). A
+# network without a zones file is not listed.
+ZONES_INDEX_SHA256 = {{{zones}}}
 # What `GeoGraph.list_geographs` says of each network of this release: its numbers of
 # nodes and of edges, the size in MB of its download with and without the shapes of the
 # edges, the time of its newest source data (None when no source gives a time), and its
@@ -77,6 +81,12 @@ def format_module(tag: str, networks: list[dict]) -> str:
         f'"{network["content_sha256"]}",'
         for network in sorted(networks, key=lambda network: network["file"])
     )
+    # A network release from before the zones files has no such key
+    zones = "".join(
+        f'\n    "{network["file"].removesuffix(".scgraph.gz")}": "{sha256}",'
+        for network in sorted(networks, key=lambda network: network["file"])
+        if (sha256 := network.get("zones_index_sha256"))
+    )
     files = {
         network["file"].removesuffix(".scgraph.gz"): network
         for network in networks
@@ -100,7 +110,9 @@ def format_module(tag: str, networks: list[dict]) -> str:
         for name in sorted(files)
         if not name.endswith(".no_shapes")
     )
-    return MODULE.format(tag=tag, rows=rows, networks=described)
+    return MODULE.format(
+        tag=tag, rows=rows, zones=zones and zones + "\n", networks=described
+    )
 
 
 def main(tag: str) -> None:
