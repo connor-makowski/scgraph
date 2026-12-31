@@ -2,10 +2,12 @@
 
 import json
 import os
+import threading
 from contextlib import contextmanager
 
 import pytest
 
+from helpers import needs_a_user_other_than_root
 from scgraph import GeoGraph, GridGraph
 from scgraph.geographs.geograph_io import get_line_path
 from scgraph.sources.geojson import simplify_geojson
@@ -144,6 +146,7 @@ def test_a_save_onto_a_private_file_keeps_it_private(tmp_path):
     assert network_file.stat().st_mode == permissions
 
 
+@needs_a_user_other_than_root
 def test_a_save_onto_a_file_protected_against_writing_is_refused(tmp_path):
     network_file = tmp_path / "network.graphjson"
     network_file.write_text("previous file")
@@ -156,14 +159,15 @@ def test_a_save_onto_a_file_protected_against_writing_is_refused(tmp_path):
     assert network_file.read_text() == "previous file"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows has no folder /dev/fd")
-def test_a_save_to_a_pipe_sends_the_network_to_its_reader():
-    pipe_to_read, pipe_to_write = os.pipe()
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no named pipe")
+def test_a_save_to_a_named_pipe_sends_the_network_to_its_reader(tmp_path):
+    network = GeoGraph(graph=_TWO_NODES, nodes=[[0, 0], [0, 1]])
+    pipe = tmp_path / "network.geojson"
+    os.mkfifo(pipe)
+    # A daemon: a save that waits for ever does not stop the end of the tests
+    threading.Thread(
+        target=network.save_as_geojson, args=(pipe,), daemon=True
+    ).start()
 
-    GeoGraph(graph=_TWO_NODES, nodes=[[0, 0], [0, 1]]).save_as_geojson(
-        f"/dev/fd/{pipe_to_write}"
-    )
-
-    os.close(pipe_to_write)
-    with open(pipe_to_read) as reader:
+    with open(pipe) as reader:
         assert json.load(reader)["type"] == "FeatureCollection"

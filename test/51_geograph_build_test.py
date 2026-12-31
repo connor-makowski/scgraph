@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import requests
 from helpers import (
+    needs_a_user_other_than_root,
     build_main_roads,
     find_source,
     great_circle_km,
@@ -823,10 +824,7 @@ def test_a_build_refuses_a_work_folder_that_holds_the_cache(tmp_path, source):
 
 
 # A mounted disk behaves so: the build can empty its folder, but not remove it.
-@pytest.mark.skipif(
-    not hasattr(os, "geteuid") or os.geteuid() == 0,
-    reason="Only POSIX has folders that their owner cannot write, except root",
-)
+@needs_a_user_other_than_root
 def test_rebuild_empties_a_work_folder_that_it_cannot_remove(tmp_path, source):
     pipeline = _lines_pipeline(source)
     work_dir = tmp_path / "disk" / "work"
