@@ -498,6 +498,22 @@ def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
     assert route["path"] == [0, 4, 3]
 
 
+def test_a_metric_works_when_the_routes_have_read_every_zone(
+    server, load_by_zones, tmp_path
+):
+    server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+    by_zones = load_by_zones()
+    by_zones.get_route((0, 0), (0, 1))  # the zones of roads and of railways
+    by_zones.get_route((0, 0), (1, 0.5), snap_to_node_modes=["road", "sea"])
+
+    by_zones.create_metric("hours", weight_per_km=2)
+
+    route = by_zones.get_route((0, 0), (0, 1), metric="hours")
+    assert route["metric_weights"]["hours"] == pytest.approx(
+        2 * route["length"]
+    )
+
+
 def test_a_route_downloads_the_zones_that_it_needs_and_only_once(
     server, load_by_zones
 ):
