@@ -833,9 +833,6 @@ class GeoGraphMetrics:
         """Raise a ValueError when an argument of `ARGUMENTS_OF_VEHICLE_SPEED` comes
         without `weight_per_km`, on a network without speed limits, as one number for
         two travel profiles or more, or with other `units` than hours."""
-        has_speed_limits = self._edge_classes.has_array(
-            "edge_speed_limits_in_hundredths_of_kmh"
-        )
         for argument in ARGUMENTS_OF_VEHICLE_SPEED:
             speed = getattr(definition, argument)
             if speed is None:
@@ -843,7 +840,7 @@ class GeoGraphMetrics:
             is_one_number = not isinstance(speed, Mapping)
             if definition.weight_per_km is None:
                 need = "weight_per_km: the time of 1 km without a known speed limit"
-            elif not has_speed_limits:
+            elif not self.has_speed_limits:
                 need = (
                     "speed limits: load_from_osm(load_speed_limits=True), or "
                     "build_geograph(pipeline_options={'load_speed_limits': True})"
@@ -934,6 +931,15 @@ class GeoGraphMetrics:
         """
         self._read_edge_arrays()  # an edit drops the elevations of the geograph
         return self._elevations is not None
+
+    @property
+    def has_speed_limits(self) -> bool:
+        """
+        True when the geograph has the speed limits of its roads: from a network file that holds them, or from `load_speed_limits=True` of a read or of a build. `get_edges` then gives `speed_limit_kmh`, which is None for an edge without a known limit.
+        """
+        return self._edge_classes.has_array(
+            "edge_speed_limits_in_hundredths_of_kmh"
+        )
 
     def add_elevations(
         self,
