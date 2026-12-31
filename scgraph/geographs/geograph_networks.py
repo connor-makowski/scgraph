@@ -46,9 +46,15 @@ from scgraph.network_distribution.cache_directory import (
     has_cache_tag,
     resolve_regions,
 )
-from scgraph.geographs.geograph_by_zones import GeoGraphByZones
+from scgraph.geographs.geograph_by_zones import (
+    GeoGraphByZones,
+    describe_other_loads,
+)
 from scgraph.network_distribution import built_in_geographs
-from scgraph.network_distribution.released_files import fetch_released_file
+from scgraph.network_distribution.released_files import (
+    fetch_released_file,
+    resolve_tag,
+)
 from scgraph.network_distribution.released_zones import ReleasedZones
 from scgraph.pipelines import BUILDABLE_NETWORKS
 from scgraph.network_distribution import (
@@ -88,21 +94,34 @@ def _load_network(
 
     cache_path = resolve_cache_dir(cache_dir)
     if name in RELEASED_GEOGRAPHS:
-        part = None
-        # `content_sha256` is the digest of the whole file, so its check needs this file
-        if (
-            bbox is not None or load_zones_when_needed
-        ) and content_sha256 is None:
+        open_zones = partial(
+            ReleasedZones,
+            name,
+            network_release,
+            load_shapes,
+            cache_path,
+            offline,
+        )
+        if load_zones_when_needed:
             try:
-                zones = ReleasedZones(
-                    name, network_release, load_shapes, cache_path, offline
-                )
-                if load_zones_when_needed:
-                    return GeoGraphByZones(name, zones)
+                return GeoGraphByZones(name, open_zones())
+            except FileNotFoundError as error:
+                raise FileNotFoundError(
+                    f"{error}. {describe_other_loads(name)}"
+                ) from error
+        part = None
+        whole_file = cache_path.joinpath(
+            RELEASES_FOLDER,
+            resolve_tag(network_release),
+            get_released_file_name(name, load_shapes),
+        )
+        # `content_sha256` is the digest of the whole file, so its check needs this file
+        if not (bbox is None or content_sha256 or whole_file.is_file()):
+            try:
+                zones = open_zones()
                 zone_ids = network_zones.find_zones_of_area(
                     zones.index, bbox, node_modes_cut_by_bbox
                 )
-                zones.fetch(zone_ids)
                 part = join_zones(zones.index, zone_ids, zones.read(zone_ids))
             except FileNotFoundError as error:
                 logger.info("Loading the whole file of %s: %s", name, error)
@@ -260,8 +279,7 @@ class GeoGraphNetworks:
         - `load_zones_when_needed`
             - Type: bool
             - What: Whether to download, for each route, only the zones of the network that this route needs. Choose it for some routes anywhere in a large network. For many routes in one region, `bbox` is faster
-            - The call then returns a `GeoGraphByZones`. It answers `get_route`, with the metrics of `create_metric`. For anything else, load an area with `bbox`, or the whole network
-            - When the cache holds the whole network file, or when the network release has no zones file, the call returns the `GeoGraph` of the whole network
+            - The call then returns a `GeoGraphByZones`, also when the cache holds the whole network file. It answers `get_route`, with the metrics of `create_metric`. For anything else, load an area with `bbox`, or the whole network
             - Default: False
         - `load_shapes`
             - Type: bool
@@ -294,7 +312,7 @@ class GeoGraphNetworks:
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
         - `ValueError` if the file does not have the digest of `content_sha256`, or if `network_release` is not a tag
         - `ValueError` if `network_release`, `content_sha256` or `load_shapes` is passed for a network that is not loaded from a network release
-        - `FileNotFoundError` if the network release does not have the file, or with `offline` if the file is not in the cache
+        - `FileNotFoundError` if the network release does not have the file, or with `offline` if the file is not in the cache. With `load_zones_when_needed`, this file is the zones file
         - `ConnectionError` if the server refuses the download
         """
         from scgraph.geographs.geograph import LazyGeoGraph

@@ -168,8 +168,7 @@ class GeoGraphByZones:
         raise AttributeError(
             f"{name!r} needs more than the zones of a route. A network loaded with "
             "load_zones_when_needed=True answers get_route, with the metrics of "
-            f"create_metric. Load an area with load_geograph({self._name!r}, bbox=...), "
-            f"or the whole network with load_geograph({self._name!r})"
+            f"create_metric. {describe_other_loads(self._name)}"
         )
 
     @run_under_build_lock
@@ -201,8 +200,7 @@ class GeoGraphByZones:
                 raise ValueError(
                     "A network loaded with load_zones_when_needed=True takes the "
                     f"arguments {', '.join(_ARGUMENTS_WITH_A_LOWER_BOUND)}: got "
-                    f"{argument}. For another argument of GeoGraph.create_metric, load "
-                    f"an area with load_geograph({self._name!r}, bbox=...)"
+                    f"{argument}. {describe_other_loads(self._name)}"
                 )
         for other_name, other in self._arguments_of_metrics.items():
             if name in (other.get("weighted_sum_of") or {}):
@@ -259,8 +257,7 @@ class GeoGraphByZones:
             ):
                 raise ValueError(
                     f"{argument}={options[argument]!r} can need more than the zones "
-                    "of a route. Load an area with "
-                    f"load_geograph({self._name!r}, bbox=...), or the whole network"
+                    f"of a route. {describe_other_loads(self._name)}"
                 )
         if (
             options.get("snap_to_node_modes") is None
@@ -326,8 +323,6 @@ class GeoGraphByZones:
             for zone_id in range(len(zones.index["zones"]))
             if zone_id not in self._read_zone_ids
         ]
-        zones.fetch(read_zone_ids)
-        zones.fetch(other_zone_ids, reduced=True)
         with log_step(
             logger,
             "build the geograph of the read zones",
@@ -468,6 +463,15 @@ class GeoGraphByZones:
                 **weights,
             },
         }
+
+
+def describe_other_loads(name: str) -> str:
+    """Return the sentence of an error message that gives the two loads of the network
+    `name` whose geograph has every method."""
+    return (
+        f"Load an area with load_geograph({name!r}, bbox=...), or the whole network "
+        f"with load_geograph({name!r})"
+    )
 
 
 def _build_bbox_around(

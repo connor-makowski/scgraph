@@ -293,10 +293,10 @@ europe = GeoGraph.load_geograph("europe", load_zones_when_needed=True)
 route = europe.get_route((45.76, 4.84), (52.52, 13.40))  # Lyon to Berlin
 ```
 
-- The first route also downloads the reduced graph of the network. A **reduced graph** holds few nodes, and lets a search cross the zones that are not loaded.
+- The first route also downloads a small graph of the network, which lets a search cross the zones that are not loaded.
 - The object answers `get_route` with the snap type `closest`, and `create_metric` with weights per km, weights at the hubs and sums of metrics. For anything else, such as a weight matrix, load an area or the whole network.
 - A route that needs new zones takes longer than a route on a loaded network, because the object builds its graph again. For many routes in one region, choose `bbox`.
-- When the network release has no zones file, or when the cache holds the whole network file, the call returns the `GeoGraph` of the whole network.
+- The call always returns a `GeoGraphByZones`, also when the cache holds the whole network file. When the network release has no zones file, it raises `FileNotFoundError`. Load an area or the whole network instead.
 
 **The hubs of a part of some classes.** A port, an airport or a rail terminal often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport. The connectors, the sea lanes, the flights and the railways have classes too. So start from `network.classes`, and leave out the roads that you do not want, as in the example below. A list of road classes alone cuts the hubs from the roads, and `select` gives a warning when `road_connector` is missing. To keep the roads without the hubs, add `node_modes=["road"]`.
 

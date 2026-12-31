@@ -568,9 +568,24 @@ def test_zones_when_needed_refuses_what_it_does_not_combine_with(
         GeoGraph.load_geograph(name, load_zones_when_needed=True, **arguments)
 
 
-def test_without_zones_the_call_returns_the_whole_network(
-    server, load_by_zones
+@pytest.mark.parametrize(
+    "change", [_remove_the_zones_file, _ignore_byte_ranges]
+)
+def test_a_network_release_without_zones_names_the_other_loads(
+    server, load_by_zones, change
 ):
-    _remove_the_zones_file(server)
+    change(server)
 
-    assert isinstance(load_by_zones(), GeoGraph)
+    with pytest.raises(FileNotFoundError, match=r"bbox=.*\('world_sea'\)"):
+        load_by_zones()
+
+
+def test_offline_zones_when_needed_does_not_use_the_whole_file_of_the_cache(
+    server, load_by_zones, tmp_path
+):
+    GeoGraph.load_geograph(
+        "world_sea", cache_dir=tmp_path / "cache", network_release=TAG
+    )
+
+    with pytest.raises(FileNotFoundError, match="'world_sea', offline=True"):
+        load_by_zones(offline=True)
