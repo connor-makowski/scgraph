@@ -1034,12 +1034,11 @@ ROADS_WITH_AND_WITHOUT_LIMIT = [
 ]
 HOURS_AT_SPEED_LIMITS = {
     "share_of_speed_limit": {"car": 0.8, "truck": 0.8, "bike": None},
-    "highest_vehicle_speed_kmh": {"car": None, "truck": 70},
+    "max_vehicle_speed_kmh": {"car": None, "truck": 70},
     "weight_per_km": {"road": {"car": 1 / 40, "truck": 1 / 35, "bike": 1 / 15}},
     "off_graph_weight_per_km": 1 / 30,
 }
 IN_HOURS = HOURS_AT_SPEED_LIMITS | {"units": "h"}
-IN_MINUTES = IN_HOURS | {"units": "min", "weight_per_km": {"road": 60 / 40}}
 
 
 @pytest.fixture
@@ -1052,8 +1051,8 @@ def roads(tmp_path):
 
 
 def _speeds(network, travel_profile):
-    """The km of a travel profile in one unit of time on each edge, by the OSM ids of
-    its nodes."""
+    """The speed of a travel profile on each edge, in km/h, by the OSM ids of its
+    nodes."""
     osm_id = list(network.external_node_ids)
     return {
         (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): (
@@ -1064,19 +1063,13 @@ def _speeds(network, travel_profile):
 
 
 @pytest.mark.parametrize(
-    "travel_profile, arguments, at_limit_30, at_limit_110, without_limit",
-    [
-        ("car", IN_HOURS, 24, 88, 40),
-        ("truck", IN_HOURS, 24, 70, 35),
-        ("bike", IN_HOURS, 15, 15, 15),
-        # The same car in km per minute
-        ("car", IN_MINUTES, 24 / 60, 88 / 60, 40 / 60),
-    ],
+    "travel_profile, at_limit_30, at_limit_110, without_limit",
+    [("car", 24, 88, 40), ("truck", 24, 70, 35), ("bike", 15, 15, 15)],
 )
 def test_a_vehicle_has_a_share_of_the_speed_limit_up_to_its_highest_speed(
-    roads, travel_profile, arguments, at_limit_30, at_limit_110, without_limit
+    roads, travel_profile, at_limit_30, at_limit_110, without_limit
 ):
-    roads.create_metric("hours", **arguments)
+    roads.create_metric("hours", **IN_HOURS)
 
     speeds = _speeds(roads, travel_profile)
     assert speeds[1, 2] == pytest.approx(at_limit_30)
@@ -1129,13 +1122,13 @@ def test_a_saved_network_keeps_the_speeds_of_its_metric(roads, tmp_path):
         ({"share_of_speed_limit": 0.8}, "None for each travel profile"),
         ({"share_of_speed_limit": {"car": 1, "truck": 1}}, "no .*'bike'"),
         ({"share_of_speed_limit": {"car": 80}}, "at most 1"),
-        ({"highest_vehicle_speed_kmh": {"car": 0}}, "above 0, in km/h"),
+        ({"max_vehicle_speed_kmh": {"car": 0}}, "above 0, in km/h"),
         ({"share_of_speed_limit": None}, "needs a share_of_speed_limit"),
         (
             {"weight_per_km": None, "weighted_sum_of": {"length": 1}},
             "needs weight_per_km",
         ),
-        ({"units": None}, "units='h', units='min' or units='s'"),
+        ({"units": "min"}, "units='h' and the weights in hours"),
     ],
 )
 def test_a_speed_that_breaks_a_rule_is_refused(roads, arguments, message):
