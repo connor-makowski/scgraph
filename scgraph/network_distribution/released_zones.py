@@ -75,7 +75,8 @@ class ReleasedZones:
                 holds this file, the network release has no zones file for this
                 network, the server does not answer byte ranges, or `offline` is True
                 and the cache does not hold the index.
-            ValueError: `tag` is not a tag, or the index is damaged.
+            ValueError: `tag` is not a tag, the index is damaged, or this version of
+                scgraph does not read its format version.
             ConnectionError: The server answers with another error status.
             requests.RequestException: The download stops before its end.
         """
@@ -96,6 +97,12 @@ class ReleasedZones:
         self.index, self._index_bytes = _fetch_index(
             self._url, self._folder, recorded if is_pinned else None, offline
         )
+        format_version = self.index.get("format_version")
+        if format_version != network_zones.FORMAT_VERSION:
+            raise ValueError(
+                f"{self._url} has format version {format_version}; this version of "
+                f"scgraph reads version {network_zones.FORMAT_VERSION}"
+            )
 
     def fetch(self, ids: Iterable[int], *, reduced: bool = False) -> None:
         """Put in the cache the blocks of some zones, or some reduced graphs.

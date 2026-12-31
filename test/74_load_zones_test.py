@@ -9,8 +9,11 @@ the one of the pinned network release, and its zones file is made here.
 """
 
 import gzip
+import hashlib
 import io
+import json
 import types
+import zlib
 from array import array
 
 import pytest
@@ -224,6 +227,20 @@ def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
     server.files["world_sea.zones"] = zones_file
 
     assert len(load_area(WORLD).nodes) > 0
+
+
+def test_a_zones_file_of_a_later_format_version_is_refused(server, load_area):
+    content = server.files["world_sea.zones"]
+    # The magic bytes, the digest of the rest, the length of the index, then the index
+    end = 48 + int.from_bytes(content[40:48], "little")
+    index = json.loads(zlib.decompress(content[48:end]))
+    text = zlib.compress(json.dumps({**index, "format_version": 2}).encode())
+    text = len(text).to_bytes(8, "little") + text
+    digest = hashlib.sha256(text).digest()
+    server.files["world_sea.zones"] = content[:8] + digest + text
+
+    with pytest.raises(ValueError, match="format version 2; .* version 1"):
+        load_area()
 
 
 def test_the_cache_lists_and_clears_the_zones_of_a_network(

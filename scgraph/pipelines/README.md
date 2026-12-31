@@ -478,7 +478,7 @@ flowchart TD
     V -- "yes" --> D["Job 3: derive the two files of each derived network (Part 2),<br/>with and without shapes,<br/>and the world file without shapes"]
     D --> W{"Does each derived network pass its validation?<br/>Does each source have a license?"}
     W -- "no" --> X3["The run stops"]
-    W -- "yes" --> F["Compress the 22 files,<br/>write networks.json and the notes,<br/>create the draft of the network release"]
+    W -- "yes" --> F["Compress the 22 network files,<br/>write the 11 zones files,<br/>write networks.json and the notes,<br/>create the draft of the network release"]
 ```
 
 | Job | Time |
@@ -539,8 +539,8 @@ maintainers see.
    - When job 2 built the world, its log has the line `Validation PASSED`, with the number of
      cases.
    - The log of job 3 has the line `0 failed in this file only` for each derived network.
-   - The table of the notes has 22 files, with numbers of nodes close to those of the last
-     network release.
+   - The table of the notes has 22 network files, with numbers of nodes close to those of the
+     last network release. The draft also holds 11 zones files, one for each network.
 2. **Publish.** The maintainer publishes the draft on its GitHub page. The publication of a
    GitHub release also starts the workflow that publishes scgraph on PyPI. That workflow skips
    a tag that starts with `networks-`.
