@@ -9,8 +9,7 @@ land, and writes one row for each segment into
 - `land_lat`, `land_lon`: a point of the segment on land, to find the place on a map;
 - `km_added`: the length that the correction adds to the segment;
 - `water_points`: the points to add between the two ends, as `latitude longitude`
-  separated by `;`;
-- `source`: the maps that give the path.
+  separated by `;`.
 
 A path follows the cells of the land mask. It leaves the segment KM_BEFORE_LAND before the
 land, and comes back to it KM_BEFORE_LAND after the land. The script then keeps only the
@@ -48,7 +47,6 @@ from scgraph.pipelines.steps.step4_validation_cases.validation import (
 
 KM_BEFORE_LAND = 10
 MAX_KM_OF_WATER_PATH = 1000
-SOURCE = "path over water on Natural Earth 1:10m 5.1.2 (land, lakes, rivers)"
 
 
 def find_water_points(land_mask, start, end) -> list[list[float]] | None:
@@ -122,7 +120,6 @@ def main() -> None:
                 "land_lon": round(land_lon, 3),
                 "km_added": round(km - haversine(*segment), 1),
                 "water_points": ";".join(f"{a} {b}" for a, b in water_points),
-                "source": SOURCE,
             }
         )
     with open(CORRECTIONS_FILE, "w", newline="", encoding="utf-8") as file:
