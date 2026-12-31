@@ -55,7 +55,7 @@ class GeoGraphHierarchies:
         - `travel_profile`:
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`. The call builds the hierarchy of the graph of this travel profile
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the metric, else the `default_travel_profile` of the geograph)
         - `heuristic_fn`:
             - Type: Callable | None
             - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced geograph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
@@ -82,7 +82,7 @@ class GeoGraphHierarchies:
         travel_profile_id = (
             None
             if lazy and travel_profile is None
-            else self._find_travel_profile_id_of_query(travel_profile)
+            else self._find_travel_profile_id_of_query(travel_profile, metric)
         )
         settled_limit, _ = check_hierarchy_options(
             settled_limit=settled_limit,
@@ -184,7 +184,7 @@ class GeoGraphHierarchies:
         travel_profile_id = (
             None
             if lazy and travel_profile is None
-            else self._find_travel_profile_id_of_query(travel_profile)
+            else self._find_travel_profile_id_of_query(travel_profile, metric)
         )
         settled_limit, normalized_transit = check_hierarchy_options(
             settled_limit=settled_limit,
@@ -329,6 +329,10 @@ class GeoGraphHierarchies:
             | set(self._tnr_settings_of_metrics)
         ):
             for travel_profile_id in travel_profile_ids:
+                if metric_name not in self._read_metrics_for_travel_profile(
+                    travel_profile_id
+                ):
+                    continue  # a metric for another travel profile
                 graph = self._get_graph_object(metric_name, travel_profile_id)
                 try:
                     graph.prepare(["hierarchy"])

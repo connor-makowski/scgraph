@@ -446,8 +446,8 @@ class GeoGraphUtils:
               has the weight infinity
             - Default: None (the `travel_profile` of `path_result`, or the
               name in its `travel_profiles`, which a route of
-              `get_pareto_routes` gives. The `default_travel_profile` of the
-              geograph when it has neither)
+              `get_pareto_routes` gives. When it has neither, the travel profile
+              of the metric, else the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -463,7 +463,7 @@ class GeoGraphUtils:
             off_graph_circuity,
             output_length_units,
             metric,
-            self._find_travel_profile_id_of_query(travel_profile),
+            self._find_travel_profile_id_of_query(travel_profile, metric),
         )
 
     def _get_path_weight(
@@ -987,7 +987,7 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, such as "car" or "foot". The route takes only the edges that this profile may take in their direction. Each point snaps to a node with an edge that leaves it and is open to the travel profile
-            - Default: None (the `default_travel_profile` of the geograph, which is "car" after the load of a network with this travel profile)
+            - Default: None (the travel profile of the metric, see `create_metric`, else the `default_travel_profile` of the geograph, which is "car" after the load of a network with this travel profile)
             - Notes:
                 - On a geograph of two travel profiles or more, None raises a ValueError that lists the travel profiles when `default_travel_profile` is None. An unknown name raises the same error
                 - On a geograph of one travel profile, None and the name of this profile give the same route. On a geograph without travel profiles, only None is accepted
@@ -1051,7 +1051,7 @@ class GeoGraphRouting:
             )
         # The graph whose weights are those of the metric
         travel_profile_id = self._find_travel_profile_id_of_query(
-            travel_profile
+            travel_profile, metric
         )
         graph_object = self._get_graph_object(metric, travel_profile_id)
         search_function = self._build_search_function(
@@ -1568,7 +1568,7 @@ class GeoGraphRouting:
         - `travel_profiles`
             - Type: list of str | None
             - What: A list with the name of one travel profile of the geograph, such as `["bike"]`. The routes take only the edges that this travel profile may take, as in `get_route`
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the metric, else the `default_travel_profile` of the geograph)
             - Note: An empty list, a list of two names or more, and an unknown name raise a ValueError. On a geograph without travel profiles, a name raises a ValueError, as in `get_route`
 
         Raises:
@@ -1589,7 +1589,7 @@ class GeoGraphRouting:
                 f"such as travel_profiles=['car']: got {travel_profiles!r}"
             )
         travel_profile_id = self._find_travel_profile_id_of_query(
-            None if travel_profiles is None else travel_profiles[0]
+            None if travel_profiles is None else travel_profiles[0], *metrics
         )
         origin_coordinates = read_query_point(origin, "origin")
         destination_coordinates = read_query_point(destination, "destination")
@@ -2197,7 +2197,7 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the metric, else the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -2288,7 +2288,7 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the metric, else the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -2330,8 +2330,13 @@ class GeoGraphRouting:
         # Validate units, metric names and travel profile before building any
         # lazy metric weights or graph reduction.
         check_units(output_length_units, "output_length_units")
+        travel_profile_id = self._find_travel_profile_id_of_query(
+            travel_profile, metric, *(output_metrics or ())
+        )
         if output_metrics is None:
-            requested_metrics = list(self.metrics)
+            requested_metrics = list(
+                self._read_metrics_for_travel_profile(travel_profile_id)
+            )
         else:
             check_is_not_string(output_metrics, "output_metrics")
             requested_metrics = list(dict.fromkeys(output_metrics))
@@ -2340,9 +2345,6 @@ class GeoGraphRouting:
         self._read_metric(metric, compute_weights=False)
         for name in requested_metrics:
             self._read_metric(name, compute_weights=False)
-        travel_profile_id = self._find_travel_profile_id_of_query(
-            travel_profile
-        )
         graph_object = self._get_graph_object(metric, travel_profile_id)
         needs_paths = requested_metrics != [metric]
         evaluated_metrics = []
