@@ -206,7 +206,7 @@ def find_pareto_paths_gap_by_gap(
             limit_of_sums = (
                 coefficients[0] * limits[0] + coefficients[1] * limits[1]
             )
-            kept_part = _select_edges(
+            kept_part = _keep_edges_below_limits(
                 part,
                 weights_of_limits,
                 totals_of_limits,
@@ -267,7 +267,7 @@ def _find_path(
     return smallest_total, known_path, (from_origin, to_destination)
 
 
-def _select_edges(
+def _keep_edges_below_limits(
     part: NetworkPart,
     weights_of_limits: list[array],
     totals_of_limits: list[tuple[list[float], list[float]]],
