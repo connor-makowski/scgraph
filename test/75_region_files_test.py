@@ -1,10 +1,12 @@
-"""The network files of the regions of a map.
+"""A network built region by region, then merged, has the routes of one build.
 
 The map has three regions, one beside the other: `west` (longitude below 0), `east` (from 0 to
 0.1) and `island` (above 0.1). The ground rises to the east, by 1 m for each 0.001 degree.
 """
 
+import itertools
 import json
+import math
 import sqlite3
 import struct
 from collections import Counter
@@ -12,9 +14,11 @@ from collections import Counter
 import pytest
 from helpers import write_elevation_tile
 
+from scgraph import GeoGraph, PathNotFoundError
 from scgraph.network_model import network_file
 from scgraph.pipelines import osm_region_multimodal
-from scgraph.pipelines.region_files import build_region_file
+from scgraph.pipelines.network_builder import write_network
+from scgraph.pipelines.region_files import build_region_file, merge_region_files
 
 pytest.importorskip("osmium")
 
@@ -146,6 +150,51 @@ def region_files(folder):
     return [folder / region for region in _REGIONS]
 
 
+def _merge(folder, region_files, name="merged.scgraph"):
+    files, _ = _list_build_arguments(folder)
+    merge_region_files(region_files, files, folder / name, _METADATA)
+    return folder / name
+
+
+@pytest.fixture(scope="module")
+def networks(folder, region_files):
+    """The network of one build, and the merged network."""
+    files, options = _list_build_arguments(folder)
+    network = osm_region_multimodal.build(files, **options)
+    write_network(network, folder / "one.scgraph", _METADATA)
+    networks = [
+        GeoGraph.load_from_scgraph(str(filename))
+        for filename in (folder / "one.scgraph", _merge(folder, region_files))
+    ]
+    for network in networks:
+        # 10 m of climb or of descent count as 1 km
+        network.create_metric(
+            "effort",
+            edge_weight_fn=lambda e: e["length"]
+            + (e["elevation_gain"] + e["elevation_loss"]) / 10,
+            off_graph_weight_per_km=1,
+        )
+    return networks
+
+
+def _find_weights_of_routes(network, travel_profile, metric):
+    """Return the weight of the route between each two places of the map."""
+    weights = {}
+    for ends in itertools.permutations([1, 2, 3, 4, 5, 6, 12, 31, 51, 53], 2):
+        points = [
+            {"latitude": _NODES[i][0] / 1000, "longitude": _NODES[i][1] / 1000}
+            for i in ends
+        ]
+        try:
+            route = network.get_route(
+                *points, travel_profile=travel_profile, metric=metric
+            )
+            weights[ends] = route["metric_weights"][metric]
+        except PathNotFoundError:
+            weights[ends] = math.inf
+    return weights
+
+
 def test_two_region_files_hold_each_border_node(region_files):
     node_ids = Counter()
     for filename in region_files:
@@ -153,3 +202,46 @@ def test_two_region_files_hold_each_border_node(region_files):
         node_ids.update(set(arrays["external_node_ids"]))
 
     assert {n for node_id, n in node_ids.items() if node_id > 2**50} == {2}
+
+
+@pytest.mark.parametrize(
+    "metric, tolerance", [("length", 1e-6), ("effort", 0.15)]
+)
+@pytest.mark.parametrize("travel_profile", PROFILES)
+def test_a_merged_network_has_the_routes_of_one_build(
+    networks, travel_profile, metric, tolerance
+):
+    one_build, merged = (
+        _find_weights_of_routes(network, travel_profile, metric)
+        for network in networks
+    )
+
+    assert merged == pytest.approx(one_build, abs=tolerance)
+
+
+def test_each_hub_has_the_connectors_of_one_build(networks):
+    one_build, merged = (
+        {
+            (ids[edge["origin_id"]], ids[edge["destination_id"]])
+            for ids in [network.external_node_ids]
+            for edge_class in ("road_connector", "rail_connector")
+            for edge in network.get_edges(edge_class=edge_class)
+        }
+        for network in networks
+    )
+
+    assert merged == one_build
+
+
+def test_the_order_of_the_region_files_does_not_change_the_merged_file(
+    folder, region_files
+):
+    first = _merge(folder, region_files)
+    second = _merge(folder, region_files[::-1], "second.scgraph")
+
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_a_merge_refuses_a_missing_region(folder, region_files):
+    with pytest.raises(ValueError, match="one file for each of the regions"):
+        _merge(folder, region_files[1:])
