@@ -124,10 +124,11 @@ The hours of a truck say nothing of a car. Name the vehicle once, when you creat
 
 ```py
 roads = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "truck"])
-roads.create_metric("truck_hours", weight_per_km=1 / 50, travel_profile="truck", units="h")
+roads.create_hours_metric("truck_hours", travel_profile="truck", speed_kmh=50)
 by_truck = roads.get_route(origin=origin, destination=destination, metric="truck_hours")
 ```
 
+- [Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits) gives the other arguments of `create_hours_metric`. `create_metric` takes `travel_profile` too, for example for the CO2 of a truck.
 - `by_truck` takes only the roads that a truck may take. A call with `metric="truck_hours"` and `travel_profile="car"` raises a `ValueError`.
 - A `weighted_sum_of` that names `truck_hours`, such as a cost, is also a metric for the truck. A sum of the hours of a truck and of a car raises a `ValueError`, and so does a Pareto front of both.
 - A route of a car has no `truck_hours` in its `metric_weights`.

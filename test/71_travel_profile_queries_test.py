@@ -789,6 +789,19 @@ def test_a_part_leaves_out_the_metrics_for_a_travel_profile_that_it_does_not_hav
     assert part.metrics == ["length", "car_hours"]
 
 
+def test_a_metric_of_hours_is_for_the_travel_profile_that_it_names(square):
+    square.create_hours_metric("foot_hours", travel_profile="foot", speed_kmh=5)
+
+    route = square.get_route(_CORNER_0, _CORNER_1, metric="foot_hours")
+
+    assert route["metric_weights"]["foot_hours"] == pytest.approx(_WALK_HOURS)
+
+
+def test_a_metric_of_hours_without_its_travel_profile_is_refused(square):
+    with pytest.raises(ValueError, match=r"one of \['car', 'foot'\]"):
+        square.create_hours_metric("hours", speed_kmh=5)
+
+
 def test_a_metric_for_an_unknown_travel_profile_is_refused(square):
     with pytest.raises(ValueError, match="Unknown travel profile 'truck'"):
         square.create_metric(
