@@ -870,7 +870,7 @@ A load of an area has four steps:
 
 The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file.
 
-**A route by zones.** The **reduced graph** of a zone holds the nodes with an edge to another zone, and contracted edges between them. It takes about a tenth of the bytes of the zone. `GeoGraphByZones` keeps one `GeoGraph`, made of the zones that it read and of the reduced graph of every other zone. The weight of a contracted edge is never above the weight of the route that it stands for, in each metric and for each travel profile. `get_route` searches this geograph, reads the zones of the route that are not read, and searches again. The route is exact when all its zones are read. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method.
+**A route by zones.** The **reduced graph** of a zone holds the nodes with an edge to another zone, some nodes where routes meet, and contracted edges between them. It takes a few percent of the bytes of the zone. `GeoGraphByZones` keeps one `GeoGraph`, made of the zones that it read and of the reduced graph of every other zone. The weight of a contracted edge is never above the weight of the route that it stands for, in each metric and for each travel profile. `get_route` searches this geograph, reads the zones of the route that are not read, and searches again. The route is exact when all its zones are read. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method.
 
 ### Node Mode Counts and Edge Class Ids
 
