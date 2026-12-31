@@ -56,7 +56,8 @@ The keys of the index:
 - `format_version`: the version of this format (`ARCHITECTURE.md`, section 7);
 - `metadata`: the header of the network file;
 - `class_ids_of_node_modes`: for each node mode, the ids of the classes of the edges that
-  the reduced graphs contract;
+  the reduced graphs contract. The class id of a contracted edge is the count of the
+  classes, plus the id of its node mode;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph",
   "shapes" or "reduced"), its `name`, the `dtype` of its values (a key of
   `network_file.DTYPES`), the `entity` ("node", "edge", "shape_point", "kept_node" or
@@ -99,13 +100,11 @@ from collections.abc import Sequence
 from itertools import accumulate, groupby, pairwise
 
 from scgraph.geometry.coordinates import (
-    decode_coordinate,
-    encode_coordinate,
-    get_units_per_degree,
+    round_to_stored_degrees,
 )
 from scgraph.geometry.hilbert import (
     find_curve_ranges_that_cover,
-    hilbert_key,
+    get_key_of_node,
 )
 from scgraph.infrastructure import files
 from scgraph.network_model import network_file
@@ -121,15 +120,12 @@ MAGIC = b"SCGZONE1"
 FORMAT_VERSION = 1
 # The magic bytes, the digest and the length of the index
 PREAMBLE_BYTES = 48
-# The arrays of a zone then take about 1 MiB. A smaller zone makes more requests for
-# the same area, and a larger zone reads more nodes outside the area.
-MAX_NODE_COUNT_OF_A_ZONE = 12_000
 # Larger groups make the reduced graphs of the groups smaller. But a route reads the
 # reduced graphs of all the zones of each group that it enters, and that costs more.
 MAX_ZONE_COUNT_OF_A_GROUP = 64
 # The side, in cells of the Hilbert curve, of the smallest square that a search of zones
 # reads: about 5 km by 2.5 km at the equator. A zone of streets has a similar size.
-SIDE_OF_SMALLEST_SQUARE = 8
+SIDE_OF_SMALLEST_SQUARE_FOR_ZONES = 8
 # A reader refuses a longer index, before and after its decompression. The JSON takes about
 # 650 bytes for each zone, so this length allows a network of a billion nodes.
 MAX_INDEX_BYTES = 64 * 1024 * 1024
@@ -138,32 +134,49 @@ MAX_INDEX_BYTES = 64 * 1024 * 1024
 def write_zones_file(
     network_filename: str | os.PathLike,
     zones_filename: str | os.PathLike,
+    *,
+    max_node_count_of_zone: int = 12_000,
 ) -> str:
     """Write the zones file of a network. The module docstring gives its format.
 
-    The function maps the network file and holds one zone in memory at a time. It
-    writes the blocks to a temporary file first, because the index comes before the
-    blocks and holds their digests. It runs on a little-endian computer: the blocks are
+    The function maps the network file. It holds one zone and all the reduced graphs in
+    memory. It writes the blocks to a temporary file first, because the index comes
+    before the blocks and holds their digests. It runs on a little-endian computer: the blocks are
     copies of the mapped values.
 
     Args:
-        network_filename: The network file, with the shapes of the edges. Its points
-            are int32, as in every file of a pipeline.
+        network_filename: The network file, with the node modes, the classes and the
+            shapes of the edges. Its points are int32, as in every file of a pipeline.
         zones_filename: The path of the zones file to write.
+        max_node_count_of_zone: The count of the nodes of a zone, except the last zone of
+            a node mode, which can be smaller. With the default, the arrays of a zone
+            take about 1 MiB. A smaller zone makes more requests for the same area, and
+            a larger zone reads more nodes outside the area.
 
     Returns:
         The SHA-256 digest of the index, in hexadecimal.
 
     Raises:
-        ValueError: The network file is not valid.
+        ValueError: The network file is not valid, or it has no node modes, no classes
+            or no shapes.
     """
     arrays, metadata = network_file.read(network_filename, mapped=True)
+    if (
+        "node_modes" not in metadata
+        or not {"edge_class_ids", "shape_points"} <= arrays.keys()
+    ):
+        raise ValueError(
+            f"{network_filename}: a zones file needs a network with node modes, classes "
+            "and shapes"
+        )
     node_count = len(arrays["node_first_edge_ids"]) - 1
     # `select_part` gives these ids to a network without external node ids
     arrays.setdefault(
         "external_node_ids", memoryview(array("q", range(node_count)))
     )
-    zones = _cut_into_zones(arrays, metadata, node_count)
+    zones = _cut_into_zones(
+        arrays, metadata["node_modes"], max_node_count_of_zone
+    )
     reduced_graphs, rows_of_reduced_graphs, class_ids_of_node_modes = (
         _reduce_zones(arrays, zones, metadata)
     )
@@ -182,7 +195,7 @@ def write_zones_file(
                 "name": name,
                 "dtype": dtype_of_each_typecode[values.format],
                 "entity": network_file.get_array_format(name).entity,
-                "value_count": 2 if name in network_file.POINT_ARRAYS else 1,
+                "value_count": network_file.get_array_format(name).value_count,
             }
             for name, values in arrays.items()
         ]
@@ -239,30 +252,19 @@ def write_zones_file(
     return digest.hexdigest()
 
 
-def _cut_into_zones(arrays, metadata, node_count):
+def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
     """The row of each zone, without its blocks."""
     first_edge_ids = arrays["node_first_edge_ids"]
     first_shape_point_ids = arrays["edge_first_shape_point_ids"]
-    points = arrays["node_points"]
-    units_per_degree = get_units_per_degree(points)
     zones, end_of_node_mode = [], 0
-    for node_mode_id, node_mode in enumerate(
-        metadata.get("node_modes", [{"node_count": node_count}])
-    ):
+    for node_mode_id, node_mode in enumerate(node_mode_table):
         start_of_node_mode = end_of_node_mode
         end_of_node_mode += node_mode["node_count"]
         for start in range(
-            start_of_node_mode, end_of_node_mode, MAX_NODE_COUNT_OF_A_ZONE
+            start_of_node_mode, end_of_node_mode, max_node_count_of_zone
         ):
-            end = min(start + MAX_NODE_COUNT_OF_A_ZONE, end_of_node_mode)
+            end = min(start + max_node_count_of_zone, end_of_node_mode)
             first_edge, end_edge = first_edge_ids[start], first_edge_ids[end]
-            first_position, last_position = (
-                hilbert_key(
-                    points[2 * node_id] / units_per_degree,
-                    points[2 * node_id + 1] / units_per_degree,
-                )
-                for node_id in (start, end - 1)
-            )
             zones.append(
                 {
                     "node_mode_id": node_mode_id,
@@ -270,8 +272,12 @@ def _cut_into_zones(arrays, metadata, node_count):
                     "edge_count": end_edge - first_edge,
                     "shape_point_count": first_shape_point_ids[end_edge]
                     - first_shape_point_ids[first_edge],
-                    "first_position": first_position,
-                    "last_position": last_position,
+                    "first_position": get_key_of_node(
+                        arrays["node_points"], start
+                    ),
+                    "last_position": get_key_of_node(
+                        arrays["node_points"], end - 1
+                    ),
                 }
             )
     return zones
@@ -281,14 +287,7 @@ def _reduce_zones(arrays, zones, metadata):
     """`(reduced_graphs, rows, class_ids_of_node_modes)`: the reduced graph of each zone,
     then of each group, their rows of the index without the blocks, and the ids of the
     classes that the contracted edges of each node mode stand for."""
-    first_node_ids = list(
-        accumulate((zone["node_count"] for zone in zones), initial=0)
-    )
-    edge_count = len(arrays["edge_destination_node_ids"])
-    arrays = {
-        "edge_class_ids": bytes([network_file.NO_CLASS_ID]) * edge_count,
-        **arrays,  # a network without classes has no such array
-    }
+    first_node_ids = list_first_node_ids(zones)
     first_zone_ids_of_groups = []
     for _, zone_ids in groupby(
         range(len(zones)), lambda zone_id: zones[zone_id]["node_mode_id"]
@@ -324,7 +323,7 @@ def _reduce_zones(arrays, zones, metadata):
                 graph,
                 node_ids,
                 is_border_node,
-                len(metadata.get("classes", ())) + node_mode_id,
+                len(metadata["classes"]) + node_mode_id,
             )
             reduced_graphs.append(reduced_graph)
             rows.append(
@@ -343,6 +342,12 @@ def get_owners_of_blocks(index: dict, block_name: str) -> list[dict]:
     """Return the rows of the index that have a block of this name: the reduced graphs for
     "reduced", else the zones."""
     return index["reduced_graphs" if block_name == "reduced" else "zones"]
+
+
+def list_first_node_ids(zones: list[dict]) -> list[int]:
+    """Return the id of the first node of each zone, then the count of the nodes of the
+    network. `zones` holds the rows of the index."""
+    return list(accumulate((zone["node_count"] for zone in zones), initial=0))
 
 
 def _list_arrays_of_block(index, block_name):
@@ -420,7 +425,7 @@ def find_zones_of_area(
             network.
     """
     node_mode_names = list_node_mode_names(
-        index["metadata"].get("node_modes", [{}]),
+        index["metadata"]["node_modes"],
         node_modes_cut_by_bbox or (),
         "node_modes_cut_by_bbox",
     )
@@ -450,8 +455,8 @@ def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
     # A network file of a pipeline has int32 points, and `select_part` gives the bbox
     # their precision. So this search does too
     curve_ranges = find_curve_ranges_that_cover(
-        [decode_coordinate(encode_coordinate(degrees)) for degrees in bbox],
-        SIDE_OF_SMALLEST_SQUARE,
+        list(map(round_to_stored_degrees, bbox)),
+        SIDE_OF_SMALLEST_SQUARE_FOR_ZONES,
     )
     starts = [start for start, _ in curve_ranges]
     zone_ids = set()

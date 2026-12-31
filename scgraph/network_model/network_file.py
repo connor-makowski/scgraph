@@ -86,7 +86,7 @@ class ArrayFormat(NamedTuple):
     """The format of one array of a network."""
 
     # The thing that each value of the array describes: "node", "edge" or
-    # "shape_point". An array of points holds two values for each point.
+    # "shape_point"
     entity: str
     # The dtypes that the array may have
     dtypes: tuple[str, ...]
@@ -102,6 +102,8 @@ class ArrayFormat(NamedTuple):
     # array with its own rule (the lengths, the elevations), or that no later
     # step reads.
     value_without_data: int | None = None
+    # The count of the values of one entity: a point has a latitude and a longitude
+    value_count: int = 1
 
 
 # The value of `edge_class_ids` for an edge without a class. The id of a class is
@@ -154,14 +156,16 @@ ARRAYS = {
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
     "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),
     "edge_steepest_grades_permille": ArrayFormat("edge", ("uint16",)),
-    "node_points": ArrayFormat("node", COORDINATE_DTYPES),
+    "node_points": ArrayFormat("node", COORDINATE_DTYPES, value_count=2),
     "external_node_ids": ArrayFormat("node", ("int32", "int64")),
     "node_elevations_m": ArrayFormat("node", ("int16",)),
     "edge_first_shape_point_ids": ArrayFormat("edge", ("int32",)),
     "edge_has_reversed_shape": ArrayFormat(
         "edge", ("uint8",), value_without_data=0
     ),
-    "shape_points": ArrayFormat("shape_point", COORDINATE_DTYPES),
+    "shape_points": ArrayFormat(
+        "shape_point", COORDINATE_DTYPES, value_count=2
+    ),
     "node_mode_ids": ArrayFormat("node", ("uint8",), is_in_file=False),
     "edge_is_bridge_or_tunnel": ArrayFormat(
         "edge", ("uint8",), is_in_file=False, value_without_data=0
@@ -178,7 +182,7 @@ _ARRAYS_OF_IDS_OF_OTHER_ENTITIES = frozenset(
         "edge_first_shape_point_ids",
     }
 )
-POINT_ARRAYS = ("node_points", "shape_points")
+POINT_ARRAYS = tuple(name for name in ARRAYS if ARRAYS[name].value_count == 2)
 EDGE_ELEVATION_ARRAYS = (
     "edge_elevation_gains_dm",
     "edge_elevation_losses_dm",
