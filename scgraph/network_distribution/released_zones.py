@@ -1,14 +1,14 @@
-"""The zones of a network release: the download into the cache of the zones of one area.
+"""The zones of a network release: the download into the cache of the zones of a call.
 
 This module is internal. A network release may publish a zones file beside the files of
 each network, such as `europe.zones` (`scgraph.network_model.network_zones`).
-`fetch_zones_of_area` downloads the index of this file and the blocks of an area.
-`load_geograph` calls it for a `bbox`.
+`ReleasedZones` downloads the index of this file and the blocks that a call needs.
+`load_geograph` uses it for a `bbox`, and `GeoGraphByZones` for each route.
 
 HOW THE CACHE KEEPS THE ZONES
 
 The folder `releases/networks-2026.11.20/europe.zones/` holds the file `index`, and one
-file for each block, such as `12.graph` and `12.shapes` for the zone 12. A block enters the
+file for each block, such as `12.graph` and `12.reduced` for the zone 12. A block enters the
 cache once its digest is checked, with an atomic rename. So a download that stops keeps
 the blocks that it received, and two processes can fill the same folder. Each load
 checks the digest of the blocks that it reads. A damaged block is downloaded again.
@@ -22,7 +22,8 @@ neighbors in the file, so a few requests read many blocks.
 
 import hashlib
 import logging
-from collections.abc import Iterator
+from array import array
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import requests
@@ -44,82 +45,105 @@ from scgraph.network_model import network_zones
 logger = logging.getLogger(__name__)
 
 
-def fetch_zones_of_area(
-    name: str,
-    tag: str | None,
-    bbox: tuple[float, ...],
-    node_modes_cut_by_bbox: tuple[str, ...] | None,
-    has_shapes: bool,
-    cache_path: Path,
-    offline: bool,
-) -> tuple[dict, list[int], Iterator[dict]] | None:
-    """Return the zones of an area of a released network. Download the blocks that the
+class ReleasedZones:
+    """The zones of a network of a network release. A read downloads the blocks that the
     cache does not hold.
 
-    Args:
-        name: The name of a network of `RELEASED_GEOGRAPHS`.
-        tag: The tag of the network release, or None for `network_release.TAG`.
-        bbox: `(south, west, north, east)`, in degrees.
-        node_modes_cut_by_bbox: The names of the node modes that the bbox cuts, or None
-            for every node mode.
-        has_shapes: False for the zones without the shapes of the edges.
-        cache_path: The cache directory.
-        offline: If True, the function never downloads.
-
-    Returns:
-        `(index, zone_ids, arrays_of_zones)`, as `zone_joining.join_zones` takes them.
-        None when the caller must load the whole network file: the cache holds it, the
-        network release has no zones file for this network, the server does not answer
-        byte ranges, or `offline` is True and the cache does not hold every block.
-
-    Raises:
-        ValueError: `tag` is not a tag, or the index or a block is damaged.
-        ConnectionError: The server answers with another error status.
-        requests.RequestException: The download stops before its end.
+    `index` is the index of the zones file (`scgraph.network_model.network_zones`).
     """
-    is_pinned = tag in (None, pinned_network_release.TAG)
-    recorded = pinned_network_release.ZONES_INDEX_SHA256.get(name)
-    tag = resolve_tag(tag)
-    release_folder = cache_path.joinpath(RELEASES_FOLDER, tag)
-    if (is_pinned and recorded is None) or release_folder.joinpath(
-        get_released_file_name(name, has_shapes)
-    ).is_file():
-        return None
-    folder = release_folder.joinpath(get_zones_file_name(name))
-    url = f"{RELEASE_URL}/{tag}/{folder.name}"
-    block_names = ("graph", "shapes") if has_shapes else ("graph",)
-    try:
-        index, index_bytes = _fetch_index(
-            url, folder, recorded if is_pinned else None, offline
-        )
-        zone_ids = network_zones.find_zones_of_area(
-            index, bbox, node_modes_cut_by_bbox
-        )
-        # The file of each block, and its row in the index
-        blocks = [
-            (
-                folder.joinpath(f"{zone_id}.{block_name}"),
-                index["zones"][zone_id][block_name],
-            )
-            for block_name in block_names
-            for zone_id in zone_ids
-        ]
-        _fetch_blocks(url, index_bytes, blocks, offline)
-    except FileNotFoundError as error:
-        logger.info("Loading the whole file of %s: %s", name, error)
-        return None
 
-    def read_zone(zone_id):
-        arrays = {}
-        for block_name in block_names:
-            content = folder.joinpath(f"{zone_id}.{block_name}").read_bytes()
-            arrays |= network_zones.read_block(
-                index, zone_id, block_name, content
-            )
-        return arrays
+    def __init__(
+        self,
+        name: str,
+        tag: str | None,
+        has_shapes: bool,
+        cache_path: Path,
+        offline: bool,
+    ) -> None:
+        """Read the index, from the cache or from the network release.
 
-    # `map` reads one zone at a time, so the memory never holds all the blocks
-    return index, zone_ids, map(read_zone, zone_ids)
+        Args:
+            name: The name of a network of `RELEASED_GEOGRAPHS`.
+            tag: The tag of the network release, or None for `network_release.TAG`.
+            has_shapes: False for the zones without the shapes of the edges.
+            cache_path: The cache directory.
+            offline: If True, the object never downloads.
+
+        Raises:
+            FileNotFoundError: The caller must load the whole network file. The cache
+                holds this file, the network release has no zones file for this
+                network, the server does not answer byte ranges, or `offline` is True
+                and the cache does not hold the index.
+            ValueError: `tag` is not a tag, or the index is damaged.
+            ConnectionError: The server answers with another error status.
+            requests.RequestException: The download stops before its end.
+        """
+        self._offline = offline
+        self._blocks_of_zone = ("graph", "shapes") if has_shapes else ("graph",)
+        is_pinned = tag in (None, pinned_network_release.TAG)
+        recorded = pinned_network_release.ZONES_INDEX_SHA256.get(name)
+        tag = resolve_tag(tag)
+        release_folder = cache_path.joinpath(RELEASES_FOLDER, tag)
+        if is_pinned and recorded is None:
+            raise FileNotFoundError(f"{tag} has no zones file of {name!r}")
+        if release_folder.joinpath(
+            get_released_file_name(name, has_shapes)
+        ).is_file():
+            raise FileNotFoundError("The cache holds the whole network file")
+        self._folder = release_folder.joinpath(get_zones_file_name(name))
+        self._url = f"{RELEASE_URL}/{tag}/{self._folder.name}"
+        self.index, self._index_bytes = _fetch_index(
+            self._url, self._folder, recorded if is_pinned else None, offline
+        )
+
+    def fetch(self, zone_ids: Iterable[int], *, reduced: bool = False) -> None:
+        """Put in the cache the blocks of some zones.
+
+        Args:
+            zone_ids: The ids of the zones, in increasing order.
+            reduced: True for the reduced graphs of the zones, False for the zones.
+
+        Raises:
+            FileNotFoundError: `offline` is True and the cache does not hold a block, or
+                the server does not answer byte ranges.
+            ValueError: A block is damaged.
+            ConnectionError: The server answers with another error status.
+            requests.RequestException: The download stops before its end. The cache
+                keeps the blocks received.
+        """
+        _fetch_blocks(
+            self._url,
+            self._index_bytes,
+            [
+                (
+                    self._folder.joinpath(f"{zone_id}.{block_name}"),
+                    self.index["zones"][zone_id][block_name],
+                )
+                for block_name in self._list_block_names(reduced)
+                for zone_id in zone_ids
+            ],
+            self._offline,
+        )
+
+    def read(
+        self, zone_ids: Iterable[int], *, reduced: bool = False
+    ) -> Iterator[dict[str, array]]:
+        """Yield the arrays of each zone, by name. The arguments are those of `fetch`,
+        which must have put the blocks in the cache. The method reads one zone at a
+        time, so the memory never holds all the blocks."""
+        for zone_id in zone_ids:
+            arrays = {}
+            for block_name in self._list_block_names(reduced):
+                content = self._folder.joinpath(
+                    f"{zone_id}.{block_name}"
+                ).read_bytes()
+                arrays |= network_zones.read_block(
+                    self.index, zone_id, block_name, content
+                )
+            yield arrays
+
+    def _list_block_names(self, reduced):
+        return ("reduced",) if reduced else self._blocks_of_zone
 
 
 def _fetch_index(url, folder, recorded, offline):
@@ -158,7 +182,10 @@ def _fetch_blocks(url, index_bytes, blocks, offline):
         if file.is_file() and _has_digest(file.read_bytes(), block["sha256"]):
             continue
         if offline:
-            raise FileNotFoundError(f"No whole block {file}")
+            raise FileNotFoundError(
+                f"The cache does not hold the block {file}, and offline=True (or "
+                "SCGRAPH_OFFLINE=1) forbids downloading it"
+            )
         if block["offset"] != end_of_run:
             runs.append([])
         runs[-1].append((file, block))
