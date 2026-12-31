@@ -52,7 +52,7 @@ class UnknownFormatVersionError(ValueError):
 
 class ReleasedZones:
     """The zones of a network of a network release. `fetch` downloads the blocks that the
-    cache does not hold, and `read` reads them from the cache after a `fetch`.
+    cache does not hold. `read` calls `fetch`, then reads the blocks from the cache.
 
     `index` is the index of the zones file (`scgraph.network_model.network_zones`).
     """
