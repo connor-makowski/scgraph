@@ -141,7 +141,7 @@ import logging
 import math
 from array import array
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from functools import reduce
 from itertools import accumulate, chain, compress, repeat
 from operator import add, eq, mul, sub
@@ -831,7 +831,10 @@ def assemble_network(
 
 
 def contract_chains_of_graph(
-    graph: dict[str, array | memoryview], *, max_km_between_nodes: float
+    graph: dict[str, array | memoryview],
+    *,
+    max_km_between_nodes: float,
+    node_mode_ids_to_keep: Collection[int] = (),
 ) -> dict[str, array | memoryview]:
     """Contract the chains of a graph, and give each contracted edge its values
     (stages 3 and 4 of the module docstring). The function logs its counts at DEBUG.
@@ -841,6 +844,7 @@ def contract_chains_of_graph(
             edges of each node are sorted by destination id, and no edge has a
             reversed shape. The function empties this dict, to free it.
         max_km_between_nodes: The length in km at which `contract_chains` cuts a chain.
+        node_mode_ids_to_keep: The node modes whose nodes all stay, such as the hubs.
 
     Returns:
         The graph of the kept nodes, in the same order.
@@ -874,7 +878,7 @@ def contract_chains_of_graph(
             max_km_between_nodes=max_km_between_nodes,
             edge_class_ids=edge_class_ids,
             kept_node_flags=_flag_nodes_to_keep(
-                graph, arrays_equal_along_chain
+                graph, arrays_equal_along_chain, node_mode_ids_to_keep
             ),
         )
         given, graph = graph, {
@@ -1006,14 +1010,20 @@ def forbid_turns(
     return new
 
 
-def _flag_nodes_to_keep(graph, arrays_equal_along_chain):
+def _flag_nodes_to_keep(graph, arrays_equal_along_chain, node_mode_ids_to_keep):
     """Return one byte for each node of `graph`, or None when every byte is 0.
     The byte is 1 for a node of a junction with several nodes
     (`scgraph.network_model.turn_restrictions`). It is also 1 for a node where a
     route can change its value in one of `arrays_equal_along_chain`, other than
-    the classes (`flag_nodes_where_values_change`).
+    the classes (`flag_nodes_where_values_change`), and for a node of a node mode of
+    `node_mode_ids_to_keep`.
     """
     flags = bytearray(len(graph["external_node_ids"]))
+    if node_mode_ids_to_keep:
+        flags = bytearray(
+            node_mode_id in node_mode_ids_to_keep
+            for node_mode_id in graph["node_mode_ids"]
+        )
     for junction in list_junctions_with_several_nodes(
         graph["external_node_ids"], graph.get("node_mode_ids")
     ):
