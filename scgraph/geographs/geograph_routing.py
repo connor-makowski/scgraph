@@ -52,10 +52,13 @@ from scgraph.network_model.turn_restrictions import (
 )
 
 try:
-    from scgraph.cpp import find_pareto_paths, find_pareto_paths_on_reduction
+    from scgraph.cpp import (
+        find_pareto_paths_gap_by_gap,
+        find_pareto_paths_on_reduction,
+    )
 except ImportError:
-    from scgraph.search.pareto_paths import find_pareto_paths
     from scgraph.search.kept_node_graph import find_pareto_paths_on_reduction
+    from scgraph.search.pareto_gaps import find_pareto_paths_gap_by_gap
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.search.graph_backend import Graph
@@ -1491,7 +1494,8 @@ class GeoGraphRouting:
             - On a network of roads and of other edge modes, each road node keeps the routes of many combinations of edge modes.
               A label is a route from the origin to one node that the search keeps.
               The count of labels grows with the length of the route.
-              When the search reaches `max_search_labels`, it returns the Pareto routes that it found so far, and warns.
+              When the search reaches `max_search_labels`, it returns the Pareto routes that it found so far, and warns. With two metrics and a `dominance_tolerance`, it goes on (see `max_search_labels`).
+              Ctrl+C stops the search with a KeyboardInterrupt, and the routes found are lost.
               A loaded network is already reduced, because its loader reduces it.
               A network loaded without the node mode `road` makes fewer labels
             - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto routes, with fewer labels.
@@ -1504,7 +1508,7 @@ class GeoGraphRouting:
               A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
             - A reduction that does not store its routes to the boundary (`routes_to_the_boundary` of `create_reduction()`) makes the search walk the chain of each reduced end.
               The search then makes more labels than on a reduction with stored routes, so `max_search_labels` can stop it with fewer routes
-            - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
+            - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*. `scgraph/cpp/src/pareto_gaps.hpp` explains how the search divides the front
 
         Required Arguments:
 
@@ -1532,8 +1536,9 @@ class GeoGraphRouting:
             - Note: EG: With 0.01, each Pareto route has a returned route within 1 % of it in every metric. The first route can then have up to 1 % more hours than the fastest route
         - `max_search_labels`
             - Type: int | None
-            - What: The count of labels at which the search stops, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric
+            - What: The count of labels that the search holds at most, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric. A search that reaches this count stops, except with two metrics, a `dominance_tolerance` above 0 and no `max_routes`. The search then divides the front into parts, and searches each part with this count of labels. So a trip between continents ends, and takes minutes
             - Default: 30,000,000. None sets no limit
+            - Note: With None, the search does not stop, so it does not divide the front
             - Note: A search that stops returns the Pareto routes that it found, and warns. These routes are every Pareto route below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a route raises a MemoryError
             - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
         - `output_length_units`
@@ -1693,7 +1698,13 @@ class GeoGraphRouting:
                     f"{len(paths)} route(s): every Pareto route whose weight "
                     f"in {metrics[0]!r} is below {bound_text}. Routes above it "
                     f"may be missing. For every Pareto route, {advice} For the "
-                    "first Pareto routes only, give max_routes.",
+                    "first Pareto routes only, give max_routes."
+                    + (
+                        " For a route within 1 % of each Pareto route, give "
+                        "dominance_tolerance=0.01."
+                        if dominance_tolerance == 0
+                        else ""
+                    ),
                     stacklevel=2,
                 )
             if not paths:
@@ -1786,7 +1797,7 @@ class GeoGraphRouting:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
             )
-            found_paths, first_key_at_stop = find_pareto_paths(
+            found_paths, first_key_at_stop = find_pareto_paths_gap_by_gap(
                 node_first_edge_ids,
                 edge_destination_node_ids,
                 [

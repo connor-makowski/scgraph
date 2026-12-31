@@ -30,6 +30,19 @@ from heapq import heapify, heappop, heappush
 from itertools import accumulate, repeat
 from math import inf
 from operator import add, le
+from typing import NamedTuple
+
+
+class GapLimits(NamedTuple):
+    """The limits of a gap (`pareto_gaps.py`). A path of the gap has a total below
+    the limit of each of the two metrics. So its weighted sum, with one
+    coefficient for each metric, is below the weighted sum of the two limits.
+    `smallest_sums` holds, for each node, the smallest weighted sum of the paths
+    from this node to a destination node."""
+
+    total_limits: tuple[float, float]
+    coefficients: tuple[float, float]
+    smallest_sums: list[float]
 
 
 def find_pareto_paths(
@@ -42,6 +55,7 @@ def find_pareto_paths(
     max_paths: int,
     dominance_tolerance: float,
     max_search_labels: int,
+    limits: GapLimits | None = None,
 ) -> tuple[list[tuple[list[int], list[int]]], float]:
     """
     Return every Pareto path from a node of `origin_node_ids` to a node of
@@ -64,6 +78,8 @@ def find_pareto_paths(
         max_search_labels: The search stops before it takes its next label when
             it has made more than `max_search_labels` labels, 0 for no limit. A
             label is a path from an origin node to one node.
+        limits: The limits of a gap (`pareto_gaps.py`), for a search with two
+            metrics. The search then looks only for the paths of this gap.
 
     Returns:
         The paths and `first_key_at_stop`. The paths are one pair (node ids,
@@ -78,34 +94,13 @@ def find_pareto_paths(
     graph as ends, `max_paths`, `dominance_tolerance` and `max_search_labels`.
     """
     node_count = len(node_first_edge_ids) - 1
-    edge_count = len(edge_destination_node_ids)
     label_limit = max_search_labels or inf
     # 1. The lower bound of each node in each metric
-    edge_origin_node_ids = array("i")
-    for node_id in range(node_count):
-        edge_origin_node_ids.extend(
-            repeat(
-                node_id,
-                node_first_edge_ids[node_id + 1] - node_first_edge_ids[node_id],
-            )
-        )
-    # The edges sorted by the node that they go to, then by edge id
-    reverse_edge_ids = array(
-        "i",
-        sorted(range(edge_count), key=edge_destination_node_ids.__getitem__),
+    reversed_edges = reverse_edges(
+        node_first_edge_ids, edge_destination_node_ids
     )
-    reverse_edge_counts = [0] * (node_count + 1)
-    for node_id in edge_destination_node_ids:
-        reverse_edge_counts[node_id + 1] += 1
-    reverse_first_edge_ids = list(accumulate(reverse_edge_counts))
     lower_bounds_of_metrics = [
-        _find_lower_bounds(
-            destination_node_ids,
-            weights,
-            reverse_first_edge_ids,
-            reverse_edge_ids,
-            edge_origin_node_ids,
-        )
+        find_smallest_totals(destination_node_ids, weights, *reversed_edges)[0]
         for weights in weights_of_metrics
     ]
 
@@ -190,7 +185,12 @@ def find_pareto_paths(
             ]
             next_key = tuple(map(add, next_totals, next_lower_bounds))
             # A closed edge, or a node from which no path reaches a destination
-            if inf in next_key:
+            if inf in next_key or (
+                limits is not None
+                and not _is_below_limits(
+                    limits, next_node_id, next_totals, next_key
+                )
+            ):
                 continue
             next_node_totals = permanent_totals.get(next_node_id)
             if next_node_totals and _is_dominated(
@@ -270,32 +270,86 @@ def _is_dominated(
     return any(all(map(le, point, limits)) for point in kept_totals)
 
 
-def _find_lower_bounds(
+def _is_below_limits(
+    limits: GapLimits, node_id: int, totals: tuple, key: tuple
+) -> bool:
+    # Whether a path can continue from a label of the node to a total below the
+    # limits of the gap
+    (first_limit, second_limit), coefficients, smallest_sums = limits
+    first_coefficient, second_coefficient = coefficients
+    return (
+        key[0] < first_limit
+        and key[1] < second_limit
+        and first_coefficient * totals[0]
+        + second_coefficient * totals[1]
+        + smallest_sums[node_id]
+        < first_coefficient * first_limit + second_coefficient * second_limit
+    )
+
+
+def reverse_edges(
+    node_first_edge_ids: array | memoryview,
+    edge_destination_node_ids: array | memoryview,
+) -> tuple[list[int], array, array]:
+    """Return the edges sorted by the node that they go to, then by edge id, as
+    `find_smallest_totals` takes them: the index of the first edge of each node,
+    the edge ids in this order, and the node where each edge starts, by edge
+    id."""
+    node_count = len(node_first_edge_ids) - 1
+    edge_origin_node_ids = array("i")
+    for node_id in range(node_count):
+        edge_origin_node_ids.extend(
+            repeat(
+                node_id,
+                node_first_edge_ids[node_id + 1] - node_first_edge_ids[node_id],
+            )
+        )
+    reverse_edge_ids = array(
+        "i",
+        sorted(
+            range(len(edge_destination_node_ids)),
+            key=edge_destination_node_ids.__getitem__,
+        ),
+    )
+    reverse_edge_counts = [0] * (node_count + 1)
+    for node_id in edge_destination_node_ids:
+        reverse_edge_counts[node_id + 1] += 1
+    reverse_first_edge_ids = list(accumulate(reverse_edge_counts))
+    return reverse_first_edge_ids, reverse_edge_ids, edge_origin_node_ids
+
+
+def find_smallest_totals(
     destination_node_ids: list[int],
     weights: array | memoryview,
-    reverse_first_edge_ids: list[int],
-    reverse_edge_ids: array,
-    edge_origin_node_ids: array,
-) -> list[float]:
-    # Dijkstra's algorithm on the reversed edges, from every destination node at 0:
-    # the smallest total from each node to a destination, or infinity
-    lower_bounds = [inf] * (len(reverse_first_edge_ids) - 1)
+    reverse_first_edge_ids: list[int] | array | memoryview,
+    reverse_edge_ids: array | range,
+    edge_origin_node_ids: array | memoryview,
+) -> tuple[list[float], list[int]]:
+    """Return, for each node, the smallest total of the paths from this node to a
+    node of `destination_node_ids`, or infinity, and the first edge of a path
+    with this total, or -1. This is Dijkstra's algorithm on the edges that
+    `reverse_edges` returns, from every destination node at 0. With the edges of
+    the network as they are, and origin nodes as `destination_node_ids`, it
+    returns the smallest total from an origin node to each node."""
+    totals = [inf] * (len(reverse_first_edge_ids) - 1)
+    edge_ids = [-1] * len(totals)
     queue = []
     for node_id in destination_node_ids:
-        lower_bounds[node_id] = 0.0
+        totals[node_id] = 0.0
         queue.append((0.0, node_id))
     heapify(queue)
     while queue:
-        lower_bound, node_id = heappop(queue)
-        if lower_bound > lower_bounds[node_id]:
+        total, node_id = heappop(queue)
+        if total > totals[node_id]:
             continue
         for reverse_id in range(
             reverse_first_edge_ids[node_id], reverse_first_edge_ids[node_id + 1]
         ):
             edge_id = reverse_edge_ids[reverse_id]
             origin_id = edge_origin_node_ids[edge_id]
-            next_lower_bound = lower_bound + weights[edge_id]
-            if next_lower_bound < lower_bounds[origin_id]:
-                lower_bounds[origin_id] = next_lower_bound
-                heappush(queue, (next_lower_bound, origin_id))
-    return lower_bounds
+            next_total = total + weights[edge_id]
+            if next_total < totals[origin_id]:
+                totals[origin_id] = next_total
+                edge_ids[origin_id] = edge_id
+                heappush(queue, (next_total, origin_id))
+    return totals, edge_ids

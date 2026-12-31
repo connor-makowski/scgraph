@@ -4,6 +4,7 @@ other route dominates, for several metrics."""
 import random
 import re
 from array import array
+from itertools import product
 from math import inf
 
 import pytest
@@ -13,7 +14,7 @@ from helpers import great_circle_km, needs_the_cpp_extension
 from scgraph import GeoGraph, Graph, PathNotFoundError
 from scgraph.search import graph_reduction
 from scgraph.search import kept_node_graph
-from scgraph.search.pareto_paths import find_pareto_paths
+from scgraph.search.pareto_gaps import find_pareto_paths_gap_by_gap
 
 # The network of the example of scgraph/cpp/src/pareto_paths.hpp: four nodes, and
 # each edge with its (hours, euros). From node 0 to node 3, the paths are
@@ -293,6 +294,90 @@ def test_a_search_with_dominance_tolerance_ends_with_fewer_labels():
     assert routes
 
 
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    "network, paths",
+    [
+        ({}, [[0, 1, 3], [0, 2, 3], [0, 3]]),
+        ({"edges_closed_in_euros": [(0, 1)]}, [[0, 2, 3], [0, 3]]),
+        # The edge from 0 to 3 has the 1 hour of 0-1-3, and more euros
+        ({"edges": EDGES | {(0, 3): (1, 12)}}, [[0, 1, 3], [0, 2, 3]]),
+    ],
+)
+def test_a_front_beyond_max_search_labels_is_complete_with_dominance_tolerance(
+    network, paths
+):
+    # This is the example of scgraph/cpp/src/pareto_gaps.hpp: the first search
+    # stops after its first label, and finds no route.
+    results = _example_geograph(**network).get_pareto_routes(
+        ORIGIN,
+        DESTINATION,
+        ["hours", "euros"],
+        dominance_tolerance=0.1,
+        max_search_labels=1,
+        output_path=True,
+    )
+
+    assert [result["path"] for result in results] == paths
+
+
+def _eight_stages_search(max_search_labels):
+    """The returned routes with a tolerance of 0.01 through eight stages of three
+    branches, and every route, each as its (hours, euros)."""
+    stages = [
+        [(size, 2.5 * size), (1.4 * size, 1.9 * size), (2 * size, size)]
+        for size in (1.5**k for k in range(8))
+    ]
+    geograph, origin, destination = _stages_geograph(stages)
+    geograph.remove_reduction()
+    results = geograph.get_pareto_routes(
+        origin,
+        destination,
+        ["hours", "euros"],
+        dominance_tolerance=0.01,
+        max_search_labels=max_search_labels,
+        output_path=True,
+    )
+    every_route = [
+        [sum(weights) for weights in zip(*branches)]
+        for branches in product(*stages)
+    ]
+    return [route[1:] for route in _paths_and_weights(results)], every_route
+
+
+def _has_a_close_route(route, returned_routes):
+    return any(
+        hours <= 1.01001 * route[0] and euros <= 1.01001 * route[1]
+        for hours, euros in returned_routes
+    )
+
+
+@pytest.mark.filterwarnings("error")
+def test_the_gaps_of_a_front_keep_the_promise_of_dominance_tolerance():
+    returned_routes, every_route = _eight_stages_search(max_search_labels=1000)
+
+    assert all(_has_a_close_route(r, returned_routes) for r in every_route)
+
+
+def test_the_bound_of_a_search_that_stops_in_a_gap_is_true():
+    # The first search stops at 53 hours. The searches of the gaps go on, up to
+    # a gap that is too narrow to divide.
+    with pytest.warns(UserWarning) as warning:
+        returned_routes, every_route = _eight_stages_search(
+            max_search_labels=500
+        )
+
+    bound = float(
+        re.search(r"is below ([^ ]+)\. ", str(warning[0].message)).group(1)
+    )
+    assert bound > 53.1
+    assert all(
+        _has_a_close_route(route, returned_routes)
+        for route in every_route
+        if route[0] < bound
+    )
+
+
 def test_a_route_is_not_returned_when_another_has_the_same_first_weight_and_a_smaller_second_weight():
     # The paths 0-1 and 0-2-1 both reach node 1 in 1 hour. The path 0-1 has
     # 5 euros. The path 0-2-1 has 2 euros, so it dominates the path 0-1. The two
@@ -567,11 +652,15 @@ def test_a_wrong_argument_raises_a_value_error_that_names_it(wrong_argument):
 
 
 @needs_the_cpp_extension
-@pytest.mark.parametrize("dominance_tolerance", [0.0, 0.01])
+@pytest.mark.parametrize(
+    "metric_count, dominance_tolerance, max_search_labels",
+    # 0 sets no limit. In the last case, the search goes on gap by gap.
+    [(3, 0.0, 0), (3, 0.01, 0), (2, 0.01, 3000)],
+)
 def test_both_builds_return_the_same_pareto_paths(
-    us_freeway, dominance_tolerance
+    us_freeway, metric_count, dominance_tolerance, max_search_labels
 ):
-    from scgraph.cpp import find_pareto_paths as find_pareto_paths_in_cpp
+    from scgraph import cpp
 
     # Three metrics: the km, and two metrics of km times a random factor per edge
     node_first_edge_ids, edge_destination_node_ids, lengths = (
@@ -593,21 +682,20 @@ def test_both_builds_return_the_same_pareto_paths(
     arguments = (
         node_first_edge_ids,
         edge_destination_node_ids,
-        weights_of_metrics,
+        weights_of_metrics[:metric_count],
         [seattle],
         [miami],
     )
-    # 0 sets no limit
     limits = {
         "max_paths": 0,
         "dominance_tolerance": dominance_tolerance,
-        "max_search_labels": 0,
+        "max_search_labels": max_search_labels,
     }
 
-    python_paths, python_first_key_at_stop = find_pareto_paths(
+    python_paths, python_first_key_at_stop = find_pareto_paths_gap_by_gap(
         *arguments, **limits
     )
-    cpp_paths, cpp_first_key_at_stop = find_pareto_paths_in_cpp(
+    cpp_paths, cpp_first_key_at_stop = cpp.find_pareto_paths_gap_by_gap(
         *arguments, **limits
     )
 
