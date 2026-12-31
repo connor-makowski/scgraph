@@ -245,6 +245,33 @@ def test_each_pareto_route_has_a_returned_route_within_dominance_tolerance():
         )
 
 
+def test_routes_with_dominance_tolerance_are_in_order_and_none_dominates_another():
+    # The (hours, euros, kg) of each edge. The search finds the route of (4, 0, 1)
+    # before the route of (3, 1, 0), and this second route dominates a third route
+    # that the search also finds, of (3, 3, 0).
+    edges = {(0, 1): (3, 0, 0), (0, 2): (2, 0, 0), (0, 4): (2, 1, 1)}
+    edges |= {(1, 4): (0, 3, 0), (2, 1): (0, 0, 1), (2, 3): (0, 0, 0)}
+    edges |= {(2, 4): (2, 0, 1), (3, 4): (1, 1, 0)}
+    graph = [{v: 1.0 for u, v in edges if u == node_id} for node_id in range(5)]
+    geograph = GeoGraph(graph=graph, nodes=[[0, k] for k in range(5)])
+    metrics = ["hours", "euros", "kg"]
+    for metric_id, name in enumerate(metrics):
+        weights = {edge: edges[edge][metric_id] for edge in edges}
+        geograph.create_metric(name, weight_per_km=1, edge_weights=weights)
+    geograph.remove_reduction()
+
+    routes = geograph.get_pareto_routes(
+        [0, 0], [0, 4], metrics, dominance_tolerance=1
+    )
+
+    hours, euros = (
+        [route["metric_weights"][name] for route in routes]
+        for name in ("hours", "euros")
+    )
+    assert hours == sorted(set(hours)) and len(hours) > 1
+    assert euros == sorted(set(euros), reverse=True)
+
+
 @pytest.mark.filterwarnings("error")
 def test_a_search_with_dominance_tolerance_ends_with_fewer_labels():
     # The two branches of a stage differ by 1.8 %. The search makes 54 labels, or
