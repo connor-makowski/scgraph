@@ -313,13 +313,13 @@ def _write_zones_of_two_ways(folder):
     - The roads are in one zone: the nodes 0 to 2. The nodes 1 and 2 are one junction with
       a turn restriction. The ways arrive at the node 2.
     - The sea is in one zone: the node 3.
-    - The railways are in one zone: the nodes 4 to 7. The short way, through the node 5,
+    - The railways are in one zone: the nodes 4 to 7. The short way, through the node 6,
       is open to cars only, and so is a road of 10 m more. The long way goes
-      through the node 6.
+      through the node 5.
     - The edge 0 -> 4 reads the shape of the edge 4 -> 0, which is in another zone.
     """
     points = [(0, 0), (0, 1), (0, 1), (1, 0.5)]
-    points += [(0, 0.2), (0, 0.5), (0.4, 0.5), (0, 0.8)]
+    points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8)]
     car, every_profile = 1, 3
     road, sea, rail = 0, 1, 2
     edges = [  # origin id, destination id, km, access, class id
@@ -330,10 +330,10 @@ def _write_zones_of_two_ways(folder):
         (3, 4, 90, every_profile, sea),
         (4, 0, 20, every_profile, road),
         (4, 3, 90, every_profile, sea),
-        (4, 5, 30, car, rail),
-        (4, 6, 60, every_profile, rail),
-        (5, 7, 30, car, rail),
-        (6, 7, 60, every_profile, rail),
+        (4, 5, 60, every_profile, rail),
+        (4, 6, 30, car, rail),
+        (5, 7, 60, every_profile, rail),
+        (6, 7, 30, car, rail),
         (7, 2, 20, every_profile, road),
     ]
     _, destination_ids, lengths, accesses, class_ids = zip(*edges)
@@ -378,7 +378,7 @@ def _write_zones_of_two_ways(folder):
 
 @pytest.mark.parametrize(
     "travel_profile, path",
-    [("car", [0, 4, 5, 7, 2]), ("bike", [0, 4, 6, 7, 2])],
+    [("car", [0, 4, 6, 7, 2]), ("bike", [0, 4, 5, 7, 2])],
 )
 def test_a_route_by_zones_is_open_to_its_travel_profile(
     server, load_by_zones, tmp_path, travel_profile, path

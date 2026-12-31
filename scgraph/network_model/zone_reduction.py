@@ -4,36 +4,53 @@ WHAT IT ANSWERS
 
 `scgraph.network_model.network_zones` cuts a network into zones. A route goes through few
 of them. The "reduced graph" of a zone lets a search cross the zone without its nodes and
-its edges. It takes about a tenth of the bytes of the zone.
+its edges. It takes a few percent of the bytes of the zone.
 
 WHAT THE REDUCED GRAPH HOLDS
 
 An "inner edge" of a zone joins two of its nodes. A "border node" of a zone has an edge to
 another zone, or from another zone. The reduced graph holds:
 
-- the kept nodes: every border node, and the nodes that the reduction keeps;
+- the kept nodes: every border node, and some other nodes where routes meet;
 - the contracted edges between the kept nodes. A contracted edge stands for a route on
   inner edges. Its length is the length of this route;
 - the edges that leave the zone.
 
 Example: a zone holds the road A - B - C - D, with 1 km for each edge. A and D have an
-edge to another zone. The reduced graph holds A, D, and an edge of 3 km in each direction.
+edge to another zone. A longer road, A - E - D, has 2 km for each edge. The reduced graph
+holds A, D, and an edge of 3 km in each direction. No shortest route between A and D goes
+through E, so the reduced graph does not hold E.
 
 HOW A RUN GOES
 
-1. Build the graph of the inner edges, and reduce it with two levels (`ARCHITECTURE.md`,
-   section 4).
-2. Clear the mark of each border node, and build the two levels again from the marks. A
-   level gives the right lengths for any marks.
-3. Add the edges that leave the zone.
+1. Contract nodes. A node goes away when the contracted edges that replace it are not more
+   than its own edges. A border node stays.
+2. Find the shortest route from each border node to each other one. Keep the edges of these
+   routes, and drop the other ones.
+3. Contract nodes again: fewer edges are left, so more nodes can go away.
+4. Add the edges that leave the zone.
+
+Step 1 does not change the lengths between the border nodes. It makes step 2 faster,
+because the searches read fewer nodes.
 
 WHY A SEARCH CAN READ IT
 
-The shortest route between two border nodes on inner edges has the same length on the
-contracted edges. The reduction reads the length only, and it does not read the travel
-profiles. So for one travel profile, or for another metric, a contracted edge gives a
-lower bound: its length times the smallest weight per km of the zone. The lengths are
-float32 numbers, rounded down, so they are never above the lengths of the network.
+A route that crosses the zone enters it at a border node and leaves it at a border node.
+Take such a route, of length L. The kept edges have a shortest route between the same two
+border nodes, so its length is L or less. This is also true when the route takes edges
+that step 2 dropped.
+
+The steps read the lengths only, not the classes and not the travel profiles. In a metric,
+a contracted edge weighs its length times the smallest weight per km of the inner edges of
+its node mode, and it is open to every travel profile. So the route on the kept edges
+weighs at most L times this smallest weight. The route that crosses the zone weighs at
+least this value, for any metric of weights per km and any travel profile.
+
+Two routes can have the same length up to a rounding error. Step 2 keeps one of them, and
+it can be the longer one. A route in a zone has at most 12,000 edges, so the difference is
+at most 3e-12 of the length, in float64 numbers. The file rounds each length down by at
+least 5e-8 of it (`_FACTOR_TO_ROUND_DOWN`). So the bound stays below the weight of every
+route.
 """
 
 from array import array
@@ -56,8 +73,8 @@ ARRAYS_OF_REDUCED_GRAPH = {
     "edge_class_ids": ("B", "kept_edge"),
     "edge_travel_profile_access": ("B", "kept_edge"),
 }
-# A float32 number is the closest one, so it can be above the float64 number. This
-# factor is below 1 by twice the largest relative error.
+# A float32 number is the closest one, so it can be above the float64 number, by 2**-24 of
+# it at most. With this factor, it is below the float64 number, by 2**-24 of it at least.
 _FACTOR_TO_ROUND_DOWN = 1 - 2**-23
 
 
@@ -151,32 +168,56 @@ def build_reduced_graph(
 
 def _reduce(rows, is_border):
     """The kept nodes of a graph, as `(index, row)`. `rows` gives the edges of each node,
-    as `{index of the destination: length}`. A border node stays."""
+    as `{index of the destination: length}`. The function changes it."""
+    _contract_nodes(rows, is_border)
     graph = Graph(rows)
-    graph.create_reduction(level_count=2)
-    marks_of_levels = [
-        bytes(
-            bool(mark) and not border for mark, border in zip(marks, is_border)
-        )
-        for marks in (graph.is_reduced, graph._get_second_level_marks())
-        if marks is not None
-    ]
-    graph._reduce_with(
-        graph._build_reduction_from_marks(
-            marks_of_levels[0], "searched", False, 0
-        ),
-        0,
-    )
-    indexes = range(len(rows))
-    if len(marks_of_levels) == 2:
-        graph._add_second_level_from_marks(marks_of_levels[1], "searched", 256)
-        # The second level is a graph of the nodes that the first one keeps
-        indexes = [i for i in indexes if not marks_of_levels[0][i]]
-        graph = graph._second_level_graph
+    border_indexes = [i for i, is_kept in enumerate(is_border) if is_kept]
+    rows_of_routes = [{} for _ in rows]
+    for origin in border_indexes:
+        predecessors = graph.get_shortest_path_tree(origin)["predecessors"]
+        seen = {origin}
+        for index in border_indexes:
+            # Follow the route back, until a node of an earlier route. The predecessor -1
+            # says that no route arrives
+            while index not in seen and predecessors[index] >= 0:
+                seen.add(index)
+                predecessor = predecessors[index]
+                rows_of_routes[predecessor][index] = rows[predecessor][index]
+                index = predecessor
+    _contract_nodes(rows_of_routes, is_border)
     return [
-        (index, {indexes[i]: length for i, length in row.items()})
-        for index, is_reduced, row in zip(
-            indexes, graph.is_reduced, graph.reduced_graph
-        )
-        if not is_reduced
+        (index, row)
+        for index, row in enumerate(rows_of_routes)
+        if row or is_border[index]
     ]
+
+
+def _contract_nodes(rows, is_border):
+    """Contract each node that is not a border node, unless this adds edges. The shortest
+    lengths between the other nodes stay the same. The function changes `rows`.
+    """
+    origins_of_nodes = [set() for _ in rows]
+    for index, row in enumerate(rows):
+        for destination in row:
+            origins_of_nodes[destination].add(index)
+    indexes = [i for i, is_kept in enumerate(is_border) if not is_kept]
+    while indexes:
+        index = indexes.pop()
+        origins, row = origins_of_nodes[index], rows[index]
+        routes = [(o, d) for o in origins for d in row if o != d]
+        new_edge_count = sum(d not in rows[o] for o, d in routes)
+        if new_edge_count > len(origins) + len(row):
+            continue
+        for origin, destination in routes:
+            rows[origin][destination] = min(
+                rows[origin][index] + row[destination],
+                rows[origin].get(destination, inf),
+            )
+            origins_of_nodes[destination].add(origin)
+        for origin in origins:
+            del rows[origin][index]
+        for destination in row:
+            origins_of_nodes[destination].remove(index)
+        # A neighbor has other edges now, so it may go away too
+        indexes.extend(i for i in origins.union(row) if not is_border[i])
+        rows[index], origins_of_nodes[index] = {}, set()
