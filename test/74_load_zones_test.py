@@ -83,7 +83,8 @@ def files_of_the_release(tmp_path_factory):
     network = _build_sea_and_ports()
     file = folder / "world_sea.scgraph"
     file_without_shapes = folder / "world_sea.no_shapes.scgraph"
-    network.save_as_scgraph(file, metadata={"sources": [SOURCE]})
+    network.metadata = {"sources": [SOURCE]}
+    network.save_as_scgraph(file)
     network.save_as_scgraph(file_without_shapes, save_shapes=False)
     write_zones_file(file, folder / "world_sea.zones", max_node_count_of_zone=5)
     return {

@@ -561,7 +561,7 @@ class GeoGraphNetworks:
         Returns:
 
         - A list of dicts, one per file or folder:
-            - `kind`: str — `"built-in"` (a built-in geograph `load_geograph` downloaded, `.graphjson`, or its conversion, `.scgraph`), `"released"` (a network file `load_geograph` downloaded from a network release, or the folder `<name>.zones` of the zones that it downloaded for an area), `"built"` (a network `build_geograph` built) or `"building"` (the work folder of a build that is running, has failed or was interrupted; `clear_geograph_cache()` removes it)
+            - `kind`: str — `"built-in"` (a built-in geograph `load_geograph` downloaded, `.graphjson`, or its conversion, `.scgraph`), `"released"` (a network file `load_geograph` downloaded from a network release, or the folder `<name>.zones` of the zones that an area or a route needed), `"built"` (a network `build_geograph` built) or `"building"` (the work folder of a build that is running, has failed or was interrupted; `clear_geograph_cache()` removes it)
             - `name`: str | None — the network name
             - `regions`: list[str] | None — the regions of a built network, read from the header of its file, if it has some
             - `file`: str — the path of the file or folder
