@@ -184,6 +184,9 @@ logger = logging.getLogger(__name__)
 
 # The translation of a flag: 0 stays 0, and 1 becomes a byte with its eight bits at 1
 _ALL_BITS_OF_FLAG = bytes([0, 255]) + bytes(254)
+# The ids of the border nodes of a region (`scgraph.sources.osm.region_cut`) start here,
+# above every node id of OpenStreetMap (about 2**34)
+FIRST_BORDER_NODE_ID = 2**50
 
 
 def build_csr_from_edges_python(

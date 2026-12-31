@@ -39,7 +39,9 @@ railway (1.2 times 0.76), 4.90 km to the road (1.2 times 4.08) and 0.99 km to th
 
 import math
 from array import array
-from collections.abc import Iterable, Sequence
+from bisect import bisect_left
+from collections.abc import Iterable, Mapping, Sequence
+from itertools import repeat
 from typing import TYPE_CHECKING, NamedTuple
 
 from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
@@ -56,6 +58,7 @@ from scgraph.network_model.travel_profile_access import (
     OPEN_TO_EVERY_TRAVEL_PROFILE,
 )
 from scgraph.network_model.turn_restrictions import find_nodes_of_junction
+from scgraph.network_assembly.assembly import FIRST_BORDER_NODE_ID
 
 if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask
@@ -126,6 +129,7 @@ def join_networks_at_hubs(
     class_table: Sequence[dict],
     travel_profile_count: int,
     flights: Iterable[tuple[int, int]] = (),
+    network_counts_elsewhere: Mapping[tuple[str, int], int] | None = None,
 ) -> tuple[dict, dict[str, int]]:
     """Join several networks at their hubs.
 
@@ -152,6 +156,11 @@ def join_networks_at_hubs(
         travel_profile_count: The count of the travel profiles of
             `edge_travel_profile_access`, for the layers that hold this array.
         flights: The two airport ids of each pair with regular flights.
+        network_counts_elsewhere: The count of the networks that a hub reaches outside
+            `layers`, by its node mode and its id. A build by regions joins the land
+            networks in the file of each region, and the sea lanes and the flights in the
+            merge (`scgraph.pipelines.region_files`). None when `layers` holds every
+            network.
 
     Returns:
         The joined network as the network file's arrays, and the number of hubs
@@ -208,11 +217,17 @@ def join_networks_at_hubs(
         connectors.append(
             (hub, {mode: edge for mode, edge in edges.items() if edge})
         )
+    elsewhere = network_counts_elsewhere or {}
+    network_counts = {
+        (hub.node_mode, hub.id): len(edges)
+        + elsewhere.get((hub.node_mode, hub.id), 0)
+        for hub, edges in connectors
+    }
     # A flight is kept when both its airports have a road connector
     reached = {
-        hub.id
-        for hub, edges in connectors
-        if hub.node_mode == "airport" and edges
+        hub_id
+        for (node_mode, hub_id), count in network_counts.items()
+        if node_mode == "airport" and count
     }
     flights = [flight for flight in flights if set(flight) <= reached]
     flying = {a for flight in flights for a in flight}
@@ -220,7 +235,7 @@ def join_networks_at_hubs(
     for hub, edges in connectors:
         flies = hub.node_mode == "airport" and hub.id in flying
         if (
-            len(edges) + flies < 2
+            network_counts[hub.node_mode, hub.id] + flies < 2
         ):  # the flights count as a network of an airport
             continue
         h = n + len(points)
@@ -283,7 +298,7 @@ def join_networks_at_hubs(
         joined["node_mode_ids"] += array("B", [node_mode_id] * len(layer))
         layer.release()  # freed before the next layer is copied
     for h in range(n, n + len(points)):
-        _append_edges(joined, added[h])
+        _append_edges(joined, added.get(h, {}))
     (hub_points,) = encode_coordinates(
         [[x for point in points for x in point]], "int32"
     )
@@ -340,10 +355,19 @@ def _build_land_connector(
     # The nodes of a layer have one node mode, and the nodes of a junction one id
     node_mode_table = [{"has_turn_restrictions": True}]
     node_mode_ids = bytes(len(layer))
+    first_edge_ids = layer.node_first_edge_ids
+    ends = layer.edge_destination_node_ids
+    # The border nodes of a region are its last nodes (`scgraph.sources.osm.region_cut`). The
+    # other regions join them, so the search takes them as one node, the first of them.
+    first_border_node_id = bisect_left(layer.ids, FIRST_BORDER_NODE_ID)
+    if first_border_node_id < len(layer):
+        first_edge_ids = array("i", first_edge_ids[: first_border_node_id + 1])
+        first_edge_ids.append(len(ends))
+        ends = array("i", map(min, ends, repeat(first_border_node_id)))
     search = LandConnectorSearch(
-        layer.network["node_points"],
-        layer.node_first_edge_ids,
-        layer.edge_destination_node_ids,
+        layer.network["node_points"][: 2 * len(first_edge_ids) - 2],
+        first_edge_ids,
+        ends,
         edge_travel_profile_access,
         0 if edge_travel_profile_access is None else travel_profile_count,
         lambda u: find_nodes_of_junction(
@@ -356,9 +380,9 @@ def _build_land_connector(
         found = search.find_junctions(
             hub.point,
             max_km,
-            lambda u, km: _measure_water_km(
-                land_mask, hub.point, layer.point(u), km
-            )
+            # A border node is no place of the source
+            lambda u, km: u != first_border_node_id
+            and _measure_water_km(land_mask, hub.point, layer.point(u), km)
             < water_km,
         )
         return [

@@ -1,0 +1,214 @@
+"""Build a multimodal network region by region, then merge the files of the regions.
+
+`osm_region_multimodal` builds one network from one OpenStreetMap file, and the whole graph is
+in memory. The streets of the world need more memory than one computer of a public runner has.
+This module cuts such a build in jobs. No pipeline uses it yet: its functions are internal.
+
+THE TWO STEPS
+
+1. `build_region_file` builds the network of one region, from the extract of this region. It
+   writes a "region file": a network file with the roads and the railways of the region. Each
+   road that crosses the border ends at a border node (`scgraph.sources.osm.region_cut`). The
+   file holds each hub near these roads, with its connectors to them. It holds no sea lane and
+   no flight, and it keeps every component, however small. The jobs of the regions do not
+   depend on each other.
+2. `merge_region_files` merges the region files into one network file
+   (`scgraph.network_assembly.region_merging`). It adds the sea lanes and the flights, and
+   keeps the components of the whole network.
+
+Example: the regions `luxembourg` and `saarland`, each with its extract and its `.poly` file
+from Geofabrik, give two region files. Their merge has the routes of one build from both
+extracts.
+
+WHAT DIFFERS FROM ONE BUILD
+
+- A road that crosses a border has a node more in the middle of the edge that crosses it, or up
+  to three nodes in one place (`region_merging`, *How a route passes a border node*).
+- `min_node_count_of_component` counts the nodes of the merged network. One build counts the
+  nodes before the contraction of the chains.
+- The sea lanes keep each of their nodes.
+- A hub near a border can join another road or another railway than in one build. A region
+  chooses the connectors with the components of its own roads, and the merge keeps the shortest
+  one of each travel profile.
+- A dead end whose only road crosses a border can disappear with this road: the contraction
+  removes a chain that comes back to its own start.
+- A border node on the ground is one more sample of the elevations, so the climb of a road that
+  crosses a border can change by a few metres.
+"""
+
+import os
+import tempfile
+from array import array
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+
+from scgraph.network_assembly.region_merging import merge_networks
+from scgraph.network_model import network_file
+from scgraph.network_model.node_modes import build_node_mode_ids
+from scgraph.network_model.travel_profile_access import (
+    OPEN_TO_EVERY_TRAVEL_PROFILE,
+)
+from scgraph.pipelines import osm_region_multimodal
+from scgraph.pipelines.network_builder import write_network
+from scgraph.pipelines.steps import step1_hub_tables, step2_hub_connectors
+from scgraph.sources.osm.region_cut import RegionCut, read_region_polygon
+
+
+def build_region_file(
+    files: dict[str, str],
+    polygon_files: Mapping[str, str | os.PathLike],
+    region: str,
+    filename: str | os.PathLike,
+    metadata: dict,
+    **build_options: object,
+) -> str:
+    """Build the network of one region, and write its region file.
+
+    Args:
+        files: The path of each source of `osm_region_multimodal.SOURCE_TABLE`. The source `osm`
+            is the extract of the region.
+        polygon_files: The path of the `.poly` file of each region of the merge, by the name of
+            the region. Every region of the merge takes the same names in the same order: a node
+            in two polygons is in the first region.
+        region: The name of the region to build.
+        filename: The path of the region file.
+        metadata: The metadata of the build (`scgraph.pipelines.build_metadata`).
+        build_options: The other keywords of `osm_region_multimodal.build`.
+
+    Returns:
+        The `content_sha256` of the region file.
+    """
+    regions = list(polygon_files)
+    network = osm_region_multimodal.build(
+        files,
+        region_cut=RegionCut(
+            [read_region_polygon(polygon_files[name]) for name in regions],
+            regions.index(region),
+        ),
+        **build_options,
+    )
+    return write_network(
+        network,
+        filename,
+        {**metadata, "region": region, "regions_of_merge": regions},
+    )
+
+
+def merge_region_files(
+    region_files: Sequence[str | os.PathLike],
+    files: dict[str, str],
+    filename: str | os.PathLike,
+    metadata: dict,
+    min_node_count_of_component: int | None = None,
+) -> str:
+    """Merge the files of all the regions into one network file. The result does not depend on
+    the order of `region_files`.
+
+    Args:
+        region_files: The path of each region file.
+        files: The path of each source of `osm_region_multimodal.SOURCE_TABLE`, without `osm`.
+        filename: The path of the merged file. The merge also needs, in
+            its folder, about three times the space of the region files.
+        metadata: The metadata of the merged network (`scgraph.pipelines.build_metadata`).
+        min_node_count_of_component: The smallest number of nodes of a kept component. None
+            keeps only the largest component.
+
+    Returns:
+        The `content_sha256` of the merged file.
+
+    Raises:
+        ValueError: The region files do not have the same tables and the same arrays, or they
+            are not the files of all the regions of one merge.
+    """
+    # 1. The regions, in one order
+    regions = [network_file.read(path, mapped=True) for path in region_files]
+    regions.sort(key=lambda region: region[1]["region"])
+    networks, headers = zip(*regions)
+    header = headers[0]
+    _check_regions_of_one_merge(networks, headers)
+    folder = os.path.dirname(os.path.abspath(filename))
+    for network, own_header in regions:
+        network["node_mode_ids"] = build_node_mode_ids(own_header["node_modes"])
+    # 2. The sea lanes, the hubs that a region joins to its roads, and the flights
+    sea_network, hub_node_mode_ids = _join_sea_lanes_at_hubs(
+        networks, headers, files
+    )
+    # 3. The merge
+    with tempfile.TemporaryDirectory(
+        dir=folder, prefix="merge_", ignore_cleanup_errors=True
+    ) as work_folder:
+        arrays = merge_networks(
+            networks,
+            sea_network,
+            hub_node_mode_ids=hub_node_mode_ids,
+            travel_profile_count=len(header["travel_profiles"]),
+            min_node_count_of_component=min_node_count_of_component,
+            folder=work_folder,
+        )
+        node_mode_table = osm_region_multimodal.NODE_MODE_TABLE
+        tables = node_mode_table, header["classes"], header["travel_profiles"]
+        return write_network((arrays, *tables), filename, metadata)
+
+
+def _check_regions_of_one_merge(networks, headers):
+    names = [header["region"] for header in headers]
+    regions = sorted(headers[0]["regions_of_merge"])
+    keys = ("regions_of_merge", "classes", "travel_profiles")
+    if (
+        names != regions
+        or any(
+            header[key] != headers[0][key] for header in headers for key in keys
+        )
+        # An option such as `add_elevations` adds arrays
+        or any(network.keys() != networks[0].keys() for network in networks)
+    ):
+        raise ValueError(
+            f"The merge needs one file for each of the regions {regions}, all built with the "
+            f"same options: got the files of {names}"
+        )
+
+
+def _join_sea_lanes_at_hubs(networks, headers, files):
+    """Return the network of the sea lanes, of the flights and of the hubs that a region joins
+    to its roads, and the node mode ids of the hubs."""
+    node_modes = [row["name"] for row in osm_region_multimodal.NODE_MODE_TABLE]
+    hubs = osm_region_multimodal.read_hubs(files)
+    hub_node_mode_ids = {node_modes.index(hub.node_mode) for hub in hubs}
+    # The networks that the connectors of each hub join, in all the regions
+    joined_modes = defaultdict(set)
+    for network in networks:
+        modes = network["node_mode_ids"]
+        for u, mode in enumerate(modes):
+            if mode in hub_node_mode_ids:
+                hub = node_modes[mode], network["external_node_ids"][u]
+                for e in range(*network["node_first_edge_ids"][u : u + 2]):
+                    destination_id = network["edge_destination_node_ids"][e]
+                    joined_modes[hub].add(modes[destination_id])
+    class_table = headers[0]["classes"]
+    sea = osm_region_multimodal.read_sea_lanes(
+        files, {row["name"]: i for i, row in enumerate(class_table)}
+    )
+    sea["edge_travel_profile_access"] = array(
+        "B", [OPEN_TO_EVERY_TRAVEL_PROFILE]
+    ) * len(sea["edge_destination_node_ids"])
+    # The road nodes come first in a file
+    points_of_roads = [
+        network["node_points"][: 2 * header["node_modes"][0]["node_count"]]
+        for network, header in zip(networks, headers)
+    ]
+    mask = osm_region_multimodal.build_land_mask(
+        files, filter(len, points_of_roads)
+    )
+    sea_network, _ = step2_hub_connectors.join_networks_at_hubs(
+        {"sea": sea},
+        [hub for hub in hubs if (hub.node_mode, hub.id) in joined_modes],
+        mask,
+        node_modes,
+        class_table,
+        len(headers[0]["travel_profiles"]),
+        flights=step1_hub_tables.read_flights(files["flights"]),
+        network_counts_elsewhere={
+            hub: len(modes) for hub, modes in joined_modes.items()
+        },
+    )
+    return sea_network, hub_node_mode_ids
