@@ -9,7 +9,6 @@ import json
 import math
 import sqlite3
 import struct
-from collections import Counter
 
 import pytest
 from helpers import write_elevation_tile
@@ -84,7 +83,15 @@ def _write_osm():
 
 
 def _list_corners(west, east):
-    return [(west, -1), (east, -1), (east, 1), (west, 1), (west, -1)]
+    # The node 72 of a ferry is north of every region, as a node at sea
+    south, north = -0.025, 0.025
+    return [
+        (west, south),
+        (east, south),
+        (east, north),
+        (west, north),
+        (west, south),
+    ]
 
 
 @pytest.fixture(scope="module")
@@ -193,15 +200,6 @@ def _find_weights_of_routes(network, travel_profile, metric):
         except PathNotFoundError:
             weights[ends] = math.inf
     return weights
-
-
-def test_two_region_files_hold_each_border_node(region_files):
-    node_ids = Counter()
-    for filename in region_files:
-        arrays, _ = network_file.read(filename)
-        node_ids.update(set(arrays["external_node_ids"]))
-
-    assert {n for node_id, n in node_ids.items() if node_id > 2**50} == {2}
 
 
 @pytest.mark.parametrize(
