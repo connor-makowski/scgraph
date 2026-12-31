@@ -176,6 +176,10 @@ from scgraph.network_model.turn_restrictions import (
 
 logger = logging.getLogger(__name__)
 
+# The ids of the border nodes of a region (`scgraph.sources.osm.region_cut`) start here,
+# above every node id of OpenStreetMap (about 2**34)
+FIRST_BORDER_NODE_ID = 2**50
+
 
 def build_csr_from_edges_python(
     origins: Sequence[int],

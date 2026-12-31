@@ -161,7 +161,9 @@ SOURCES AND LIMITS
   between two points of a river.
 """
 
-from collections.abc import Sequence
+from bisect import bisect_left
+from collections import Counter
+from collections.abc import Iterable, Sequence
 import logging
 import os
 import warnings
@@ -182,6 +184,9 @@ from scgraph.sources.osm.reader import (
     list_forbidden_turns,
     read_turn_restrictions,
 )
+from scgraph.network_assembly.assembly import FIRST_BORDER_NODE_ID
+from scgraph.network_model.turn_restrictions import forbid_u_turns_in_streets
+from scgraph.sources.osm.region_cut import RegionCut
 from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import (
     build_way_filter,
@@ -314,6 +319,7 @@ def build(
     keep_tiles: bool = True,
     offline: bool | None = None,
     regions: list[str] | None = None,
+    region_cut: RegionCut | None = None,
 ) -> tuple[dict, list[dict], list[dict], list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
     function with other values of the keywords.
@@ -341,6 +347,11 @@ def build(
         regions: The regions of the extracts of `files["osm"]`, which the runner
             passes. With several regions, the build warns for each region that keeps
             no node. None checks nothing.
+        region_cut: The cut of the ways at the borders of one region, for a build by
+            regions (`scgraph.pipelines.region_files`). The network then holds the
+            roads and the railways inside the region, each hub that joins them, and no
+            sea lane and no flight. It keeps every component: the other regions can
+            join a small one to the rest. None builds a whole network.
 
     Returns:
         `(arrays, node_mode_table, class_table, travel_profile_table)`: the arrays
@@ -379,6 +390,7 @@ def build(
         optional_modes=("rail",),
         ferry_selects={"road": select_ferries} if select_ferries else None,
         class_ids=class_ids,
+        region_cut=region_cut,
     )
     roads = assembly.build_graph_from_pieces(pieces["road"])
     layers = {"road": roads}
@@ -393,48 +405,44 @@ def build(
             step1_osm_sources.get_source(files["osm"]), travel_profile_table
         )
         forbidden_turns = list_forbidden_turns(roads, restrictions, classes)
+        if region_cut is not None:
+            forbidden_turns = _forbid_turns_back_at_borders(
+                roads, classes, forbidden_turns
+            )
         counts["turn_restrictions"] = len(restrictions)
         counts["forbidden_turns"] = len(forbidden_turns)
     # 3. The sea lanes, with the passage of each lane as its class
-    with log_step(logger, "read the sea lanes", {}) as counts:
-        sea = eurostat_sea_lanes.build_sea_lane_arrays(
-            {"sea_lanes": files["sea"]}, class_ids
-        )
-        counts["nodes"] = len(sea["external_node_ids"])
+    if region_cut is None:
+        layers["sea"] = read_sea_lanes(files, class_ids)
     # 4. The land and the water around the roads, where connectors are checked
-    node_points = memoryview(roads["node_points"])  # 1e-7 degree
-    latitudes, longitudes = node_points[0::2], node_points[1::2]
-    south = max(-90, decode_coordinate(min(latitudes)) - MARGIN_DEGREES)
-    west = max(-180, decode_coordinate(min(longitudes)) - MARGIN_DEGREES)
-    north = min(90, decode_coordinate(max(latitudes)) + MARGIN_DEGREES)
-    east = min(180, decode_coordinate(max(longitudes)) + MARGIN_DEGREES)
-    # `join_networks_at_hubs` frees the roads. Delete the views, so that nothing here keeps them
-    del node_points, latitudes, longitudes
-    mask = LandMask.from_natural_earth(
-        *(files[name] for name in ("land", "lakes", "rivers")),
-        bbox=(south, west, north, east),
-    )
+    mask = build_land_mask(files, [roads["node_points"]])
     # 5. The hubs inside the raster
-    region_hubs = (
-        step1_hub_tables.read_ports(files["ports"])
-        + step1_hub_tables.read_airports(files["airports"])
-        + step1_hub_tables.read_rail_terminals(files["rail_terminals"])
-    )
     region_hubs = [
-        hub for hub in region_hubs if mask.get_cell(*hub.point) is not None
+        hub for hub in read_hubs(files) if mask.get_cell(*hub.point) is not None
     ]
+    flights = step1_hub_tables.read_flights(files["flights"])
+    network_counts_elsewhere = None
+    if region_cut is not None:
+        # A region keeps each hub that joins its roads: the merge adds the sea lanes, the
+        # flights and the roads of the other regions
+        flights = ()
+        network_counts_elsewhere = Counter(
+            (hub.node_mode, hub.id) for hub in region_hubs
+        )
+        min_node_count_of_component = 0
     # 6. Join the networks at the hubs, and the airports by their flights
     with log_step(
         logger, "join at the hubs", {"hubs": len(region_hubs)}
     ) as counts:
         graph, joined = step2_hub_connectors.join_networks_at_hubs(
-            {**layers, "sea": sea},
+            layers,
             region_hubs,
             mask,
             list_node_mode_names(NODE_MODE_TABLE),
             class_table,
             len(travel_profile_table),
-            flights=step1_hub_tables.read_flights(files["flights"]),
+            flights=flights,
+            network_counts_elsewhere=network_counts_elsewhere,
         )
         counts.update(joined)
     # 7. Forbid the turns. It comes after the hubs: a hub is then joined to
@@ -471,6 +479,76 @@ def build(
         NODE_MODE_TABLE,
         class_table,
         [{"name": row["name"]} for row in travel_profile_table],
+    )
+
+
+def _forbid_turns_back_at_borders(
+    roads: dict,
+    classes: Sequence[str],
+    forbidden_turns: dict[tuple[int, ...], int],
+) -> dict[tuple[int, ...], int]:
+    """Return `forbidden_turns` and the turns back at the border nodes of a region, closed
+    to every travel profile. A border node is in the middle of a road, where no route may
+    turn back after a forbidden turn (`scgraph.network_model.turn_restrictions`). In a network
+    with streets, the function adds the turns back in the middle of the streets that leave a
+    border node: the forbidden turn may be in the other region."""
+    external_node_ids = roads["external_node_ids"]
+    node_first_edge_ids = roads["node_first_edge_ids"]
+    # The ids are sorted, and those of the border nodes are the largest
+    first_border_node = bisect_left(external_node_ids, FIRST_BORDER_NODE_ID)
+    turns = {}
+    for node_id in range(first_border_node, len(external_node_ids)):
+        first, last = node_first_edge_ids[node_id : node_id + 2]
+        for neighbor_id in roads["edge_destination_node_ids"][first:last]:
+            turns[neighbor_id, node_id, neighbor_id] = 255
+    if "residential" in classes:
+        turns = forbid_u_turns_in_streets(
+            node_first_edge_ids,
+            roads["edge_destination_node_ids"],
+            turns,
+            roads["edge_travel_profile_access"],
+        )
+    for turn, closed_access in forbidden_turns.items():
+        turns[turn] = turns.get(turn, 0) | closed_access
+    return turns
+
+
+def read_sea_lanes(files: dict[str, str], class_ids: dict[str, int]) -> dict:
+    """Return the network of the sea lanes. The class of a lane is its passage."""
+    with log_step(logger, "read the sea lanes", {}) as counts:
+        sea = eurostat_sea_lanes.build_sea_lane_arrays(
+            {"sea_lanes": files["sea"]}, class_ids
+        )
+        counts["nodes"] = len(sea["external_node_ids"])
+    return sea
+
+
+def build_land_mask(
+    files: dict[str, str], node_points_of_networks: Iterable[array | memoryview]
+) -> LandMask:
+    """Return the land and the water around the nodes of some networks, with a margin
+    of MARGIN_DEGREES. The points are in units of 1e-7 degree."""
+    points = [memoryview(points) for points in node_points_of_networks]
+    south, west = (
+        min(decode_coordinate(min(p[axis::2])) for p in points) - MARGIN_DEGREES
+        for axis in (0, 1)
+    )
+    north, east = (
+        max(decode_coordinate(max(p[axis::2])) for p in points) + MARGIN_DEGREES
+        for axis in (0, 1)
+    )
+    return LandMask.from_natural_earth(
+        *(files[name] for name in ("land", "lakes", "rivers")),
+        bbox=(max(-90, south), max(-180, west), min(90, north), min(180, east)),
+    )
+
+
+def read_hubs(files: dict[str, str]) -> list[step2_hub_connectors.Hub]:
+    """Return the ports, the airports and the rail terminals of the hub tables."""
+    return (
+        step1_hub_tables.read_ports(files["ports"])
+        + step1_hub_tables.read_airports(files["airports"])
+        + step1_hub_tables.read_rail_terminals(files["rail_terminals"])
     )
 
 

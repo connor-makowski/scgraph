@@ -502,7 +502,7 @@ def _download_sources(
     return files, records
 
 
-def _write_network(
+def write_network(
     network: tuple[dict, list[dict], list[dict] | None, list[dict] | None],
     filename: Path,
     metadata: dict,
@@ -818,7 +818,7 @@ def _build_into_cache(
             pipeline.__doc__,
             options,
         )
-        digest = _write_network(network, building, metadata)
+        digest = write_network(network, building, metadata)
         if check_built_file_fn:
             check_built_file_fn(str(building))
         built_file = _move_into_cache(
