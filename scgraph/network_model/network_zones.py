@@ -81,13 +81,11 @@ from array import array
 from collections.abc import Sequence
 
 from scgraph.geometry.coordinates import (
-    decode_coordinate,
-    encode_coordinate,
-    get_units_per_degree,
+    round_to_stored_degrees,
 )
 from scgraph.geometry.hilbert import (
     find_curve_ranges_that_cover,
-    hilbert_key,
+    get_key_of_node,
 )
 from scgraph.infrastructure import files
 from scgraph.network_model import network_file
@@ -97,9 +95,6 @@ from scgraph.network_model.node_modes import list_node_mode_names
 MAGIC = b"SCGZONE1"
 # The magic bytes, the digest and the length of the index
 PREAMBLE_BYTES = 48
-# The arrays of a zone then take about 1 MiB. A smaller zone makes more requests for
-# the same area, and a larger zone reads more nodes outside the area.
-MAX_NODE_COUNT_OF_A_ZONE = 12_000
 # A reader refuses a longer index, before and after its decompression. The JSON takes about
 # 500 bytes for each zone, so this length allows a network of a billion nodes.
 MAX_INDEX_BYTES = 64 * 1024 * 1024
@@ -108,6 +103,8 @@ MAX_INDEX_BYTES = 64 * 1024 * 1024
 def write_zones_file(
     network_filename: str | os.PathLike,
     zones_filename: str | os.PathLike,
+    *,
+    max_node_count_of_zone: int = 12_000,
 ) -> str:
     """Write the zones file of a network. The module docstring gives its format.
 
@@ -117,17 +114,30 @@ def write_zones_file(
     copies of the mapped values.
 
     Args:
-        network_filename: The network file, with the shapes of the edges. Its points
-            are int32, as in every file of a pipeline.
+        network_filename: The network file, with the node modes, the classes and the
+            shapes of the edges. Its points are int32, as in every file of a pipeline.
         zones_filename: The path of the zones file to write.
+        max_node_count_of_zone: The count of the nodes of a zone, except the last zone of
+            a node mode, which can be smaller. With the default, the arrays of a zone
+            take about 1 MiB. A smaller zone makes more requests for the same area, and
+            a larger zone reads more nodes outside the area.
 
     Returns:
         The SHA-256 digest of the index, in hexadecimal.
 
     Raises:
-        ValueError: The network file is not valid.
+        ValueError: The network file is not valid, or it has no node modes, no classes
+            or no shapes.
     """
     arrays, metadata = network_file.read(network_filename, mapped=True)
+    if (
+        "node_modes" not in metadata
+        or not {"edge_class_ids", "shape_points"} <= arrays.keys()
+    ):
+        raise ValueError(
+            f"{network_filename}: a zones file needs a network with node modes, classes "
+            "and shapes"
+        )
     node_count = len(arrays["node_first_edge_ids"]) - 1
     # `select_part` gives these ids to a network without external node ids
     arrays.setdefault(
@@ -143,11 +153,13 @@ def write_zones_file(
                 "name": name,
                 "typecode": values.format,
                 "entity": network_file.get_array_format(name).entity,
-                "value_count": 2 if name in network_file.POINT_ARRAYS else 1,
+                "value_count": network_file.get_array_format(name).value_count,
             }
             for name, values in arrays.items()
         ],
-        "zones": _cut_into_zones(arrays, metadata, node_count),
+        "zones": _cut_into_zones(
+            arrays, metadata["node_modes"], max_node_count_of_zone
+        ),
     }
     folder = os.path.dirname(os.path.abspath(zones_filename))
     with tempfile.TemporaryFile(dir=folder) as blocks:
@@ -185,30 +197,19 @@ def write_zones_file(
     return digest.hexdigest()
 
 
-def _cut_into_zones(arrays, metadata, node_count):
+def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
     """The row of each zone, without its blocks."""
     first_edge_ids = arrays["node_first_edge_ids"]
     first_shape_point_ids = arrays["edge_first_shape_point_ids"]
-    points = arrays["node_points"]
-    units_per_degree = get_units_per_degree(points)
     zones, end_of_node_mode = [], 0
-    for node_mode_id, node_mode in enumerate(
-        metadata.get("node_modes", [{"node_count": node_count}])
-    ):
+    for node_mode_id, node_mode in enumerate(node_mode_table):
         start_of_node_mode = end_of_node_mode
         end_of_node_mode += node_mode["node_count"]
         for start in range(
-            start_of_node_mode, end_of_node_mode, MAX_NODE_COUNT_OF_A_ZONE
+            start_of_node_mode, end_of_node_mode, max_node_count_of_zone
         ):
-            end = min(start + MAX_NODE_COUNT_OF_A_ZONE, end_of_node_mode)
+            end = min(start + max_node_count_of_zone, end_of_node_mode)
             first_edge, end_edge = first_edge_ids[start], first_edge_ids[end]
-            first_position, last_position = (
-                hilbert_key(
-                    points[2 * node_id] / units_per_degree,
-                    points[2 * node_id + 1] / units_per_degree,
-                )
-                for node_id in (start, end - 1)
-            )
             zones.append(
                 {
                     "node_mode_id": node_mode_id,
@@ -216,8 +217,12 @@ def _cut_into_zones(arrays, metadata, node_count):
                     "edge_count": end_edge - first_edge,
                     "shape_point_count": first_shape_point_ids[end_edge]
                     - first_shape_point_ids[first_edge],
-                    "first_position": first_position,
-                    "last_position": last_position,
+                    "first_position": get_key_of_node(
+                        arrays["node_points"], start
+                    ),
+                    "last_position": get_key_of_node(
+                        arrays["node_points"], end - 1
+                    ),
                 }
             )
     return zones
@@ -297,14 +302,14 @@ def find_zones_of_area(
             network.
     """
     node_mode_names = list_node_mode_names(
-        index["metadata"].get("node_modes", [{}]),
+        index["metadata"]["node_modes"],
         node_modes_cut_by_bbox or (),
         "node_modes_cut_by_bbox",
     )
     # A network file of a pipeline has int32 points, and `select_part` gives the bbox
     # their precision. So this search does too
     curve_ranges = find_curve_ranges_that_cover(
-        [decode_coordinate(encode_coordinate(degrees)) for degrees in bbox]
+        list(map(round_to_stored_degrees, bbox))
     )
     is_node_mode_cut = [
         node_modes_cut_by_bbox is None or name in node_modes_cut_by_bbox

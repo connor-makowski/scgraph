@@ -71,11 +71,10 @@ def join_zones(
         node_count += zone["node_count"]
         node_count_of_each_mode[zone["node_mode_id"]] += zone["node_count"]
     metadata = dict(index["metadata"])
-    if "node_modes" in metadata:
-        metadata["node_modes"] = [
-            {**row, "node_count": node_count_of_each_mode[node_mode_id]}
-            for node_mode_id, row in enumerate(metadata["node_modes"])
-        ]
+    metadata["node_modes"] = [
+        {**row, "node_count": node_count_of_each_mode[node_mode_id]}
+        for node_mode_id, row in enumerate(metadata["node_modes"])
+    ]
     joined = {}
     is_edge_kept = bytearray()
     for arrays in arrays_of_zones:
