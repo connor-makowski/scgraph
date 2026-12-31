@@ -3,18 +3,19 @@ release with zones files.
 
 A zones file is a network cut by place (`scgraph.network_model.network_zones`). The load of
 an area downloads its zones by byte ranges, and so does a route with
-`load_zones_when_needed`. The tests replace the download: the
-fixture `server` holds a network release with one network, `world_sea`. This network is
-the one of the pinned network release, and its zones file is made here.
+`load_zones_when_needed`. The tests replace the download: the fixture `server` holds a
+network release with one small network, made here, under the name `world_sea`.
 """
 
 import gzip
 import io
+import random
 import types
 from array import array
 
 import pytest
 import requests
+from helpers import great_circle_km
 
 from scgraph import GeoGraph
 from scgraph.network_model import network_file
@@ -25,25 +26,65 @@ TAG = "networks-2000.01.01"
 RELEASE_URL = (
     f"https://github.com/connor-makowski/scgraph/releases/download/{TAG}/"
 )
-# The bboxes of three areas: (south, west, north, east). `world_sea` has five zones. The
-# first two areas need some of them. A zone ends at longitude 0, so sea lanes go from the
-# western hemisphere to zones that its load does not download.
+# The bboxes of three areas: (south, west, north, east). The first two areas need some of
+# the zones only. Sea lanes go from them to zones that their load does not download.
 WESTERN_HEMISPHERE = (-90, -180, 90, -0.1)
-FIJI = (-25, 170, -10, -170)  # it crosses longitude 180
+PACIFIC = (-40, 160, 10, -150)  # it crosses longitude 180
 WORLD = (-90, -180, 90, 180)
 
 
+def _build_sea_and_ports():
+    """A network of 800 sea nodes, in a grid of 20 rows and 40 columns over the globe, and
+    of 6 ports. A sea lane joins two neighbors of the grid, also across longitude 180. A
+    port joins two sea nodes. The lengths are random, so each route is the only shortest
+    one. The two directions of an edge have two lengths and one shape."""
+    rng = random.Random(0)
+    nodes = [
+        (6 * row - 57, 9 * column - 175.5)
+        for row in range(20)
+        for column in range(40)
+    ]
+    pairs = [(u, u + 1 if u % 40 < 39 else u - 39) for u in range(800)]
+    pairs += [(u, u + 40) for u in range(760)]
+    classes = [rng.choice(["lane", "canal", "closed_lane"]) for _ in pairs]
+    for port in range(800, 806):
+        u = rng.randrange(760)
+        nodes.append((nodes[u][0] + 1, nodes[u][1]))
+        pairs += [(port, u), (port, u + 40)]
+        classes += ["port_connector"] * 2
+    graph, shapes, edge_classes = ([{} for _ in nodes] for _ in range(3))
+    for (u, v), edge_class in zip(pairs, classes):
+        for a, b in ((u, v), (v, u)):
+            graph[a][b] = great_circle_km(nodes[u], nodes[v]) * rng.uniform(
+                1, 2
+            )
+            shapes[a][b] = [(nodes[u][0] + 0.5, nodes[u][1])]
+            edge_classes[a][b] = edge_class
+    return GeoGraph(
+        graph=graph,
+        nodes=nodes,
+        shapes=shapes,
+        node_mode_ids=[0] * 800 + [1] * 6,
+        node_mode_table=[{"name": "sea"}, {"name": "port"}],
+        class_table=[
+            {"name": name, "edge_mode": "sea"}
+            for name in ("lane", "canal", "closed_lane", "port_connector")
+        ],
+        edge_classes=edge_classes,
+        coordinate_dtype="int32",
+    )
+
+
 @pytest.fixture(scope="module")
-def world_sea_files(tmp_path_factory):
-    """The files of `world_sea` in a network release, by name."""
+def files_of_the_release(tmp_path_factory):
+    """The files of the network in a network release, by name."""
     folder = tmp_path_factory.mktemp("release")
-    # A real download of 2.5 MB from the pinned network release.
-    world_sea = GeoGraph.load_geograph("world_sea")
+    network = _build_sea_and_ports()
     file = folder / "world_sea.scgraph"
     file_without_shapes = folder / "world_sea.no_shapes.scgraph"
-    world_sea.save_as_scgraph(str(file))
-    world_sea.save_as_scgraph(str(file_without_shapes), save_shapes=False)
-    write_zones_file(file, folder / "world_sea.zones")
+    network.save_as_scgraph(file)
+    network.save_as_scgraph(file_without_shapes, save_shapes=False)
+    write_zones_file(file, folder / "world_sea.zones", max_node_count_of_zone=5)
     return {
         "world_sea.scgraph.gz": gzip.compress(file.read_bytes()),
         "world_sea.no_shapes.scgraph.gz": gzip.compress(
@@ -54,14 +95,14 @@ def world_sea_files(tmp_path_factory):
 
 
 @pytest.fixture
-def server(world_sea_files, monkeypatch):
+def server(files_of_the_release, monkeypatch):
     """The network release. `server.files` maps the name of a file to its bytes.
     `server.requested` lists the name of each requested file. `server.sent` counts the
     bytes sent. When `server.bytes_before_a_stop` is a number, the server stops once it has
     sent this many bytes. It ignores the byte ranges when `server.answers_byte_ranges` is False.
     """
     server = types.SimpleNamespace(
-        files=dict(world_sea_files),
+        files=dict(files_of_the_release),
         requested=[],
         sent=0,
         bytes_before_a_stop=None,
@@ -91,7 +132,7 @@ def server(world_sea_files, monkeypatch):
 
 @pytest.fixture
 def load_area(tmp_path):
-    """Load an area of `world_sea` into the cache of the test."""
+    """Load an area of the network into the cache of the test."""
 
     def load_area(bbox=WESTERN_HEMISPHERE, **arguments):
         arguments = {"cache_dir": tmp_path / "cache", **arguments}
@@ -118,7 +159,7 @@ def _load_whole_network(server, folder, load_shapes=True):
 
 @pytest.mark.parametrize("load_shapes", [True, False])
 @pytest.mark.parametrize("node_modes_cut_by_bbox", [None, ["port"]])
-@pytest.mark.parametrize("bbox", [WESTERN_HEMISPHERE, FIJI])
+@pytest.mark.parametrize("bbox", [WESTERN_HEMISPHERE, PACIFIC])
 def test_the_zones_give_the_area_that_the_whole_network_gives(
     server, load_area, tmp_path, bbox, node_modes_cut_by_bbox, load_shapes
 ):
@@ -138,7 +179,7 @@ def test_the_zones_give_the_area_that_the_whole_network_gives(
 def test_the_load_of_an_area_downloads_a_part_of_the_zones_file(
     server, load_area
 ):
-    load_area()
+    load_area(PACIFIC)
 
     assert server.sent < len(server.files["world_sea.zones"]) / 2
 
@@ -155,7 +196,7 @@ def test_offline_refuses_an_area_whose_zones_are_not_in_the_cache(
     load_area()
 
     with pytest.raises(FileNotFoundError, match="offline"):
-        load_area(FIJI, offline=True)
+        load_area(PACIFIC, offline=True)
 
 
 def test_a_load_uses_the_whole_network_file_of_the_cache(
@@ -194,7 +235,7 @@ def test_a_load_without_zones_downloads_the_whole_network_file(
 def test_a_load_after_a_stopped_download_downloads_the_missing_blocks_only(
     server, load_area, tmp_path
 ):
-    # One request downloads the ten blocks of the world
+    # One request downloads all the blocks
     load_area(WORLD, cache_dir=tmp_path / "other cache")
     bytes_of_the_area = server.sent
     server.bytes_before_a_stop = bytes_of_the_area - 1  # inside the last block
@@ -226,6 +267,14 @@ def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
     assert len(load_area(WORLD).nodes) > 0
 
 
+def test_a_network_without_shapes_has_no_zones_file(tmp_path):
+    file = tmp_path / "network.scgraph"
+    _build_sea_and_ports().save_as_scgraph(file, save_shapes=False)
+
+    with pytest.raises(ValueError, match="node modes, classes and shapes"):
+        write_zones_file(file, tmp_path / "network.zones")
+
+
 def test_the_cache_lists_and_clears_the_zones_of_a_network(
     server, load_area, tmp_path
 ):
@@ -243,18 +292,18 @@ SUVA = (-18.1, 178.4)
 SANTOS = (-24.0, -46.3)
 ROTTERDAM = (51.9, 4.5)
 MUMBAI = (18.9, 72.8)
-MADRID = (40.4, -3.7)  # 300 km from the sea
+MADRID = (40.4, -3.7)
 # A metric whose weights depend on the class of the edge and on the hubs
 HOURS = {
     "weight_per_km": 1 / 30,
-    "class_weight_per_km": {"suez": None, "panama": 1 / 10},
+    "class_weight_per_km": {"closed_lane": None, "canal": 1 / 10},
     "weight_at_hub": {"port": {"sea": 12}},
 }
 
 
 @pytest.fixture
 def load_by_zones(tmp_path):
-    """Load `world_sea`, whose zones the routes load, into the cache of the test."""
+    """Load the network, whose zones the routes load, into the cache of the test."""
 
     def load_by_zones(**arguments):
         return GeoGraph.load_geograph(
@@ -270,11 +319,22 @@ def load_by_zones(tmp_path):
 
 @pytest.mark.parametrize("metric", ["length", "hours", "cost"])
 @pytest.mark.parametrize(
-    "origin, destination",
-    [(SUVA, SANTOS), (ROTTERDAM, MUMBAI), (SANTOS, MADRID)],
+    "origin, destination, snap_to_node_modes",
+    [
+        (SUVA, SANTOS, None),
+        (ROTTERDAM, MUMBAI, None),
+        # No zone of the sea lanes is read when the search starts
+        (SUVA, SANTOS, ["port"]),
+    ],
 )
 def test_a_route_by_zones_is_the_route_of_the_whole_network(
-    server, load_by_zones, tmp_path, origin, destination, metric
+    server,
+    load_by_zones,
+    tmp_path,
+    origin,
+    destination,
+    snap_to_node_modes,
+    metric,
 ):
     whole_network = _load_whole_network(server, tmp_path)
     by_zones = load_by_zones()
@@ -289,6 +349,7 @@ def test_a_route_by_zones_is_the_route_of_the_whole_network(
             origin,
             destination,
             metric=metric,
+            snap_to_node_modes=snap_to_node_modes,
             output_path=True,
             output_legs=True,
         )
@@ -305,6 +366,21 @@ def test_a_route_by_zones_is_the_route_of_the_whole_network(
         **route.pop("metric_weights"),
     } == pytest.approx(weights, rel=1e-12)
     assert route == expected
+
+
+def test_a_route_by_zones_gives_its_weight_only(
+    server, load_by_zones, tmp_path
+):
+    route, expected = (
+        geograph.get_route(SUVA, SANTOS, weight_only=True)
+        for geograph in (
+            load_by_zones(),
+            _load_whole_network(server, tmp_path),
+        )
+    )
+
+    weights = pytest.approx(expected["metric_weights"], rel=1e-12)
+    assert route == {"metric_weights": weights}
 
 
 def _write_zones_of_two_ways(folder):
