@@ -1347,7 +1347,8 @@ def _add_node_to_random_points(tmp_path):
     return network
 
 
-@pytest.mark.parametrize("bbox", BOXES)
+# Fiji, across longitude 180, and Europe. The next test takes the other boxes.
+@pytest.mark.parametrize("bbox", [BOXES[1], (36, -10, 60, 30)])
 def test_a_part_of_a_bbox_holds_the_same_nodes_as_a_test_of_every_node(bbox):
     network = _build_random_points()
 
