@@ -53,12 +53,13 @@ those of the network file: an edge keeps the id of its destination in the whole 
 
 The keys of the index:
 
+- `format_version`: the version of this format (`ARCHITECTURE.md`, section 7);
 - `metadata`: the header of the network file;
 - `class_ids_of_node_modes`: for each node mode, the ids of the classes of the edges that
   the reduced graphs contract;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph",
-  "shapes" or "reduced"), its `name`, the `typecode` of its values (as in the
-  Python module `array`), the `entity` ("node", "edge", "shape_point", "kept_node" or
+  "shapes" or "reduced"), its `name`, the `dtype` of its values (a key of
+  `network_file.DTYPES`), the `entity` ("node", "edge", "shape_point", "kept_node" or
   "kept_edge") and the `value_count` of one entity: 2 for the points, else 1;
 - `zones`: one row for each zone, in the order of the nodes. A row gives the
   `node_mode_id`, the `node_count`, the `edge_count`, the `shape_point_count`, the
@@ -116,8 +117,8 @@ from scgraph.network_model.zone_reduction import (
     join_reduced_graphs,
 )
 
-# The last digit is the version of the format
 MAGIC = b"SCGZONE1"
+FORMAT_VERSION = 1
 # The magic bytes, the digest and the length of the index
 PREAMBLE_BYTES = 48
 # The arrays of a zone then take about 1 MiB. A smaller zone makes more requests for
@@ -166,7 +167,11 @@ def write_zones_file(
     reduced_graphs, rows_of_reduced_graphs, class_ids_of_node_modes = (
         _reduce_zones(arrays, zones, metadata)
     )
+    dtype_of_each_typecode = {
+        typecode: dtype for dtype, typecode in network_file.DTYPES.items()
+    }
     index = {
+        "format_version": FORMAT_VERSION,
         "metadata": metadata,
         "class_ids_of_node_modes": class_ids_of_node_modes,
         "arrays": [
@@ -175,7 +180,7 @@ def write_zones_file(
                     "shapes" if name in network_file.SHAPE_ARRAYS else "graph"
                 ),
                 "name": name,
-                "typecode": values.format,
+                "dtype": dtype_of_each_typecode[values.format],
                 "entity": network_file.get_array_format(name).entity,
                 "value_count": 2 if name in network_file.POINT_ARRAYS else 1,
             }
@@ -185,7 +190,7 @@ def write_zones_file(
             {
                 "block": "reduced",
                 "name": name,
-                "typecode": typecode,
+                "dtype": dtype_of_each_typecode[typecode],
                 "entity": entity,
                 "value_count": 1,
             }
@@ -373,7 +378,8 @@ def read_zones_index(content: bytes) -> tuple[dict, str]:
         content: The start of the file, up to the end of the index.
 
     Returns:
-        `(index, sha256)`: the index, and its digest in hexadecimal.
+        `(index, sha256)`: the index, and its digest in hexadecimal. The caller checks
+        the `format_version` of the index.
 
     Raises:
         ValueError: The bytes are not the start of a zones file, the index does not
@@ -463,7 +469,8 @@ def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
 def read_block(
     index: dict, owner_id: int, block_name: str, content: bytes
 ) -> dict[str, array]:
-    """Return the arrays of a block, by name, with the values of the network file.
+    """Return the arrays of a block, by name, with the values of the network file. An array
+    whose name this version of scgraph does not know is left out, as in a network file.
 
     Args:
         index: The index of the zones file.
@@ -473,12 +480,17 @@ def read_block(
         content: The compressed block. The caller has checked its digest.
 
     Raises:
-        ValueError: The block does not have the size that the counts of its row give.
+        ValueError: The block does not have the size that the counts of its row give, or
+            an array has a dtype that `network_file.DTYPES` does not hold.
     """
     owner = get_owners_of_blocks(index, block_name)[owner_id]
     arrays, bytes_of_each_array = {}, {}
     for row in _list_arrays_of_block(index, block_name):
-        values = array(row["typecode"])
+        if row["dtype"] not in network_file.DTYPES:
+            raise ValueError(
+                f"the array {row['name']} has the unknown dtype {row['dtype']}"
+            )
+        values = array(network_file.DTYPES[row["dtype"]])
         arrays[row["name"]] = values
         bytes_of_each_array[row["name"]] = values.itemsize * _count_values(
             row, owner
@@ -497,4 +509,9 @@ def read_block(
         values.frombytes(memoryview(values_of_block)[start:end])
         network_file.to_little_endian(values)
         start = end
-    return arrays
+    return {
+        name: values
+        for name, values in arrays.items()
+        if name in ARRAYS_OF_REDUCED_GRAPH
+        or network_file.get_array_format(name) is not None
+    }

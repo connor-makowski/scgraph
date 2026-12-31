@@ -75,6 +75,7 @@ DTYPES = {
     "int16": "h",
     "int32": "i",
     "int64": "q",
+    "float32": "f",
     "float64": "d",
     "uint8": "B",
     "uint16": "H",
