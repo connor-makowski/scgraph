@@ -135,7 +135,7 @@ class RegionCut:
             The same tuples, with the vertices of one part in place of the vertices of the way.
             A way that leaves the region and comes back gives several parts.
         """
-        for mode, kind, selection, vertices, way_id, flag in ways:
+        for mode, kind, selection, vertices, way_id, *others in ways:
             region_ids = self._find_region_ids(point for _, point in vertices)
             part = []
             for i, vertex in enumerate(vertices):
@@ -148,11 +148,11 @@ class RegionCut:
                     )
                     if region_ids[i - 1] == self._region_id:
                         part.append(border_node)
-                        yield mode, kind, selection, part, way_id, flag
+                        yield mode, kind, selection, part, way_id, *others
                     part = [border_node]
                 part.append(vertex)
             if region_ids[-1] == self._region_id:
-                yield mode, kind, selection, part, way_id, flag
+                yield mode, kind, selection, part, way_id, *others
 
     def _find_region_ids(self, points):
         """Return the id of the region of each point of a way (rule 1)."""

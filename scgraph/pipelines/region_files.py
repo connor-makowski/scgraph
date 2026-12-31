@@ -117,15 +117,15 @@ def merge_region_files(
         The `content_sha256` of the merged file.
 
     Raises:
-        ValueError: The region files do not have the same tables, or they are not the files of
-            all the regions of one merge.
+        ValueError: The region files do not have the same tables and the same arrays, or they
+            are not the files of all the regions of one merge.
     """
     # 1. The regions, in one order
     regions = [network_file.read(path, mapped=True) for path in region_files]
     regions.sort(key=lambda region: region[1]["region"])
     networks, headers = zip(*regions)
     header = headers[0]
-    _check_regions_of_one_merge(headers)
+    _check_regions_of_one_merge(networks, headers)
     folder = os.path.dirname(os.path.abspath(filename))
     for network, own_header in regions:
         network["node_mode_ids"] = build_node_mode_ids(own_header["node_modes"])
@@ -150,12 +150,17 @@ def merge_region_files(
         return write_network((arrays, *tables), filename, metadata)
 
 
-def _check_regions_of_one_merge(headers):
+def _check_regions_of_one_merge(networks, headers):
     names = [header["region"] for header in headers]
     regions = sorted(headers[0]["regions_of_merge"])
     keys = ("regions_of_merge", "classes", "travel_profiles")
-    if names != regions or any(
-        header[key] != headers[0][key] for header in headers for key in keys
+    if (
+        names != regions
+        or any(
+            header[key] != headers[0][key] for header in headers for key in keys
+        )
+        # An option such as `add_elevations` adds arrays
+        or any(network.keys() != networks[0].keys() for network in networks)
     ):
         raise ValueError(
             f"The merge needs one file for each of the regions {regions}, all built with the "

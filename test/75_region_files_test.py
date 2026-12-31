@@ -245,3 +245,16 @@ def test_the_order_of_the_region_files_does_not_change_the_merged_file(
 def test_a_merge_refuses_a_missing_region(folder, region_files):
     with pytest.raises(ValueError, match="one file for each of the regions"):
         _merge(folder, region_files[1:])
+
+
+def test_a_merge_refuses_regions_built_with_different_options(
+    folder, region_files
+):
+    files, options = _list_build_arguments(folder)
+    polygon_files = {region: folder / f"{region}.poly" for region in _REGIONS}
+    options["add_elevations"] = False
+    other = folder / "east_without_elevations"
+    build_region_file(files, polygon_files, "east", other, _METADATA, **options)
+
+    with pytest.raises(ValueError, match="built with the same options"):
+        _merge(folder, [region_files[0], other, region_files[2]])
