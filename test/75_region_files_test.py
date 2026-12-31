@@ -14,7 +14,6 @@ import pytest
 from helpers import write_elevation_tile
 
 from scgraph import GeoGraph, PathNotFoundError
-from scgraph.network_model import network_file
 from scgraph.pipelines import osm_region_multimodal
 from scgraph.pipelines.network_builder import write_network
 from scgraph.pipelines.region_files import build_region_file, merge_region_files
@@ -245,13 +244,16 @@ def test_a_merge_refuses_a_missing_region(folder, region_files):
         _merge(folder, region_files[1:])
 
 
+@pytest.mark.parametrize(
+    "option", [{"add_elevations": False}, {"max_km_between_nodes": 5}]
+)
 def test_a_merge_refuses_regions_built_with_different_options(
-    folder, region_files
+    folder, region_files, option
 ):
     files, options = _list_build_arguments(folder)
     polygon_files = {region: folder / f"{region}.poly" for region in _REGIONS}
-    options["add_elevations"] = False
-    other = folder / "east_without_elevations"
+    other = folder / "other_east"
+    options |= option
     build_region_file(files, polygon_files, "east", other, _METADATA, **options)
 
     with pytest.raises(ValueError, match="built with the same options"):

@@ -87,11 +87,19 @@ def build_region_file(
         ),
         **build_options,
     )
-    return write_network(
-        network,
-        filename,
-        {**metadata, "region": region, "regions_of_merge": regions},
-    )
+    # The merge compares them, except the name of the region
+    record = {
+        "region": region,
+        "regions_of_merge": regions,
+        "pipeline_version": osm_region_multimodal.PIPELINE_VERSION,
+        # Without the folders and `offline`, which do not change the network
+        "build_options": {
+            name: value
+            for name, value in build_options.items()
+            if name in osm_region_multimodal.OPTIONS
+        },
+    }
+    return write_network(network, filename, {**metadata, **record})
 
 
 def merge_region_files(
@@ -117,15 +125,15 @@ def merge_region_files(
         The `content_sha256` of the merged file.
 
     Raises:
-        ValueError: The region files do not have the same tables and the same arrays, or they
-            are not the files of all the regions of one merge.
+        ValueError: The region files do not have the same options and the same version of the
+            pipeline, or they are not the files of all the regions of one merge.
     """
     # 1. The regions, in one order
     regions = [network_file.read(path, mapped=True) for path in region_files]
     regions.sort(key=lambda region: region[1]["region"])
     networks, headers = zip(*regions)
     header = headers[0]
-    _check_regions_of_one_merge(networks, headers)
+    _check_regions_of_one_merge(headers)
     folder = os.path.dirname(os.path.abspath(filename))
     for network, own_header in regions:
         network["node_mode_ids"] = build_node_mode_ids(own_header["node_modes"])
@@ -150,21 +158,22 @@ def merge_region_files(
         return write_network((arrays, *tables), filename, metadata)
 
 
-def _check_regions_of_one_merge(networks, headers):
+def _check_regions_of_one_merge(headers):
     names = [header["region"] for header in headers]
     regions = sorted(headers[0]["regions_of_merge"])
-    keys = ("regions_of_merge", "classes", "travel_profiles")
-    if (
-        names != regions
-        or any(
-            header[key] != headers[0][key] for header in headers for key in keys
-        )
-        # An option such as `add_elevations` adds arrays
-        or any(network.keys() != networks[0].keys() for network in networks)
+    keys = (
+        "regions_of_merge",
+        "classes",
+        "travel_profiles",
+        "pipeline_version",
+        "build_options",
+    )
+    if names != regions or any(
+        header[key] != headers[0][key] for header in headers for key in keys
     ):
         raise ValueError(
             f"The merge needs one file for each of the regions {regions}, all built with the "
-            f"same options: got the files of {names}"
+            f"same options and the same version of the pipeline: got the files of {names}"
         )
 
 
