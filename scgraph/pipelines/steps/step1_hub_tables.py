@@ -103,7 +103,14 @@ def _get_point(row: dict) -> list[float]:
 
 
 def read_ports(filename: str | os.PathLike) -> list[Hub]:
-    """The ports of a ports table; a port served by rail also joins the rail network."""
+    """The ports of a ports table; a port served by rail also joins the rail network.
+
+    The World Port Index has one port on two rows, with two spellings of its name. The
+    first row counts. Two rows with one number and two places are two ports."""
+    first_rows = {}
+    for row in _read_rows(filename):
+        port = row["id"], row["latitude"], row["longitude"]
+        first_rows.setdefault(port, row)
     return [
         Hub(
             "port",
@@ -113,7 +120,7 @@ def read_ports(filename: str | os.PathLike) -> list[Hub]:
             + (("rail",) if row["rail"] == "1" else ()),
             row["harbor_type"] == "Open Roadstead",
         )
-        for row in _read_rows(filename)
+        for row in first_rows.values()
     ]
 
 
