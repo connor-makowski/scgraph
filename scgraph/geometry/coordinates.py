@@ -75,6 +75,16 @@ def decode_coordinate(units: int) -> float:
     return units / UNITS_PER_DEGREE
 
 
+def round_to_stored_degrees(degrees: float) -> float:
+    """Return the degrees that a network file with int32 points gives back for one
+    coordinate. An infinite value stays infinite.
+
+    A comparison of a value of the caller with such points rounds this value first.
+    Example: a file stores 48.12345678 as 48.1234568, which is north of it.
+    """
+    return round(degrees * UNITS_PER_DEGREE, 0) / UNITS_PER_DEGREE
+
+
 def decode_coordinates(units: array | memoryview) -> array:
     """Return the float64 degrees of an array of coordinates in units of 1e-7
     degree. The loop runs in C."""
