@@ -55,7 +55,7 @@ from typing import TYPE_CHECKING
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import MAX_KM_ON_THE_EARTH, haversine
 from scgraph.infrastructure.build_lock import BuildLock, run_under_build_lock
-from scgraph.infrastructure.read_only_values import ReadOnlyList
+from scgraph.infrastructure.read_only_values import ReadOnlyDict, ReadOnlyList
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.metrics.metric import (
     MetricDefinition,
@@ -110,7 +110,11 @@ class GeoGraphByZones:
     `load_geograph(name)`: these calls return a `GeoGraph`.
 
     The attributes `classes`, `node_modes` and `travel_profiles` give the names that the
-    arguments of these two methods take, as those of a `GeoGraph`.
+    arguments of these two methods take, as those of a `GeoGraph`. `metadata` is the header
+    of the network file, read-only. Its `sources` give the credits to cite with a route.
+
+    Give `metric` and `travel_profile` to each call of `get_route` that needs them. The
+    object has no `default_metric` and no `default_travel_profile` to set.
 
     The zones that a route needed stay in memory for the next routes, and in the cache
     for the next sessions.
@@ -128,6 +132,7 @@ class GeoGraphByZones:
         "_read_zone_ids",
         "_zones",
         "classes",
+        "metadata",
         "node_modes",
         "travel_profiles",
     )
@@ -137,8 +142,9 @@ class GeoGraphByZones:
         self._name = name
         self._zones = zones
         index = zones.index
+        self.metadata = ReadOnlyDict(index["metadata"])
         self.node_modes, self.classes, self.travel_profiles = (
-            ReadOnlyList(row["name"] for row in index["metadata"].get(key, ()))
+            ReadOnlyList(row["name"] for row in self.metadata.get(key, ()))
             for key in ("node_modes", "classes", "travel_profiles")
         )
         self._first_node_ids = list_first_node_ids(index["zones"])

@@ -31,6 +31,7 @@ RELEASE_URL = (
 WESTERN_HEMISPHERE = (-90, -180, 90, -0.1)
 PACIFIC = (-40, 160, 10, -150)  # it crosses longitude 180
 WORLD = (-90, -180, 90, 180)
+SOURCE = {"name": "lanes", "credit": "The sea office", "license": "CC0-1.0"}
 
 
 def _build_sea_and_ports():
@@ -82,7 +83,7 @@ def files_of_the_release(tmp_path_factory):
     network = _build_sea_and_ports()
     file = folder / "world_sea.scgraph"
     file_without_shapes = folder / "world_sea.no_shapes.scgraph"
-    network.save_as_scgraph(file)
+    network.save_as_scgraph(file, metadata={"sources": [SOURCE]})
     network.save_as_scgraph(file_without_shapes, save_shapes=False)
     write_zones_file(file, folder / "world_sea.zones", max_node_count_of_zone=5)
     return {
@@ -381,6 +382,10 @@ def test_a_route_by_zones_gives_its_weight_only(
 
     weights = pytest.approx(expected["metric_weights"], rel=1e-12)
     assert route == {"metric_weights": weights}
+
+
+def test_a_network_by_zones_gives_the_sources_to_cite(server, load_by_zones):
+    assert load_by_zones().metadata["sources"] == [SOURCE]
 
 
 def _write_zones_of_two_ways(folder):
