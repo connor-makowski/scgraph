@@ -11,7 +11,6 @@ the one of the pinned network release, and its zones file is made here.
 import gzip
 import hashlib
 import io
-import json
 import types
 import zlib
 from array import array
@@ -229,15 +228,23 @@ def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
     assert len(load_area(WORLD).nodes) > 0
 
 
-def test_a_zones_file_of_a_later_format_version_is_refused(server, load_area):
-    content = server.files["world_sea.zones"]
-    # The magic bytes, the digest of the rest, the length of the index, then the index
+def _replace_in_index(content, old, new):
+    """The zones file `content`, with another text in its index."""
+    # The magic bytes, the digest of the index, the length of the index, then the index
     end = 48 + int.from_bytes(content[40:48], "little")
-    index = json.loads(zlib.decompress(content[48:end]))
-    text = zlib.compress(json.dumps({**index, "format_version": 2}).encode())
+    index = zlib.decompress(content[48:end])
+    assert old in index
+    text = zlib.compress(index.replace(old, new))
     text = len(text).to_bytes(8, "little") + text
-    digest = hashlib.sha256(text).digest()
-    server.files["world_sea.zones"] = content[:8] + digest + text
+    return content[:8] + hashlib.sha256(text).digest() + text + content[end:]
+
+
+def test_a_zones_file_of_a_later_format_version_is_refused(server, load_area):
+    server.files["world_sea.zones"] = _replace_in_index(
+        server.files["world_sea.zones"],
+        b'"format_version": 1',
+        b'"format_version": 2',
+    )
 
     with pytest.raises(ValueError, match="format version 2; .* version 1"):
         load_area()
@@ -465,6 +472,20 @@ def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
     )
 
     assert route["path"] == [0, 4, 3]
+
+
+def test_a_route_by_zones_ignores_an_array_of_a_later_version(
+    server, load_by_zones
+):
+    server.files["world_sea.zones"] = _replace_in_index(
+        server.files["world_sea.zones"],
+        b'"external_node_ids"',
+        b'"array_of_a_later_version"',
+    )
+
+    route = load_by_zones().get_route(ROTTERDAM, MADRID)
+
+    assert route["length"] > 0
 
 
 def test_a_route_downloads_the_zones_that_it_needs_and_only_once(

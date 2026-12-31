@@ -469,7 +469,8 @@ def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
 def read_block(
     index: dict, owner_id: int, block_name: str, content: bytes
 ) -> dict[str, array]:
-    """Return the arrays of a block, by name, with the values of the network file.
+    """Return the arrays of a block, by name, with the values of the network file. An array
+    whose name this version of scgraph does not know is left out, as in a network file.
 
     Args:
         index: The index of the zones file.
@@ -508,4 +509,9 @@ def read_block(
         values.frombytes(memoryview(values_of_block)[start:end])
         network_file.to_little_endian(values)
         start = end
-    return arrays
+    return {
+        name: values
+        for name, values in arrays.items()
+        if name in ARRAYS_OF_REDUCED_GRAPH
+        or network_file.get_array_format(name) is not None
+    }
