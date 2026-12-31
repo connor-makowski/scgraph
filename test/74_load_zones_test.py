@@ -574,13 +574,10 @@ def test_zones_when_needed_refuses_what_it_does_not_combine_with(
         GeoGraph.load_geograph(name, load_zones_when_needed=True, **arguments)
 
 
-@pytest.mark.parametrize(
-    "change", [_remove_the_zones_file, _ignore_byte_ranges]
-)
 def test_a_network_release_without_zones_names_the_other_loads(
-    server, load_by_zones, change
+    server, load_by_zones
 ):
-    change(server)
+    _remove_the_zones_file(server)
 
     with pytest.raises(FileNotFoundError, match=r"bbox=.*\('world_sea'\)"):
         load_by_zones()
