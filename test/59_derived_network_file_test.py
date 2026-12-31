@@ -313,6 +313,24 @@ def test_a_crossing_that_lost_its_street_is_not_a_node_of_a_derived_file(
     assert list(arrays["metric_hours"]) == [0.75, 0.75, 1, 1]
 
 
+def test_a_derived_file_keeps_the_max_km_between_nodes_of_its_parent(
+    file_with_a_street, tmp_path
+):
+    arrays, metadata = network_file.read(file_with_a_street)
+    metadata["pipeline"]["options"] = {"max_km_between_nodes": 1}
+    parent = tmp_path / "parent.scgraph"
+    network_file.write(parent, arrays, metadata)
+    path = tmp_path / "road.scgraph"
+
+    derived_networks.derive_network_file(
+        parent, path, classes=["primary"], min_node_count_of_component=1
+    )
+
+    # The edge 0-1 has 1.25 km, so the road is cut at the crossing 1
+    arrays, _ = network_file.read(path)
+    assert _name_each_edge(arrays) == ["0-1", "1-0", "1-3", "3-1"]
+
+
 def test_a_derived_road_passes_through_the_crossing_that_lost_its_street(
     file_with_a_street, tmp_path
 ):

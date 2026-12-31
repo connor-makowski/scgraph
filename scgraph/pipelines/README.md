@@ -623,7 +623,8 @@ Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_
 ## Custom Networks
 
 - **A part of a released network.** `GeoGraph.select` takes any node modes, classes and bbox,
-  and `derive_network_file` writes the same part as a network file. The guide
+  and `derive_network_file` writes this part as a network file. With `classes` or
+  `travel_profiles`, the file does not hold the crossings that lost their streets. The guide
   [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#selecting-a-part-of-a-network) gives the call.
 - **Another pipeline.** Copy the pipeline that is closest to your need, and change its sources,
   its select functions or its constants. The docstring of `scgraph.pipelines` gives a short
