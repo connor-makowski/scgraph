@@ -195,7 +195,7 @@ from scgraph.metrics.reference_tables import HOURS_PER_HUB_OF_FREIGHT_2022, KM_P
 europe.create_hours_metric(
     "freight_hours",
     travel_profile="truck",
-    speed_kmh={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},  # 60 km/h: an example, without the rests of the driver
+    speed_kmh={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},  # 60 for a trip of one day, 22.5 for a longer one
     class_speed_kmh={"ferry": 30},
     hours_at_hub=HOURS_PER_HUB_OF_FREIGHT_2022,
 )
@@ -239,9 +239,10 @@ europe.create_metric(
 | `KG_CO2E_PER_TONNE_KM_DESNZ_2026` | `weight_per_km` | For 1 tonne over 1 km: a truck 0.096 kg, a train 0.033, a ship 0.020, a plane 0.666 | [Conversion factors 2026](https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2026) of the British government. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) |
 
 - **The year.** A name ends with the year of the newest source of the table. The values of a table never change, so your results stay the same after an upgrade.
-- **No speed on a road.** Each published speed that we read is for one country, or is a convention. Give the speed of your trucks. On a long trip, count the rests of the driver. One driver may drive 9 hours a day in the European Union, so 60 km/h of driving is 22.5 km/h over the day: `{"road": 22.5, **KM_PER_HOUR_OF_FREIGHT_2026}`.
+- **No speed on a road.** Each published speed that we read is for one country, or is a convention. Give the speed of your trucks. On a trip of more than one day, count the rests of the driver. One driver may drive 9 hours a day in the European Union, so 60 km/h of driving is 22.5 km/h over the day: `{"road": 22.5, **KM_PER_HOUR_OF_FREIGHT_2026}`. This number can decide between a truck and a plane. A ferry has the edge mode `road`, so give its speed too: `class_speed_kmh={"ferry": 30}`.
 - **Trains are slow in these tables.** A train has 38 km/h and waits 32 hours at each end. So the fastest route takes a train only on a very long trip. A train emits less CO2 than a truck: [compare the hours and the CO2](#every-best-trade-off-pareto-routes) to see the routes by train.
-- **The hours at a hub are long.** They hold the time that the goods wait, and not only the loading. Each value has two parts, one for each of the two legs: at an airport, 31 hours are in the leg by road and 9 in the leg by air. The table omits the stay that the article adds: 3 to 6 days for a container at a port, and 4 to 48 hours for goods at an airport. For a shorter wait, give your own hours, such as `{"port": {"sea": 12, "rail": 4}}`. A port needs hours for `rail` too, because goods can change there from a truck to a train.
+- **The hours at a hub are long.** They come from a study of international trade, so they can be too long for a trip inside one country. They hold the time that the goods wait, and not only the loading. Each value has two parts, one for each of the two legs: at an airport, 31 hours are in the leg by road and 9 in the leg by air. The table omits the stay that the article adds: 3 to 6 days for a container at a port, and 4 to 48 hours for goods at an airport. For a shorter wait, give your own hours, such as `{"port": {"sea": 12, "rail": 4}}`. A port needs hours for `rail` too, because goods can change there from a truck to a train.
+- **A trip from port to port** has no change of mode, so no published value fits it. Leave out `hours_at_hub`: the table would add 34 hours at each port.
 - **The CO2 is British.** British trains are almost all diesel, so an electric train emits less. The value of a plane omits its other effects on the climate. With them, the same source gives 1.03 kg.
 - **A network without one of the hubs or of the edge modes**, such as a part without a port, refuses the whole table. The error names what is missing. Take the values that you need: `{"rail_terminal": HOURS_PER_HUB_OF_FREIGHT_2022["rail_terminal"]}`.
 
