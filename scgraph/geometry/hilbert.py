@@ -24,7 +24,10 @@ the quarters in the order south-west, north-west, north-east, south-east. So the
 the range from 2 x 4^15 to 3 x 4^15.
 """
 
+from array import array
 from collections.abc import Sequence
+
+from scgraph.geometry.coordinates import get_units_per_degree
 
 __all__ = ["get_hilbert_order"]
 
@@ -58,18 +61,38 @@ def hilbert_key(
     `1 << 32 | 5`, which is 4294967301. With the default node mode id 0, the key is
     the position.
     """
-    x, y = _find_cell(latitude, longitude)
-    key, s = 0, 1 << CURVE_ORDER - 1
+    position = _find_position(*_find_cell(latitude, longitude))
+    return node_mode_id << 2 * CURVE_ORDER | position
+
+
+def _find_position(x, y):
+    """The position on the curve of the grid cell in the column x and the row y."""
+    position, s = 0, 1 << CURVE_ORDER - 1
     while s:
         rx = 1 if x & s else 0
         ry = 1 if y & s else 0
-        key += s * s * ((3 * rx) ^ ry)
+        position += s * s * ((3 * rx) ^ ry)
         if not ry:
             if rx:
                 x, y = s - 1 - x, s - 1 - y
             x, y = y, x
         s >>= 1
-    return node_mode_id << 2 * CURVE_ORDER | key
+    return position
+
+
+def get_key_of_node(node_points: array | memoryview, node_id: int) -> int:
+    """Return the `hilbert_key` of a node, without its node mode id.
+
+    Args:
+        node_points: The latitude, then the longitude, of each node, as a network file
+            stores them.
+        node_id: The id of the node.
+    """
+    units_per_degree = get_units_per_degree(node_points)
+    return hilbert_key(
+        node_points[2 * node_id] / units_per_degree,
+        node_points[2 * node_id + 1] / units_per_degree,
+    )
 
 
 def get_hilbert_order(
@@ -146,11 +169,7 @@ def find_curve_ranges_that_cover(
         )
         if is_inside or side == SIDE_OF_SMALLEST_SQUARE:
             # The position of one cell of the square gives the range of the square
-            position = hilbert_key(
-                (y + 0.5) / side_of_grid * 180.0 - 90.0,
-                (x + 0.5) / side_of_grid * 360.0 - 180.0,
-            )
-            first = position // side**2 * side**2
+            first = _find_position(x, y) // side**2 * side**2
             ranges.append((first, first + side**2))
         else:
             half = side // 2
