@@ -45,7 +45,8 @@ HOURS_PER_HUB_OF_FREIGHT_2022 = ReadOnlyDict(
         # a truck and a train. The article adds the stay on the quay, which this table
         # omits: 3 to 6 days for a container.
         "port": ReadOnlyDict({"road": 16, "rail": 16, "sea": 34}),
-        # 31 + 9 = 40 hours between a truck and a plane, 9 + 9 = 18 between two planes
+        # 31 + 9 = 40 hours between a truck and a plane, 9 + 9 = 18 between two planes.
+        # The article adds a stay of 4 to 48 hours, which this table omits.
         "airport": ReadOnlyDict({"road": 31, "air": 9}),
         "rail_terminal": ReadOnlyDict({"rail": 32}),
     }
