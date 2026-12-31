@@ -282,15 +282,30 @@ def _replace_in_index(content, old, new):
     return content[:8] + hashlib.sha256(text).digest() + text + content[end:]
 
 
-def test_a_zones_file_of_a_later_format_version_is_refused(server, load_area):
+def _use_a_later_format_version(server):
     server.files["world_sea.zones"] = _replace_in_index(
         server.files["world_sea.zones"],
         b'"format_version": 1',
         b'"format_version": 2',
     )
 
+
+def test_an_area_of_zones_of_a_later_format_version_comes_from_the_whole_file(
+    server, load_area, caplog
+):
+    _use_a_later_format_version(server)
+
+    load_area()
+
+    assert server.requested[-1] == "world_sea.scgraph.gz"
+    assert "has format version 2" in caplog.text  # a warning, not an info
+
+
+def test_a_route_by_zones_refuses_a_later_format_version(server, load_by_zones):
+    _use_a_later_format_version(server)
+
     with pytest.raises(ValueError, match="format version 2; .* version 1"):
-        load_area()
+        load_by_zones()
 
 
 def test_a_network_without_shapes_has_no_zones_file(tmp_path):

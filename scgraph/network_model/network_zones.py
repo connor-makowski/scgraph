@@ -217,28 +217,28 @@ def write_zones_file(
         for block_name in ("reduced", "graph", "shapes"):
             # The first node, edge and shape point of the zone
             first = {"node": 0, "edge": 0, "shape_point": 0}
-            for owner_id, owner in enumerate(
-                get_owners_of_blocks(index, block_name)
+            for row_id, zone_or_graph in enumerate(
+                get_rows_with_block(index, block_name)
             ):
                 compressor = zlib.compressobj()
                 content = bytearray()
                 for row in _list_arrays_of_block(index, block_name):
                     if block_name == "reduced":
-                        values = reduced_graphs[owner_id][row["name"]]
+                        values = reduced_graphs[row_id][row["name"]]
                     else:
                         start = row["value_count"] * first[row["entity"]]
-                        end = start + _count_values(row, owner)
+                        end = start + _count_values(row, zone_or_graph)
                         values = arrays[row["name"]][start:end]
                     content += compressor.compress(values)
                 content += compressor.flush()
-                owner[block_name] = {
+                zone_or_graph[block_name] = {
                     "offset": blocks.tell(),
                     "bytes": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 }
                 blocks.write(content)
                 for entity in first:
-                    first[entity] += owner.get(f"{entity}_count", 0)
+                    first[entity] += zone_or_graph.get(f"{entity}_count", 0)
         text = zlib.compress(json.dumps(index, sort_keys=True).encode())
         text = len(text).to_bytes(8, "little") + text
         digest = hashlib.sha256(text)
@@ -338,7 +338,7 @@ def _reduce_zones(arrays, zones, metadata):
     return reduced_graphs, rows, list(map(sorted, class_ids_of_node_modes))
 
 
-def get_owners_of_blocks(index: dict, block_name: str) -> list[dict]:
+def get_rows_with_block(index: dict, block_name: str) -> list[dict]:
     """Return the rows of the index that have a block of this name: the reduced graphs for
     "reduced", else the zones."""
     return index["reduced_graphs" if block_name == "reduced" else "zones"]
@@ -355,9 +355,9 @@ def _list_arrays_of_block(index, block_name):
     return [row for row in index["arrays"] if row["block"] == block_name]
 
 
-def _count_values(row, owner):
+def _count_values(row, zone_or_graph):
     """The count of the values of an array in a zone or in a reduced graph."""
-    return row["value_count"] * owner[f"{row['entity']}_count"]
+    return row["value_count"] * zone_or_graph[f"{row['entity']}_count"]
 
 
 def read_index_length(preamble: bytes) -> int:
@@ -472,15 +472,15 @@ def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
 
 
 def read_block(
-    index: dict, owner_id: int, block_name: str, content: bytes
+    index: dict, row_id: int, block_name: str, content: bytes
 ) -> dict[str, array]:
     """Return the arrays of a block, by name, with the values of the network file. An array
     whose name this version of scgraph does not know is left out, as in a network file.
 
     Args:
         index: The index of the zones file.
-        owner_id: The id of the zone, or of the reduced graph: its position in
-            `get_owners_of_blocks(index, block_name)`.
+        row_id: The id of the zone, or of the reduced graph: its position in
+            `get_rows_with_block(index, block_name)`.
         block_name: "graph", "shapes" or "reduced".
         content: The compressed block. The caller has checked its digest.
 
@@ -488,7 +488,7 @@ def read_block(
         ValueError: The block does not have the size that the counts of its row give, or
             an array has a dtype that `network_file.DTYPES` does not hold.
     """
-    owner = get_owners_of_blocks(index, block_name)[owner_id]
+    zone_or_graph = get_rows_with_block(index, block_name)[row_id]
     arrays, bytes_of_each_array = {}, {}
     for row in _list_arrays_of_block(index, block_name):
         if row["dtype"] not in network_file.DTYPES:
@@ -498,14 +498,14 @@ def read_block(
         values = array(network_file.DTYPES[row["dtype"]])
         arrays[row["name"]] = values
         bytes_of_each_array[row["name"]] = values.itemsize * _count_values(
-            row, owner
+            row, zone_or_graph
         )
     size = sum(bytes_of_each_array.values())
     # One byte more shows a block that is too long. zlib takes a limit of 0 for none
     values_of_block = zlib.decompressobj().decompress(content, size + 1)
     if len(values_of_block) != size:
         raise ValueError(
-            f"the block {owner_id}.{block_name} does not have the size that the index "
+            f"the block {row_id}.{block_name} does not have the size that the index "
             "gives"
         )
     start = 0

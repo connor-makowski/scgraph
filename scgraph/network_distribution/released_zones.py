@@ -46,6 +46,10 @@ from scgraph.network_model import network_zones
 logger = logging.getLogger(__name__)
 
 
+class UnknownFormatVersionError(ValueError):
+    """This version of scgraph does not read the format version of a zones file."""
+
+
 class ReleasedZones:
     """The zones of a network of a network release. `fetch` downloads the blocks that the
     cache does not hold, and `read` reads them from the cache after a `fetch`.
@@ -74,8 +78,9 @@ class ReleasedZones:
             FileNotFoundError: The network release has no zones file for this network,
                 the server does not answer byte ranges, or `offline` is True and the
                 cache does not hold the index.
-            ValueError: `tag` is not a tag, the index is damaged, or this version of
-                scgraph does not read its format version.
+            UnknownFormatVersionError: This version of scgraph does not read the format
+                version of the zones file.
+            ValueError: `tag` is not a tag, or the index is damaged.
             ConnectionError: The server answers with another error status.
             requests.RequestException: The download stops before its end.
         """
@@ -95,7 +100,7 @@ class ReleasedZones:
         )
         format_version = self.index.get("format_version")
         if format_version != network_zones.FORMAT_VERSION:
-            raise ValueError(
+            raise UnknownFormatVersionError(
                 f"{self._url} has format version {format_version}; this version of "
                 f"scgraph reads version {network_zones.FORMAT_VERSION}"
             )
@@ -120,13 +125,13 @@ class ReleasedZones:
             self._index_bytes,
             [
                 (
-                    self._folder.joinpath(f"{owner_id}.{block_name}"),
-                    network_zones.get_owners_of_blocks(self.index, block_name)[
-                        owner_id
+                    self._folder.joinpath(f"{row_id}.{block_name}"),
+                    network_zones.get_rows_with_block(self.index, block_name)[
+                        row_id
                     ][block_name],
                 )
                 for block_name in self._list_block_names(reduced)
-                for owner_id in ids
+                for row_id in ids
             ],
             self._offline,
         )
@@ -138,14 +143,14 @@ class ReleasedZones:
         and the errors are those of `fetch`, which the first step calls. The method
         reads one zone at a time, so the memory never holds all the blocks."""
         self.fetch(ids, reduced=reduced)
-        for owner_id in ids:
+        for row_id in ids:
             arrays = {}
             for block_name in self._list_block_names(reduced):
                 content = self._folder.joinpath(
-                    f"{owner_id}.{block_name}"
+                    f"{row_id}.{block_name}"
                 ).read_bytes()
                 arrays |= network_zones.read_block(
-                    self.index, owner_id, block_name, content
+                    self.index, row_id, block_name, content
                 )
             yield arrays
 

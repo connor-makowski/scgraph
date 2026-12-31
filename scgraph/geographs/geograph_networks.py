@@ -55,7 +55,10 @@ from scgraph.network_distribution.released_files import (
     fetch_released_file,
     resolve_tag,
 )
-from scgraph.network_distribution.released_zones import ReleasedZones
+from scgraph.network_distribution.released_zones import (
+    ReleasedZones,
+    UnknownFormatVersionError,
+)
 from scgraph.pipelines import BUILDABLE_NETWORKS
 from scgraph.network_distribution import (
     network_release as pinned_network_release,
@@ -125,6 +128,8 @@ def _load_network(
                 part = join_zones(zones.index, zone_ids, zones.read(zone_ids))
             except FileNotFoundError as error:
                 logger.info("Loading the whole file of %s: %s", name, error)
+            except UnknownFormatVersionError as error:
+                logger.warning("Loading the whole file of %s: %s", name, error)
         if part is None:
             released_file = fetch_released_file(
                 name=name,
