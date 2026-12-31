@@ -36,6 +36,7 @@ example is the Cape Cod Canal, which the maps of Natural Earth do not show.
 `utils/build_sea_lane_corrections.py` writes the table of the corrections. The build of a network only reads
 it, so a build needs neither a land mask of the world nor a search. The table comes from
 the lanes of Eurostat SeaRoute (EUPL-1.2) and the maps of Natural Earth (public domain).
+`step2_land_mask.NATURAL_EARTH_SOURCE_TABLE` names these maps and gives their version.
 """
 
 import csv
