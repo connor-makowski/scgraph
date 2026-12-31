@@ -838,6 +838,28 @@ def assemble_network(
         min_node_count_of_component,
         travel_profile_count=travel_profile_count,
     )
+    return order_nodes(
+        contract_chains_of_graph(
+            graph, max_km_between_nodes=max_km_between_nodes
+        )
+    )
+
+
+def contract_chains_of_graph(
+    graph: dict[str, array | memoryview], *, max_km_between_nodes: float
+) -> dict[str, array | memoryview]:
+    """Contract the chains of a graph, and give each contracted edge its values
+    (stages 3 and 4 of the module docstring). The function logs its counts at DEBUG.
+
+    Args:
+        graph: The graph, with `node_mode_ids` if it has several node modes. The
+            edges of each node are sorted by destination id, and no edge has a
+            reversed shape. The function empties this dict, to free it.
+        max_km_between_nodes: The length in km at which `contract_chains` cuts a chain.
+
+    Returns:
+        The graph of the kept nodes, in the same order.
+    """
     with log_step(
         logger, "contract the chains", count_nodes_and_edges(graph)
     ) as counts:
@@ -870,17 +892,30 @@ def assemble_network(
                 graph, arrays_equal_along_chain
             ),
         )
-        points, edge_first_shape_point_ids = build_chain_shapes(
-            graph, member_offsets, members
-        )
-        graph = {  # the graph before contraction is freed
+        given, graph = graph, {
             "node_first_edge_ids": node_first_edge_ids,
             "edge_destination_node_ids": edge_destination_node_ids,
             "metric_length": weights,
-            "edge_first_shape_point_ids": edge_first_shape_point_ids,
-            "shape_points": points,
             **_select_nodes(graph, kept),
         }
+        if "shape_points" in given:
+            graph["shape_points"], graph["edge_first_shape_point_ids"] = (
+                build_chain_shapes(given, member_offsets, members)
+            )
+        # The weight of a contracted edge in another metric is the sum of the
+        # weights of its members, as its length
+        for name in given:
+            if name.startswith("metric_") and name != "metric_length":
+                graph[name] = array(
+                    "d",
+                    (
+                        math.fsum(given[name][m] for m in members[first:last])
+                        for first, last in zip(
+                            member_offsets, member_offsets[1:]
+                        )
+                    ),
+                )
+        given.clear()  # freed now, not when the caller lets it go
         # The members of a contracted edge have one value in each of these
         # arrays, so the first member gives it
         for name, values in arrays_equal_along_chain.items():
@@ -906,7 +941,7 @@ def assemble_network(
                 ),
             )
         counts.update(count_nodes_and_edges(graph, "kept_"))
-    return order_nodes(graph)
+    return graph
 
 
 def forbid_turns(
@@ -1305,7 +1340,8 @@ def build_chain_shapes(
         graph["node_points"],
     )
     starts, line = graph["edge_first_shape_point_ids"], graph["shape_points"]
-    points, edge_first_shape_point_ids = array("i"), array("i", [0])
+    points = array(memoryview(line).format)
+    edge_first_shape_point_ids = array("i", [0])
     for i in range(len(member_offsets) - 1):
         chain = members[member_offsets[i] : member_offsets[i + 1]]
         for k, a in enumerate(chain):

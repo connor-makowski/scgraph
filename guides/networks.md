@@ -326,6 +326,8 @@ derive_network_file(
 iberia = GeoGraph.load_from_scgraph("iberia.scgraph")
 ```
 
+With `classes` or `travel_profiles`, `derive_network_file` also removes the crossings that lost their streets. One edge of about 2 km replaces the short edges between them. The routes between the other nodes keep their length and their shape.
+
 ## Joining Networks
 
 `GeoGraph.join` returns one geograph of several geographs, of any source. It keeps all their nodes and edges, and adds **connectors** between them. A connector joins a hub of one geograph to the closest road or rail node of another geograph.

@@ -14,6 +14,28 @@ writes all the derived files of a network release.
 
 Each route of the derived file is a route of the parent file, with the same length.
 
+HOW CHAINS ARE CONTRACTED
+
+`classes` and `travel_profiles` can drop the streets that cross a kept road. Each of
+these crossings then has two neighbors only. When the call gives one of these two
+arguments, `derive_network_file` contracts such chains, as a build does
+(`scgraph.network_assembly.assembly`, stages 3 and 4). The walk along a chain cuts it
+at the first node where the edge is 2 km long or longer (`MAX_KM_BETWEEN_NODES`). A
+junction that has several nodes for its turn restrictions keeps them all.
+`min_node_count_of_component` counts the nodes before the contraction.
+`GeoGraph.select` contracts no chain, because each node of its part is a node of the
+geograph.
+
+Example: a main road of three edges of 1 km crosses two streets. Without the streets,
+the first crossing is removed. The second one stays, because the edge that ends there
+is 2 km long.
+
+Without these two arguments, the function contracts no chain, because a bbox drops
+roads at its border only. So the files of `DERIVED_NETWORKS` keep each node that their
+arguments select.
+
+WHAT THE HEADER RECORDS
+
 `derive_network_file` maps the parent file, and copies into memory only the nodes and
 the edges that it keeps. The `selection` of the header of the derived file also
 records the parent file: its `parent_content_sha256`, the digest that identifies it,
@@ -45,10 +67,11 @@ as geographs.
 import os
 from collections.abc import Iterable, Sequence
 
-from scgraph.network_assembly import network_selection
+from scgraph.network_assembly import assembly, network_selection
 from scgraph.network_assembly.network_selection import (
     MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART,
 )
+from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
 from scgraph.network_model import network_file
 from scgraph.network_distribution.cache_directory import get_released_file_name
 from scgraph.pipelines.steps.step4_validation_cases import (
@@ -139,7 +162,9 @@ def derive_network_file(
     """Write a part of the network of a network file as a new network file, without a
     `GeoGraph`. The arguments of the part are those of `GeoGraph.select`, with the same
     meaning, and `select_part` of `scgraph.network_assembly.network_selection` gives
-    the steps.
+    the steps. With `classes` or `travel_profiles`, the function then contracts the
+    chains: a crossing that lost its streets is not a node of the derived file. To keep
+    these nodes, save the part of `GeoGraph.select` with `save_as_scgraph`.
 
     Args:
         parent_file: The network file to derive from.
@@ -200,7 +225,30 @@ def derive_network_file(
     if not save_shapes:
         for name in network_file.SHAPE_ARRAYS:
             arrays.pop(name, None)
+    # The other arguments leave few crossings without their streets
+    if classes is not None or travel_profiles is not None:
+        arrays = _contract_chains_of_part(arrays, metadata)
     return network_file.write(derived_file, arrays, metadata)
+
+
+def _contract_chains_of_part(arrays, metadata):
+    """Return the arrays of a part with its chains contracted. The function empties
+    `arrays`, and writes the new count of nodes of each node mode into `metadata`.
+    """
+    node_count = len(arrays["node_first_edge_ids"]) - 1
+    _, arrays["node_mode_ids"] = network_file.read_node_mode_table_and_ids(
+        metadata, node_count
+    )
+    # Each edge gets its own shape, and the edges of each node are sorted
+    graph = assembly.renumber_nodes(arrays, range(node_count))
+    arrays.clear()  # freed now: one copy of the part at a time
+    graph = assembly.contract_chains_of_graph(
+        graph, max_km_between_nodes=MAX_KM_BETWEEN_NODES
+    )
+    node_mode_ids = bytes(graph.pop("node_mode_ids"))
+    for node_mode_id, row in enumerate(metadata.get("node_modes", ())):
+        row["node_count"] = node_mode_ids.count(node_mode_id)
+    return graph
 
 
 def list_validation_cases_of_derived_file(

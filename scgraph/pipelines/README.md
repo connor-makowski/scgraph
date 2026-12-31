@@ -427,7 +427,9 @@ extension. The parent file is the `world_multimodal` of the network release
   or by air.
 - **Keep the components.** In the same step, the selection finds 44 nodes apart from the
   rest, in strongly connected components of fewer than 10 nodes, and removes them. It does not
-  contract the chains again: a junction that lost a road stays as a node.
+  contract the chains again: a junction that lost a road stays as a node. A derivation with
+  `classes` or `travel_profiles` contracts them, because it can drop the streets that cross a
+  kept road.
 
 The derivation of the two files took 9 s, without the validation. The derived file is 27.3 MB,
 and 16.6 MB without the shapes. Each file has the `content_sha256` of the same file in the
