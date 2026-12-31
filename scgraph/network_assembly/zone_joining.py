@@ -32,10 +32,10 @@ The part therefore has the same arrays as a part of the whole network.
 THE NETWORK OF A ROUTE
 
 A route may cross an absent zone (`scgraph.geographs.geograph_by_zones`). The caller then
-gives the reduced graph of each absent zone, and `join_zones` drops no edge. The nodes of
-the reduced graphs come after the nodes of the present zones. They have a node mode of
-their own, `reduced`, and no point, so no query point may snap to them. The contracted
-edges between the nodes of a node mode have a class of their own, such as
+gives reduced graphs that stand for all the absent zones, and `join_zones` drops no edge.
+The nodes of the reduced graphs come after the nodes of the present zones. They have a node
+mode of their own, `reduced`, and no point, so no query point may snap to them. The
+contracted edges between the nodes of a node mode have a class of their own, such as
 `contracted_road`.
 """
 
@@ -65,8 +65,9 @@ def join_zones(
         arrays_of_zones: For each zone of `zone_ids`, its arrays by name, as
             `network_zones.read_block` returns them. The function reads one zone at a
             time, so an iterator keeps one zone in memory.
-        reduced_graphs: The reduced graph of each absent zone, or None to drop the edges
-            to the absent zones. With reduced graphs, `zone_ids` has at least one zone.
+        reduced_graphs: The reduced graphs that stand for all the absent zones, or None to
+            drop the edges to the absent zones. With reduced graphs, `zone_ids` has at
+            least one zone.
 
     Returns:
         `(arrays, metadata)`, as `network_selection.select_part` takes them.

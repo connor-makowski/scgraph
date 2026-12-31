@@ -2,7 +2,8 @@
 
 `load_geograph(name, load_zones_when_needed=True)` returns a `GeoGraphByZones`.
 `scgraph.network_model.network_zones` defines a zone, and
-`scgraph.network_model.zone_reduction` defines the reduced graph of a zone.
+`scgraph.network_model.zone_reduction` defines the reduced graph of a zone, and of a group
+of zones.
 
 WHAT IT ANSWERS
 
@@ -12,9 +13,11 @@ the route of the whole network, and downloads only the zones that it needs.
 HOW A ROUTE IS FOUND
 
 The object keeps one ordinary `GeoGraph`. This geograph holds the "read zones", with all
-their nodes and edges, and the reduced graph of every other zone. A contracted edge of a
-reduced graph has a class of its own. In each metric, the weight per km of this class is
-the smallest one among the classes that the contracted edges stand for.
+their nodes and edges. For the other zones, it holds the reduced graph of each group that
+has no read zone, and the reduced graph of each other zone. So a route reads one small
+graph for each group, and the graphs of the zones only in the groups that it enters. A
+contracted edge of a reduced graph has a class of its own. In each metric, the weight per
+km of this class is the smallest one among the classes that the contracted edges stand for.
 
 1. Read the zones near the origin and near the destination, until the closest node of each
    point is known.
@@ -148,12 +151,13 @@ class GeoGraphByZones:
         # The arguments of `create_metric` for each metric, by name
         self._arguments_of_metrics = {}
         # The object always reads the hubs. They take few zones, and a metric may add a
-        # weight at a hub, which a contracted edge does not have.
+        # weight at a hub, which a contracted edge does not have. In a network without
+        # hubs, it reads the first zone, because `join_zones` needs one.
         self._read_zone_ids = {
             zone_id
             for zone_id, zone in enumerate(index["zones"])
             if self.node_modes[zone["node_mode_id"]] in HUB_NODE_MODES
-        }
+        } or {0}
         # The geograph of the read zones, or None before its build, and the id in the
         # whole network of each of its nodes
         self._geograph = None
@@ -230,7 +234,7 @@ class GeoGraphByZones:
         Function:
 
         - Find the shortest route between two points of the network. The result is the one that `GeoGraph.get_route` gives on the whole network
-        - The first call downloads the reduced graph of the network, which lets a search cross the zones that are not loaded. Each call then downloads the zones that its route needs and that the cache does not hold
+        - The first call downloads a small graph of the network, which lets a search cross the zones that are not loaded. Each call then downloads the zones that its route needs and that the cache does not hold
 
         Required Arguments:
 
@@ -324,19 +328,15 @@ class GeoGraphByZones:
 
         zones = self._zones
         read_zone_ids = sorted(self._read_zone_ids)
-        other_zone_ids = [
-            zone_id
-            for zone_id in range(len(zones.index["zones"]))
-            if zone_id not in self._read_zone_ids
-        ]
+        reduced_graph_ids = self._choose_reduced_graphs()
         zones.fetch(read_zone_ids)
-        zones.fetch(other_zone_ids, reduced=True)
+        zones.fetch(reduced_graph_ids, reduced=True)
         with log_step(
             logger,
             "build the geograph of the read zones",
             {"name": self._name, "zones": len(read_zone_ids)},
         ):
-            reduced_graphs = list(zones.read(other_zone_ids, reduced=True))
+            reduced_graphs = list(zones.read(reduced_graph_ids, reduced=True))
             geograph = GeoGraph._from_network_arrays(
                 *join_zones(
                     zones.index,
@@ -362,6 +362,23 @@ class GeoGraphByZones:
             ),
         )
         return geograph
+
+    def _choose_reduced_graphs(self) -> list[int]:
+        """The ids of the reduced graphs that stand for the zones not read: the graph of
+        each group without a read zone, and the graph of each other zone."""
+        covered_zone_ids = set(self._read_zone_ids)
+        reduced_graph_ids = []
+        # The groups come after the zones, so this order takes them first
+        for reduced_graph_id, row in reversed(
+            list(enumerate(self._zones.index["reduced_graphs"]))
+        ):
+            zone_ids = range(
+                row["first_zone_id"], row["first_zone_id"] + row["zone_count"]
+            )
+            if covered_zone_ids.isdisjoint(zone_ids):
+                covered_zone_ids.update(zone_ids)
+                reduced_graph_ids.append(reduced_graph_id)
+        return sorted(reduced_graph_ids)
 
     def _read_zones_near(
         self,

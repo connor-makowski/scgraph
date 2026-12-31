@@ -1,10 +1,11 @@
-"""Build the reduced graph of a zone of a network.
+"""Build the reduced graph of a zone of a network, and of a group of zones.
 
 WHAT IT ANSWERS
 
 `scgraph.network_model.network_zones` cuts a network into zones. A route goes through few
 of them. The "reduced graph" of a zone lets a search cross the zone without its nodes and
-its edges. It takes a few percent of the bytes of the zone.
+its edges. It takes a few percent of the bytes of the zone. The reduced graph of a "group"
+lets a search cross several neighbor zones at once.
 
 WHAT THE REDUCED GRAPH HOLDS
 
@@ -46,11 +47,30 @@ its node mode, and it is open to every travel profile. So the route on the kept 
 weighs at most L times this smallest weight. The route that crosses the zone weighs at
 least this value, for any metric of weights per km and any travel profile.
 
+A GROUP OF ZONES
+
+A group is a range of consecutive zones. Its reduced graph is defined as the one of a zone,
+with the group in place of the zone: an inner edge joins two nodes of the group, and a
+border node has an edge to another group, or from another group.
+
+The steps read the reduced graphs of the zones of the group, joined into one graph
+(`join_reduced_graphs`), and not the network. This gives the same lengths. A border node of
+the group is a border node of its zone, so the joined graph has it. The joined graph also
+has the edges between the zones, and the shortest lengths inside each zone.
+
+Example: a group has the zones 0 and 1, and a road goes from the zone 7 to the zone 8
+through both. The road enters the group at the node 10, goes from the zone 0 to the zone 1
+by the edge 900 -> 13000, and leaves the group at the node 20000. The reduced graph of the
+zone 0 holds 10 and 900, and the one of the zone 1 holds 13000 and 20000. The reduced graph
+of the group holds 10 and 20000 only, with one edge between them.
+
+HOW THE NUMBERS ARE ROUNDED
+
 Two routes can have the same length up to a rounding error. Step 2 keeps one of them, and
-it can be the longer one. A route in a zone has at most 12,000 edges, so the difference is
-at most 3e-12 of the length, in float64 numbers. The file rounds each length down by at
-least 5e-8 of it (`_FACTOR_TO_ROUND_DOWN`). So the bound stays below the weight of every
-route.
+it can be the longer one. A route in a group has at most 768,000 edges (64 zones of 12,000
+nodes), so the difference is at most 2e-10 of the length, in float64 numbers. The file
+rounds each length down by at least 5e-8 of it (`_FACTOR_TO_ROUND_DOWN`), and the lengths
+of a group twice. So the bound stays below the weight of every route.
 """
 
 from array import array
@@ -102,39 +122,42 @@ def find_border_nodes(
 
 def build_reduced_graph(
     arrays: dict[str, array | memoryview],
-    node_ids: range,
+    node_ids: Sequence[int],
     is_border_node: bytearray,
     class_id: int,
 ) -> tuple[dict[str, array], set[int]]:
-    """Return the reduced graph of a zone. The module docstring describes it.
+    """Return the reduced graph of a zone or of a group. The module docstring describes
+    it.
 
     Args:
-        arrays: The network arrays, with `edge_class_ids`.
-        node_ids: The ids of the nodes of the zone.
+        arrays: The arrays of the edges of the network, with `edge_class_ids`, or those of
+            `join_reduced_graphs`. `node_first_edge_ids` gives the first edge id of each
+            node of `node_ids`, then the end of the edges of the last one.
+        node_ids: The ids of the nodes of the zone or of the group.
         is_border_node: The result of `find_border_nodes`.
         class_id: The class id to give to the contracted edges.
 
     Returns:
         `(reduced_graph, class_ids)`: the arrays of `ARRAYS_OF_REDUCED_GRAPH`, by name,
-        and the ids of the classes of the inner edges.
+        and the ids of the classes of the inner edges, without `class_id`.
     """
+    index_of_each_node = {node_id: i for i, node_id in enumerate(node_ids)}
     first_edge_ids = arrays["node_first_edge_ids"]
     destination_node_ids = arrays["edge_destination_node_ids"]
     lengths = arrays["metric_length"]
     edge_class_ids = arrays["edge_class_ids"]
     accesses = arrays.get("edge_travel_profile_access")
     rows, edge_ids_to_other_zones, class_ids = [], [], set()
-    for node_id in node_ids:
+    for node_id, first, end in zip(
+        node_ids, first_edge_ids, first_edge_ids[1:]
+    ):
         row, leaving_edge_ids = {}, []
-        for edge_id in range(
-            first_edge_ids[node_id], first_edge_ids[node_id + 1]
-        ):
-            destination_id = destination_node_ids[edge_id]
-            if destination_id not in node_ids:
+        for edge_id in range(first, end):
+            index = index_of_each_node.get(destination_node_ids[edge_id])
+            if index is None:
                 leaving_edge_ids.append(edge_id)
-            elif destination_id != node_id:
+            elif node_ids[index] != node_id:
                 class_ids.add(edge_class_ids[edge_id])
-                index = destination_id - node_ids.start
                 row[index] = min(lengths[edge_id], row.get(index, inf))
         rows.append(row)
         edge_ids_to_other_zones.append(leaving_edge_ids)
@@ -142,7 +165,7 @@ def build_reduced_graph(
         name: array(typecode)
         for name, (typecode, _) in ARRAYS_OF_REDUCED_GRAPH.items()
     }
-    is_border = is_border_node[node_ids.start : node_ids.stop]
+    is_border = bytes(is_border_node[node_id] for node_id in node_ids)
     for index, row in _reduce(rows, is_border):
         reduced["kept_node_ids"].append(node_ids[index])
         reduced["node_first_edge_ids"].append(len(reduced["metric_length"]))
@@ -163,7 +186,26 @@ def build_reduced_graph(
             reduced["metric_length"].append(length * _FACTOR_TO_ROUND_DOWN)
             reduced["edge_class_ids"].append(edge_class_id)
             reduced["edge_travel_profile_access"].append(access)
-    return reduced, class_ids
+    return reduced, class_ids - {class_id}
+
+
+def join_reduced_graphs(
+    reduced_graphs: Sequence[dict[str, array]],
+) -> dict[str, array]:
+    """Return the reduced graphs of the zones of a group as one graph, for
+    `build_reduced_graph`. `kept_node_ids` gives the ids of its nodes."""
+    joined = {
+        name: array(typecode)
+        for name, (typecode, _) in ARRAYS_OF_REDUCED_GRAPH.items()
+    }
+    for reduced_graph in reduced_graphs:
+        edge_count = len(joined["metric_length"])
+        for name, values in reduced_graph.items():
+            if name == "node_first_edge_ids":
+                values = array("i", (edge_count + i for i in values))
+            joined[name].extend(values)
+    joined["node_first_edge_ids"].append(len(joined["metric_length"]))
+    return joined
 
 
 def _reduce(rows, is_border):
