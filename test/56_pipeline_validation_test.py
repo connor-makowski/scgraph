@@ -735,7 +735,10 @@ def test_validate_network_without_cases_omits_the_cases_of_a_truck_for_a_network
     )
     street.metadata = {"pipeline": {"name": "osm_world_multimodal"}}
 
-    with caplog.at_level("INFO", logger="scgraph.pipelines"):
+    with (
+        caplog.at_level("INFO", logger="scgraph.pipelines"),
+        pytest.warns(UserWarning, match="every_sea_lane is not checked"),
+    ):
         result = validate_network(street)
 
     assert {case["travel_profile"] for case in result.cases} == {None}
