@@ -32,7 +32,7 @@ HOW THE FILE IS STORED
 | 0 to 7 | The magic bytes `SCGZONE1` |
 | 8 to 39 | The SHA-256 digest of the bytes from 40 to the end of the index |
 | 40 to 47 | The length of the index, as a little-endian uint64 |
-| from 48 | The index, as JSON |
+| from 48 | The index: JSON, compressed with zlib |
 | next | The graph block of each zone, then the shapes block of each zone |
 
 A "block" is a part of the arrays of one zone, compressed with zlib. The graph block
@@ -45,10 +45,10 @@ its destination in the whole network.
 The keys of the index:
 
 - `metadata`: the header of the network file;
-- `arrays`: one row for each array, in the order of the blocks. A row gives the
-  `name`, the `typecode` of its values (as in the Python module `array`), the `entity`
-  ("node", "edge" or "shape_point") and the `value_count` of one entity: 2 for the
-  points, else 1;
+- `arrays`: one row for each array, in the order of the blocks. A row gives the `block`
+  of the array ("graph" or "shapes"), its `name`, the `typecode` of its values (as in the
+  Python module `array`), the `entity` ("node", "edge" or "shape_point") and the
+  `value_count` of one entity: 2 for the points, else 1;
 - `zones`: one row for each zone, in the order of the nodes. A row gives the
   `node_mode_id`, the `node_count`, the `edge_count`, the `shape_point_count`, the
   positions on the Hilbert curve of its first and of its last node (`first_position`,
@@ -100,8 +100,8 @@ PREAMBLE_BYTES = 48
 # The arrays of a zone then take about 1 MiB. A smaller zone makes more requests for
 # the same area, and a larger zone reads more nodes outside the area.
 MAX_NODE_COUNT_OF_A_ZONE = 12_000
-# A reader refuses a longer index before it downloads it. The index takes about 500 bytes
-# for each zone, so this length allows a network of a billion nodes.
+# A reader refuses a longer index, before and after its decompression. The JSON takes about
+# 500 bytes for each zone, so this length allows a network of a billion nodes.
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 
 
@@ -137,6 +137,9 @@ def write_zones_file(
         "metadata": metadata,
         "arrays": [
             {
+                "block": (
+                    "shapes" if name in network_file.SHAPE_ARRAYS else "graph"
+                ),
                 "name": name,
                 "typecode": values.format,
                 "entity": network_file.get_array_format(name).entity,
@@ -169,7 +172,7 @@ def write_zones_file(
                 blocks.write(content)
                 for entity in first:
                     first[entity] += zone[f"{entity}_count"]
-        text = json.dumps(index, sort_keys=True).encode()
+        text = zlib.compress(json.dumps(index, sort_keys=True).encode())
         text = len(text).to_bytes(8, "little") + text
         digest = hashlib.sha256(text)
         blocks.seek(0)
@@ -222,9 +225,7 @@ def _cut_into_zones(arrays, metadata, node_count):
 
 def _list_arrays_of_block(index, block_name):
     """The rows of `arrays` that a block holds, in its order."""
-    names = network_file.SHAPE_ARRAYS
-    is_shapes = block_name == "shapes"
-    return [r for r in index["arrays"] if (r["name"] in names) == is_shapes]
+    return [row for row in index["arrays"] if row["block"] == block_name]
 
 
 def _count_values(row, zone):
@@ -258,14 +259,18 @@ def read_zones_index(content: bytes) -> tuple[dict, str]:
         `(index, sha256)`: the index, and its digest in hexadecimal.
 
     Raises:
-        ValueError: The bytes are not the start of a zones file, or the index does not
-            have the recorded digest.
+        ValueError: The bytes are not the start of a zones file, the index does not
+            have the recorded digest, or it is longer than `MAX_INDEX_BYTES`.
     """
     end = PREAMBLE_BYTES + read_index_length(content)
     digest = hashlib.sha256(content[40:end])
     if digest.digest() != content[8:40] or len(content) != end:
         raise ValueError("the index does not have the recorded sha256")
-    return json.loads(content[PREAMBLE_BYTES:]), digest.hexdigest()
+    decompressor = zlib.decompressobj()
+    text = decompressor.decompress(content[PREAMBLE_BYTES:], MAX_INDEX_BYTES)
+    if not decompressor.eof:
+        raise ValueError("the index is too long, or it is not whole")
+    return json.loads(text), digest.hexdigest()
 
 
 def find_zones_of_area(

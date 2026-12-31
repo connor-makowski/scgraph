@@ -857,7 +857,7 @@ A network release may publish a second file for each network, such as `europe.zo
 | Part | Content |
 | :--- | :--- |
 | Start | The magic bytes `SCGZONE1`, the SHA-256 digest of the index, and the length of the index |
-| Index | JSON: the `metadata` of the network file, the format of the arrays, and one row for each zone. A row gives the counts of the zone, its range on the Hilbert curve, and the offset, the size and the digest of its two blocks |
+| Index | JSON, compressed with zlib: the `metadata` of the network file, the format of the arrays, and one row for each zone. A row gives the counts of the zone, its range on the Hilbert curve, and the offset, the size and the digest of its two blocks |
 | Blocks | The graph block of each zone, then the shapes block of each zone. A block is compressed with zlib |
 
 A load of an area has four steps:
