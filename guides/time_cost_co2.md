@@ -137,11 +137,11 @@ monaco.create_hours_metric("hours", speed_kmh=25, share_of_speed_limit=0.8)
 
 palace = {"latitude": 43.7314, "longitude": 7.4202}
 beach = {"latitude": 43.7475, "longitude": 7.4349}
-route = monaco.get_route(origin=palace, destination=beach, metric="hours", output_path=True)
+route = monaco.get_route(origin=palace, destination=beach, metric="hours", output_legs=True)
 route["metric_weights"]  # {'length': ..., 'hours': ...}
 
 # The km of the route on the roads with a known limit
-sum(edge["length"] for edge in monaco.get_path_edges(route["path"]) if edge["speed_limit_kmh"])
+sum(leg["length_with_speed_limit"] for leg in route["legs"])
 ```
 
 The speed on a road is the first of these that is known:
@@ -156,6 +156,7 @@ The speed on a road is the first of these that is known:
 
 - **Hours of driving.** The hours hold no break of the driver and no traffic jam. Only `hours_at_hub` adds a wait, at a port, an airport or a rail terminal.
 - **The share of the limit.** A vehicle is slower than the limit on average, because of the crossings and the lights. Two routing programs have a fixed share: 0.8 in OSRM and 0.9 in GraphHopper. These shares are conventions. Measured speeds show that one share does not fit every road. For example, on the main roads of Japan, a car drove at 88 % of the limit outside towns, and at 50 % in dense towns (computed from the [road census of 2021](https://www.mlit.go.jp/road/census/r3/index.html), outside the peak hours, without the motorways). So choose the share that gives the duration of some trips that you know.
+- **How far to trust the hours.** Compare the km with a known limit with the `length` of the route. The hours of the other km rest on the speeds that you gave.
 - **A road without a known limit.** Many roads have no `maxspeed` in OpenStreetMap, or a value such as `none` or `FR:urban`. Their speed can change the routes, so give each class its usual speed on your network: `class_speed_kmh={"residential": 25, "primary": 50}`. A German motorway with `maxspeed=none` is also such a road, so give a speed to the class `motorway`, such as 110.
 - **A ferry.** A ferry that carries vehicles has the edge mode `road`. Without a speed of its own, it has the speed of the roads. Give the speed of its class: `class_speed_kmh={"ferry": 30}`.
 - **A truck** is slower than the limit of a motorway. `max_vehicle_speed_kmh=85` gives its highest speed on every road, with or without a known limit. It does not apply to the classes `ferry` and `shuttle_train` and to the other edge modes, because something carries the truck there. scgraph does not read the limits of trucks (`maxspeed:hgv`).
