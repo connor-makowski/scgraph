@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from helpers import list_files
+from helpers import list_files, needs_a_user_other_than_root
 
 from scgraph import GeoGraph
 
@@ -226,17 +226,9 @@ def test_load_geograph_converts_again_a_damaged_network_file(
     assert GeoGraph.load_from_scgraph(str(converted)).nodes == geo.nodes
 
 
-# A test that makes a folder read-only runs where the owner of a folder cannot
-# write it.
-_needs_a_read_only_folder = pytest.mark.skipif(
-    not hasattr(os, "geteuid") or os.geteuid() == 0,
-    reason="Only POSIX has folders that their owner cannot write, except root",
-)
-
-
 # The cache folder is made read-only: the network file cannot be written. The
 # load must still give the network, in the same node order.
-@_needs_a_read_only_folder
+@needs_a_user_other_than_root
 def test_load_geograph_reads_the_graphjson_when_the_cache_is_read_only(
     cache_with_marnet,
 ):
@@ -252,7 +244,7 @@ def test_load_geograph_reads_the_graphjson_when_the_cache_is_read_only(
 
 # A geograph with shapes, saved after `add_coord_node`, has a node without a
 # row of shapes. Its .graphjson has two rows of shapes for three nodes.
-@_needs_a_read_only_folder
+@needs_a_user_other_than_root
 def test_load_geograph_reads_a_graphjson_with_an_added_node_when_the_cache_is_read_only(
     tmp_path,
 ):
@@ -273,7 +265,7 @@ def test_load_geograph_reads_a_graphjson_with_an_added_node_when_the_cache_is_re
 
 # A read-only cache keeps no network file, so the load orders the nodes of the
 # .graphjson in memory. This order keeps the classes, as the network file would.
-@_needs_a_read_only_folder
+@needs_a_user_other_than_root
 def test_load_geograph_keeps_the_classes_of_a_graphjson_when_the_cache_is_read_only(
     tmp_path,
 ):
@@ -599,10 +591,7 @@ def test_clear_geograph_cache_refuses_a_selector_that_leaves_the_network(
 
 # The folder of a built network is made read-only: its files cannot be
 # removed. On Windows, the file of a network that is still loaded behaves so.
-@pytest.mark.skipif(
-    not hasattr(os, "geteuid") or os.geteuid() == 0,
-    reason="Only POSIX has folders that their owner cannot write, except root",
-)
+@needs_a_user_other_than_root
 def test_clear_geograph_cache_leaves_a_file_it_cannot_remove_with_a_warning(
     filled_cache, caplog
 ):
