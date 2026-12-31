@@ -254,7 +254,7 @@ class GeoGraphEdges:
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
         - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric. A metric by travel profile (see `create_metric`) is included only when `travel_profile` is given
         - A geograph with travel profiles (see `travel_profile_table`) also gives `travel_profiles`, the names of the travel profiles that may take the edge in its direction
-        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_kmh`, the speed limit of the edge in its direction, in km/h. It is None for an edge without a known limit
+        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_kmh`, the general speed limit of the road in the direction of the edge, in km/h. A limit for some vehicles only, such as trucks, is not in it. The value is None for a road without a known limit. It is also None for a ferry and for a railway, a sea lane or a flight, because a speed limit is a rule of the roads
         - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
         node_first_edge_ids, edge_destination_node_ids, _ = (
