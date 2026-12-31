@@ -171,4 +171,4 @@ jobs:
           case "$TAG" in *-dev.*) kind=--prerelease ;; *) kind= ;; esac
           gh release create "$TAG" --verify-tag --draft --latest=false $kind \
             --title "$TAG" --notes-file release/notes.md \
-            release/*.scgraph.gz release/networks.json
+            release/*.scgraph.gz release/*.zones release/networks.json

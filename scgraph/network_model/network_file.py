@@ -565,7 +565,7 @@ def write(
                         values = array(
                             DTYPES[header["arrays"][name]["dtype"]], values
                         )
-                    put(memoryview(_to_little_endian(values)).cast("B"))
+                    put(memoryview(to_little_endian(values)).cast("B"))
                 file.seek(len(MAGIC))
                 file.write(content.digest())
     except PermissionError as error:
@@ -777,7 +777,7 @@ def _read(filename, file, mapped):
             continue
         file.seek(start)
         values.fromfile(file, count)
-        arrays[name] = _to_little_endian(values)
+        arrays[name] = to_little_endian(values)
     metadata = dict(header["metadata"])
     metadata["content_sha256"] = digest.hex()
     return arrays, metadata
@@ -1035,7 +1035,10 @@ def _align(position):
     return -(-position // _ALIGN) * _ALIGN
 
 
-def _to_little_endian(values):
+def to_little_endian(values: array) -> array:
+    """Return the values of an array in the byte order of a file, or the values of a
+    file in the byte order of the computer. The array itself changes, on a big-endian
+    computer only."""
     if sys.byteorder == "big":
         values.byteswap()
     return values

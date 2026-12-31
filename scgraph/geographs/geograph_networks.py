@@ -13,7 +13,8 @@ Each method holds its own code. The module also holds these:
   calls it at its first use.
 
 `scgraph.network_distribution.cache_directory` gives the layout of the cache directory, and the name of a
-file of a released network. `scgraph.network_distribution.released_files` downloads that file.
+file of a released network. `scgraph.network_distribution.released_files` downloads that file, and
+`scgraph.network_distribution.released_zones` downloads the zones of one area.
 """
 
 import hashlib
@@ -29,6 +30,7 @@ from typing import TYPE_CHECKING, Literal
 
 from scgraph.infrastructure import files
 from scgraph.network_assembly import network_selection
+from scgraph.network_assembly.zone_joining import join_zones
 from scgraph.network_model import network_file
 from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
@@ -40,11 +42,13 @@ from scgraph.network_distribution.cache_directory import (
     find_cached_file,
     get_build_folder,
     get_released_file_name,
+    get_zones_file_name,
     has_cache_tag,
     resolve_regions,
 )
 from scgraph.network_distribution import built_in_geographs
 from scgraph.network_distribution.released_files import fetch_released_file
+from scgraph.network_distribution.released_zones import fetch_zones_of_area
 from scgraph.pipelines import BUILDABLE_NETWORKS
 from scgraph.network_distribution import (
     network_release as pinned_network_release,
@@ -82,24 +86,41 @@ def _load_network(
 
     cache_path = resolve_cache_dir(cache_dir)
     if name in RELEASED_GEOGRAPHS:
-        released_file = fetch_released_file(
-            name=name,
-            tag=network_release,
-            has_shapes=load_shapes,
-            content_sha256=content_sha256,
-            cache_path=cache_path,
-            offline=offline,
-        )
-        if bbox is None:
-            return GeoGraph.load_from_scgraph(str(released_file))
-        # The arrays are views of the file, so the call builds no graph of the whole
-        # network. The download checked the content of the file
-        return GeoGraph._from_network_arrays(
-            *network_selection.select_part(
-                *network_file.read(released_file, mapped=True),
+        file_of_release = {
+            "name": name,
+            "tag": network_release,
+            "has_shapes": load_shapes,
+            "cache_path": cache_path,
+            "offline": offline,
+        }
+        zones = None
+        # `content_sha256` is the digest of the whole file, so its check needs this file
+        if bbox is not None and content_sha256 is None:
+            zones = fetch_zones_of_area(
+                **file_of_release,
                 bbox=bbox,
                 node_modes_cut_by_bbox=node_modes_cut_by_bbox,
-                parent_file=released_file,
+            )
+        if zones is None:
+            released_file = fetch_released_file(
+                **file_of_release, content_sha256=content_sha256
+            )
+            if bbox is None:
+                return GeoGraph.load_from_scgraph(str(released_file))
+        # The arrays are views of the file, or the zones of the area. So the call
+        # builds no graph of the whole network. The download checked the content
+        arrays, metadata = (
+            network_file.read(released_file, mapped=True)
+            if zones is None
+            else join_zones(*zones)
+        )
+        return GeoGraph._from_network_arrays(
+            *network_selection.select_part(
+                arrays,
+                metadata,
+                bbox=bbox,
+                node_modes_cut_by_bbox=node_modes_cut_by_bbox,
+                parent_file=get_released_file_name(name, load_shapes),
             )
         )
     if (network_release, content_sha256, load_shapes) != (None, None, True):
@@ -187,7 +208,7 @@ class GeoGraphNetworks:
         - Load a built-in GeoGraph by name, using a local cache.
         - A network release is a set of networks that the maintainers of scgraph build from open sources and publish together under one tag. A network of a network release is a released network. The name of a released network, such as `europe`, `world_sea` or `world_multimodal`, loads that network. `list_geographs` gives every name, and `guides/networks.md` describes each network (section *Released Networks*).
         - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256` and `load_shapes` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
-        - With `bbox`, the call returns an area of the network: the same geograph as `load_geograph(name).select(bbox=..., node_modes_cut_by_bbox=...)`. The first call still downloads the whole network file. For a released network, the call reads the area from this file, so the memory never holds a graph of the whole network.
+        - With `bbox`, the call returns an area of the network: the same geograph as `load_geograph(name).select(bbox=..., node_modes_cut_by_bbox=...)`. When the network release has a zones file for the network, the call downloads only the zones of the area: ranges of nodes that are near each other. The cache keeps them, and a later call downloads the missing zones only. Otherwise, or with `content_sha256`, the first call downloads the whole network file. A whole file that is already in the cache is always used. For a released network, the call builds no graph of the whole network, so it takes less time and memory than the two calls
         - The geograph records the default reduction of `create_reduction`, which its first query builds. A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to call `remove_reduction()`.
         - The points below apply to the seven networks of scgraph 3.6.0 (`marnet`, `us_freeway`, ...), which are published as `.graphjson` files.
         - On first call for a given name, downloads the .graphjson file from GitHub into the cache directory.
@@ -367,7 +388,7 @@ class GeoGraphNetworks:
         """
         Function:
 
-        - Remove what scgraph keeps in the local cache directory: the built-in geographs `load_geograph` downloaded (and their `.scgraph` conversions), the network files it downloaded from network releases (under `releases/`) and the networks `build_geograph` built (under `networks/`)
+        - Remove what scgraph keeps in the local cache directory: the built-in geographs `load_geograph` downloaded (and their `.scgraph` conversions), the network files and the zones it downloaded from network releases (under `releases/`) and the networks `build_geograph` built (under `networks/`)
         - With `name`, remove only that network: its built-in geograph, its files of every network release, and its built networks of every list of regions and of every set of options
         - With `name` and `regions`, remove only the built network of these regions
         - scgraph puts a file `CACHEDIR.TAG` in the folders `networks/` and `releases/` when it creates them. A folder without this tag is yours: the method removes nothing in it, and a logging warning names it
@@ -450,7 +471,8 @@ class GeoGraphNetworks:
                     for file in releases.glob(
                         f"*/{get_released_file_name(name, has_shapes)}"
                     )
-                ],
+                ]
+                + list(releases.glob(f"*/{get_zones_file_name(name)}")),
             }
         else:
             # Only this entry's files: a sub-region is an entry of its own, in a sub-folder
@@ -495,7 +517,7 @@ class GeoGraphNetworks:
         Returns:
 
         - A list of dicts, one per file or folder:
-            - `kind`: str — `"built-in"` (a built-in geograph `load_geograph` downloaded, `.graphjson`, or its conversion, `.scgraph`), `"released"` (a network file `load_geograph` downloaded from a network release), `"built"` (a network `build_geograph` built) or `"building"` (the work folder of a build that is running, has failed or was interrupted; `clear_geograph_cache()` removes it)
+            - `kind`: str — `"built-in"` (a built-in geograph `load_geograph` downloaded, `.graphjson`, or its conversion, `.scgraph`), `"released"` (a network file `load_geograph` downloaded from a network release, or the folder `<name>.zones` of the zones that it downloaded for an area), `"built"` (a network `build_geograph` built) or `"building"` (the work folder of a build that is running, has failed or was interrupted; `clear_geograph_cache()` removes it)
             - `name`: str | None — the network name
             - `regions`: list[str] | None — the regions of a built network, read from the header of its file, if it has some
             - `file`: str — the path of the file or folder
@@ -516,14 +538,18 @@ class GeoGraphNetworks:
             for suffix in (".graphjson", ".scgraph")
             if (file := cache_path.joinpath(name + suffix)).is_file()
         ]
-        for file in sorted(cache_path.glob(f"{RELEASES_FOLDER}/*/*.scgraph")):
+        for file in sorted(cache_path.glob(f"{RELEASES_FOLDER}/*/*")):
+            if file.suffix not in (".scgraph", ".zones"):
+                continue
+            # The zones of a network are the files of one folder
+            parts = [file] if file.is_file() else file.iterdir()
             info.append(
                 {
                     "kind": "released",
                     "name": file.name.split(".")[0],
                     "regions": None,
                     "file": str(file),
-                    "bytes": file.stat().st_size,
+                    "bytes": sum(part.stat().st_size for part in parts),
                     "network_release": file.parent.name,
                 }
             )

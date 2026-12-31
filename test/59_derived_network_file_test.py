@@ -1,6 +1,7 @@
 """Tests of `scgraph.pipelines.derived_networks`: a network file derived from a parent file."""
 
 import json
+import runpy
 import shutil
 import subprocess
 import sys
@@ -805,6 +806,32 @@ def test_the_index_of_a_network_release_describes_every_file(
     assert description["europe.no_shapes.scgraph.gz"] == (
         derived_networks.describe_derived_network("europe")
     )
+
+
+# `utils/pin_network_release.py` downloads the index of a published network release. The
+# test gives it the index of a draft.
+def test_the_pinned_module_records_the_zones_file_of_each_network(
+    small_world_file, tmp_path
+):
+    files = tmp_path / "files"
+    files.mkdir()
+    shutil.copy(small_world_file, files)
+    derived_networks.derive_network_release_files(small_world_file, files)
+    _draft_network_release(files, tmp_path)
+    index = json.loads((tmp_path / "release" / "networks.json").read_text())
+    utils = Path(__file__).parent.parent / "utils"
+    pin_network_release = runpy.run_path(str(utils / "pin_network_release.py"))
+
+    module = {}
+    exec(pin_network_release["format_module"](**index), module)
+
+    # Bytes 8 to 39 of a zones file hold the digest of its index
+    digests = {
+        file.stem: file.read_bytes()[8:40].hex()
+        for file in (tmp_path / "release").glob("*.zones")
+    }
+    assert "europe" in digests
+    assert module["ZONES_INDEX_SHA256"] == digests
 
 
 def _write_world_of_two_nodes(folder, class_table):

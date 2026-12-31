@@ -9,10 +9,13 @@ previous network release, or nothing. The script writes the draft into RELEASE:
 
 - each network file, compressed with gzip. A user decompresses a file before loading
   it;
+- the zones file of each network, such as `europe.zones`. `load_geograph` downloads one
+  area from it (`scgraph.network_model.network_zones`);
 - `networks.json`, the index of the release: its tag, and one entry per file. An entry
   gives the `content_sha256` of the file once decompressed, and the commit of the run
   that made the file. A file is carried over when a file of the previous release has
-  the same `content_sha256`: its entry keeps the commit of that release;
+  the same `content_sha256`: its entry keeps the commit of that release. The entry of a
+  file with shapes also gives the digest of the index of its zones file;
 - `notes.md`, the notes of the release: the classes of roads and railways that the
   networks hold, with their OpenStreetMap tags, then a table of the files and the
   credit line of each file.
@@ -33,7 +36,9 @@ import sys
 from pathlib import Path
 
 from scgraph import GeoGraph
+from scgraph.network_distribution.cache_directory import get_zones_file_name
 from scgraph.network_model.edge_classes import FERRIES, HIGHWAY_VALUES
+from scgraph.network_model.network_zones import write_zones_file
 from scgraph.pipelines.derived_networks import (
     DERIVED_NETWORKS,
     describe_derived_network,
@@ -255,6 +260,12 @@ def write_release_draft(
                 )
         compressed_file = Path(release, file.name + ".gz")
         compress(file, compressed_file)
+        # A network has one zones file, for a load with the shapes and without them
+        zones_index_sha256 = None
+        if info["has_shapes"]:
+            zones_index_sha256 = write_zones_file(
+                file, Path(release, get_zones_file_name(file.stem))
+            )
         is_carried_over = info["content_sha256"] in previous_commits
         networks.append(
             {
@@ -279,6 +290,7 @@ def write_release_draft(
                 # Only a derived file has a selection: its parent, modes and bbox
                 "selection": info.get("selection"),
                 "description": describe_network(file),
+                "zones_index_sha256": zones_index_sha256,
             }
         )
     index = {"tag": tag, "networks": networks}
@@ -329,7 +341,10 @@ def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
             "port and airport of the world. A route of such a file stays inside "
             "the rectangle on land, so it can be longer than in the world file. A "
             "file with `no_shapes` in its name holds the same network without the "
-            "shapes of its edges. The lengths of its routes are the same.",
+            "shapes of its edges. The lengths of its routes are the same. A "
+            "`.zones` file holds a network cut by place. scgraph downloads one area "
+            "from it (`GeoGraph.load_geograph(name, bbox=...)`). It is not a file "
+            "to load by hand.",
             "",
             f"A new file comes from commit {commit}. The world network passed the "
             "validation cases of its pipeline when it was built. A derived file "

@@ -275,7 +275,15 @@ The part keeps the metrics, the classes, the elevations and the shapes of its ed
 paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 ```
 
-- The first call still downloads the whole network file. The cache keeps it, and a later call for another area makes no request.
+- The download depends on the network release:
+
+| Case | What the call downloads |
+|---|---|
+| The cache holds the whole network file | Nothing |
+| The network release has a zones file, such as `europe.zones` | The zones of the area that the cache does not hold. A zone is a range of nodes that are near each other |
+| The network release has no zones file | The whole network file. The cache keeps it for a later call |
+
+- The network releases up to `networks-2026.12.22` have no zones file.
 - The call reads the area from the file, without a geograph of the whole network. For a small area of a large network, it takes less time and less memory than a load and a `select`. For an area that holds most of the network, the difference is small.
 - The other arguments of `select` apply to the result: `paris_area.select(travel_profiles=["car"])`.
 

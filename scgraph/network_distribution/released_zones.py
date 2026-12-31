@@ -1,0 +1,227 @@
+"""The zones of a network release: the download into the cache of the zones of one area.
+
+This module is internal. A network release may publish a zones file beside the files of
+each network, such as `europe.zones` (`scgraph.network_model.network_zones`).
+`fetch_zones_of_area` downloads the index of this file and the blocks of an area.
+`load_geograph` calls it for a `bbox`.
+
+HOW THE CACHE KEEPS THE ZONES
+
+The folder `releases/networks-2026.11.20/europe.zones/` holds the file `index`, and one
+file for each block, such as `12.graph` and `12.shapes` for the zone 12. A block enters the
+cache once its digest is checked, with an atomic rename. So a download that stops keeps
+the blocks that it received, and two processes can fill the same folder. Each load
+checks the digest of the blocks that it reads. A damaged block is downloaded again.
+
+HOW MANY REQUESTS A LOAD MAKES
+
+Two requests read the index: its length, then its text. Then one request reads each run of
+consecutive blocks that the cache does not hold. The zones of an area are often
+neighbors in the file, so a few requests read many blocks.
+"""
+
+import hashlib
+import logging
+from collections.abc import Iterator
+from pathlib import Path
+
+import requests
+
+from scgraph.infrastructure import files
+from scgraph.infrastructure.step_logs import log_step
+from scgraph.network_distribution import (
+    network_release as pinned_network_release,
+)
+from scgraph.network_distribution.cache_directory import (
+    RELEASES_FOLDER,
+    create_cache_folder,
+    get_released_file_name,
+    get_zones_file_name,
+)
+from scgraph.network_distribution.released_files import RELEASE_URL, resolve_tag
+from scgraph.network_model import network_zones
+
+logger = logging.getLogger(__name__)
+
+
+def fetch_zones_of_area(
+    name: str,
+    tag: str | None,
+    bbox: tuple[float, ...],
+    node_modes_cut_by_bbox: tuple[str, ...] | None,
+    has_shapes: bool,
+    cache_path: Path,
+    offline: bool,
+) -> tuple[dict, list[int], Iterator[dict]] | None:
+    """Return the zones of an area of a released network. Download the blocks that the
+    cache does not hold.
+
+    Args:
+        name: The name of a network of `RELEASED_GEOGRAPHS`.
+        tag: The tag of the network release, or None for `network_release.TAG`.
+        bbox: `(south, west, north, east)`, in degrees.
+        node_modes_cut_by_bbox: The names of the node modes that the bbox cuts, or None
+            for every node mode.
+        has_shapes: False for the zones without the shapes of the edges.
+        cache_path: The cache directory.
+        offline: If True, the function never downloads.
+
+    Returns:
+        `(index, zone_ids, arrays_of_zones)`, as `zone_joining.join_zones` takes them.
+        None when the caller must load the whole network file: the cache holds it, the
+        network release has no zones file for this network, the server does not answer
+        byte ranges, or `offline` is True and the cache does not hold every block.
+
+    Raises:
+        ValueError: `tag` is not a tag, or the index or a block is damaged.
+        ConnectionError: The server answers with another error status.
+        requests.RequestException: The download stops before its end.
+    """
+    is_pinned = tag in (None, pinned_network_release.TAG)
+    recorded = pinned_network_release.ZONES_INDEX_SHA256.get(name)
+    tag = resolve_tag(tag)
+    release_folder = cache_path.joinpath(RELEASES_FOLDER, tag)
+    if (is_pinned and recorded is None) or release_folder.joinpath(
+        get_released_file_name(name, has_shapes)
+    ).is_file():
+        return None
+    folder = release_folder.joinpath(get_zones_file_name(name))
+    url = f"{RELEASE_URL}/{tag}/{folder.name}"
+    block_names = ("graph", "shapes") if has_shapes else ("graph",)
+    try:
+        index, index_bytes = _fetch_index(
+            url, folder, recorded if is_pinned else None, offline
+        )
+        zone_ids = network_zones.find_zones_of_area(
+            index, bbox, node_modes_cut_by_bbox
+        )
+        # The file of each block, and its row in the index
+        blocks = [
+            (
+                folder.joinpath(f"{zone_id}.{block_name}"),
+                index["zones"][zone_id][block_name],
+            )
+            for block_name in block_names
+            for zone_id in zone_ids
+        ]
+        _fetch_blocks(url, index_bytes, blocks, offline)
+    except FileNotFoundError as error:
+        logger.info("Loading the whole file of %s: %s", name, error)
+        return None
+
+    def read_zone(zone_id):
+        arrays = {}
+        for block_name in block_names:
+            content = folder.joinpath(f"{zone_id}.{block_name}").read_bytes()
+            arrays |= network_zones.read_block(
+                index, zone_id, block_name, content
+            )
+        return arrays
+
+    # `map` reads one zone at a time, so the memory never holds all the blocks
+    return index, zone_ids, map(read_zone, zone_ids)
+
+
+def _fetch_index(url, folder, recorded, offline):
+    """`(index, index_bytes)`: the index, and its length in the file with the bytes
+    before it. `recorded` is the digest that the index must have, or None."""
+
+    def read(content):
+        index, found = network_zones.read_zones_index(content)
+        if recorded not in (None, found):
+            raise ValueError(f"scgraph records the sha256 {recorded}")
+        return index, len(content)
+
+    file = folder.joinpath("index")
+    try:
+        return read(file.read_bytes())
+    except (FileNotFoundError, ValueError):
+        if offline:
+            raise FileNotFoundError(f"No whole index in {folder}") from None
+    try:
+        [preamble] = _download_pieces(url, 0, [network_zones.PREAMBLE_BYTES])
+        length = network_zones.read_index_length(preamble)
+        [text] = _download_pieces(url, len(preamble), [length])
+        fetched = read(preamble + text)
+    except ValueError as error:
+        raise ValueError(f"{url}: damaged download ({error})") from error
+    _keep_in_cache(file, preamble + text)
+    return fetched
+
+
+def _fetch_blocks(url, index_bytes, blocks, offline):
+    """Put in the cache each block that it does not hold. `blocks` gives the file of
+    each block in the cache, and its row in the index."""
+    # The missing blocks: one list for each range of consecutive bytes
+    runs, end_of_run = [], None
+    for file, block in blocks:  # in the order of the zones file
+        if file.is_file() and _has_digest(file.read_bytes(), block["sha256"]):
+            continue
+        if offline:
+            raise FileNotFoundError(f"No whole block {file}")
+        if block["offset"] != end_of_run:
+            runs.append([])
+        runs[-1].append((file, block))
+        end_of_run = block["offset"] + block["bytes"]
+    for run in runs:
+        start = index_bytes + run[0][1]["offset"]
+        sizes = [block["bytes"] for _, block in run]
+        counts = {"url": url, "blocks": len(run), "bytes": sum(sizes)}
+        with log_step(logger, "download the zones", counts):
+            pieces = _download_pieces(url, start, sizes)
+            for content, (file, block) in zip(pieces, run):
+                if not _has_digest(content, block["sha256"]):
+                    raise ValueError(
+                        f"{url}: damaged download (the block {file.name})"
+                    )
+                _keep_in_cache(file, content)
+
+
+def _download_pieces(url, start, sizes) -> Iterator[bytes]:
+    """Yield consecutive pieces of the file at `url`, from the byte `start`, with one
+    request. `sizes` gives the size of each piece."""
+    end = start + sum(sizes)
+    with requests.get(
+        url,
+        headers={"Range": f"bytes={start}-{end - 1}"},
+        stream=True,
+        timeout=60,
+    ) as response:
+        status_code = response.status_code
+        if status_code in (200, 404):  # 200 is the whole file, not a range
+            raise FileNotFoundError(f"The server has no byte ranges of {url}")
+        if status_code != 206:
+            raise ConnectionError(
+                f"Failed to download '{url}'. HTTP status: {status_code}."
+            )
+        chunks = response.iter_content(chunk_size=1 << 20)
+        received = bytearray()
+        for size in sizes:
+            while len(received) < size:
+                chunk = next(chunks, None)
+                if chunk is None:
+                    raise requests.ConnectionError(
+                        f"The download of {url} stopped before the byte {end}"
+                    )
+                received += chunk
+            yield bytes(received[:size])
+            del received[:size]
+
+
+def _has_digest(content, sha256):
+    return hashlib.sha256(content).hexdigest() == sha256
+
+
+def _keep_in_cache(file, content):
+    releases = file.parent.parent.parent
+    create_cache_folder(releases)
+    try:
+        with files.write_atomically(
+            file, "download", folder=releases
+        ) as download:
+            download.write_bytes(content)
+    except PermissionError:
+        # Windows does not replace a file that another process reads. That process
+        # has the same block
+        if not file.is_file():
+            raise
