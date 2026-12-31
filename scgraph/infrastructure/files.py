@@ -96,15 +96,17 @@ def write_atomically(
     """
     # A write through a symbolic link replaces the file that the link names, not the link
     target = Path(os.path.realpath(filename))
-    if target.exists():
+    # A pipe or a device, such as /dev/stdout, holds no previous file, and a move would
+    # replace it. It receives the content of the temporary file instead.
+    is_stream = os.path.exists(filename) and not (
+        os.path.isfile(filename) or os.path.isdir(filename)
+    )
+    if is_stream:
+        folder = tempfile.gettempdir()
+    elif target.exists():
         # The move below replaces a protected file without an error. This raises one,
         # and changes nothing in the file.
         open(target, "ab").close()
-    # A pipe or a device, such as /dev/stdout, holds no previous file, and a move would
-    # replace it. It receives the content of the temporary file instead.
-    is_stream = os.path.exists(filename) and not os.path.isfile(filename)
-    if is_stream:
-        folder = tempfile.gettempdir()
     folder = target.parent if folder is None else Path(folder)
     temporary = folder.joinpath(
         f".{target.name}.{os.getpid()}.{secrets.token_hex(4)}.{suffix}"
