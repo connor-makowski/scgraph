@@ -49,7 +49,7 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
     const std::vector<std::span<const double>>& weights_of_metrics,
     const std::vector<std::span<const double>>& inverse_weights_of_metrics, const GraphEdgeArrays& network_edges,
     const std::vector<int64_t>& origin_node_ids, const std::vector<int64_t>& destination_node_ids, int64_t max_paths,
-    double dominance_tolerance, int64_t max_search_labels) {
+    double dominance_tolerance, int64_t max_search_labels, const std::function<void()>& raise_if_interrupted) {
     const ReducedGraphArrays& graph = reduction.reduced_graph;
     const ReducedGraphArrays& inverse_graph = reduction.reduced_inverse_graph;
     const std::span<const int32_t> kept_node_ids = kept_node_graph.kept_node_ids;
@@ -212,8 +212,9 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
     // 3. The search
     std::vector<std::span<const double>> query_weight_spans(query_weights.begin(), query_weights.end());
     auto [paths, first_key_at_stop] =
-        find_pareto_paths(node_first_edge_ids, edge_destination_node_ids, query_weight_spans, query_origin_ids,
-                          query_destination_ids, max_paths, dominance_tolerance, max_search_labels);
+        find_pareto_paths_gap_by_gap(node_first_edge_ids, edge_destination_node_ids, query_weight_spans, query_origin_ids,
+                                     query_destination_ids, max_paths, dominance_tolerance, max_search_labels,
+                                     raise_if_interrupted);
 
     // 4. The nodes of the network of each path. Each edge of the reduction that the path
     // takes gives its hidden nodes.
