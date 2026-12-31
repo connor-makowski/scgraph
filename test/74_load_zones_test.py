@@ -1,7 +1,9 @@
-"""`GeoGraph.load_geograph` with a `bbox`, for a network release with zones files.
+"""`GeoGraph.load_geograph` with a `bbox` or with `load_zones_when_needed`, for a network
+release with zones files.
 
 A zones file is a network cut by place (`scgraph.network_model.network_zones`). The load of
-an area downloads its zones by byte ranges. The tests replace the download: the
+an area downloads its zones by byte ranges, and so does a route with
+`load_zones_when_needed`. The tests replace the download: the
 fixture `server` holds a network release with one network, `world_sea`. This network is
 the one of the pinned network release, and its zones file is made here.
 """
@@ -9,11 +11,13 @@ the one of the pinned network release, and its zones file is made here.
 import gzip
 import io
 import types
+from array import array
 
 import pytest
 import requests
 
 from scgraph import GeoGraph
+from scgraph.network_model import network_file
 from scgraph.network_model.network_zones import write_zones_file
 
 # A tag that is not the pinned network release
@@ -233,3 +237,264 @@ def test_the_cache_lists_and_clears_the_zones_of_a_network(
     assert row["name"] == "world_sea" and row["network_release"] == TAG
     assert row["bytes"] == server.sent
     assert GeoGraph.list_geograph_cache(tmp_path / "cache") == []
+
+
+SUVA = (-18.1, 178.4)
+SANTOS = (-24.0, -46.3)
+ROTTERDAM = (51.9, 4.5)
+MUMBAI = (18.9, 72.8)
+MADRID = (40.4, -3.7)  # 300 km from the sea
+# A metric whose weights depend on the class of the edge and on the hubs
+HOURS = {
+    "weight_per_km": 1 / 30,
+    "class_weight_per_km": {"suez": None, "panama": 1 / 10},
+    "weight_at_hub": {"port": {"sea": 12}},
+}
+
+
+@pytest.fixture
+def load_by_zones(tmp_path):
+    """Load `world_sea`, whose zones the routes load, into the cache of the test."""
+
+    def load_by_zones(**arguments):
+        return GeoGraph.load_geograph(
+            "world_sea",
+            load_zones_when_needed=True,
+            network_release=TAG,
+            cache_dir=tmp_path / "cache",
+            **arguments,
+        )
+
+    return load_by_zones
+
+
+@pytest.mark.parametrize("metric", ["length", "hours", "cost"])
+@pytest.mark.parametrize(
+    "origin, destination",
+    [(SUVA, SANTOS), (ROTTERDAM, MUMBAI), (SANTOS, MADRID)],
+)
+def test_a_route_by_zones_is_the_route_of_the_whole_network(
+    server, load_by_zones, tmp_path, origin, destination, metric
+):
+    whole_network = _load_whole_network(server, tmp_path)
+    by_zones = load_by_zones()
+    for geograph in (whole_network, by_zones):
+        geograph.create_metric("hours", **HOURS)
+        geograph.create_metric(
+            "cost", weighted_sum_of={"hours": 100, "length": 1}
+        )
+
+    route, expected = (
+        geograph.get_route(
+            origin,
+            destination,
+            metric=metric,
+            output_path=True,
+            output_legs=True,
+        )
+        for geograph in (by_zones, whole_network)
+    )
+
+    # The two searches add the same weights in another order
+    weights = {
+        "length": expected.pop("length"),
+        **expected.pop("metric_weights"),
+    }
+    assert {
+        "length": route.pop("length"),
+        **route.pop("metric_weights"),
+    } == pytest.approx(weights, rel=1e-12)
+    assert route == expected
+
+
+def _write_zones_of_two_ways(folder):
+    """Return the zones file of a network with ways between two towns, the nodes 0 and 2.
+
+    - The roads are in one zone: the nodes 0 to 2. The nodes 1 and 2 are one junction with
+      a turn restriction. The ways arrive at the node 2.
+    - The sea is in one zone: the node 3.
+    - The railways are in one zone: the nodes 4 to 7. The short way, through the node 5,
+      is open to cars only, and so is a road of 10 m more. The long way goes
+      through the node 6.
+    - The edge 0 -> 4 reads the shape of the edge 4 -> 0, which is in another zone.
+    """
+    points = [(0, 0), (0, 1), (0, 1), (1, 0.5)]
+    points += [(0, 0.2), (0, 0.5), (0.4, 0.5), (0, 0.8)]
+    car, every_profile = 1, 3
+    road, sea, rail = 0, 1, 2
+    edges = [  # origin id, destination id, km, access, class id
+        (0, 4, 20, every_profile, road),
+        (0, 2, 100.01, car, road),
+        (1, 7, 20, every_profile, road),
+        (2, 7, 20, every_profile, road),
+        (3, 4, 90, every_profile, sea),
+        (4, 0, 20, every_profile, road),
+        (4, 3, 90, every_profile, sea),
+        (4, 5, 30, car, rail),
+        (4, 6, 60, every_profile, rail),
+        (5, 7, 30, car, rail),
+        (6, 7, 60, every_profile, rail),
+        (7, 2, 20, every_profile, road),
+    ]
+    _, destination_ids, lengths, accesses, class_ids = zip(*edges)
+    network_file.write(
+        str(folder / "network.scgraph"),
+        {
+            "node_first_edge_ids": array("i", [0, 2, 3, 4, 5, 9, 10, 11, 12]),
+            "edge_destination_node_ids": array("i", destination_ids),
+            "metric_length": array("d", lengths),
+            "node_points": array("d", [x for point in points for x in point]),
+            "external_node_ids": array("q", [0, 1, 1, 3, 4, 5, 6, 7]),
+            "edge_class_ids": array("B", class_ids),
+            "edge_first_shape_point_ids": array("i", [0] * 6 + [1] * 7),
+            "shape_points": array("d", [0.1, 0.1]),
+            "edge_has_reversed_shape": array("B", [1] + [0] * 11),
+            "edge_travel_profile_access": array("B", accesses),
+        },
+        {
+            "crs": "EPSG:4326",
+            "node_order": "hilbert",
+            "metrics": [{"name": "length", "units": "km"}],
+            "node_modes": [
+                {
+                    "name": "road",
+                    "node_count": 3,
+                    "has_turn_restrictions": True,
+                },
+                {"name": "sea", "node_count": 1},
+                {"name": "rail", "node_count": 4},
+            ],
+            "classes": [
+                {"name": "road", "edge_mode": "road"},
+                {"name": "sea", "edge_mode": "sea"},
+                {"name": "rail", "edge_mode": "rail"},
+            ],
+            "travel_profiles": [{"name": "car"}, {"name": "bike"}],
+        },
+    )
+    write_zones_file(folder / "network.scgraph", folder / "network.zones")
+    return (folder / "network.zones").read_bytes()
+
+
+@pytest.mark.parametrize(
+    "travel_profile, path",
+    [("car", [0, 4, 5, 7, 2]), ("bike", [0, 4, 6, 7, 2])],
+)
+def test_a_route_by_zones_is_open_to_its_travel_profile(
+    server, load_by_zones, tmp_path, travel_profile, path
+):
+    server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+
+    route = load_by_zones().get_route(
+        (0, 0),
+        (0, 1),
+        travel_profile=travel_profile,
+        output_path=True,
+        output_legs=True,
+    )
+
+    assert route["path"] == path
+    # The route takes the train at the node 4 and leaves it at the node 7
+    assert [row["node_id"] for row in route["transfers"]] == [4, 7]
+    # The point (0, 0), its node, then the shape of the edge 0 -> 4
+    assert route["coordinate_path"][2] == (0.1, 0.1)
+
+
+def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
+    server, load_by_zones, tmp_path
+):
+    server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+
+    route = load_by_zones().get_route(
+        (0, 0),
+        (1, 0.55),  # 6 km from the node 3
+        snap_to_node_modes=["road", "sea"],
+        travel_profile="car",
+        output_path=True,
+    )
+
+    assert route["path"] == [0, 4, 3]
+
+
+def test_a_route_downloads_the_zones_that_it_needs_and_only_once(
+    server, load_by_zones
+):
+    by_zones = load_by_zones(load_shapes=False)
+    by_zones.get_route(ROTTERDAM, MADRID)
+    bytes_of_the_first_route = server.sent
+    by_zones.get_route(ROTTERDAM, MADRID)
+    load_by_zones(load_shapes=False).get_route(ROTTERDAM, MADRID)
+
+    assert server.sent == bytes_of_the_first_route
+    assert server.sent < len(server.files["world_sea.zones"]) / 2
+
+
+def test_a_route_offline_reads_the_zones_of_the_cache_only(
+    server, load_by_zones
+):
+    length = load_by_zones().get_route(ROTTERDAM, MADRID)["length"]
+    offline = load_by_zones(offline=True)
+
+    with pytest.raises(FileNotFoundError, match="offline"):
+        offline.get_route(ROTTERDAM, SUVA)
+
+    assert offline.get_route(ROTTERDAM, MADRID)["length"] == length
+
+
+def test_a_route_works_again_after_a_stopped_download(server, load_by_zones):
+    by_zones = load_by_zones()
+    length = by_zones.get_route(ROTTERDAM, MADRID)["length"]
+    server.bytes_before_a_stop = server.sent + 10
+    with pytest.raises(requests.ConnectionError):
+        by_zones.get_route(ROTTERDAM, SUVA)
+
+    server.bytes_before_a_stop = None
+
+    assert by_zones.get_route(ROTTERDAM, MADRID)["length"] == length
+    assert by_zones.get_route(ROTTERDAM, SUVA)["length"] > 10_000
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda by_zones: by_zones.get_weight_matrix([SUVA], [SANTOS]),
+        lambda by_zones: by_zones.get_route(
+            SUVA, SANTOS, origin_snap_type="all"
+        ),
+        lambda by_zones: by_zones.get_route(
+            SUVA, SANTOS, algorithm_kwargs={"heuristic_fn": lambda a, b: 0}
+        ),
+        lambda by_zones: by_zones.create_metric(
+            "risk", edge_weight_fn=lambda edge: 1
+        ),
+    ],
+)
+def test_a_call_that_needs_more_than_the_zones_of_a_route_names_the_way_out(
+    server, load_by_zones, call
+):
+    with pytest.raises((AttributeError, ValueError), match="bbox="):
+        call(load_by_zones())
+
+
+@pytest.mark.parametrize(
+    "name, arguments",
+    [
+        ("world_sea", {"bbox": WORLD}),
+        ("world_sea", {"lazy": True}),
+        ("world_sea", {"content_sha256": "0" * 64}),
+        ("marnet", {}),  # a network of scgraph 3.6.0 has no zones
+    ],
+)
+def test_zones_when_needed_refuses_what_it_does_not_combine_with(
+    server, name, arguments
+):
+    with pytest.raises(ValueError, match="load_zones_when_needed"):
+        GeoGraph.load_geograph(name, load_zones_when_needed=True, **arguments)
+
+
+def test_without_zones_the_call_returns_the_whole_network(
+    server, load_by_zones
+):
+    _remove_the_zones_file(server)
+
+    assert isinstance(load_by_zones(), GeoGraph)

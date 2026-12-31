@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Literal
 from scgraph.infrastructure import files
 from scgraph.network_assembly import network_selection
 from scgraph.network_assembly.zone_joining import join_zones
-from scgraph.network_model import network_file
+from scgraph.network_model import network_file, network_zones
 from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
     CACHEDIR_TAG_NAME,
@@ -46,9 +46,10 @@ from scgraph.network_distribution.cache_directory import (
     has_cache_tag,
     resolve_regions,
 )
+from scgraph.geographs.geograph_by_zones import GeoGraphByZones
 from scgraph.network_distribution import built_in_geographs
 from scgraph.network_distribution.released_files import fetch_released_file
-from scgraph.network_distribution.released_zones import fetch_zones_of_area
+from scgraph.network_distribution.released_zones import ReleasedZones
 from scgraph.pipelines import BUILDABLE_NETWORKS
 from scgraph.network_distribution import (
     network_release as pinned_network_release,
@@ -79,49 +80,58 @@ def _load_network(
     load_shapes: bool,
     bbox: Sequence[float] | None,
     node_modes_cut_by_bbox: list[str] | None,
-) -> "GeoGraph":
+    load_zones_when_needed: bool = False,
+) -> "GeoGraph | GeoGraphByZones":
     """Load the network of `GeoGraph.load_geograph` now. The arguments are those of
     that method, with `offline` resolved."""
     from scgraph.geographs.geograph import GeoGraph
 
     cache_path = resolve_cache_dir(cache_dir)
     if name in RELEASED_GEOGRAPHS:
-        file_of_release = {
-            "name": name,
-            "tag": network_release,
-            "has_shapes": load_shapes,
-            "cache_path": cache_path,
-            "offline": offline,
-        }
-        zones = None
+        part = None
         # `content_sha256` is the digest of the whole file, so its check needs this file
-        if bbox is not None and content_sha256 is None:
-            zones = fetch_zones_of_area(
-                **file_of_release,
-                bbox=bbox,
-                node_modes_cut_by_bbox=node_modes_cut_by_bbox,
-            )
-        if zones is None:
+        if (
+            bbox is not None or load_zones_when_needed
+        ) and content_sha256 is None:
+            try:
+                zones = ReleasedZones(
+                    name, network_release, load_shapes, cache_path, offline
+                )
+                if load_zones_when_needed:
+                    return GeoGraphByZones(name, zones)
+                zone_ids = network_zones.find_zones_of_area(
+                    zones.index, bbox, node_modes_cut_by_bbox
+                )
+                zones.fetch(zone_ids)
+                part = join_zones(zones.index, zone_ids, zones.read(zone_ids))
+            except FileNotFoundError as error:
+                logger.info("Loading the whole file of %s: %s", name, error)
+        if part is None:
             released_file = fetch_released_file(
-                **file_of_release, content_sha256=content_sha256
+                name=name,
+                tag=network_release,
+                has_shapes=load_shapes,
+                content_sha256=content_sha256,
+                cache_path=cache_path,
+                offline=offline,
             )
             if bbox is None:
                 return GeoGraph.load_from_scgraph(str(released_file))
+            part = network_file.read(released_file, mapped=True)
         # The arrays are views of the file, or the zones of the area. So the call
         # builds no graph of the whole network. The download checked the content
-        arrays, metadata = (
-            network_file.read(released_file, mapped=True)
-            if zones is None
-            else join_zones(*zones)
-        )
         return GeoGraph._from_network_arrays(
             *network_selection.select_part(
-                arrays,
-                metadata,
+                *part,
                 bbox=bbox,
                 node_modes_cut_by_bbox=node_modes_cut_by_bbox,
                 parent_file=get_released_file_name(name, load_shapes),
             )
+        )
+    if load_zones_when_needed:
+        raise ValueError(
+            f"'{name}' has no zones: load_zones_when_needed takes a network of a "
+            "network release"
         )
     if (network_release, content_sha256, load_shapes) != (None, None, True):
         raise ValueError(
@@ -197,11 +207,12 @@ class GeoGraphNetworks:
         content_sha256: str | None = None,
         bbox: Sequence[float] | None = None,
         node_modes_cut_by_bbox: list[str] | None = None,
+        load_zones_when_needed: bool = False,
         load_shapes: bool = True,
         cache_dir: str | os.PathLike | None = None,
         offline: bool | None = None,
         lazy: bool = False,
-    ) -> "GeoGraph":
+    ) -> "GeoGraph | GeoGraphByZones":
         """
         Function:
 
@@ -246,6 +257,12 @@ class GeoGraphNetworks:
             - What: The names of the node modes that the bbox cuts, as in `select`. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air
             - Example: `load_geograph("europe", bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` loads the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of the world
             - Default: None (the bbox cuts every node mode)
+        - `load_zones_when_needed`
+            - Type: bool
+            - What: Whether to download, for each route, only the zones of the network that this route needs. Choose it for some routes anywhere in a large network. For many routes in one region, `bbox` is faster
+            - The call then returns a `GeoGraphByZones`. It answers `get_route`, with the metrics of `create_metric`. For anything else, load an area with `bbox`, or the whole network
+            - When the cache holds the whole network file, or when the network release has no zones file, the call returns the `GeoGraph` of the whole network
+            - Default: False
         - `load_shapes`
             - Type: bool
             - What: Whether to load the shapes of the edges. The shape of an edge is the list of points that draw it on a map between its two nodes. False downloads a file of about half the size. The route lengths are the same, and a `coordinate_path` then goes in a straight line from node to node.
@@ -268,9 +285,10 @@ class GeoGraphNetworks:
 
         Raises:
 
-        - `TypeError` if `load_shapes`, `offline` or `lazy` is not a bool (`offline` may also be None)
+        - `TypeError` if `load_zones_when_needed`, `load_shapes`, `offline` or `lazy` is not a bool (`offline` may also be None)
         - `TypeError` if `node_modes_cut_by_bbox` is a string (give a list of names)
         - `ValueError` before any download if the south of the bbox is above its north, or if `node_modes_cut_by_bbox` is given without `bbox`
+        - `ValueError` if `load_zones_when_needed` is given with `bbox`, `content_sha256` or `lazy`, or for a network that is not loaded from a network release
         - `ValueError` after the download if the area holds no node, or if a name of `node_modes_cut_by_bbox` is not a node mode of the network
         - `ValueError` if `name` is not the name of a network that `list_geographs()` lists, also with `lazy=True`
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
@@ -286,6 +304,13 @@ class GeoGraphNetworks:
         network_selection.check_bbox_and_node_modes_cut_by_bbox(
             bbox, node_modes_cut_by_bbox
         )
+        check_is_bool(load_zones_when_needed, "load_zones_when_needed")
+        if load_zones_when_needed and (bbox or content_sha256 or lazy):
+            raise ValueError(
+                "load_zones_when_needed=True takes no bbox, no content_sha256 and no "
+                "lazy=True: it loads the parts of the whole network that each route "
+                "needs"
+            )
         offline = resolve_offline(offline)
         # The name becomes a part of a path and of a URL, so no other name may pass
         known_names = (
@@ -312,6 +337,7 @@ class GeoGraphNetworks:
             # A lazy load reads them later, and the caller may change its lists
             None if bbox is None else tuple(bbox),
             node_modes_cut_by_bbox and tuple(node_modes_cut_by_bbox),
+            load_zones_when_needed,
         )
         return LazyGeoGraph(load_now) if lazy else load_now()
 
