@@ -50,7 +50,8 @@ The keys of the index:
 
 - `metadata`: the header of the network file;
 - `class_ids_of_node_modes`: for each node mode, the ids of the classes of the edges that
-  the reduced graphs of its zones contract;
+  the reduced graphs of its zones contract. The class id of a contracted edge is the
+  count of the classes, plus the id of its node mode;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph",
   "shapes" or "reduced"), its `name`, the `typecode` of its values (as in the
   Python module `array`), the `entity` ("node", "edge", "shape_point", "kept_node" or
@@ -111,7 +112,7 @@ MAGIC = b"SCGZONE1"
 PREAMBLE_BYTES = 48
 # The side, in cells of the Hilbert curve, of the smallest square that a search of zones
 # reads: about 5 km by 2.5 km at the equator. A zone of streets has a similar size.
-SIDE_OF_SMALLEST_SQUARE = 8
+SIDE_OF_SMALLEST_SQUARE_FOR_ZONES = 8
 # A reader refuses a longer index, before and after its decompression. The JSON takes about
 # 500 bytes for each zone, so this length allows a network of a billion nodes.
 MAX_INDEX_BYTES = 64 * 1024 * 1024
@@ -125,9 +126,9 @@ def write_zones_file(
 ) -> str:
     """Write the zones file of a network. The module docstring gives its format.
 
-    The function maps the network file and holds one zone in memory at a time. It
-    writes the blocks to a temporary file first, because the index comes before the
-    blocks and holds their digests. It runs on a little-endian computer: the blocks are
+    The function maps the network file. It holds one zone and all the reduced graphs in
+    memory. It writes the blocks to a temporary file first, because the index comes
+    before the blocks and holds their digests. It runs on a little-endian computer: the blocks are
     copies of the mapped values.
 
     Args:
@@ -266,15 +267,8 @@ def _reduce_zones(arrays, zones, metadata):
     """The reduced graph of each zone, and the ids of the classes that the contracted
     edges of each node mode stand for. The row of a zone gets the two counts of its
     reduced graph."""
-    first_node_ids = list(
-        accumulate((zone["node_count"] for zone in zones), initial=0)
-    )
+    first_node_ids = list_first_node_ids(zones)
     is_border_node = find_border_nodes(arrays, first_node_ids)
-    edge_count = len(arrays["edge_destination_node_ids"])
-    arrays = {
-        "edge_class_ids": bytes([network_file.NO_CLASS_ID]) * edge_count,
-        **arrays,  # a network without classes has no such array
-    }
     reduced_graphs = []
     class_ids_of_node_modes = [set() for _ in metadata["node_modes"]]
     for zone, first, end in zip(zones, first_node_ids, first_node_ids[1:]):
@@ -283,13 +277,19 @@ def _reduce_zones(arrays, zones, metadata):
             arrays,
             range(first, end),
             is_border_node,
-            len(metadata.get("classes", ())) + node_mode_id,
+            len(metadata["classes"]) + node_mode_id,
         )
         zone["kept_node_count"] = len(reduced_graph["kept_node_ids"])
         zone["kept_edge_count"] = len(reduced_graph["metric_length"])
         reduced_graphs.append(reduced_graph)
         class_ids_of_node_modes[node_mode_id] |= class_ids
     return reduced_graphs, list(map(sorted, class_ids_of_node_modes))
+
+
+def list_first_node_ids(zones: list[dict]) -> list[int]:
+    """Return the id of the first node of each zone, then the count of the nodes of the
+    network. `zones` holds the rows of the index."""
+    return list(accumulate((zone["node_count"] for zone in zones), initial=0))
 
 
 def _list_arrays_of_block(index, block_name):
@@ -397,7 +397,7 @@ def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
     # their precision. So this search does too
     curve_ranges = find_curve_ranges_that_cover(
         list(map(round_to_stored_degrees, bbox)),
-        SIDE_OF_SMALLEST_SQUARE,
+        SIDE_OF_SMALLEST_SQUARE_FOR_ZONES,
     )
     starts = [start for start, _ in curve_ranges]
     zone_ids = set()

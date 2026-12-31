@@ -47,13 +47,13 @@ import logging
 from array import array
 from bisect import bisect_right
 from collections.abc import Sequence
-from itertools import accumulate, chain
+from itertools import chain
 from math import cos, inf, radians
 from operator import le
 from typing import TYPE_CHECKING
 
 from scgraph.geometry.coordinates import read_query_point
-from scgraph.geometry.distances import haversine
+from scgraph.geometry.distances import MAX_KM_ON_THE_EARTH, haversine
 from scgraph.infrastructure.build_lock import BuildLock, run_under_build_lock
 from scgraph.infrastructure.read_only_values import ReadOnlyList
 from scgraph.infrastructure.step_logs import log_step
@@ -67,7 +67,10 @@ from scgraph.network_assembly.zone_joining import (
     get_name_of_contracted_edges,
     join_zones,
 )
-from scgraph.network_model.network_zones import find_zones_near_bbox
+from scgraph.network_model.network_zones import (
+    find_zones_near_bbox,
+    list_first_node_ids,
+)
 from scgraph.network_model.node_modes import (
     ROAD_NODE_MODE,
     list_node_mode_names,
@@ -82,8 +85,6 @@ logger = logging.getLogger(__name__)
 
 # The first search of the closest node of a point reads the zones within this distance
 _FIRST_KM_AROUND_A_POINT = 0.1
-# No two points of the globe are farther from each other
-_HALF_TURN_KM = 20_100
 _KM_PER_DEGREE = 111  # a little less than the shortest degree of latitude
 # The arguments of `GeoGraph.create_metric` from which `_add_weights_of_contracted_edges`
 # finds a lower bound of the weight of a contracted edge. With any other argument, a
@@ -140,11 +141,7 @@ class GeoGraphByZones:
             ReadOnlyList(row["name"] for row in index["metadata"].get(key, ()))
             for key in ("node_modes", "classes", "travel_profiles")
         )
-        self._first_node_ids = list(
-            accumulate(
-                (zone["node_count"] for zone in index["zones"]), initial=0
-            )
-        )
+        self._first_node_ids = list_first_node_ids(index["zones"])
         # The arguments of `create_metric` for each metric, by name
         self._arguments_of_metrics = {}
         # The object always reads the hubs. They take few zones, and a metric may add a
@@ -397,7 +394,7 @@ class GeoGraphByZones:
             ]
             if all(map(le, closest_kms, km_around_points)):
                 return
-            if max(km_around_points) > _HALF_TURN_KM:
+            if max(km_around_points) > MAX_KM_ON_THE_EARTH:
                 raise ValueError(
                     f"No node of the node modes {node_modes} is open to the travel "
                     f"profile {travel_profile!r}"
