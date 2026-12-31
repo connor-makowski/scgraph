@@ -1352,7 +1352,8 @@ def _add_node_to_random_points(tmp_path):
     return network
 
 
-@pytest.mark.parametrize("bbox", BOXES)
+# Fiji, across longitude 180, and Europe. The next test takes the other boxes.
+@pytest.mark.parametrize("bbox", [BOXES[1], (36, -10, 60, 30)])
 def test_a_part_of_a_bbox_holds_the_same_nodes_as_a_test_of_every_node(bbox):
     network = _build_random_points()
 
@@ -1395,6 +1396,28 @@ def test_get_nodes_gives_the_nodes_of_a_bbox_in_the_order_of_their_ids(
     assert ids_by_box == [
         _list_ids_of_roads_inside(points, bbox) for bbox in boxes
     ]
+
+
+@pytest.mark.parametrize(
+    "list_nodes",
+    [
+        lambda network, bbox: network.get_nodes(bbox=bbox),
+        lambda network, bbox: network.select(
+            bbox=bbox, min_node_count_of_component=0
+        ).nodes,
+    ],
+    ids=["get_nodes", "select"],
+)
+def test_a_bbox_takes_the_precision_of_the_points_of_a_file(
+    list_nodes, tmp_path
+):
+    network = _load_random_points(tmp_path)
+    # The file stores this latitude as that of the first node
+    latitude = network.nodes[0][0] + 4e-8
+
+    nodes = list_nodes(network, (latitude, -math.inf, latitude, math.inf))
+
+    assert len(nodes) == 1
 
 
 def test_a_part_without_roads_has_no_travel_profile(tmp_path):

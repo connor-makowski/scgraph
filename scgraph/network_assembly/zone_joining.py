@@ -43,11 +43,12 @@ from array import array
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from itertools import accumulate, chain, count, repeat
+from itertools import chain, count, repeat
 from operator import add
 
 from scgraph.network_assembly.network_selection import select_nodes_and_edges
 from scgraph.network_model import network_file
+from scgraph.network_model.network_zones import list_first_node_ids
 
 
 def join_zones(
@@ -73,9 +74,7 @@ def join_zones(
         `(arrays, metadata)`, as `network_selection.select_part` takes them.
     """
     zones = index["zones"]
-    first_node_ids = list(
-        accumulate((zone["node_count"] for zone in zones), initial=0)
-    )
+    first_node_ids = list_first_node_ids(zones)
     # What to add to the id of a node of each zone, or None for an absent zone
     shift_of_each_zone = [None] * len(zones)
     node_count, node_count_of_each_mode = 0, Counter()
@@ -85,11 +84,10 @@ def join_zones(
         node_count += zone["node_count"]
         node_count_of_each_mode[zone["node_mode_id"]] += zone["node_count"]
     metadata = dict(index["metadata"])
-    if "node_modes" in metadata:
-        metadata["node_modes"] = [
-            {**row, "node_count": node_count_of_each_mode[node_mode_id]}
-            for node_mode_id, row in enumerate(metadata["node_modes"])
-        ]
+    metadata["node_modes"] = [
+        {**row, "node_count": node_count_of_each_mode[node_mode_id]}
+        for node_mode_id, row in enumerate(metadata["node_modes"])
+    ]
     # The new id of each node of a reduced graph, by its id in the whole network
     ids_of_kept_nodes = {}
     first_kept_node_id = node_count
@@ -179,16 +177,17 @@ def get_name_of_contracted_edges(node_mode: str) -> str:
 def _add_missing_arrays(reduced_graph, joined):
     """The arrays of `joined` for a reduced graph. An array that the reduced graph does
     not have holds zeros."""
-    value_counts = {
+    entity_counts = {
         "node": len(reduced_graph["kept_node_ids"]),
         "edge": len(reduced_graph["metric_length"]),
         "shape_point": 0,
     }
     arrays = {}
     for name, values in joined.items():
-        value_count = value_counts[network_file.get_array_format(name).entity]
-        if name in network_file.POINT_ARRAYS:
-            value_count *= 2
+        array_format = network_file.get_array_format(name)
+        value_count = (
+            array_format.value_count * entity_counts[array_format.entity]
+        )
         arrays[name] = array(
             values.typecode, reduced_graph.get(name) or repeat(0, value_count)
         )

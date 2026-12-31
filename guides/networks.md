@@ -83,7 +83,7 @@ The **node mode** of a node is the kind of place where the node is: `road`, `rai
 | The network release does not have the network | Raises `FileNotFoundError` |
 | `offline=True`, and the cache does not have the file | Raises `FileNotFoundError` |
 
-After a failed download, the cache is as it was before the call. You can make the call again.
+After a failed download, you can make the call again. The cache keeps no damaged file.
 
 ### Loading the Same Network Again
 
@@ -104,7 +104,7 @@ europe = GeoGraph.load_geograph("europe", network_release=tag, content_sha256=di
 
 **Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The table `scgraph/pipelines/steps/sea_lane_corrections.csv` of the package also comes from Eurostat SeaRoute, under the EUPL 1.2. The flights table is under CC BY 4.0.
 
-A result that uses a released network cites the credit line of the file, `info["attribution"]` above. The header of the file lists each source with its license (`info["sources"]`).
+A result that uses a released network cites the credit line of the file, `info["attribution"]` above. The header of the file lists each source with its license (`info["sources"]`). An area and a network whose zones load when needed have no file: cite the `credit` and the `license` of each source of `europe.metadata["sources"]`.
 
 A **pipeline** is a Python module that builds one network from its sources. The guide [Network Pipelines](https://github.com/connor-makowski/scgraph/blob/main/scgraph/pipelines/README.md) explains how these networks are built, checked and published.
 
@@ -294,10 +294,10 @@ europe = GeoGraph.load_geograph("europe", load_zones_when_needed=True)
 route = europe.get_route((45.76, 4.84), (52.52, 13.40))  # Lyon to Berlin
 ```
 
-- The first route also downloads the reduced graphs of the network. A **reduced graph** holds few nodes, and lets a search cross the zones that are not loaded.
+- The first route also downloads a small graph of the network, which lets a search cross the zones that are not loaded.
 - The object answers `get_route` with the snap type `closest`, and `create_metric` with weights per km, weights at the hubs and sums of metrics. For anything else, such as a weight matrix, load an area or the whole network.
 - A route that needs new zones takes longer than a route on a loaded network, because the object builds its graph again. For many routes in one region, choose `bbox`.
-- When the network release has no zones file, or when the cache holds the whole network file, the call returns the `GeoGraph` of the whole network.
+- The call always returns a `GeoGraphByZones`, also when the cache holds the whole network file. When the network release has no zones file, it raises `FileNotFoundError`. Load an area or the whole network instead.
 
 **The hubs of a part of some classes.** A port, an airport or a rail terminal often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport. The connectors, the sea lanes, the flights and the railways have classes too. So start from `network.classes`, and leave out the roads that you do not want, as in the example below. A list of road classes alone cuts the hubs from the roads, and `select` gives a warning when `road_connector` is missing. To keep the roads without the hubs, add `node_modes=["road"]`.
 

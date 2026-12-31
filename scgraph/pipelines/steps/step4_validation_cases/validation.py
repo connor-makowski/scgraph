@@ -1003,7 +1003,7 @@ def validate_network(
         selection = metadata.get("selection")
         if selection is not None and "parent_content_sha256" not in selection:
             raise ValueError(
-                "This geograph is a part from select(): pass `cases` to "
+                "This geograph is a part of a network: pass `cases` to "
                 "validate_network"
             )
         try:

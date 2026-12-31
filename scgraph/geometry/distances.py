@@ -14,6 +14,8 @@ units_per_km = {"km": 1, "m": 1000, "mi": 1 / 1.609344, "ft": 1000 / 0.3048}
 # The radius of the earth in each unit, for `haversine` and `cheap_ruler`: 6371
 # km times the length of 1 km in the unit, from the table above
 earth_radius = {unit: 6371 * length for unit, length in units_per_km.items()}
+# The largest distance between two points of the earth: half its circumference
+MAX_KM_ON_THE_EARTH = 20038
 radians_per_degree = pi / 180  # radians per degree
 cheap_e2 = (1 / 298.257223563) * (2 - (1 / 298.257223563))
 

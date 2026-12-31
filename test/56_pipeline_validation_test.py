@@ -777,7 +777,7 @@ def test_validate_network_without_cases_refuses_a_part_from_select():
     }
     part = network.select(node_modes=["road"], min_node_count_of_component=0)
 
-    with pytest.raises(ValueError, match="part from select"):
+    with pytest.raises(ValueError, match="part of a network"):
         validate_network(part)
 
 

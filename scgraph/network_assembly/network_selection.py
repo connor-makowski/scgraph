@@ -129,24 +129,25 @@ import warnings
 from array import array
 from bisect import bisect_left
 from collections.abc import Iterable, Iterator, Sequence
+from functools import partial
 from itertools import compress, repeat
 from math import isnan
 from operator import add, and_
 
 from scgraph.geometry.coordinates import (
-    decode_coordinate,
-    encode_coordinate,
     get_units_per_degree,
+    round_to_stored_degrees,
 )
 from scgraph.geometry.hilbert import (
     find_curve_ranges_that_cover,
-    hilbert_key,
+    get_key_of_node,
 )
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
 from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.paths_to_hubs_and_ferries import (
+    flag_all,
     keep_paths_to_hubs_and_ferries,
 )
 from scgraph.network_model import network_file
@@ -356,10 +357,7 @@ def select_part(
             is_edge_kept = (
                 is_open
                 if is_edge_kept is None
-                # As one large integer, an array of flags takes one `&`
-                else (
-                    int.from_bytes(is_edge_kept) & int.from_bytes(is_open)
-                ).to_bytes(len(is_open))
+                else flag_all(is_edge_kept, is_open)
             )
         travel_profile_count = len(travel_profile_table or ())
         if is_class_kept is not None:
@@ -481,15 +479,9 @@ def _flag_nodes_by_node_mode_and_bbox(
     )
     if bbox is None:
         return is_node_kept
-    node_points = part["node_points"]
-    # The bbox takes the precision of the points: int32 points are in units of 1e-7 degree
-    if get_units_per_degree(node_points) != 1:
-        bbox = [
-            decode_coordinate(encode_coordinate(degrees)) for degrees in bbox
-        ]
     is_node_mode_searched = list(map(and_, is_node_mode_kept, is_node_mode_cut))
     for node_id in find_nodes_inside_bbox(
-        node_points, node_mode_ids, is_node_mode_searched, bbox
+        part["node_points"], node_mode_ids, is_node_mode_searched, bbox
     ):
         is_node_kept[node_id] = 1
     return is_node_kept
@@ -514,13 +506,16 @@ def find_nodes_inside_bbox(
     node_points = memoryview(node_points)
     latitudes, longitudes = node_points[0::2], node_points[1::2]
     units_per_degree = get_units_per_degree(node_points)
+    # The bbox takes the precision of the points
+    if units_per_degree != 1:
+        bbox = list(map(round_to_stored_degrees, bbox))
     curve_ranges = find_curve_ranges_that_cover(bbox)
     first_id = 0
     for node_mode_id, is_searched in enumerate(is_node_mode_searched):
         end_id = first_id + node_mode_ids.count(node_mode_id)
         if is_searched:
             for node_ids in _find_node_ranges(
-                latitudes, longitudes, range(first_id, end_id), curve_ranges
+                node_points, range(first_id, end_id), curve_ranges
             ):
                 for node_id in node_ids:
                     if is_inside_bbox(
@@ -532,18 +527,11 @@ def find_nodes_inside_bbox(
         first_id = end_id
 
 
-def _find_node_ranges(latitudes, longitudes, node_ids, curve_ranges):
+def _find_node_ranges(node_points, node_ids, curve_ranges):
     """The ranges of the nodes of `node_ids` whose points are in one of
     `curve_ranges`. `node_ids` is the range of the ids of one node mode, whose nodes
     are in the order of the Hilbert curve."""
-    units_per_degree = get_units_per_degree(latitudes)
-
-    def find_position(node_id):
-        return hilbert_key(
-            latitudes[node_id] / units_per_degree,
-            longitudes[node_id] / units_per_degree,
-        )
-
+    find_position = partial(get_key_of_node, node_points)
     for first_position, end_position in curve_ranges:
         first = bisect_left(node_ids, first_position, key=find_position)
         end = bisect_left(node_ids, end_position, first, key=find_position)
@@ -749,7 +737,7 @@ def select_nodes_and_edges(
             selected[name] = _take_runs(
                 arrays[name],
                 runs,
-                2 if name in network_file.POINT_ARRAYS else 1,
+                network_file.get_array_format(name).value_count,
             )
     if edges_with_dropped_reverse_edge:
         _copy_shapes_of_dropped_reverse_edges(

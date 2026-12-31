@@ -118,7 +118,10 @@ from scgraph.geometry.coordinates import (
     encode_coordinate,
     get_units_per_degree,
 )
-from scgraph.geometry.distances import get_units_per_km
+from scgraph.geometry.distances import (
+    MAX_KM_ON_THE_EARTH,
+    get_units_per_km,
+)
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.network_assembly import assembly
@@ -165,8 +168,6 @@ HUB_NODE_MODES = tuple(NODE_MODES_JOINED_BY_HUB)
 MAX_KM_OF_LAND_CONNECTOR = {ROAD_NODE_MODE: 20, "rail": 10}
 # A land connector weighs this many times its straight line, because a real road bends
 CIRCUITY = 1.2
-# Half the circumference of the Earth, in km: every node is within this distance
-_MAX_KM_ON_THE_EARTH = 20038
 
 
 class LandConnectorSearch:
@@ -859,7 +860,7 @@ def _find_closest_node(near_nodes, point):
     """`(node id, km)` of the node closest to a point, at any distance, or None for
     a network without nodes. A search within a small distance is fast, so the
     distance grows until a node is found."""
-    for max_km in (10, 1000, _MAX_KM_ON_THE_EARTH):
+    for max_km in (10, 1000, MAX_KM_ON_THE_EARTH):
         km, node_id = near_nodes.find_closest(point, max_km)
         if node_id is not None:
             return node_id, km
