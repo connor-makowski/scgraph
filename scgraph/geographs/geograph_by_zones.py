@@ -110,8 +110,9 @@ class GeoGraphByZones:
     `load_geograph(name)`: these calls return a `GeoGraph`.
 
     The attributes `classes`, `node_modes` and `travel_profiles` give the names that the
-    arguments of these two methods take, as those of a `GeoGraph`. `metadata` is the header
-    of the network file, read-only. Its `sources` give the credits to cite with a route.
+    arguments of these two methods take, as those of a `GeoGraph`. `metadata` is the
+    header of the network file, read-only. Its `sources` give the credits to cite with a
+    route.
 
     Give `metric` and `travel_profile` to each call of `get_route` that needs them. The
     object has no `default_metric` and no `default_travel_profile` to set.
