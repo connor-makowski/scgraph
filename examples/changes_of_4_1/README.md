@@ -11,6 +11,7 @@ Each notebook shows one problem, the same example on scgraph 4.0.0 and on the br
 | [pr_587_climb_on_flat_ground.ipynb](pr_587_climb_on_flat_ground.ipynb) | A street on flat ground climbs less, and some short steep streets are missed |
 | [pr_588_hours_from_speed_limits.ipynb](pr_588_hours_from_speed_limits.ipynb) | The hours of a car, a truck and a bike come from the speed limits (#588), also in the built network of a region (#591) |
 | [pr_589_sea_lanes_around_the_land.ipynb](pr_589_sea_lanes_around_the_land.ipynb) | The sea lanes go around the land, and the build stops when the source of the lanes changes |
+| [pr_594_faster_select.ipynb](pr_594_faster_select.ipynb) | `select` and `get_nodes` give the same result sooner (#594, #595), and `select` warns when the classes cut the ports from the roads (#596) |
 | [pr_598_hubs_without_a_round_trip.ipynb](pr_598_hubs_without_a_round_trip.ipynb) | Of the 13 ports, airports and stations without a round trip by road, ten should get one at the next build (#598, #599), and three keep a known fault |
 
 ## Order of the merges
