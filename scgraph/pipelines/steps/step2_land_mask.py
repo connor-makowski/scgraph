@@ -55,7 +55,7 @@ import math
 import tempfile
 from array import array
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from heapq import heappop, heappush
 
 from scgraph.geometry.distances import haversine
@@ -305,6 +305,29 @@ class LandMask:
         cell = self.get_cell(latitude, longitude)
         return cell is None or bool(_is_land(self.bits, cell))
 
+    def find_water_cells_near(
+        self,
+        point: Sequence[float],
+        max_km: float,
+        targets: Sequence[int] = (),
+    ) -> Iterator[tuple[float, int]]:
+        """Yield `(km, cell)` for each cell that is water, or one of the sorted cells
+        `targets`, and whose centre is within `max_km` of `point`."""
+        row = math.floor((point[0] - self.south) / self.size)
+        column = math.floor((point[1] - self.west) / self.size)
+        rows = 1 + int(max_km / self.north_km)
+        for r in range(max(0, row - rows), min(self.height, row + rows + 1)):
+            columns = 1 + int(max_km / self.east_km[r])
+            for c in range(column - columns, column + columns + 1):
+                cell = r * self.width + c % self.width
+                if (self.wrap or 0 <= c < self.width) and (
+                    not _is_land(self.bits, cell)
+                    or _contains_cell(targets, cell)
+                ):
+                    km = haversine(point, self.get_cell_centre(cell))
+                    if km <= max_km:
+                        yield km, cell
+
     def find_water_path(
         self,
         start: Sequence[float],
@@ -324,23 +347,13 @@ class LandMask:
             `(km, points)`: the length of the path, with the leg from `start` to the first
             cell, and the centres of its cells. None when there is no such path.
         """
-        cell = self.get_cell(*start)
-        if cell is None:
+        if self.get_cell(*start) is None:
             return None
-        row, column = divmod(cell, self.width)
-        reach = 1 + int(start_on_land_km / self.east_km[row])  # east <= north
+        km = min(start_on_land_km, max_km)
         first = min(
-            (
-                (haversine(start, self.get_cell_centre(c)), c)
-                for r in range(row - reach, row + reach + 1)
-                for j in range(column - reach, column + reach + 1)
-                if 0 <= r < self.height and (self.wrap or 0 <= j < self.width)
-                for c in [r * self.width + j % self.width]
-                if not _is_land(self.bits, c) or _contains_cell(targets, c)
-            ),
-            default=(math.inf, None),
+            self.find_water_cells_near(start, km, targets), default=None
         )
-        if first[0] > min(start_on_land_km, max_km):
+        if first is None:
             return None
         found = find_water_path_cells(
             self.bits, self.width, self.height, self.wrap, first[1], targets,

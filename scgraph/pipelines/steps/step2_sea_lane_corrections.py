@@ -179,25 +179,6 @@ def list_points_along(
     return points
 
 
-def _is_far_from_water(land_mask, point):
-    """Return True when no water cell has its centre within MAX_KM_FROM_WATER."""
-    size, width = land_mask.size, land_mask.width
-    row = math.floor((point[0] - land_mask.south) / size)
-    column = math.floor((point[1] - land_mask.west) / size)
-    rows = 1 + int(MAX_KM_FROM_WATER / land_mask.north_km)
-    for r in range(max(0, row - rows), min(land_mask.height, row + rows + 1)):
-        columns = 1 + int(MAX_KM_FROM_WATER / land_mask.east_km[r])
-        for c in range(column - columns, column + columns + 1):
-            if not (land_mask.wrap or 0 <= c < width):
-                continue
-            centre = land_mask.get_cell_centre(r * width + c % width)
-            if haversine(
-                point, centre
-            ) <= MAX_KM_FROM_WATER and not land_mask.is_on_land(*centre):
-                return False
-    return True
-
-
 def find_land_between(
     land_mask: "LandMask", start: Sequence[float], end: Sequence[float]
 ) -> list[tuple[float, float]]:
@@ -219,5 +200,5 @@ def find_land_between(
         for before, after in zip(at_sea, at_sea[1:])
         if after - before > shortest
         for point in points[before + 1 : after]
-        if _is_far_from_water(land_mask, point)
+        if not any(land_mask.find_water_cells_near(point, MAX_KM_FROM_WATER))
     ]
