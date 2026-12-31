@@ -99,6 +99,7 @@ def get_hilbert_order(
 
 def find_curve_ranges_that_cover(
     bbox: Sequence[float],
+    side_of_smallest_square: int = SIDE_OF_SMALLEST_SQUARE,
 ) -> list[tuple[int, int]]:
     """Return the ranges of positions on the Hilbert curve that hold every point of a
     bbox.
@@ -106,6 +107,9 @@ def find_curve_ranges_that_cover(
     Args:
         bbox: `(south, west, north, east)`, in degrees. A west larger than the east
             crosses longitude 180.
+        side_of_smallest_square: The side, in cells, of the smallest square that the
+            search cuts. It is a power of 2. A smaller side gives ranges closer to the
+            bbox, and more of them.
 
     Returns:
         The ranges, as `(first position, position after the last one)`. They rise, and
@@ -144,7 +148,7 @@ def find_curve_ranges_that_cover(
             and first_y <= y
             and y + side - 1 <= last_y
         )
-        if is_inside or side == SIDE_OF_SMALLEST_SQUARE:
+        if is_inside or side == side_of_smallest_square:
             # The position of one cell of the square gives the range of the square
             position = hilbert_key(
                 (y + 0.5) / side_of_grid * 180.0 - 90.0,
