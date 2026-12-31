@@ -20,9 +20,9 @@ streets, and built box by box.
 
 HOW IT IS BUILT
 
-The whole network does not fit in the memory of one computer of a public runner. So each
-command below is one job, and `GeoGraph.build_geograph` does not build this network. The jobs
-use the same folder:
+The whole network does not fit in the memory of one machine of GitHub. So each command below
+is one job, and `GeoGraph.build_geograph` does not build this network. The jobs use the same
+folder:
 
     python -m scgraph.pipelines.osm_world_streets copy-ways FOLDER
     python -m scgraph.pipelines.osm_world_streets build-region FOLDER 18
@@ -195,6 +195,9 @@ def main() -> None:
         help="the boxes of the merge, with commas between them (default: all)",
     )
     args = parser.parse_args()
+    unknown = {args.region, *args.regions} - {None, *read_boxes()}
+    if unknown:
+        parser.error(f"unknown box: {', '.join(sorted(unknown))}")
     if (args.job == "build-region") != (args.region in args.regions):
         parser.error(f"build-region takes one of the boxes {args.regions}")
     logging.basicConfig(level=logging.DEBUG)  # the time of each step
