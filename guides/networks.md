@@ -9,6 +9,7 @@ This guide shows three ways to get a network: load one that scgraph publishes, b
 | You have | Call | Section |
 |---|---|---|
 | The name of a released network | `GeoGraph.load_geograph(name)` | [Released Networks](#released-networks) |
+| The name of a released network, and you need one area of it | `GeoGraph.load_geograph(name, bbox=...)` | [Selecting a Part of a Network](#selecting-a-part-of-a-network) |
 | One region or several, and you need their current data | `GeoGraph.build_geograph(name, regions=[...])` | [Building Networks from Their Sources](#building-networks-from-their-sources) |
 | A network that is too large, and you need a part of it | `geograph.select(bbox=..., node_modes=...)` | [Selecting a Part of a Network](#selecting-a-part-of-a-network) |
 | Several geographs, such as the streets of two cities and the sea lanes between them | `GeoGraph.join(geographs)` | [Joining Networks](#joining-networks) |
@@ -266,6 +267,17 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 | `travel_profiles` | The edges that one of these travel profiles may take ([*The Travel Profiles*](#the-travel-profiles) below) |
 
 The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
+
+**An area of a released network.** `load_geograph` takes `bbox` and `node_modes_cut_by_bbox`, with the same meaning. It returns the same geograph as `load_geograph(name).select(...)` with these two arguments:
+
+```py
+# The roads, the railways and the hubs around Paris
+paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
+```
+
+- The first call still downloads the whole network file. The cache keeps it, and a later call for another area makes no request.
+- The call reads the area from the file, without a geograph of the whole network. For a small area of a large network, it takes less time and less memory than a load and a `select`. For an area that holds most of the network, the difference is small.
+- The other arguments of `select` apply to the result: `paris_area.select(travel_profiles=["car"])`.
 
 **The hubs of a part of some classes.** A port, an airport or a rail terminal often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport. The connectors, the sea lanes, the flights and the railways have classes too. So start from `network.classes`, and leave out the roads that you do not want, as in the example below. A list of road classes alone cuts the hubs from the roads, and `select` gives a warning when `road_connector` is missing. To keep the roads without the hubs, add `node_modes=["road"]`.
 

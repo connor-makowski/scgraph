@@ -139,6 +139,63 @@ def test_the_default_network_release_is_the_pinned_one(world_sea):
     assert round(route["length"], 3) == 19264.189
 
 
+# The bbox of the Mediterranean Sea: (south, west, north, east)
+MEDITERRANEAN = (30, -6, 46, 36.5)
+
+
+def _read_digest(geograph, folder):
+    """The digest of the nodes, the edges and the header of a geograph."""
+    file = str(folder / "geograph.scgraph")
+    geograph.save_as_scgraph(file)
+    return GeoGraph.get_scgraph_info(file)["content_sha256"]
+
+
+@pytest.mark.parametrize("node_modes_cut_by_bbox", [None, ["port"]])
+def test_an_area_is_the_part_that_select_gives_with_the_same_arguments(
+    world_sea, tmp_path, node_modes_cut_by_bbox
+):
+    area = GeoGraph.load_geograph(
+        "world_sea",
+        load_shapes=False,
+        bbox=MEDITERRANEAN,
+        node_modes_cut_by_bbox=node_modes_cut_by_bbox,
+    )
+
+    part = world_sea.select(
+        bbox=MEDITERRANEAN, node_modes_cut_by_bbox=node_modes_cut_by_bbox
+    )
+    assert _read_digest(area, tmp_path) == _read_digest(part, tmp_path)
+
+
+def test_an_area_of_a_network_of_3_6_0_is_the_part_that_select_gives(
+    marnet, tmp_path
+):
+    area = GeoGraph.load_geograph("marnet", bbox=MEDITERRANEAN)
+
+    part = marnet.select(bbox=MEDITERRANEAN)
+    assert _read_digest(area, tmp_path) == _read_digest(part, tmp_path)
+
+
+# A lazy load reads the network at its first use, and still refuses the
+# arguments at the call.
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"bbox": (46, -6, 30, 36.5)},  # the south is above the north
+        {"node_modes_cut_by_bbox": ["port"]},  # no bbox
+    ],
+)
+def test_the_arguments_of_an_area_are_refused_before_any_download(
+    releases, cache, arguments
+):
+    with pytest.raises(ValueError, match="bbox"):
+        GeoGraph.load_geograph(
+            "europe", cache_dir=str(cache), lazy=True, **arguments
+        )
+
+    assert releases.requested == []
+
+
 def test_list_geographs_lists_the_networks_of_the_pinned_network_release(
     world_sea,
 ):

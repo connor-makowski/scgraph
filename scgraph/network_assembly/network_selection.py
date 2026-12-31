@@ -116,13 +116,15 @@ WHAT THE HEADER OF A PART RECORDS
   of the connectors uses Natural Earth;
 - `selection`: the `node_modes`, the `classes`, the `bbox`, the
   `node_modes_cut_by_bbox` and the `min_node_count_of_component` of the call, and
-  the `travel_profiles` when the call gives them. The selection of a part of a part
+  the `travel_profiles` when the call gives them. For a network of a file, it also
+  gives `parent_file_name`, the name of this file. The selection of a part of a part
   records the last selection only;
 - the other keys of the header of the network, except `description`. The description
   of a network names things that the part may not hold.
 """
 
 import logging
+import os
 import warnings
 from array import array
 from bisect import bisect_left
@@ -191,6 +193,31 @@ def check_bbox(bbox: Sequence[float]) -> None:
         )
 
 
+def check_bbox_and_node_modes_cut_by_bbox(
+    bbox: Sequence[float] | None, node_modes_cut_by_bbox: list[str] | None
+) -> None:
+    """Refuse the errors of these two arguments that no network is needed to find.
+
+    Args:
+        bbox: `(south, west, north, east)`, in degrees, or None.
+        node_modes_cut_by_bbox: The names of the node modes that the bbox cuts, or
+            None.
+
+    Raises:
+        TypeError: `node_modes_cut_by_bbox` is a string.
+        ValueError: The bbox is not valid (`check_bbox`), or
+            `node_modes_cut_by_bbox` is given without a bbox.
+    """
+    check_is_not_string(node_modes_cut_by_bbox, "node_modes_cut_by_bbox")
+    if bbox is not None:
+        check_bbox(bbox)
+    elif node_modes_cut_by_bbox is not None:
+        raise ValueError(
+            "node_modes_cut_by_bbox names the node modes that a bbox cuts: pass a "
+            "bbox with it"
+        )
+
+
 def is_inside_bbox(
     latitude: float, longitude: float, bbox: Sequence[float]
 ) -> bool:
@@ -222,6 +249,7 @@ def select_part(
         MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART
     ),
     travel_profiles: list[str] | None = None,
+    parent_file: str | os.PathLike | None = None,
 ) -> tuple[dict[str, array | memoryview], dict]:
     """Return the network arrays and the header of a part of a network. The module
     docstring gives the steps.
@@ -244,6 +272,8 @@ def select_part(
             node and every edge.
         travel_profiles: The names of the travel profiles to keep. None keeps every
             travel profile.
+        parent_file: The network file that the arrays come from. The header of the
+            part records its name. None for a network that no file holds.
 
     Returns:
         `(arrays, metadata)` of the part, as `network_file.write` and
@@ -269,13 +299,7 @@ def select_part(
         travel_profile_table, access_translation = select_travel_profiles(
             travel_profile_table, travel_profiles
         )
-    if bbox is not None:
-        check_bbox(bbox)
-    elif node_modes_cut_by_bbox is not None:
-        raise ValueError(
-            "node_modes_cut_by_bbox names the node modes that a bbox cuts: pass a "
-            "bbox with it"
-        )
+    check_bbox_and_node_modes_cut_by_bbox(bbox, node_modes_cut_by_bbox)
     node_count = len(arrays["node_first_edge_ids"]) - 1
     node_mode_table, node_mode_ids = network_file.read_node_mode_table_and_ids(
         metadata, node_count
@@ -418,6 +442,10 @@ def select_part(
     # without travel profiles gives, so its part has the same file
     if travel_profiles is not None:
         build_metadata["selection"]["travel_profiles"] = list(travel_profiles)
+    if parent_file is not None:
+        build_metadata["selection"]["parent_file_name"] = os.path.basename(
+            parent_file
+        )
     return part, network_file.build_header_metadata(
         build_metadata,
         node_mode_table=kept_node_mode_table,
