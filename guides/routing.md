@@ -131,7 +131,7 @@ by_truck = roads.get_route(origin=origin, destination=destination, metric="truck
 - `by_truck` takes only the roads that a truck may take. A call with `metric="truck_hours"` and `travel_profile="car"` raises a `ValueError`.
 - A `weighted_sum_of` that names `truck_hours`, such as a cost, is also a metric for the truck. A sum of the hours of a truck and of a car raises a `ValueError`, and so does a Pareto front of both.
 - A route of a car has no `truck_hours` in its `metric_weights`.
-- A metric without `travel_profile`, such as `length`, serves every vehicle.
+- A metric without `travel_profile`, such as `length`, serves every vehicle. So the name of a metric chooses no vehicle. A metric `truck_hours` that you create without `travel_profile` gives the route of the default travel profile, such as `car`.
 
 ### A Metric by Travel Profile
 
