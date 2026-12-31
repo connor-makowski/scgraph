@@ -172,17 +172,17 @@ def keep_paths_to_hubs_and_ferries(
             bytes(value == node_mode_id for value in range(256))
         )
         # The roads of any class: the edges between two road nodes, without the ferries
-        is_road = _flag_all(
+        is_road = flag_all(
             flag_edges_between_flagged_nodes(*edges, is_road_node),
             is_not_ferry,
             is_between_kept_nodes,
         )
-        if is_road == _flag_all(is_road, is_edge_kept):
+        if is_road == flag_all(is_road, is_edge_kept):
             continue  # every road is kept, so no hub and no ferry lost its road
         has_no_road_node = flag_edges_between_flagged_nodes(
             *edges, is_road_node.translate(_OPPOSITE_FLAG)
         )
-        is_kept_connector_or_ferry = _flag_all(
+        is_kept_connector_or_ferry = flag_all(
             bytes(has_no_road_node).translate(_OPPOSITE_FLAG),
             is_road.translate(_OPPOSITE_FLAG),
             is_between_kept_nodes,
@@ -200,11 +200,11 @@ def keep_paths_to_hubs_and_ferries(
                 if travel_profile_count
                 else bytes([1]) * len(is_edge_kept)
             )
-            is_open_road = _flag_all(is_road, is_open)
+            is_open_road = flag_all(is_road, is_open)
             components = _ComponentsOfRoads(
                 arrays,
                 is_open_road,
-                _flag_all(is_open_road, is_edge_kept),
+                flag_all(is_open_road, is_edge_kept),
                 MAX_KM_OF_LAND_CONNECTOR[row["name"]] * units_per_km,
                 # None keeps the largest component only
                 (
@@ -226,7 +226,7 @@ def keep_paths_to_hubs_and_ferries(
                         origin_node_ids,
                         destination_node_ids,
                         is_road_node,
-                        _flag_all(is_kept_connector_or_ferry, is_open),
+                        flag_all(is_kept_connector_or_ferry, is_open),
                     ),
                 )
             )
@@ -477,7 +477,7 @@ def _reach_nodes(
                 )
 
 
-def _flag_all(*flags: bytes) -> bytes:
+def flag_all(*flags: bytes) -> bytes:
     """One byte for each position of several arrays of flags: 1 where all have 1."""
     # As one large integer, an array takes one `&` in place of one step for each edge
     return reduce(and_, map(int.from_bytes, flags)).to_bytes(len(flags[0]))
