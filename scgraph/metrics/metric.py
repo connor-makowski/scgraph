@@ -47,6 +47,11 @@ geograph keeps its definition, and no weights. For a query by car, the weight of
 replaces each dictionary: `{"road": {"car": 0.02, "bike": 0.07}}` gives `{"road": 0.02}`.
 The `TravelProfileNetwork` of the car keeps the weights that this definition gives.
 
+A metric can also be "for" one travel profile, `Metric.travel_profile`, such as the hours
+of a truck. It has weights as any other metric. A query by this metric takes this travel
+profile (`GeoGraph._find_travel_profile_id_of_query`), and the routes of another travel
+profile leave the metric out.
+
 THE RULE: RECOMPUTABLE AND RAW METRICS
 
 A metric created by `create_metric` keeps its `MetricDefinition`: the saved
@@ -185,6 +190,9 @@ class Metric:
     travel_profile_id: int | None = None
     # True for a metric by travel profile (module docstring)
     is_by_travel_profile: bool = False
+    # The travel profile that a query by this metric takes, or None for a metric that
+    # serves every travel profile
+    travel_profile: str | None = None
 
     def get_info(self, for_header: bool = False) -> dict:
         """Return the info of the metric: what describes it, without its weights. The
@@ -193,6 +201,7 @@ class Metric:
             "name": self.name,
             "units": self.units,
             "description": self.description,
+            "travel_profile": self.travel_profile,
             "off_graph_weight_per_km": self.off_graph_weight_per_km,
         }
         if self.is_by_travel_profile and self.definition is not None:

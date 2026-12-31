@@ -51,13 +51,25 @@ class GeoGraphEdges:
         return ReadOnlyList(row["name"] for row in self.travel_profile_table)
 
     def _find_travel_profile_id_of_query(
-        self, travel_profile: str | None
+        self, travel_profile: str | None, *metrics: str | None
     ) -> int | None:
         # The id of the travel profile whose closed edges a search skips. None
         # when every edge is open to the query: the geograph has fewer than two
-        # travel profiles. A query that names no travel profile takes
-        # `default_travel_profile`.
+        # travel profiles. A query that names no travel profile takes the one of its
+        # `metrics`, else `default_travel_profile`. None stands for `default_metric`.
         travel_profiles = self.travel_profiles
+        if travel_profile is None and not metrics:
+            metrics = (None,)
+        for metric in metrics if travel_profiles else ():
+            record = self._metrics.get(metric or self.default_metric)
+            if record is None or record.travel_profile is None:
+                continue
+            if travel_profile not in (None, record.travel_profile):
+                raise ValueError(
+                    f"The metric {record.name!r} is for the travel profile "
+                    f"{record.travel_profile!r}, not for {travel_profile!r}"
+                )
+            travel_profile = record.travel_profile
         name = (
             self.default_travel_profile
             if travel_profile is None

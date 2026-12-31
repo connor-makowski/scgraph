@@ -108,19 +108,34 @@ on_foot = streets.get_route(origin=origin, destination=destination, travel_profi
 
 - The route takes only the edges that its travel profile may take, in their direction.
 - Each query point snaps to a node with an edge that leaves it and is open to the travel profile. So a query of a car snaps to a road, also when a footway is closer to the point.
-- `get_route`, `get_weight_matrix`, `get_weight_matrices`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`, and use `default_travel_profile` when it is omitted. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
+- `get_route`, `get_weight_matrix`, `get_weight_matrices`, `get_path_weight`, `get_graph_object` and `get_closest_node_id` take `travel_profile`, and use the travel profile of the metric, else `default_travel_profile`, when it is omitted. `create_contraction_hierarchy` and `create_tnr_hierarchy` take it too: the settings of a hierarchy serve every travel profile, and each travel profile has its own hierarchy.
 - `get_edges` and `get_path_edges` also take `travel_profile`. Without it, they keep every edge and leave metrics by travel profile out. With `travel_profile="bike"`, `get_edges` returns only the edges open to a bike. `get_path_edges` keeps every edge of the path, with infinity on edges closed to a bike. Both methods include the bike weights of every metric in `metric_weights`.
 - `get_pareto_routes` takes a list with the name of one travel profile: `get_pareto_routes(origin, destination, ["hours", "length"], travel_profiles=["bike"])`.
-- `geograph.default_travel_profile` is the travel profile of a query without `travel_profile`. After a load, it is `car` when the network has it. Otherwise, it is the only travel profile of the network, or None. Set it to change the default: `streets.default_travel_profile = "foot"`.
+- `geograph.default_travel_profile` is the travel profile of a query when neither the call nor the metric names one. After a load, it is `car` when the network has it. Otherwise, it is the only travel profile of the network, or None. Set it to change the default: `streets.default_travel_profile = "foot"`.
 - When the default is None on a network of two travel profiles or more, a query without `travel_profile` raises a `ValueError` that lists the travel profiles. An unknown name raises it too.
 - On a network of two travel profiles or more, the result of `get_route` gives its travel profile under the key `travel_profile`. Each route of `get_pareto_routes` gives it in a list under the key `travel_profiles`. Each road leg and each off-graph leg of a route has the key `travel_profile`.
 - An edge keeps its weight in each metric for each travel profile that may take it. So the route has the weight of the route on `select(travel_profiles=[name])`, when the two networks have the same components.
-- The first query of a travel profile builds its weights, its reduction and its snapping index. `prepare()` builds them for the default travel profile, and `prepare(travel_profiles=["car", "foot"])` builds them for these two. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md) (section 2) gives their memory.
+- The first query of a travel profile builds its weights, its reduction and its snapping index. `prepare()` builds them for the default travel profile and for the travel profile of each metric. `prepare(travel_profiles=["car", "foot"])` builds them for these two. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md) (section 2) gives their memory.
 - `graph_object` holds the edges of every travel profile. A search on it can give a route that no travel profile may take. Search `get_graph_object(travel_profile="car")` instead.
+
+### A Metric for One Travel Profile
+
+The hours of a truck say nothing of a car. Name the vehicle once, when you create the metric. Each query by this metric then takes the roads of this vehicle:
+
+```py
+roads = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "truck"])
+roads.create_metric("truck_hours", weight_per_km=1 / 50, travel_profile="truck", units="h")
+by_truck = roads.get_route(origin=origin, destination=destination, metric="truck_hours")
+```
+
+- `by_truck` takes only the roads that a truck may take. A call with `metric="truck_hours"` and `travel_profile="car"` raises a `ValueError`.
+- A `weighted_sum_of` that names `truck_hours`, such as a cost, is also a metric for the truck. A sum of the hours of a truck and of a car raises a `ValueError`, and so does a Pareto front of both.
+- A route of a car has no `truck_hours` in its `metric_weights`.
+- A metric without `travel_profile`, such as `length`, serves every vehicle.
 
 ### A Metric by Travel Profile
 
-A car and a bike do not have the same speed on a street. In `create_metric`, a weight per km may be a dictionary that gives the weight of each travel profile:
+One metric can also hold the weights of every vehicle, under one name. A car and a bike do not have the same speed on a street. In `create_metric`, a weight per km may be a dictionary that gives the weight of each travel profile:
 
 ```py
 streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "bike"])
