@@ -254,7 +254,8 @@ def test_a_derived_file_keeps_the_elevations_of_its_edges(
 
 
 # A primary road joins the nodes 0, 1, 2 and 3, with one bend between the nodes 0 and
-# 1. A residential street for walkers goes from node 1 to node 4.
+# 1. A residential street for walkers goes from node 1 to node 4. The pipeline of the
+# file cuts a road where it reaches 2 km.
 @pytest.fixture(scope="module")
 def file_with_a_street(tmp_path_factory):
     path = str(tmp_path_factory.mktemp("street") / "street.scgraph")
@@ -271,7 +272,7 @@ def file_with_a_street(tmp_path_factory):
         "shape_points": array("d", [0.001, 0.002, 0.001, 0.002]),
     }
     header = network_file.build_header_metadata(
-        pipelines.build_metadata("osm_world_multimodal", None, 1, []),
+        pipelines.build_metadata("osm_region_multimodal", None, 1, []),
         node_mode_table=[{"name": "road"}],
         node_mode_ids=bytes(5),
         metric_table=[
@@ -313,11 +314,26 @@ def test_a_crossing_that_lost_its_street_is_not_a_node_of_a_derived_file(
     assert list(arrays["metric_hours"]) == [0.75, 0.75, 1, 1]
 
 
+# The edge 0-1 has 1.25 km, and the road has 2.5 km. The header of a file has no option
+# with its default value, which is 10 km for the world network.
+@pytest.mark.parametrize(
+    "pipeline, expected",
+    [
+        (
+            {
+                "name": "osm_region_multimodal",
+                "options": {"max_km_between_nodes": 1},
+            },
+            ["0-1", "1-0", "1-3", "3-1"],
+        ),
+        ({"name": "osm_world_multimodal"}, ["0-3", "3-0"]),
+    ],
+)
 def test_a_derived_file_keeps_the_max_km_between_nodes_of_its_parent(
-    file_with_a_street, tmp_path
+    file_with_a_street, tmp_path, pipeline, expected
 ):
     arrays, metadata = network_file.read(file_with_a_street)
-    metadata["pipeline"]["options"] = {"max_km_between_nodes": 1}
+    metadata["pipeline"] |= pipeline
     parent = tmp_path / "parent.scgraph"
     network_file.write(parent, arrays, metadata)
     path = tmp_path / "road.scgraph"
@@ -326,9 +342,8 @@ def test_a_derived_file_keeps_the_max_km_between_nodes_of_its_parent(
         parent, path, classes=["primary"], min_node_count_of_component=1
     )
 
-    # The edge 0-1 has 1.25 km, so the road is cut at the crossing 1
     arrays, _ = network_file.read(path)
-    assert _name_each_edge(arrays) == ["0-1", "1-0", "1-3", "3-1"]
+    assert _name_each_edge(arrays) == expected
 
 
 def test_a_derived_road_passes_through_the_crossing_that_lost_its_street(
