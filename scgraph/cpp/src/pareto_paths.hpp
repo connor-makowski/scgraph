@@ -294,10 +294,8 @@ struct ReversedEdges;  // csr_graph.hpp
 // edges can join the same two nodes: the edge ids say which one the path takes.
 using ParetoPath = std::pair<std::vector<int32_t>, std::vector<int32_t>>;
 
-// The limits of a gap (pareto_gaps.hpp). A path of the gap has a total below the limit of each
-// of the two metrics. So its weighted sum, with one coefficient for each metric, is below the
-// weighted sum of the two limits. smallest_sums holds, for each node, the smallest weighted
-// sum of the paths from this node to a destination node.
+// The limits of a gap, and its weighted sum (pareto_gaps.hpp). smallest_sums holds the smallest
+// sum from each node to a destination node.
 struct GapLimits {
     std::array<double, 2> total_limits, coefficients;
     std::span<const double> smallest_sums;

@@ -116,7 +116,7 @@
 //
 // THE COST
 //   A query whose first label search ends costs the same as find_pareto_paths. Each other label
-//   search holds about max_search_labels labels at most, and frees them before the next one. So
+//   search makes about max_search_labels labels at most, and frees them before the next one. So
 //   max_search_labels sets the memory of the run. The part of each waiting gap takes 28 bytes for
 //   each edge.
 //   The paths of step 4 cost six runs of Dijkstra's algorithm on a part. This is much less than a

@@ -30,9 +30,10 @@ struct Gap {
 // The two totals of a path, and the path in the network
 using KnownPath = std::pair<std::array<double, 2>, ParetoPath>;
 
-// Returns the part with the edges for which is_kept(origin id, edge id, destination id) is true
+// Returns the part with the edges below the limits of a gap: is_kept(origin id, edge id,
+// destination id) is true for them
 template <typename IsKept>
-NetworkPart select_edges(const NetworkPart& part, const IsKept& is_kept) {
+NetworkPart keep_edges_below_limits(const NetworkPart& part, const IsKept& is_kept) {
     const size_t node_count = part.network_node_ids.size();
     std::vector<char> edge_is_kept(part.network_edge_ids.size(), 0);
     // The id of each node in the new part, or -1 for a node without a kept edge
@@ -189,7 +190,7 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths_gap_by_gap(
                            path_limits[id];
                 });
             };
-            NetworkPart kept_part = select_edges(part, is_below_limits);
+            NetworkPart kept_part = keep_edges_below_limits(part, is_below_limits);
             if (!kept_part.origin_node_ids.empty()) gaps.push_back({least_first_total, limits, std::move(kept_part)});
         };
         if (find_path(2).second) {
