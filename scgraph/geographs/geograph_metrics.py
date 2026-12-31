@@ -824,6 +824,7 @@ class GeoGraphMetrics:
             # and may end with a sentence on its dictionaries by travel profile
             message = str(error).partition(". A weight per km by travel")[0]
             message = message.replace("weight_per_km", "speed_kmh")
+            message = message.replace("gives no weight", "gives no speed")
             raise type(error)(
                 message.replace("weight_at_hub", "hours_at_hub")
             ) from None
