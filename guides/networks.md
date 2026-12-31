@@ -266,7 +266,7 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 | `min_node_count_of_component` | The strongly connected components of at least this number of nodes. A bbox leaves small pieces of roads at its border, and the default drops them. The roads of an island are a separate component, and the default keeps them |
 | `travel_profiles` | The edges that one of these travel profiles may take ([*The Travel Profiles*](#the-travel-profiles) below) |
 
-The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
+The part keeps the metrics, the classes, the elevations and the shapes of its edges. It leaves out a [metric for one travel profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-for-one-travel-profile) that it does not have. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
 **An area of a released network.** `load_geograph` takes `bbox` and `node_modes_cut_by_bbox`, with the same meaning. It returns the same geograph as `load_geograph(name).select(...)` with these two arguments:
 

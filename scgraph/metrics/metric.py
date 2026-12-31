@@ -27,11 +27,8 @@ HOW THE WEIGHTS ARE COMPUTED
 - From weights per km. The weight of an edge is the weight per km of its class
   times its km, plus the weight of each hub that the edge leaves or enters.
   `resolve_weights_per_km` gives its arrays to the kernel `compute_weights_from_km`.
-- From the speed limits. An edge with a known speed limit has the time of its km at
-  the speed of the vehicle, in hours, in place of its weight per km
-  (`split_lengths_into_km_and_time`). On the other roads, the weight per km is at
-  least the time of 1 km at the highest speed of the vehicle
-  (`apply_max_vehicle_speed`).
+- From speeds (`GeoGraph.create_hours_metric`): 50 km/h is a weight per km of 1 / 50.
+  `split_lengths_into_km_and_hours` gives the hours of the edges with a speed limit.
 - As a weighted sum of other metrics (`compute_weights_from_weighted_sum`).
 - From a function of the caller (`compute_weights_from_function`).
 
@@ -46,6 +43,11 @@ weight is a dictionary `{travel profile: weight}`, or when it sums such a metric
 geograph keeps its definition, and no weights. For a query by car, the weight of `car`
 replaces each dictionary: `{"road": {"car": 0.02, "bike": 0.07}}` gives `{"road": 0.02}`.
 The `TravelProfileNetwork` of the car keeps the weights that this definition gives.
+
+A metric can also be "for" one travel profile, `Metric.travel_profile`, such as the hours
+of a truck. It has weights as any other metric. A query by this metric takes this travel
+profile (`GeoGraph._find_travel_profile_id_of_query`), and the routes of another travel
+profile leave the metric out.
 
 THE RULE: RECOMPUTABLE AND RAW METRICS
 
@@ -81,7 +83,7 @@ import numbers
 from operator import mul, not_, truediv
 from typing import TYPE_CHECKING, Any
 
-from scgraph.network_model.edge_classes import FERRIES, find_edge_id
+from scgraph.network_model.edge_classes import find_edge_id
 from scgraph.network_model.network_file import NO_CLASS_ID
 from scgraph.network_model.node_modes import list_node_mode_names
 from scgraph.geometry.distances import check_units, distance_converter
@@ -107,16 +109,8 @@ ARGUMENTS_OF_DEFINITION_IN_FILE = frozenset(
         "weight_at_hub",
         "off_graph_weight_per_km",
         "weighted_sum_of",
-        "share_of_speed_limit",
-        "max_vehicle_speed_kmh",
     }
 )
-# The arguments that give the speed of a vehicle from the speed limits. For each one,
-# the largest value and the rule that an error message gives.
-ARGUMENTS_OF_VEHICLE_SPEED = {
-    "share_of_speed_limit": (1, "a number above 0 and at most 1: 0.8 is 80 %"),
-    "max_vehicle_speed_kmh": (inf, "a speed above 0, in km/h"),
-}
 
 
 @dataclass(frozen=True)
@@ -137,8 +131,9 @@ class MetricDefinition:
     off_graph_weight_per_km: float | dict | None = None
     edge_weights: dict[tuple[int, int], float | None] | None = None
     available_metrics: tuple[str, ...] | None = None
-    share_of_speed_limit: float | dict | None = None
-    max_vehicle_speed_kmh: float | dict | None = None
+    # The two arguments of `create_hours_metric` that are no weights
+    share_of_speed_limit: float | None = None
+    max_vehicle_speed_kmh: float | None = None
 
 
 @dataclass
@@ -185,6 +180,9 @@ class Metric:
     travel_profile_id: int | None = None
     # True for a metric by travel profile (module docstring)
     is_by_travel_profile: bool = False
+    # The travel profile that a query by this metric takes, or None for a metric that
+    # serves every travel profile
+    travel_profile: str | None = None
 
     def get_info(self, for_header: bool = False) -> dict:
         """Return the info of the metric: what describes it, without its weights. The
@@ -193,6 +191,7 @@ class Metric:
             "name": self.name,
             "units": self.units,
             "description": self.description,
+            "travel_profile": self.travel_profile,
             "off_graph_weight_per_km": self.off_graph_weight_per_km,
         }
         if self.is_by_travel_profile and self.definition is not None:
@@ -267,9 +266,7 @@ def resolve_definition_for_travel_profile(
     """Return the definition of the metric `name` with the weights of `travel_profile`.
 
     Raises:
-        TypeError: The value of an argument of `ARGUMENTS_OF_VEHICLE_SPEED` is no number.
         ValueError: A dictionary does not name `travel_profile`, or the network has none.
-            Or a value is out of its range.
     """
 
     def resolve(argument, weight):
@@ -305,41 +302,7 @@ def resolve_definition_for_travel_profile(
     resolved["off_graph_weight_per_km"] = resolve(
         "off_graph_weight_per_km", definition.off_graph_weight_per_km
     )
-    return replace(
-        definition,
-        **resolved,
-        **_resolve_vehicle_speed(name, definition, travel_profile),
-    )
-
-
-def _resolve_vehicle_speed(name, definition, travel_profile):
-    """Return the value of each argument of `ARGUMENTS_OF_VEHICLE_SPEED` for
-    `travel_profile`: a number or None."""
-    resolved = {}
-    for argument, (largest, rule) in ARGUMENTS_OF_VEHICLE_SPEED.items():
-        value, label = getattr(definition, argument), argument
-        # A travel profile that ignores the speed limits has no highest speed
-        has_no_share = resolved.get("share_of_speed_limit", 1) is None
-        if isinstance(value, Mapping):
-            label = f"{argument}[{travel_profile!r}]"
-            if travel_profile not in value and not has_no_share:
-                raise ValueError(
-                    f"The metric {name!r} has no {label}: give a number, or None "
-                    "for a travel profile without one"
-                )
-            value = value.get(travel_profile)
-        is_number = isinstance(value, numbers.Real) and value is not True
-        # `not <` also refuses NaN.
-        if value is not None and not (is_number and 0 < value <= largest):
-            error_type = ValueError if is_number else TypeError
-            raise error_type(f"{label} must be {rule}: got {value!r}")
-        if value is not None and has_no_share:
-            raise ValueError(
-                f"{label} needs a share_of_speed_limit, such as 1 for a vehicle "
-                "that drives at the speed limit, up to its highest speed"
-            )
-        resolved[argument] = value
-    return resolved
+    return replace(definition, **resolved)
 
 
 def copy_weights(
@@ -360,8 +323,7 @@ def copy_weights(
 def encode_definition(definition: MetricDefinition) -> dict:
     """Return the arguments of `create_metric` that a definition holds, as the JSON
     header of a network file holds them. JSON has no infinity and no key None: an infinite
-    weight is null, and the edge mode None has the key "null". A null of an argument of
-    `ARGUMENTS_OF_VEHICLE_SPEED` is None."""
+    weight is null, and the edge mode None has the key "null"."""
     return {
         argument: copy_weights(
             value,
@@ -379,8 +341,6 @@ def decode_definition(encoded_definition: dict) -> dict:
         encoded_definition,
         convert_weight=lambda weight: inf if weight is None else weight,
     )
-    for argument in definition.keys() & ARGUMENTS_OF_VEHICLE_SPEED:
-        definition[argument] = copy_weights(encoded_definition[argument])
     weight_per_km = definition.get("weight_per_km")
     if isinstance(weight_per_km, dict) and "null" in weight_per_km:
         weight_per_km[None] = weight_per_km.pop("null")
@@ -537,63 +497,30 @@ def resolve_weights_per_km(
     return class_weights_per_km, hub_weights, off_graph_weight_per_km
 
 
-def apply_max_vehicle_speed(
-    class_weights_per_km: array,
-    class_table: list[dict],
-    definition: MetricDefinition,
-) -> array:
-    """Return the weight per km of each class id, for a vehicle that is never faster
-    than `max_vehicle_speed_kmh`. On a road, the weight per km is at least the time
-    of 1 km at this speed, in hours.
-
-    A class of `FERRIES` keeps its weight, because a ferry or a train carries the
-    vehicle. A class of another edge mode keeps its weight too. So does an edge without
-    a class: nothing says that it is a road. A closed class has the weight infinity and
-    stays closed.
-
-    Example: with a highest speed of 80 km/h, a `motorway` at 1 / 120 gets 1 / 80. A
-    `track` at 1 / 20 and a `ferry` at 1 / 120 keep their weights.
-    """
-    shortest_time_per_km = 1 / (definition.max_vehicle_speed_kmh or inf)
-    weights_per_km = array("d", class_weights_per_km)
-    for class_id, row in enumerate(class_table):
-        if row["edge_mode"] == "road" and row["name"] not in FERRIES:
-            weights_per_km[class_id] = max(
-                weights_per_km[class_id], shortest_time_per_km
-            )
-    return weights_per_km
-
-
-def split_lengths_into_km_and_time(
+def split_lengths_into_km_and_hours(
     lengths_km: array | memoryview,
     edge_speed_limits_in_hundredths_of_kmh: array | memoryview,
-    definition: MetricDefinition,
+    share_of_speed_limit: float,
+    max_vehicle_speed_kmh: float | None,
 ) -> tuple[array, array]:
-    """Return the km that an edge has at its weight per km, and the hours that an edge
-    has at the speed of the vehicle, both by edge id. An edge with a known speed
-    limit has no km at its weight per km. An edge without one has no such hours.
-
-    The speed is `share_of_speed_limit` times the limit, and at most
-    `max_vehicle_speed_kmh`. `edge_speed_limits_in_hundredths_of_kmh` gives the
-    limit of each edge, or 0 for an edge without a known limit.
+    """Return two arrays by edge id: the km of the edges without a known speed limit,
+    whose limit is 0, and the hours of the edges with one.
 
     Example: an edge of 11 km has a limit of 110 km/h, and the next one, of 5 km, has
     none. With the share 0.8, the km are [0, 5] and the hours are [11 / 88, 0]. With a
     highest speed of 80 km/h, the hours are [11 / 80, 0].
     """
     limits = edge_speed_limits_in_hundredths_of_kmh
-    share = definition.share_of_speed_limit
-    max_speed = definition.max_vehicle_speed_kmh or inf
-    # A network has few different limits, so the loops over the edges read the time
-    # of 1 km from a dictionary, and run in C.
-    time_per_km = {
-        limit: limit and 1 / min(share * limit / 100, max_speed)
+    max_speed_kmh = max_vehicle_speed_kmh or inf
+    # A network has few different limits: the loops over the edges run in C
+    hours_per_km = {
+        limit: limit
+        and 1 / min(share_of_speed_limit * limit / 100, max_speed_kmh)
         for limit in set(limits)
     }
-    times_per_km = map(time_per_km.__getitem__, limits)
     return (
         array("d", map(mul, lengths_km, map(not_, limits))),
-        array("d", map(mul, lengths_km, times_per_km)),
+        array("d", map(mul, lengths_km, map(hours_per_km.__getitem__, limits))),
     )
 
 
@@ -780,6 +707,31 @@ def _check_weight_per_km_value(label: str, weight: object) -> None:
         raise ValueError(
             f"{label} must be a number of zero or more, or None: got {weight!r}"
         )
+
+
+def check_speed(argument: str, speed: float, largest: float = inf) -> float:
+    """Return `speed`, a speed or a share. Raise a TypeError when it is not a number, or
+    a ValueError when it is not above 0, finite and at most `largest`."""
+    is_number = isinstance(speed, numbers.Real) and not isinstance(speed, bool)
+    if is_number and 0 < speed <= largest and isfinite(speed):
+        return speed
+    rule = "a number above 0" + (" and at most 1" if largest == 1 else "")
+    error_type = ValueError if is_number else TypeError
+    raise error_type(f"{argument} must be {rule}: got {speed!r}")
+
+
+def compute_hours_per_km(argument: str, speed: float | dict) -> float | dict:
+    """Return the hours of 1 km at a speed, or at each speed of a dictionary. A speed
+    None closes the edges, and stays None. `argument` names a speed in an error.
+    """
+    if not isinstance(speed, Mapping):
+        return 1 / check_speed(argument, speed)
+    hours_per_km = dict(speed)
+    for key, speed_of_key in speed.items():
+        if speed_of_key is not None:
+            check_speed(f"{argument}[{key!r}]", speed_of_key)
+            hours_per_km[key] = 1 / speed_of_key
+    return hours_per_km
 
 
 def _refuse_unknown_edge_modes(

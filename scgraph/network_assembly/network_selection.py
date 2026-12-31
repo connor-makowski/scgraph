@@ -409,6 +409,13 @@ def select_part(
     ):
         travel_profile_table = None
         del part["edge_travel_profile_access"]
+    # The part leaves out a metric for a travel profile that it does not have
+    metric_table = list(metadata.get("metrics") or ())
+    travel_profiles_of_part = {r["name"] for r in travel_profile_table or ()}
+    for row in list(metric_table) if travel_profiles_of_part else ():
+        if row.get("travel_profile") not in {None, *travel_profiles_of_part}:
+            metric_table.remove(row)
+            part.pop(f"metric_{row['name']}", None)
     node_mode_ids = bytes(part.pop("node_mode_ids"))
     removed_sources = _find_used_sources(node_mode_table) - _find_used_sources(
         kept_node_mode_table
@@ -455,7 +462,7 @@ def select_part(
                 if is_kept
             ]
         ),
-        metric_table=metadata.get("metrics"),
+        metric_table=metric_table,
         class_table=metadata.get("classes"),
         travel_profile_table=travel_profile_table,
         geograph_defaults=metadata,

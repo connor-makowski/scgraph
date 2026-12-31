@@ -119,8 +119,9 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
     Returns:
         One dict for each leg: its `edge_mode`, its `length`, its weights
         `metric_weights` by metric name, its lengths by class `class_lengths`
-        and its node ids `path`. A leg starts at the node where the leg before
-        it ends.
+        and its node ids `path`. When the edges have a `speed_limit_kmh`, the
+        leg also has `length_with_speed_limit`. A leg starts at the node where the
+        leg before it ends.
     """
     legs = []
     for edge in edges:
@@ -136,6 +137,8 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
                     "path": [edge["origin_id"]],
                 }
             )
+            if "speed_limit_kmh" in edge:
+                legs[-1]["length_with_speed_limit"] = 0.0
         leg = legs[-1]
         leg["length"] += edge["length"]
         for name, weight in edge["metric_weights"].items():
@@ -144,6 +147,8 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
         class_lengths[edge["edge_class"]] = (
             class_lengths.get(edge["edge_class"], 0.0) + edge["length"]
         )
+        if edge.get("speed_limit_kmh"):
+            leg["length_with_speed_limit"] += edge["length"]
         leg["path"].append(edge["destination_id"])
     return legs
 
@@ -459,8 +464,8 @@ class GeoGraphUtils:
               has the weight infinity
             - Default: None (the `travel_profile` of `path_result`, or the
               name in its `travel_profiles`, which a route of
-              `get_pareto_routes` gives. The `default_travel_profile` of the
-              geograph when it has neither)
+              `get_pareto_routes` gives. When it has neither, the travel profile
+              of the metric, else the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -476,7 +481,7 @@ class GeoGraphUtils:
             off_graph_circuity,
             output_length_units,
             metric,
-            self._find_travel_profile_id_of_query(travel_profile),
+            self._find_travel_profile_id_of_query(travel_profile, metric),
         )
 
     def _get_path_weight(
@@ -764,6 +769,8 @@ class GeoGraphRouting:
                     "coordinate_path": points,
                 }
             )
+            if self.has_speed_limits:
+                off_graph_legs[-1]["length_with_speed_limit"] = 0.0
         return off_graph_legs
 
     def _format_leg(
@@ -773,11 +780,12 @@ class GeoGraphRouting:
         `output_length_units`, and its coordinate path in the format
         `output_coordinate_path`. Its `metric_weights` get its length. The leg
         is changed in place."""
-        leg["length"] = distance_converter(
-            leg["length"],
-            input_units=self.geograph_units,
-            output_units=output_length_units,
-        )
+        for key in {"length", "length_with_speed_limit"} & set(leg):
+            leg[key] = distance_converter(
+                leg[key],
+                input_units=self.geograph_units,
+                output_units=output_length_units,
+            )
         leg["class_lengths"] = {
             name: distance_converter(
                 length,
@@ -842,6 +850,7 @@ class GeoGraphRouting:
                 - A route without an edge is one leg of the mode 'off_graph'
                 - `length` and `metric_weights` are the length and the weights of the leg, as those of the route. The length of the route is the sum of the lengths of its legs, and so is each weight of `metric_weights`
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_length_units`. It is empty for an off-graph leg
+                - `length_with_speed_limit` is the length of the leg on the edges with a known speed limit, in `output_length_units`. Only a geograph with speed limits gives it (`has_speed_limits`). In a metric of `create_hours_metric` with a `share_of_speed_limit`, the hours of the other km rest on the speeds of the caller
                 - `coordinate_path` holds the points of the leg, in the format of `output_coordinate_path`
             - `edge_modes`: With `output_legs=True`, the edge mode of each leg on the network, in the order of the legs. EG: `["road", "sea", "road"]`. It omits the off-graph legs, so it is empty for a route without an edge
             - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
@@ -1004,7 +1013,7 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, such as "car" or "foot". The route takes only the edges that this profile may take in their direction. Each point snaps to a node with an edge that leaves it and is open to the travel profile
-            - Default: None (the `default_travel_profile` of the geograph, which is "car" after the load of a network with this travel profile)
+            - Default: None (the travel profile of the metric, see `create_metric`, else the `default_travel_profile` of the geograph, which is "car" after the load of a network with this travel profile)
             - Notes:
                 - On a geograph of two travel profiles or more, None raises a ValueError that lists the travel profiles when `default_travel_profile` is None. An unknown name raises the same error
                 - On a geograph of one travel profile, None and the name of this profile give the same route. On a geograph without travel profiles, only None is accepted
@@ -1068,7 +1077,7 @@ class GeoGraphRouting:
             )
         # The graph whose weights are those of the metric
         travel_profile_id = self._find_travel_profile_id_of_query(
-            travel_profile
+            travel_profile, metric
         )
         graph_object = self._get_graph_object(metric, travel_profile_id)
         search_function = self._build_search_function(
@@ -1607,7 +1616,7 @@ class GeoGraphRouting:
         - `travel_profiles`
             - Type: list of str | None
             - What: A list with the name of one travel profile of the geograph, such as `["bike"]`. The routes take only the edges that this travel profile may take, as in `get_route`
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the metric, else the `default_travel_profile` of the geograph)
             - Note: An empty list, a list of two names or more, and an unknown name raise a ValueError. On a geograph without travel profiles, a name raises a ValueError, as in `get_route`
 
         Raises:
@@ -1628,7 +1637,7 @@ class GeoGraphRouting:
                 f"such as travel_profiles=['car']: got {travel_profiles!r}"
             )
         travel_profile_id = self._find_travel_profile_id_of_query(
-            None if travel_profiles is None else travel_profiles[0]
+            None if travel_profiles is None else travel_profiles[0], *metrics
         )
         origin_coordinates = read_query_point(origin, "origin")
         destination_coordinates = read_query_point(destination, "destination")
@@ -2263,7 +2272,7 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the metric, else the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -2354,7 +2363,7 @@ class GeoGraphRouting:
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the metric, else the `default_travel_profile` of the geograph)
 
         Returns:
 
@@ -2396,8 +2405,13 @@ class GeoGraphRouting:
         # Validate units, metric names and travel profile before building any
         # lazy metric weights or graph reduction.
         check_units(output_length_units, "output_length_units")
+        travel_profile_id = self._find_travel_profile_id_of_query(
+            travel_profile, metric, *(output_metrics or ())
+        )
         if output_metrics is None:
-            requested_metrics = list(self.metrics)
+            requested_metrics = list(
+                self._read_metrics_for_travel_profile(travel_profile_id)
+            )
         else:
             check_is_not_string(output_metrics, "output_metrics")
             requested_metrics = list(dict.fromkeys(output_metrics))
@@ -2406,9 +2420,6 @@ class GeoGraphRouting:
         self._read_metric(metric, compute_weights=False)
         for name in requested_metrics:
             self._read_metric(name, compute_weights=False)
-        travel_profile_id = self._find_travel_profile_id_of_query(
-            travel_profile
-        )
         graph_object = self._get_graph_object(metric, travel_profile_id)
         needs_paths = requested_metrics != [metric]
         evaluated_metrics = []

@@ -19,9 +19,7 @@ from scgraph.geometry.distances import get_units_per_km
 from scgraph.metrics.metric import (
     Metric,
     ARGUMENTS_OF_DEFINITION_IN_FILE,
-    ARGUMENTS_OF_VEHICLE_SPEED,
     MetricDefinition,
-    apply_max_vehicle_speed,
     copy_weights,
     decode_definition,
     parse_off_graph_weight_per_km,
@@ -32,10 +30,13 @@ from scgraph.metrics.metric import (
     resolve_weighted_sum_off_graph_weight,
     resolve_weights_per_km,
     copy_with_edge_weights,
+    check_speed,
     check_weights,
-    split_lengths_into_km_and_time,
+    compute_hours_per_km,
+    split_lengths_into_km_and_hours,
 )
 from scgraph.network_model import network_file
+from scgraph.network_model.edge_classes import FERRIES
 from scgraph.search.graph_utils import check_node_id
 from scgraph.sources import elevation_tiles
 from scgraph.metrics.metric import ELEVATION_KEYS
@@ -223,17 +224,23 @@ class GeoGraphMetrics:
                     edge_class_ids,
                 )
             )
-            time_at_vehicle_speed = None
+            if definition.max_vehicle_speed_kmh is not None:
+                hours_per_km = 1 / definition.max_vehicle_speed_kmh
+                for class_id, row in enumerate(self.class_table):
+                    if row["edge_mode"] != "road" or row["name"] in FERRIES:
+                        continue  # something carries the vehicle, at its own speed
+                    class_weights_per_km[class_id] = max(
+                        class_weights_per_km[class_id], hours_per_km
+                    )
+            hours_at_limits = None
             if definition.share_of_speed_limit is not None:
-                class_weights_per_km = apply_max_vehicle_speed(
-                    class_weights_per_km, self.class_table, definition
-                )
-                lengths, time_at_vehicle_speed = split_lengths_into_km_and_time(
+                lengths, hours_at_limits = split_lengths_into_km_and_hours(
                     lengths,
                     self._read_values_of_edges(
                         "edge_speed_limits_in_hundredths_of_kmh"
                     ),
-                    definition,
+                    definition.share_of_speed_limit,
+                    definition.max_vehicle_speed_kmh,
                 )
             weights = compute_weights_from_km(
                 node_first_edge_ids,
@@ -244,9 +251,9 @@ class GeoGraphMetrics:
                 class_weights_per_km,
                 hub_weights,
             )
-            if time_at_vehicle_speed is not None:
+            if hours_at_limits is not None:
                 weights = compute_weighted_sum(
-                    [weights, time_at_vehicle_speed], array("d", [1.0, 1.0])
+                    [weights, hours_at_limits], array("d", [1.0, 1.0])
                 )
         if definition.edge_weights:
             weights = copy_with_edge_weights(
@@ -368,7 +375,8 @@ class GeoGraphMetrics:
         # by name, `length` first. With the id None, they are the records of the
         # geograph. A call first syncs the edits of `graph_object`. It then
         # builds every record that is missing: so the routes of a query do not
-        # depend on the queries before it.
+        # depend on the queries before it. The id of a travel profile leaves out the
+        # metrics for another one: they say nothing of its routes.
         self._sync_graph_edits()
         metrics = {
             "length": self._read_metric("length"),
@@ -376,6 +384,12 @@ class GeoGraphMetrics:
         }
         if travel_profile_id is None:
             return metrics
+        travel_profile = self.travel_profiles[travel_profile_id]
+        metrics = {
+            name: record
+            for name, record in metrics.items()
+            if record.travel_profile in (None, travel_profile)
+        }
         records = self._get_or_create_travel_profile_network(
             travel_profile_id
         ).metrics
@@ -393,7 +407,6 @@ class GeoGraphMetrics:
                     ),
                 ),
             )
-            travel_profile = self.travel_profiles[travel_profile_id]
             for name in missing_names:
                 record = metrics[name]
                 off_graph_weight_per_km = record.off_graph_weight_per_km
@@ -476,8 +489,7 @@ class GeoGraphMetrics:
         edge_weight_fn: Callable | None = None,
         off_graph_weight_per_km: float | dict | None = None,
         edge_weights: dict | None = None,
-        share_of_speed_limit: float | dict | None = None,
-        max_vehicle_speed_kmh: float | dict | None = None,
+        travel_profile: str | None = None,
         units: str | None = None,
         description: str | None = None,
         lazy: bool = False,
@@ -495,6 +507,7 @@ class GeoGraphMetrics:
             - A metric by travel profile takes no `edge_weight_fn` and no `edge_weights`. The `edge_weight_fn` of another metric does not receive its weights
             - A metric that a sum by travel profile names cannot be created again or removed before the sum is removed. The geograph keeps no weights for this sum, so the sum could not keep its previous weights
         - On a reduced geograph, the next query or `prepare()` builds the reduction again for the new metric, unless it is a weighted sum of metrics (see `create_reduction`)
+        - `create_hours_metric` creates a metric of hours from speeds in km/h and from speed limits
         - Example: `geograph.create_metric("hours", weight_per_km={"road": 1 / 60, "rail": 1 / 40}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 90}, weight_at_hub={"rail_terminal": {"rail": 4}}, units="h")`
 
         Required Arguments:
@@ -515,16 +528,8 @@ class GeoGraphMetrics:
             - `edge_weight_fn` and a dict of `weight_per_km` need it
             - When it is None, a number of `weight_per_km` gives this weight, and a sum adds the weights per km of the off-graph legs of its metrics
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
-        - `share_of_speed_limit`: With `weight_per_km` and `units`, the speed of the vehicle on an edge with a known speed limit, as a share of this limit: `0.8` is 80 %. It is above 0 and at most 1. The weight of the edge is then the time of its km at this speed, in place of its weight per km. A network has speed limits when `load_from_osm` read it with `load_speed_limits=True`, or when `build_geograph` built it with the option `load_speed_limits`
-            - `units` must be `"h"`: this time is in hours. Give `weight_per_km` and the other weights in hours. For minutes or for a cost, create a `weighted_sum_of` this metric, such as `{"hours": 60}` for minutes
-            - An edge without a known speed limit has its weight per km: that of its class, else of its edge mode. A class or an edge mode that is closed stays closed
-            - A geograph of two travel profiles or more needs a dictionary with a share for each one: `{"car": 0.8, "truck": 0.8, "bike": None}`. None says that the travel profile ignores the speed limits
-        - `max_vehicle_speed_kmh`: With `share_of_speed_limit`, the highest speed of the vehicle in km/h, such as `{"car": None, "truck": 85}`. None is for a vehicle without a highest speed
-            - On a road with a known speed limit, the speed is `min(share_of_speed_limit * speed limit, max_vehicle_speed_kmh)`
-            - On a road without a known speed limit, the weight of 1 km is the larger of its weight per km and the time of 1 km at the highest speed. A road is an edge of the edge mode `road`, a road connector included
-            - It does not apply where something carries the vehicle: the classes `ferry` and `shuttle_train`, and the other edge modes. These edges keep their weight per km. So does an edge without a class and without a known speed limit, because nothing says that it is a road
-            - A weight at a hub is added after this comparison
-        - `units`: The units of the weights, as free text. With `share_of_speed_limit`, only `"h"`
+        - `travel_profile`: The travel profile that the metric is for, such as `"truck"` for the CO2 of a truck. A query by this metric takes this travel profile, and refuses another one. The `metric_weights` of a route of another travel profile leave the metric out. A sum takes the travel profile of the metrics that it names. None gives a metric for every travel profile
+        - `units`: The units of the weights, as free text
         - `description`: Where the weights come from, as free text; the text of this call when None
         - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
 
@@ -533,6 +538,37 @@ class GeoGraphMetrics:
         - `TypeError`: `lazy` is not a bool, `edge_weight_fn` is not callable, or an argument that takes a dict gets a value of another type
         - `ValueError`: An argument breaks a rule above. The message names the argument, or the two nodes of the first edge with a weight below zero or not a number
         """
+        definition = MetricDefinition(
+            weight_per_km=copy_weights(weight_per_km),
+            class_weight_per_km=copy_weights(class_weight_per_km),
+            weight_at_hub=copy_weights(weight_at_hub),
+            weighted_sum_of=copy_weights(weighted_sum_of),
+            edge_weight_fn=edge_weight_fn,
+            off_graph_weight_per_km=copy_weights(off_graph_weight_per_km),
+            edge_weights=copy_weights(edge_weights),
+        )
+        self._create_metric_from_definition(
+            name, definition, travel_profile, units, description, lazy
+        )
+
+    def _create_metric_from_definition(
+        self,
+        name: str,
+        definition: MetricDefinition,
+        travel_profile: str | None,
+        units: str | None,
+        description: str | None,
+        lazy: bool,
+    ) -> None:
+        # The common part of `create_metric` and `create_hours_metric`. An error leaves
+        # the previous metric of this name as it was.
+        weight_per_km = definition.weight_per_km
+        class_weight_per_km = definition.class_weight_per_km
+        weight_at_hub = definition.weight_at_hub
+        weighted_sum_of = definition.weighted_sum_of
+        edge_weight_fn = definition.edge_weight_fn
+        off_graph_weight_per_km = definition.off_graph_weight_per_km
+        edge_weights = definition.edge_weights
         self._sync_graph_edits()
         check_is_bool(lazy, "lazy")
         self._check_metric_name(name)
@@ -568,8 +604,6 @@ class GeoGraphMetrics:
             edge_weight_fn=edge_weight_fn,
             off_graph_weight_per_km=off_graph_weight_per_km,
             edge_weights=edge_weights,
-            share_of_speed_limit=share_of_speed_limit,
-            max_vehicle_speed_kmh=max_vehicle_speed_kmh,
         )
         replaces_self_in_sum = (
             weighted_sum_of is not None
@@ -582,19 +616,7 @@ class GeoGraphMetrics:
         available_metrics = (
             tuple(self._metrics) if edge_weight_fn is not None else None
         )
-        definition = MetricDefinition(
-            weight_per_km=copy_weights(weight_per_km),
-            class_weight_per_km=copy_weights(class_weight_per_km),
-            weight_at_hub=copy_weights(weight_at_hub),
-            weighted_sum_of=copy_weights(weighted_sum_of),
-            edge_weight_fn=edge_weight_fn,
-            off_graph_weight_per_km=copy_weights(off_graph_weight_per_km),
-            edge_weights=copy_weights(edge_weights),
-            available_metrics=available_metrics,
-            share_of_speed_limit=copy_weights(share_of_speed_limit),
-            max_vehicle_speed_kmh=copy_weights(max_vehicle_speed_kmh),
-        )
-        self._check_vehicle_speed_arguments(definition, units)
+        definition = replace(definition, available_metrics=available_metrics)
         definitions = [
             resolve_definition_for_travel_profile(name, definition, profile)
             for profile in self.travel_profiles or [None]
@@ -603,6 +625,16 @@ class GeoGraphMetrics:
             # One travel profile or none takes every edge: the metric is as any other
             definition = definitions[0]
         summed_names = self._metrics.keys() & (weighted_sum_of or {}).keys()
+        self._find_travel_profile_id(travel_profile)  # refuses an unknown name
+        travel_profiles_of_metric = {
+            travel_profile,
+            *(self._metrics[n].travel_profile for n in summed_names),
+        } - {None}
+        if len(travel_profiles_of_metric) > 1:
+            raise ValueError(
+                f"A metric is for one travel profile: {name!r} would be for "
+                f"{sorted(travel_profiles_of_metric)}, with the metrics that it sums"
+            )
         is_by_travel_profile = len(definitions) > 1 and (
             definitions[0] != definition
             or any(self._metrics[n].is_by_travel_profile for n in summed_names)
@@ -689,7 +721,111 @@ class GeoGraphMetrics:
             ),
             reads_elevations=reads_elevations,
             is_by_travel_profile=is_by_travel_profile,
+            travel_profile=next(iter(travel_profiles_of_metric), None),
         )
+
+    def create_hours_metric(
+        self,
+        name: str,
+        *,
+        speed_kmh: float | dict,
+        class_speed_kmh: dict | None = None,
+        hours_at_hub: dict | None = None,
+        share_of_speed_limit: float | None = None,
+        max_vehicle_speed_kmh: float | None = None,
+        off_graph_speed_kmh: float | None = None,
+        travel_profile: str | None = None,
+        description: str | None = None,
+        lazy: bool = False,
+    ) -> None:
+        """
+        Function:
+
+        - Create a metric of the hours of one vehicle, from its speeds in km/h. `get_route(metric=name)` then finds its fastest route. With a speed for the sea, the rail or the air, the hours are those of goods that this vehicle carries on the roads
+        - The speed on a road is the first of these that is known, and at most `max_vehicle_speed_kmh`: the share of its speed limit, the speed of its class, the speed of the edge mode `road`
+        - The hours are hours of driving. They hold no break, no traffic jam and no wait, except those of `hours_at_hub`
+        - The metric is as any metric of `create_metric`, with the units `h`. A cost is a sum of it: `geograph.create_metric("euros", weighted_sum_of={"freight_hours": 30, "length": 0.5})`
+        - Example: `geograph.create_hours_metric("freight_hours", travel_profile="truck", speed_kmh={"road": 60, "sea": 30}, class_speed_kmh={"ferry": 30}, hours_at_hub={"port": {"sea": 12}}, share_of_speed_limit=0.8, max_vehicle_speed_kmh=85)`
+
+        Required Arguments:
+
+        - `name`: The name of the metric, as in `create_metric`
+        - `speed_kmh`: The speed on every edge, or `{edge mode: speed}`, with the keys of `weight_per_km` in `create_metric`. A speed is above 0. None closes the edges of the edge mode
+
+        Optional Arguments:
+
+        - `class_speed_kmh`: `{name of a class: speed}`: the speed on the edges of this class, in place of the speed of their edge mode. None closes a class. A ferry that carries vehicles has the edge mode `road`: without a speed for the class `ferry`, it has the speed of the roads
+        - `hours_at_hub`: The hours at a port, an airport or a rail terminal, in the form of `weight_at_hub` in `create_metric`
+        - `share_of_speed_limit`: The speed on an edge with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`
+        - `max_vehicle_speed_kmh`: The highest speed of the vehicle on the edges of the edge mode `road` and between a point of a query and its node. It does not apply to the classes `ferry` and `shuttle_train`, which carry the vehicle, nor to an edge without a class
+        - `off_graph_speed_kmh`: The speed between a point of a query and its node. None takes the speed of the roads in `speed_kmh`
+        - `travel_profile`: The travel profile that the metric is for, as in `create_metric`. A geograph of two travel profiles or more needs it: create one metric for each vehicle
+        - `description`, `lazy`: As in `create_metric`
+
+        Raises:
+
+        - `TypeError`, `ValueError`: An argument breaks a rule above. The message names it
+        """
+        if travel_profile is None and len(self.travel_profiles) > 1:
+            raise ValueError(
+                f"Give the vehicle of the metric, one of {self.travel_profiles}: "
+                f"create_hours_metric({name!r}, "
+                f"travel_profile={self.travel_profiles[0]!r}, speed_kmh=...)"
+            )
+        if share_of_speed_limit is not None:
+            check_speed("share_of_speed_limit", share_of_speed_limit, largest=1)
+            if not self.has_speed_limits:
+                raise ValueError(
+                    "share_of_speed_limit needs a network with speed limits: "
+                    "see load_speed_limits of load_from_osm"
+                )
+        if max_vehicle_speed_kmh is not None:
+            check_speed("max_vehicle_speed_kmh", max_vehicle_speed_kmh)
+        if not isinstance(class_speed_kmh or {}, Mapping):
+            raise TypeError(
+                f"class_speed_kmh must be a dict, not {class_speed_kmh!r}"
+            )
+        description = description or (
+            f"create_hours_metric({speed_kmh=}, {class_speed_kmh=}, "
+            f"{hours_at_hub=}, {share_of_speed_limit=}, "
+            f"{max_vehicle_speed_kmh=}, {off_graph_speed_kmh=})"
+        )
+        if off_graph_speed_kmh is None:
+            off_graph_speed_kmh = speed_kmh
+            if isinstance(speed_kmh, Mapping):
+                off_graph_speed_kmh = speed_kmh.get("road")
+            if off_graph_speed_kmh is None:
+                raise ValueError(
+                    "speed_kmh has no speed for the edge mode 'road': give "
+                    "off_graph_speed_kmh, the speed between a point and its node"
+                )
+        definition = MetricDefinition(
+            weight_per_km=compute_hours_per_km("speed_kmh", speed_kmh),
+            class_weight_per_km=compute_hours_per_km(
+                "class_speed_kmh", class_speed_kmh or {}
+            ),
+            weight_at_hub=copy_weights(hours_at_hub),
+            off_graph_weight_per_km=1
+            / min(
+                check_speed("off_graph_speed_kmh", off_graph_speed_kmh),
+                max_vehicle_speed_kmh or inf,
+            ),
+            share_of_speed_limit=share_of_speed_limit,
+            max_vehicle_speed_kmh=max_vehicle_speed_kmh,
+        )
+        try:
+            self._create_metric_from_definition(
+                name, definition, travel_profile, "h", description, lazy
+            )
+        except (TypeError, ValueError) as error:
+            # The checks of a weight per km name the arguments of `create_metric`,
+            # and may end with a sentence on its dictionaries by travel profile
+            message = str(error).partition(". A weight per km by travel")[0]
+            message = message.replace("weight_per_km", "speed_kmh")
+            message = message.replace("gives no weight", "gives no speed")
+            raise type(error)(
+                message.replace("weight_at_hub", "hours_at_hub")
+            ) from None
 
     def _try_to_create_metric_of_header(
         self, metric_row: dict, names_of_metrics_left_out: list[str]
@@ -712,6 +848,7 @@ class GeoGraphMetrics:
             self.create_metric(
                 metric_row["name"],
                 **arguments,
+                travel_profile=metric_row.get("travel_profile"),
                 units=metric_row.get("units"),
                 description=metric_row.get("description"),
                 lazy=True,
@@ -826,39 +963,6 @@ class GeoGraphMetrics:
                 "weight_per_km needs lengths in km: the lengths of this "
                 f"geograph are in {self.geograph_units!r}"
             )
-
-    def _check_vehicle_speed_arguments(
-        self, definition: MetricDefinition, units: str | None
-    ) -> None:
-        """Raise a ValueError when an argument of `ARGUMENTS_OF_VEHICLE_SPEED` comes
-        without `weight_per_km`, on a network without speed limits, as one number for
-        two travel profiles or more, or with other `units` than hours."""
-        for argument in ARGUMENTS_OF_VEHICLE_SPEED:
-            speed = getattr(definition, argument)
-            if speed is None:
-                continue
-            is_one_number = not isinstance(speed, Mapping)
-            if definition.weight_per_km is None:
-                need = "weight_per_km: the time of 1 km without a known speed limit"
-            elif not self.has_speed_limits:
-                need = (
-                    "speed limits: load_from_osm(load_speed_limits=True), or "
-                    "build_geograph(pipeline_options={'load_speed_limits': True})"
-                )
-            elif is_one_number and len(self.travel_profiles) > 1:
-                need = (
-                    "a dictionary with a number or None for each travel profile: "
-                    f"{self.travel_profiles}. A travel profile with the share None "
-                    "ignores the speed limits"
-                )
-            elif units != "h":
-                need = (
-                    f"units='h' and the weights in hours: got units={units!r}. For "
-                    "minutes, create a second metric: weighted_sum_of={'hours': 60}"
-                )
-            else:
-                continue
-            raise ValueError(f"{argument} needs {need}")
 
     def _check_edge_weight_fn_arguments(
         self,
@@ -1122,7 +1226,8 @@ class GeoGraphMetrics:
         - `ValueError`: The metric is unknown, or `travel_profile` breaks a rule of `get_route`
         """
         return self._get_graph_object(
-            metric, self._find_travel_profile_id_of_query(travel_profile)
+            metric,
+            self._find_travel_profile_id_of_query(travel_profile, metric),
         )
 
     def _get_graph_object(
