@@ -11,6 +11,12 @@ namespace {
 
 constexpr double INFINITE = std::numeric_limits<double>::infinity();
 
+// A pending label that can merge (THE TOLERANCE), with the totals of its path
+struct MergeableLabel {
+    int64_t label_id;
+    std::vector<double> path_totals;
+};
+
 // Whether a point of `kept_totals` is not above `totals_after_first` times `tolerance_factor` in any
 // metric after the first. `kept_totals` holds the last `total_count` totals of each point, point
 // after point, in the order of their first total. With two metrics, the last point decides.
@@ -94,6 +100,11 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
     std::deque<int32_t> label_node_ids, label_edge_ids;
     std::deque<int64_t> label_predecessor_ids;
     std::deque<double> label_totals;
+    // With a tolerance above 0, label_totals holds the merged totals of each label, and
+    // mergeable_labels holds the mergeable labels of each node.
+    const double tolerance_factor = 1.0 + dominance_tolerance;
+    const bool merges_labels = tolerance_factor > 1.0;
+    std::vector<std::vector<MergeableLabel>> mergeable_labels(merges_labels ? node_count : 0);
     // A QueueEntry holds the first key and the label id of one pending label. The queue returns
     // the entry with the smallest first key. For two equal first keys, it compares the keys of the
     // next metrics, then the label ids. Most comparisons read the first keys alone, in the queue.
@@ -114,12 +125,47 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
         return label_id > other_id;
     };
     std::priority_queue<QueueEntry, std::vector<QueueEntry>, decltype(comes_after)> queue(comes_after);
-    auto add_label = [&](int32_t node_id, int64_t predecessor_id, int32_t edge_id, const double* totals) {
+    auto add_label = [&](int32_t node_id, int64_t predecessor_id, int32_t edge_id, const double* totals,
+                         const std::vector<double>& path_totals) {
+        if (merges_labels) mergeable_labels[node_id].push_back({(int64_t)label_node_ids.size(), path_totals});
         label_node_ids.push_back(node_id);
         label_predecessor_ids.push_back(predecessor_id);
         label_edge_ids.push_back(edge_id);
         label_totals.insert(label_totals.end(), totals, totals + metric_count);
         queue.emplace(totals[0] + lower_bounds[node_id * metric_count], (int64_t)label_node_ids.size() - 1);
+    };
+
+    // Merges mergeable labels of the node into a new label of this node. The arguments after the
+    // node are the parts of the new label, and a merge changes them. Returns false when the search
+    // needs no new label: the merged totals of a mergeable label are not above its totals.
+    auto merge_into_new_label = [&](int32_t node_id, int64_t& predecessor_id, int32_t& edge_id,
+                                    std::vector<double>& totals, std::vector<double>& path_totals) {
+        std::vector<MergeableLabel>& labels = mergeable_labels[node_id];
+        for (auto label = labels.begin(); label != labels.end();) {
+            bool is_covered = true, new_path_is_close = true, other_path_is_close = true;
+            for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
+                const double other_total = label_totals[label->label_id * metric_count + metric_id];
+                const double limit = std::min(totals[metric_id], other_total) * tolerance_factor;
+                is_covered &= other_total <= totals[metric_id];
+                new_path_is_close &= path_totals[metric_id] <= limit;
+                other_path_is_close &= label->path_totals[metric_id] <= limit;
+            }
+            if (is_covered) return false;
+            if (!new_path_is_close && !other_path_is_close) {
+                ++label;
+                continue;
+            }
+            for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
+                totals[metric_id] = std::min(totals[metric_id], label_totals[label->label_id * metric_count + metric_id]);
+            }
+            if (!new_path_is_close) {
+                path_totals = label->path_totals;
+                predecessor_id = label_predecessor_ids[label->label_id];
+                edge_id = label_edge_ids[label->label_id];
+            }
+            label = labels.erase(label);
+        }
+        return true;
     };
 
     // 2. One label at each origin node, with zero totals
@@ -128,13 +174,12 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
         const double* keys = &lower_bounds[node_id * metric_count];
         bool is_reached = true;
         for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) is_reached = is_reached && keys[metric_id] != INFINITE;
-        if (is_reached) add_label((int32_t)node_id, -1, -1, zero_totals.data());
+        if (is_reached) add_label((int32_t)node_id, -1, -1, zero_totals.data(), zero_totals);
     }
 
     // 3. to 5. Take the smallest keys, make the label permanent, extend it
     std::vector<char> is_destination(node_count, 0);
     for (int64_t node_id : destination_node_ids) is_destination[node_id] = 1;
-    const double tolerance_factor = 1.0 + dominance_tolerance;
     // permanent_totals holds the totals of the permanent labels of each node, without their
     // first total. With two metrics, last_second_totals holds only the last second total of each
     // node, because the test at a node reads no other total. A last second total is infinity
@@ -148,8 +193,10 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
     };
     // found_totals holds the totals of the Pareto paths found so far, without their first total.
     std::vector<double> found_totals;
-    std::vector<int64_t> found_label_ids;
+    // found_labels holds the totals of the path and the label id of each of them.
+    std::vector<std::pair<std::vector<double>, int64_t>> found_labels;
     std::vector<double> totals(metric_count), keys(metric_count), next_totals(metric_count), next_keys(metric_count);
+    std::vector<double> path_totals(metric_count), next_path_totals(metric_count);
     double first_key_at_stop = INFINITE;
     while (!queue.empty()) {
         const auto [first_key, label_id] = queue.top();
@@ -160,6 +207,13 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
         }
         queue.pop();
         const int32_t node_id = label_node_ids[label_id];
+        if (merges_labels) {
+            std::vector<MergeableLabel>& labels = mergeable_labels[node_id];
+            const auto label = std::ranges::find(labels, label_id, &MergeableLabel::label_id);
+            if (label == labels.end()) continue;  // Another label replaced this one
+            path_totals = std::move(label->path_totals);
+            labels.erase(label);
+        }
         for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
             totals[metric_id] = label_totals[label_id * metric_count + metric_id];
             keys[metric_id] = totals[metric_id] + lower_bounds[node_id * metric_count + metric_id];
@@ -172,9 +226,17 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
             permanent_totals[node_id].insert(permanent_totals[node_id].end(), totals.begin() + 1, totals.end());
         }
         if (is_destination[node_id]) {
-            found_label_ids.push_back(label_id);
-            found_totals.insert(found_totals.end(), totals.begin() + 1, totals.end());
-            if ((int64_t)found_label_ids.size() == max_paths) break;
+            if (merges_labels) {
+                // The path of a merged label can dominate a path found before it
+                std::erase_if(found_labels, [&](const auto& label) {
+                    return std::ranges::equal(path_totals, label.first, std::less_equal());
+                });
+            } else {
+                path_totals = totals;
+            }
+            found_labels.emplace_back(path_totals, label_id);
+            found_totals.insert(found_totals.end(), path_totals.begin() + 1, path_totals.end());
+            if ((int64_t)found_labels.size() == max_paths) break;
             continue;
         }
         for (int32_t edge_id = node_first_edge_ids[node_id]; edge_id < node_first_edge_ids[node_id + 1]; ++edge_id) {
@@ -189,13 +251,25 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
             if (!is_open) continue;
             if (is_dominated_at_node(next_node_id, &next_totals[1])) continue;
             if (is_dominated(found_totals, &next_keys[1], metric_count - 1, tolerance_factor)) continue;
-            add_label(next_node_id, label_id, edge_id, next_totals.data());
+            int64_t next_predecessor_id = label_id;
+            int32_t next_edge_id = edge_id;
+            if (merges_labels) {
+                for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
+                    next_path_totals[metric_id] = path_totals[metric_id] + edge_weights[edge_id * metric_count + metric_id];
+                }
+                if (!merge_into_new_label(next_node_id, next_predecessor_id, next_edge_id, next_totals, next_path_totals)) {
+                    continue;
+                }
+            }
+            add_label(next_node_id, next_predecessor_id, next_edge_id, next_totals.data(), next_path_totals);
         }
     }
 
-    // 6. The node ids and the edge ids of each path, from its predecessor labels
+    // 6. The node ids and the edge ids of each path, from its predecessor labels. The sort is for
+    // merged labels: the queue returns them in the order of their merged totals.
+    std::sort(found_labels.begin(), found_labels.end());
     std::vector<ParetoPath> paths;
-    for (int64_t label_id : found_label_ids) {
+    for (const auto& [found_path_totals, label_id] : found_labels) {
         ParetoPath path;
         for (int64_t id = label_id; id != -1; id = label_predecessor_ids[id]) {
             path.first.push_back(label_node_ids[id]);

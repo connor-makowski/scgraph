@@ -92,7 +92,8 @@
 //   4. A permanent label at a destination node is a Pareto path. Stop when max_paths paths
 //      are found.
 //   5. Otherwise, extend the label along each edge of its node, in the order of the edge
-//      ids. Drop a new label at once with the rules of step 3. Put the others in the queue.
+//      ids. Drop a new label at once with the rules of step 3. Merge each other label with
+//      the close labels of its node, only with a tolerance above 0. Put it in the queue.
 //      When the search has made more than max_search_labels labels, it stops before it
 //      takes the next label. It then returns the first key of this next label, beside the
 //      paths found so far.
@@ -179,20 +180,65 @@
 //     the result holds every Pareto path of less than 6 hours.
 //
 // THE TOLERANCE
-//   dominance_tolerance is a parameter of find_pareto_paths. With a value above 0, the
-//   kernel drops a label in one more case. It compares the label with each Pareto path
-//   found so far. It drops the label when, in each metric, the total of one such path is
-//   at most (1 + dominance_tolerance) times the key of the label. Each Pareto path then has
-//   a returned path within 1 + dominance_tolerance of it in every metric. The kernel uses
-//   the tolerance only in this test against the Pareto paths found so far. It never uses
-//   the tolerance in the test between two labels of a node. So the error of a returned
-//   path stays within the factor 1 + dominance_tolerance, whatever the count of nodes on
-//   the path. A search that stops at max_search_labels keeps this promise for each Pareto
-//   path whose first total is below the first key of the next label.
-//   Example: in round 4, the label (3, 3) with the keys (6, 6) is tested against A (1, 10).
-//   With a dominance_tolerance of 0.5, A has 10 euros, above 1.5 * 6 = 9 euros. So the
-//   label is kept, and B is returned. With a dominance_tolerance of 1, 10 euros is not
-//   above 2 * 6 = 12 euros. So the label is dropped, and the result is A and C.
+//   dominance_tolerance is a parameter of find_pareto_paths. The "tolerance factor" is
+//   1 + dominance_tolerance. Each Pareto path has a returned path whose total, in every
+//   metric, is at most the tolerance factor times the total of the Pareto path. With a
+//   dominance_tolerance above 0, the kernel makes fewer labels in two ways.
+//   - It drops a label that is close to a path found. In every metric, the total of this
+//     path is at most the tolerance factor times the key of the label.
+//     Example: in round 4, the label (3, 3) with the keys (6, 6) is tested against A (1, 10).
+//     With a dominance_tolerance of 0.5, A has 10 euros, above 1.5 * 6 = 9 euros. So the
+//     label is kept, and B is returned. With a dominance_tolerance of 1, 10 euros is not
+//     above 2 * 6 = 12 euros. So the label is dropped, and the result is A and C.
+//   - It merges a new label with a pending label of the same node, when one path can stand
+//     for the two paths. The rest of this part explains the merge.
+//
+//   How two labels merge. The "merged totals" of two labels hold, for each metric, the
+//   smaller of their two totals. The labels merge when the path of one of them has, in every
+//   metric, a total at most the tolerance factor times the merged total. One label then
+//   replaces the two labels. It has the merged totals, and this path.
+//     Example: dominance_tolerance is 0.01. The label X has 100 hours and 205 euros, and the
+//     label Y has 101 hours and 203 euros. The merged totals are (100, 203). The path of Y
+//     has at most 1.01 * 100 = 101 hours and at most 1.01 * 203 = 205.03 euros. So one label
+//     replaces X and Y. It has the merged totals (100, 203) and the path of Y.
+//   The label then has two rows of totals, and an edge adds its weights to both. The merged
+//   totals give the keys, and the test at a node compares them. The totals of the path
+//   have two uses. The next merge compares them with the new merged totals, and a later
+//   label is tested against them when the path is found.
+//   A replaced label stays in the queue. The kernel drops it when the queue returns it. The
+//   other pending labels of a node are its "mergeable labels". When one of them has totals
+//   not above the totals of a new label, the kernel does not add the new label.
+//
+//   Why the error does not add up from node to node. A merge compares a path with the
+//   merged totals, and never with the path of the other label. The merged totals remember
+//   the best total of every path that the label replaced.
+//     Example: the merged label above takes an edge of 50 hours and 40 euros. Its merged
+//     totals become (150, 243), and the totals of its path (151, 243). A label Z with 152.4
+//     hours and 240 euros is pending at this node. The merged totals would be (150, 240),
+//     and the limits 151.5 hours and 242.4 euros. Z has too many hours, and the path of Y
+//     has too many euros. So the two labels stay. A comparison of the two paths alone would
+//     accept Z for Y, because 152.4 is less than 1.01 * 151 = 152.51. But Y already replaces
+//     X, which has 150 hours here. Z has 1.6 % more hours than X.
+//
+//   Why each Pareto path has a returned path within the tolerance factor.
+//   - The merged totals of a label are not above the totals of any path that it replaced.
+//     An edge adds the same weights to all of them. So follow a Pareto path from its origin
+//     node. At each of its nodes, a label has merged totals not above the totals of the
+//     Pareto path. This holds up to the destination, or until a path found drops the label.
+//   - The totals of the path of a label are at most the tolerance factor times its merged
+//     totals. The merge tests it. An edge adds the same weight, zero or more, to both.
+//     So the path of the label at the destination is within the factor of the Pareto path.
+//   - A path found that drops a label has totals within the factor of the keys of the
+//     label. These keys are not above the totals of the Pareto path. The first total needs
+//     no test: the label of the path found was taken before, so its first merged total is not
+//     above the first key of the dropped label.
+//   - Merged labels leave the queue in the order of their first keys. So a search that stops
+//     at max_search_labels or at max_paths keeps this promise for each Pareto path whose
+//     first total is below the first key where it stops.
+//   The path of a merged label can be dominated. The kernel removes it from the result when
+//   a path found later dominates it. A path that is not returned can still dominate a
+//   returned path. No path is better than a returned path by more than the tolerance factor
+//   in every metric.
 //
 // THE COST
 //   The search first runs Dijkstra's algorithm once for each metric, to find the lower
@@ -205,6 +251,9 @@
 //   queue, for its first key and its id. With two metrics, a node takes 8 bytes for its
 //   last second total. With more metrics, a permanent label adds 8 bytes for each metric
 //   after the first to the list of its node.
+//   With a tolerance above 0, each node also has a list of its mergeable labels. Each label
+//   of this list has the totals of its path, until it leaves the queue. A new label is
+//   compared with each label of the list of its node.
 //   The count of labels sets the cost, not the count of Pareto paths. A network with many
 //   paths of nearly the same totals keeps many labels at its inner nodes. On a network of
 //   roads and of other edge modes, each road node keeps the labels of many combinations of
