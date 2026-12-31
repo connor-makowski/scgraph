@@ -34,11 +34,9 @@ from typing import NamedTuple
 
 
 class GapLimits(NamedTuple):
-    """The limits of a gap (`pareto_gaps.py`). A path of the gap has a total below
-    the limit of each of the two metrics. So its weighted sum, with one
-    coefficient for each metric, is below the weighted sum of the two limits.
-    `smallest_sums` holds, for each node, the smallest weighted sum of the paths
-    from this node to a destination node."""
+    """The limits of a gap, and its weighted sum (`scgraph/cpp/src/pareto_gaps.hpp`).
+    `smallest_sums` holds the smallest sum from each node to a destination node.
+    """
 
     total_limits: tuple[float, float]
     coefficients: tuple[float, float]

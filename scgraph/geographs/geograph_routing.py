@@ -1538,7 +1538,7 @@ class GeoGraphRouting:
             - Note: The value is a fraction, not a percentage: 0.05 is 5 %. A value of 1 or more gives a warning, because 1 is 100 %
         - `max_search_labels`
             - Type: int | None
-            - What: The count of labels that the search holds at most, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric. A search that reaches this count stops, except with two metrics, a `dominance_tolerance` above 0 and no `max_routes`. The search then divides the front into parts, and searches each part with this count of labels. So a trip between continents ends, and takes minutes
+            - What: The count of labels that a search makes at most, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric. A search that reaches this count stops, except with two metrics, a `dominance_tolerance` above 0 and no `max_routes`. The search then divides the front into parts, and searches each part with this count of labels. So a trip between continents ends, and takes minutes
             - Default: 30,000,000. None sets no limit
             - Note: With None, the search does not stop, so it does not divide the front
             - Note: A search that stops returns the Pareto routes that it found, and warns. These routes are the part of the front below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a route raises a MemoryError
