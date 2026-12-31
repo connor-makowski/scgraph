@@ -834,10 +834,14 @@ def _check(filename, arrays, metadata, should_check_values=True):
         == weights_array_names,
         "one array of weights per metric expected",
     )
-    require(
-        all(len(arrays[name]) == m for name in weights_array_names),
-        "one weight per edge expected",
-    )
+    # The first ids have one value more, and a point has two values: see below
+    other_sizes = {"node_first_edge_ids", "edge_first_shape_point_ids"}
+    for name in sorted(arrays.keys() - other_sizes - {*POINT_ARRAYS}):
+        entity = get_array_format(name).entity
+        require(
+            len(arrays[name]) == {"node": n, "edge": m}[entity],
+            f"one value of {name} for each {entity} expected",
+        )
     require(
         all(
             {"off_graph_weight_per_km", "definition"} & row.keys()
@@ -876,20 +880,11 @@ def _check(filename, arrays, metadata, should_check_values=True):
             and shapes[-1] == len(arrays["shape_points"]) // 2,
             "invalid edge_first_shape_point_ids",
         )
-        require(
-            len(arrays["edge_has_reversed_shape"]) == m,
-            "one edge_has_reversed_shape value per edge expected",
-        )
         # Mapped, each shape's edge_first_shape_point_ids are checked where it is read (`scgraph.network_model.array_views.EdgeShapes`)
         require(
             not should_check_values or is_sorted(shapes),
             "invalid edge_first_shape_point_ids",
         )
-    require(
-        "external_node_ids" not in arrays
-        or len(arrays["external_node_ids"]) == n,
-        "one node id per node expected",
-    )
     # The nodes of each node mode are a range of node ids (module docstring)
     node_mode_table = metadata.get("node_modes", [{"node_count": n}])
     require(
@@ -903,15 +898,6 @@ def _check(filename, arrays, metadata, should_check_values=True):
         and sum(row["node_count"] for row in node_mode_table) == n,
         "the node_count of the node modes must add up to the count of the nodes",
     )
-    require(
-        "edge_class_ids" not in arrays or len(arrays["edge_class_ids"]) == m,
-        "one edge class per edge expected",
-    )
-    require(
-        len(arrays.get("edge_speed_limits_in_hundredths_of_kmh", range(m)))
-        == m,
-        "one speed limit per edge expected",
-    )
     # The steepest grades are optional beside the three other elevation arrays
     elevation_names = {name for name in ELEVATION_ARRAYS if name in arrays}
     require(
@@ -920,13 +906,9 @@ def _check(filename, arrays, metadata, should_check_values=True):
             set(),
             set(ELEVATION_ARRAYS),
             set(ELEVATION_ARRAYS) - {"edge_steepest_grades_permille"},
-        )
-        and all(
-            len(arrays[name]) == (n if name == "node_elevations_m" else m)
-            for name in elevation_names
         ),
-        "the elevation arrays come together: one gain, one loss and, if the file "
-        "has them, one steepest grade for each edge, and one elevation for each node",
+        "the elevation arrays come together: the gains, the losses, the elevations "
+        "of the nodes and, if the file has them, the steepest grades",
     )
     # Each value of `edge_class_ids` is the position of a row of the list
     # `metadata["classes"]`, or NO_CLASS_ID.
@@ -962,11 +944,6 @@ def _check(filename, arrays, metadata, should_check_values=True):
         has_travel_profiles == ("travel_profiles" in metadata),
         "the header has travel_profiles exactly when the file has the array "
         "`edge_travel_profile_access`",
-    )
-    require(
-        not has_travel_profiles
-        or len(arrays["edge_travel_profile_access"]) == m,
-        "one travel profile access per edge expected",
     )
     try:
         check_node_mode_count(len(node_mode_table))
