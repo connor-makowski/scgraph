@@ -185,17 +185,19 @@ streets.create_metric("euros", weighted_sum_of={"truck_hours": 30, "length": 0.5
 streets.get_route(origin=palace, destination=beach, metric="euros")  # the cheapest route of the truck
 ```
 
-**Several modes.** On a released network, leave out `share_of_speed_limit`, and give a speed for each edge mode:
+**Several modes.** On a released network, leave out `share_of_speed_limit`, and give a speed for each edge mode. The hours are then those of the goods. They may take a train, a ship or a plane, and `travel_profile` is the vehicle of the road legs:
 
 ```py
 europe.create_hours_metric(
-    "truck_hours",
+    "freight_hours",
     travel_profile="truck",
     speed_kmh={"road": 60, "rail": 50, "sea": 30, "air": 750},
     class_speed_kmh={"ferry": 30},
     hours_at_hub={"port": {"sea": 12}, "airport": {"air": 3}, "rail_terminal": {"rail": 4}},
 )
 ```
+
+None closes an edge mode. With `"air": None`, no route takes a plane.
 
 **A rule of your own.** `get_edges` and the function of a metric give the speed limit of an edge in its direction, in km/h, under the key `speed_limit_kmh`: `30 mph` is 48.28. It is None without a known limit. For example, a car drives at 90 % of a limit above 80 km/h, and at 70 % of a lower limit:
 

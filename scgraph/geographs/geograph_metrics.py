@@ -741,11 +741,11 @@ class GeoGraphMetrics:
         """
         Function:
 
-        - Create a metric of the hours of one vehicle, from its speeds in km/h. `get_route(metric=name)` then finds its fastest route
+        - Create a metric of the hours of one vehicle, from its speeds in km/h. `get_route(metric=name)` then finds its fastest route. With a speed for the sea, the rail or the air, the hours are those of goods that this vehicle carries on the roads
         - The speed on a road is the first of these that is known, and at most `max_vehicle_speed_kmh`: the share of its speed limit, the speed of its class, the speed of the edge mode `road`
         - The hours are hours of driving. They hold no break, no traffic jam and no wait, except those of `hours_at_hub`
-        - The metric is as any metric of `create_metric`, with the units `h`. A cost is a sum of it: `geograph.create_metric("euros", weighted_sum_of={"truck_hours": 30, "length": 0.5})`
-        - Example: `geograph.create_hours_metric("truck_hours", travel_profile="truck", speed_kmh={"road": 60, "sea": 30}, class_speed_kmh={"ferry": 30}, hours_at_hub={"port": {"sea": 12}}, share_of_speed_limit=0.8, max_vehicle_speed_kmh=85)`
+        - The metric is as any metric of `create_metric`, with the units `h`. A cost is a sum of it: `geograph.create_metric("euros", weighted_sum_of={"freight_hours": 30, "length": 0.5})`
+        - Example: `geograph.create_hours_metric("freight_hours", travel_profile="truck", speed_kmh={"road": 60, "sea": 30}, class_speed_kmh={"ferry": 30}, hours_at_hub={"port": {"sea": 12}}, share_of_speed_limit=0.8, max_vehicle_speed_kmh=85)`
 
         Required Arguments:
 
@@ -824,6 +824,7 @@ class GeoGraphMetrics:
             # and may end with a sentence on its dictionaries by travel profile
             message = str(error).partition(". A weight per km by travel")[0]
             message = message.replace("weight_per_km", "speed_kmh")
+            message = message.replace("gives no weight", "gives no speed")
             raise type(error)(
                 message.replace("weight_at_hub", "hours_at_hub")
             ) from None
