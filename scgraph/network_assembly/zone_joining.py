@@ -36,7 +36,9 @@ gives reduced graphs that stand for all the absent zones, and `join_zones` drops
 The nodes of the reduced graphs come after the nodes of the present zones. They have a node
 mode of their own, `reduced`, and no point, so no query point may snap to them. The
 contracted edges between the nodes of a node mode have a class of their own, such as
-`contracted_road`.
+`contracted_road`. The row of this class in `class_table` also gives the classes that the
+edges stand for, so that a metric gives them their lowest weight per km
+(`scgraph.metrics.metric.set_weights_of_contracted_edges`).
 """
 
 from array import array
@@ -104,10 +106,13 @@ def join_zones(
             *metadata["classes"],
             *(
                 {
-                    "name": get_name_of_contracted_edges(row["name"]),
+                    "name": f"contracted_{row['name']}",
                     "edge_mode": None,
+                    "classes_of_contracted_edges": classes,
                 }
-                for row in metadata["node_modes"]
+                for row, classes in zip(
+                    metadata["node_modes"], index["classes_of_contracted_edges"]
+                )
             ),
         ]
         metadata["node_modes"].append(
@@ -166,12 +171,6 @@ def join_zones(
             joined, b"\1" * node_count, is_edge_kept
         )
     return joined, metadata
-
-
-def get_name_of_contracted_edges(node_mode: str) -> str:
-    """Return the name of the class of the contracted edges between the nodes of a node
-    mode."""
-    return f"contracted_{node_mode}"
 
 
 def _add_missing_arrays(reduced_graph, joined):

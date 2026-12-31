@@ -92,6 +92,7 @@ ARRAYS_OF_REDUCED_GRAPH = {
     "metric_length": ("f", "kept_edge"),
     "edge_class_ids": ("B", "kept_edge"),
     "edge_travel_profile_access": ("B", "kept_edge"),
+    "edge_speed_limits_in_hundredths_of_kmh": ("H", "kept_edge"),
 }
 # A float32 number is the closest one, so it can be above the float64 number, by 2**-24 of
 # it at most. With this factor, it is below the float64 number, by 2**-24 of it at least.
@@ -125,7 +126,7 @@ def build_reduced_graph(
     node_ids: Sequence[int],
     is_border_node: bytearray,
     class_id: int,
-) -> tuple[dict[str, array], set[int]]:
+) -> tuple[dict[str, array], dict[int, int]]:
     """Return the reduced graph of a zone or of a group. The module docstring describes
     it.
 
@@ -138,8 +139,9 @@ def build_reduced_graph(
         class_id: The class id to give to the contracted edges.
 
     Returns:
-        `(reduced_graph, class_ids)`: the arrays of `ARRAYS_OF_REDUCED_GRAPH`, by name,
-        and the ids of the classes of the inner edges, without `class_id`.
+        `(reduced_graph, highest_limits)`: the arrays of `ARRAYS_OF_REDUCED_GRAPH`, by
+        name, and the highest speed limit of the inner edges of each class, by class id,
+        without `class_id`. The limit 0 says that no edge of the class has a limit.
     """
     index_of_each_node = {node_id: i for i, node_id in enumerate(node_ids)}
     first_edge_ids = arrays["node_first_edge_ids"]
@@ -147,7 +149,8 @@ def build_reduced_graph(
     lengths = arrays["metric_length"]
     edge_class_ids = arrays["edge_class_ids"]
     accesses = arrays.get("edge_travel_profile_access")
-    rows, edge_ids_to_other_zones, class_ids = [], [], set()
+    limits = arrays.get("edge_speed_limits_in_hundredths_of_kmh")
+    rows, edge_ids_to_other_zones, highest_limits = [], [], {}
     for node_id, first, end in zip(
         node_ids, first_edge_ids, first_edge_ids[1:]
     ):
@@ -157,7 +160,11 @@ def build_reduced_graph(
             if index is None:
                 leaving_edge_ids.append(edge_id)
             elif node_ids[index] != node_id:
-                class_ids.add(edge_class_ids[edge_id])
+                edge_class_id = edge_class_ids[edge_id]
+                highest_limits[edge_class_id] = max(
+                    limits[edge_id] if limits else 0,
+                    highest_limits.get(edge_class_id, 0),
+                )
                 row[index] = min(lengths[edge_id], row.get(index, inf))
         rows.append(row)
         edge_ids_to_other_zones.append(leaving_edge_ids)
@@ -170,7 +177,7 @@ def build_reduced_graph(
         reduced["kept_node_ids"].append(node_ids[index])
         reduced["node_first_edge_ids"].append(len(reduced["metric_length"]))
         edges = [
-            (node_ids[i], length, class_id, OPEN_TO_EVERY_TRAVEL_PROFILE)
+            (node_ids[i], length, class_id, OPEN_TO_EVERY_TRAVEL_PROFILE, 0)
             for i, length in row.items()
         ] + [
             (
@@ -178,15 +185,18 @@ def build_reduced_graph(
                 lengths[edge_id],
                 edge_class_ids[edge_id],
                 accesses[edge_id] if accesses else OPEN_TO_EVERY_TRAVEL_PROFILE,
+                limits[edge_id] if limits else 0,
             )
             for edge_id in edge_ids_to_other_zones[index]
         ]
-        for destination_id, length, edge_class_id, access in edges:
+        for destination_id, length, edge_class_id, access, limit in edges:
             reduced["edge_destination_node_ids"].append(destination_id)
             reduced["metric_length"].append(length * _FACTOR_TO_ROUND_DOWN)
             reduced["edge_class_ids"].append(edge_class_id)
             reduced["edge_travel_profile_access"].append(access)
-    return reduced, class_ids - {class_id}
+            reduced["edge_speed_limits_in_hundredths_of_kmh"].append(limit)
+    highest_limits.pop(class_id, None)
+    return reduced, highest_limits
 
 
 def join_reduced_graphs(

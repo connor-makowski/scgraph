@@ -29,6 +29,7 @@ from scgraph.metrics.metric import (
     resolve_definition_for_travel_profile,
     resolve_weighted_sum_off_graph_weight,
     resolve_weights_per_km,
+    set_weights_of_contracted_edges,
     copy_with_edge_weights,
     check_speed,
     check_weights,
@@ -232,6 +233,9 @@ class GeoGraphMetrics:
                     class_weights_per_km[class_id] = max(
                         class_weights_per_km[class_id], hours_per_km
                     )
+            set_weights_of_contracted_edges(
+                class_weights_per_km, self.class_table, definition
+            )
             hours_at_limits = None
             if definition.share_of_speed_limit is not None:
                 lengths, hours_at_limits = split_lengths_into_km_and_hours(
@@ -776,8 +780,9 @@ class GeoGraphMetrics:
             check_speed("share_of_speed_limit", share_of_speed_limit, largest=1)
             if not self.has_speed_limits:
                 raise ValueError(
-                    "share_of_speed_limit needs a network with speed limits: "
-                    "see load_speed_limits of load_from_osm"
+                    "share_of_speed_limit needs a network with speed limits. Load "
+                    "the roads with load_from_osm(..., load_speed_limits=True), or "
+                    "leave out share_of_speed_limit"
                 )
         if max_vehicle_speed_kmh is not None:
             check_speed("max_vehicle_speed_kmh", max_vehicle_speed_kmh)
