@@ -125,16 +125,16 @@ def merge_networks(
     merge._choose_connectors(set(hub_node_mode_ids), travel_profile_count)
     merge._build_connecting_graph()
     merge._keep_components(travel_profile_count, min_node_count_of_component)
-    for q in range(len(networks) + 1):
-        merge._write_part(q)
+    for network_id in range(len(networks) + 1):
+        merge._write_part(network_id)
     return merge._join_parts()
 
 
 class _Merge:
     """The state of one merge.
 
-    A node is `(q, u)`: the node `u` of the network `q`. The network `q` is the region `q`, or
-    the sea network, which comes last. The connecting part has the id of the sea network.
+    A node is `(network_id, node_id)`. A network is a region, or the sea network, which comes
+    last. The connecting part has the id of the sea network.
     """
 
     def __init__(self, networks, folder):
@@ -146,86 +146,107 @@ class _Merge:
         # For each network, the connecting node of each of its nodes, or None for a hub that
         # the merge drops
         self.connecting_id_of = [{} for _ in networks]
+        # The graph of the connecting nodes, and the node of a network for each of its nodes
+        self.connecting_graph, self.nodes_of_graph = {}, []
+        # The graph of each part. In the large graph: the first node and the first edge of
+        # each graph, the access of each edge, and what the merge keeps
+        self.graphs, self.first_global_ids, self.first_edge_ids = [], [], [0]
+        self.access = self.is_node_kept = self.is_edge_kept = None
         # The global id of each node of each graph, and the arrays of each part
         self.global_ids, self.parts = [], []
 
-    def _list_edges(self, q, u):
-        first_edge_ids = self.networks[q]["node_first_edge_ids"]
-        return range(first_edge_ids[u], first_edge_ids[u + 1])
+    def _list_edges(self, network_id, node_id):
+        first_edge_ids = self.networks[network_id]["node_first_edge_ids"]
+        return range(first_edge_ids[node_id], first_edge_ids[node_id + 1])
 
-    def _get_destination(self, q, e):
-        return q, self.networks[q]["edge_destination_node_ids"][e]
+    def _get_destination(self, network_id, edge_id):
+        ends = self.networks[network_id]["edge_destination_node_ids"]
+        return network_id, ends[edge_id]
 
-    def _list_nodes_of_junction(self, q, u):
-        """The nodes with the external id of `u`, from `u`, the first of them
+    def _list_nodes_of_junction(self, network_id, node_id):
+        """The nodes with the external id of `node_id`, the first of them
         (`scgraph.network_model.turn_restrictions`)."""
-        ids = self.networks[q]["external_node_ids"]
-        return takewhile(lambda v: ids[v] == ids[u], range(u, len(ids)))
+        ids = self.networks[network_id]["external_node_ids"]
+        others = range(node_id, len(ids))
+        return takewhile(lambda other: ids[other] == ids[node_id], others)
 
     # 1 to 3. The connecting nodes, their connectors, and the graph of their edges
 
     def _list_connecting_nodes(self, hub_node_mode_ids):
         copies_of_node = defaultdict(lambda: defaultdict(list))
-        for q, network in enumerate(self.networks):
-            for u, external_id in enumerate(network["external_node_ids"]):
+        for network_id, network in enumerate(self.networks):
+            for node_id, external_id in enumerate(network["external_node_ids"]):
                 if (
-                    q == self.sea_id
+                    network_id == self.sea_id
                     or external_id >= FIRST_BORDER_NODE_ID
-                    or network["node_mode_ids"][u] in hub_node_mode_ids
+                    or network["node_mode_ids"][node_id] in hub_node_mode_ids
                 ):
-                    node = _get_key(network, u), external_id
-                    copies_of_node[node][q].append(u)
+                    node = _get_key(network, node_id), external_id
+                    copies_of_node[node][network_id].append(node_id)
         for (_, external_id), copies in sorted(copies_of_node.items()):
             # A region comes before the sea network, and a region without an edge that leaves
             # the node comes first: a one-way road arrives from there
-            nodes = sorted(
-                ((q, node_ids[0]) for q, node_ids in copies.items()),
-                key=lambda n: (n[0] == self.sea_id, bool(self._list_edges(*n))),
+            nodes = [
+                (network_id, node_ids[0])
+                for network_id, node_ids in copies.items()
+            ]
+            nodes.sort(
+                key=lambda n: (n[0] == self.sea_id, bool(self._list_edges(*n)))
             )
             if self.sea_id not in copies and external_id < FIRST_BORDER_NODE_ID:
                 # A hub that joins one network only
-                for q, u in nodes:
-                    self.connecting_id_of[q][u] = None
+                for network_id, node_id in nodes:
+                    self.connecting_id_of[network_id][node_id] = None
                 continue
-            for q, u in nodes:
-                self.connecting_id_of[q][u] = len(self.connecting_nodes)
+            connecting_id = len(self.connecting_nodes)
+            for network_id, node_id in nodes:
+                self.connecting_id_of[network_id][node_id] = connecting_id
             self.connecting_nodes.append(nodes)
-            for q, (_, *arrival_node_ids) in copies.items():
-                # A route from the region `q` leaves by the edges of the other regions
-                others = [node for node in nodes if node[0] != q]
-                for u in arrival_node_ids:
-                    self.connecting_id_of[q][u] = len(self.connecting_nodes)
-                    self.connecting_nodes.append([(q, u), *others])
+            for network_id, (_, *arrival_node_ids) in copies.items():
+                # A route from this region leaves by the edges of the other regions
+                others = [node for node in nodes if node[0] != network_id]
+                for node_id in arrival_node_ids:
+                    connecting_id = len(self.connecting_nodes)
+                    self.connecting_id_of[network_id][node_id] = connecting_id
+                    origin = network_id, node_id
+                    self.connecting_nodes.append([origin, *others])
 
     def _choose_connectors(self, hub_node_mode_ids, travel_profile_count):
         # The connectors of each region, by hub, node mode and travel profile
         offers = defaultdict(list)
-        for q, network in enumerate(self.networks[: self.sea_id]):
+        for network_id, network in enumerate(self.networks[: self.sea_id]):
             modes = network["node_mode_ids"]
             access = array("B", network["edge_travel_profile_access"])
-            self.networks[q] = {**network, "edge_travel_profile_access": access}
-            for u, i in self.connecting_id_of[q].items():
-                if i is None or modes[u] not in hub_node_mode_ids:
+            self.networks[network_id] = {
+                **network,
+                "edge_travel_profile_access": access,
+            }
+            ends = network["edge_destination_node_ids"]
+            connecting_ids = self.connecting_id_of[network_id]
+            for hub_id, connecting_id in connecting_ids.items():
+                is_hub = modes[hub_id] in hub_node_mode_ids
+                if connecting_id is None or not is_hub:
                     continue
-                for e in self._list_edges(q, u):
-                    _, v = self._get_destination(q, e)
+                for edge_id in self._list_edges(network_id, hub_id):
+                    junction = network_id, ends[edge_id]
                     # Every node of the junction has the connector to the hub
-                    edges = [e]
-                    for w in self._list_nodes_of_junction(q, v):
-                        for k in self._list_edges(q, w):
-                            if self._get_destination(q, k) == (q, u):
-                                edges.append(k)
-                    offer = network["metric_length"][e], q, edges
+                    edges = [edge_id]
+                    for node_id in self._list_nodes_of_junction(*junction):
+                        for back_id in self._list_edges(network_id, node_id):
+                            if ends[back_id] == hub_id:
+                                edges.append(back_id)
+                    offer = network["metric_length"][edge_id], network_id, edges
                     for travel_profile_id in range(travel_profile_count):
-                        if access[e] >> travel_profile_id & 1:
-                            use = i, modes[v], travel_profile_id
+                        if access[edge_id] >> travel_profile_id & 1:
+                            mode = modes[ends[edge_id]]
+                            use = connecting_id, mode, travel_profile_id
                             offers[use].append(offer)
         every_bit = (1 << travel_profile_count) - 1
         for (*_, travel_profile_id), found in offers.items():
-            for _, q, edges in sorted(found)[1:]:
-                access = self.networks[q]["edge_travel_profile_access"]
-                for e in edges:
-                    access[e] &= every_bit & ~(1 << travel_profile_id)
+            for _, network_id, edges in sorted(found)[1:]:
+                access = self.networks[network_id]["edge_travel_profile_access"]
+                for edge_id in edges:
+                    access[edge_id] &= every_bit & ~(1 << travel_profile_id)
 
     def _build_connecting_graph(self):
         """Build the graph of the connecting nodes. The inner nodes where their edges go come
@@ -233,9 +254,9 @@ class _Merge:
         given = self.networks[0]
         nodes = [nodes[0] for nodes in self.connecting_nodes]
         graph_id_of = {
-            (q, u): i
-            for q, ids in enumerate(self.connecting_id_of)
-            for u, i in ids.items()
+            (network_id, node_id): connecting_id
+            for network_id, ids in enumerate(self.connecting_id_of)
+            for node_id, connecting_id in ids.items()
         }
         columns = defaultdict(list)
         names = network_file.list_arrays_of_entity(given, "edge")
@@ -243,35 +264,40 @@ class _Merge:
         shapes = [EdgeShapes(network) for network in self.networks]
         ends, shape_points = columns["edge_destination_node_ids"], []
         columns["edge_first_shape_point_ids"].append(0)
-        for i, sources in enumerate(self.connecting_nodes):
+        for connecting_id, sources in enumerate(self.connecting_nodes):
             columns["node_first_edge_ids"].append(len(ends))
-            for q, u in sources:
-                for e in self._list_edges(q, u):
-                    network = self.networks[q]
-                    node = self._get_destination(q, e)
+            for network_id, node_id in sources:
+                for edge_id in self._list_edges(network_id, node_id):
+                    network = self.networks[network_id]
+                    origin = network_id, node_id
+                    node = self._get_destination(network_id, edge_id)
                     if node not in graph_id_of:
                         graph_id_of[node] = len(nodes)
                         nodes.append(node)
                     ends.append(graph_id_of[node])
-                    for point in shapes[q][u].get(node[1], ()):
+                    for point in shapes[network_id][node_id].get(node[1], ()):
                         shape_points += point
                     columns["edge_first_shape_point_ids"].append(
                         len(shape_points) // 2
                     )
                     edge = {
-                        name: network[name][e] if name in network else 0
+                        name: network[name][edge_id] if name in network else 0
                         for name in names
                     }
                     # A sea lane, a flight and their connectors climb nothing
-                    if "node_elevations_m" in given and q != self.sea_id:
-                        self._add_climb(edge, nodes[i], (q, u), node)
+                    if "node_elevations_m" in network:
+                        self._add_climb(
+                            edge, nodes[connecting_id], origin, node
+                        )
                     for name, value in edge.items():
                         columns[name].append(value)
         for name in network_file.list_arrays_of_entity(given, "node"):
             size = 2 if name == "node_points" else 1
-            for q, u in nodes:
-                values = self.networks[q].get(name) or bytes(u + 1)
-                columns[name] += values[size * u : size * (u + 1)]
+            for network_id, node_id in nodes:
+                values = self.networks[network_id].get(name) or bytes(
+                    node_id + 1
+                )
+                columns[name] += values[size * node_id : size * (node_id + 1)]
         inner_node_count = len(nodes) - len(self.connecting_nodes)
         columns["node_first_edge_ids"] += [len(ends)] * (inner_node_count + 1)
         self.connecting_graph = {
@@ -281,12 +307,11 @@ class _Merge:
         (self.connecting_graph["shape_points"],) = encode_coordinates(
             [shape_points], "int32"
         )
-        # The node of a network for each node of the graph
         self.nodes_of_graph = nodes
 
     def _get_elevation(self, node):
-        q, u = node
-        return self.networks[q]["node_elevations_m"][u]
+        network_id, node_id = node
+        return self.networks[network_id]["node_elevations_m"][node_id]
 
     def _add_climb(self, edge, connecting_node, origin, destination):
         """Add to an edge the climb that no region knows.
@@ -298,9 +323,11 @@ class _Merge:
         """
         climb = self._get_elevation(origin)
         climb -= self._get_elevation(connecting_node)
-        j = self.connecting_id_of[destination[0]].get(destination[1])
-        if j is not None:
-            climb += self._get_elevation(self.connecting_nodes[j][0])
+        network_id, node_id = destination
+        connecting_id = self.connecting_id_of[network_id].get(node_id)
+        if connecting_id is not None:
+            first_node = self.connecting_nodes[connecting_id][0]
+            climb += self._get_elevation(first_node)
             climb -= self._get_elevation(destination)
         change = "gains" if climb > 0 else "losses"
         edge[f"edge_elevation_{change}_dm"] += 10 * abs(climb)
@@ -317,30 +344,35 @@ class _Merge:
         byte for each node and each edge: 1 for a kept one."""
         self.graphs = [*self.networks[: self.sea_id], self.connecting_graph]
         node_counts = [len(graph["node_mode_ids"]) for graph in self.graphs]
-        # The global id of the first node of each graph
         self.first_global_ids = [*accumulate(node_counts, initial=0)]
-        self.first_edge_ids = [0]  # of each graph in the large graph
         large_graph = {}
-        for q, graph in enumerate(self.graphs):
-            ids = array("i", range(*self.first_global_ids[q : q + 2]))
+        for network_id, graph in enumerate(self.graphs):
+            first_id = self.first_global_ids[network_id]
+            ids = array(
+                "i", range(first_id, first_id + node_counts[network_id])
+            )
             access = array("B", graph["edge_travel_profile_access"])
-            if q == self.sea_id:
-                for i in range(len(self.connecting_nodes), len(ids)):
-                    p, u = self.nodes_of_graph[i]
-                    ids[i] = self.first_global_ids[p] + u
+            if network_id == self.sea_id:
+                first_inner_id = len(self.connecting_nodes)
+                for graph_id in range(first_inner_id, len(ids)):
+                    region_id, node_id = self.nodes_of_graph[graph_id]
+                    ids[graph_id] = self.first_global_ids[region_id] + node_id
             else:
-                for u, i in self.connecting_id_of[q].items():
-                    if i is not None:
-                        ids[u] = self.first_global_ids[self.sea_id] + i
+                first_id = self.first_global_ids[self.sea_id]
+                connecting_ids = self.connecting_id_of[network_id]
+                for node_id, connecting_id in connecting_ids.items():
+                    if connecting_id is not None:
+                        ids[node_id] = first_id + connecting_id
                     # The connecting graph has the edges that leave this node
-                    for e in self._list_edges(q, u):
-                        access[e] = 0
+                    for edge_id in self._list_edges(network_id, node_id):
+                        access[edge_id] = 0
             ends = map(ids.__getitem__, graph["edge_destination_node_ids"])
             ends = array("i", ends)
             first_edge_id = self.first_edge_ids[-1]
             self.first_edge_ids.append(first_edge_id + len(ends))
             first_edge_ids = map(
-                first_edge_id.__add__, graph["node_first_edge_ids"][q > 0 :]
+                first_edge_id.__add__,
+                graph["node_first_edge_ids"][network_id > 0 :],
             )
             for name, values in {
                 "first_edge_ids": array("i", first_edge_ids),
@@ -350,7 +382,7 @@ class _Merge:
                 "access": access,
             }.items():
                 large_graph[name] = self._write_array(f"large_{name}", values)
-            ids = self._write_array(f"ids_in_large_graph_{q}", ids)
+            ids = self._write_array(f"ids_in_large_graph_{network_id}", ids)
             self.global_ids.append(ids)
         self.access, self.is_node_kept, self.is_edge_kept = (
             keep_components_of_each_travel_profile(
@@ -360,14 +392,16 @@ class _Merge:
 
     # 5. The parts
 
-    def _write_part(self, q):
-        graph, ids = self.graphs[q], self.global_ids[q]
-        edges = slice(*self.first_edge_ids[q : q + 2])
-        keys = array("Q", (_get_key(graph, u) for u in range(len(ids))))
+    def _write_part(self, network_id):
+        graph, ids = self.graphs[network_id], self.global_ids[network_id]
+        edges = slice(*self.first_edge_ids[network_id : network_id + 2])
+        keys = array(
+            "Q", (_get_key(graph, node_id) for node_id in range(len(ids)))
+        )
         # In this order, the edges of each node are sorted by destination id, as in one build
         order = sorted(
             compress(count(), map(self.is_node_kept.__getitem__, ids)),
-            key=lambda u: keys[u] << 32 | ids[u],
+            key=lambda node_id: keys[node_id] << 32 | ids[node_id],
         )
         part = renumber_nodes(
             {**graph, "edge_travel_profile_access": self.access[edges]},
@@ -384,7 +418,7 @@ class _Merge:
         part["keys"] = array("Q", map(keys.__getitem__, order))
         part["global_ids"] = array("i", map(ids.__getitem__, order))
         for name, values in part.items():
-            part[name] = self._write_array(f"{name}_{q}", values)
+            part[name] = self._write_array(f"{name}_{network_id}", values)
         self.parts.append(part)
 
     # 6 and 7. The merged network
@@ -393,21 +427,21 @@ class _Merge:
         """Return the runs in the order of the network, each as `[part id, first node, last
         node + 1]`, and the new id of each global id."""
 
-        def list_own_nodes(q, part):
-            first_id, last_id = self.first_global_ids[q : q + 2]
+        def list_own_nodes(part_id, part):
+            first_id, last_id = self.first_global_ids[part_id : part_id + 2]
             ids = part["global_ids"]
-            nodes = zip(part["keys"], ids, repeat(q), count())
+            nodes = zip(part["keys"], ids, repeat(part_id), count())
             return (node for node in nodes if first_id <= node[1] < last_id)
 
         new_ids = array("i", [-1]) * self.first_global_ids[-1]
         runs = []
         own_nodes = heapq.merge(*map(list_own_nodes, count(), self.parts))
-        for new_id, (_, global_id, q, u) in enumerate(own_nodes):
+        for new_id, (_, global_id, part_id, node_id) in enumerate(own_nodes):
             new_ids[global_id] = new_id
-            if runs and runs[-1][::2] == [q, u]:
+            if runs and runs[-1][::2] == [part_id, node_id]:
                 runs[-1][2] += 1
             else:
-                runs.append([q, u, u + 1])
+                runs.append([part_id, node_id, node_id + 1])
         return runs, new_ids
 
     def _join_parts(self):

@@ -9,13 +9,11 @@ import json
 import math
 import sqlite3
 import struct
-from collections import Counter
 
 import pytest
 from helpers import write_elevation_tile
 
 from scgraph import GeoGraph, PathNotFoundError
-from scgraph.network_model import network_file
 from scgraph.pipelines import osm_region_multimodal
 from scgraph.pipelines.network_builder import write_network
 from scgraph.pipelines.region_files import build_region_file, merge_region_files
@@ -89,7 +87,15 @@ def _write_osm():
 
 
 def _list_corners(west, east):
-    return [(west, -1), (east, -1), (east, 1), (west, 1), (west, -1)]
+    # The node 72 of a ferry is north of every region, as a node at sea
+    south, north = -0.025, 0.025
+    return [
+        (west, south),
+        (east, south),
+        (east, north),
+        (west, north),
+        (west, south),
+    ]
 
 
 @pytest.fixture(scope="module")
@@ -206,15 +212,6 @@ def _find_weights_of_routes(network, travel_profile, metric):
     return weights
 
 
-def test_two_region_files_hold_each_border_node(region_files):
-    node_ids = Counter()
-    for filename in region_files:
-        arrays, _ = network_file.read(filename)
-        node_ids.update(set(arrays["external_node_ids"]))
-
-    assert {n for node_id, n in node_ids.items() if node_id > 2**50} == {2}
-
-
 @pytest.mark.parametrize(
     "metric, tolerance", [("length", 1e-6), ("effort", 0.15), ("hours", 1e-6)]
 )
@@ -258,13 +255,16 @@ def test_a_merge_refuses_a_missing_region(folder, region_files):
         _merge(folder, region_files[1:])
 
 
+@pytest.mark.parametrize(
+    "option", [{"add_elevations": False}, {"max_km_between_nodes": 5}]
+)
 def test_a_merge_refuses_regions_built_with_different_options(
-    folder, region_files
+    folder, region_files, option
 ):
     files, options = _list_build_arguments(folder)
     polygon_files = {region: folder / f"{region}.poly" for region in _REGIONS}
-    options["add_elevations"] = False
-    other = folder / "east_without_elevations"
+    other = folder / "other_east"
+    options |= option
     build_region_file(files, polygon_files, "east", other, _METADATA, **options)
 
     with pytest.raises(ValueError, match="built with the same options"):

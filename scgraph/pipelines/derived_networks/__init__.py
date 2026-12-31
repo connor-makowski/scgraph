@@ -21,9 +21,9 @@ these crossings then has two neighbors only. When the call gives one of these tw
 arguments, `derive_network_file` contracts such chains, as a build does
 (`scgraph.network_assembly.assembly`, stages 3 and 4). The walk along a chain cuts it
 at the first node where the edge reaches the `max_km_between_nodes` of the build of the
-parent file. This length is 2 km (`MAX_KM_BETWEEN_NODES`) when the header of the parent
-file does not record this option. A
-junction that has several nodes for its turn restrictions keeps them all.
+parent file: 10 km for a network of `osm_world_multimodal`, and 2 km for the other
+pipelines, unless the caller of the build gave another value. A junction that has
+several nodes for its turn restrictions keeps them all.
 `min_node_count_of_component` counts the nodes before the contraction.
 `GeoGraph.select` contracts no chain, because each node of its part is a node of the
 geograph.
@@ -66,6 +66,7 @@ after `OUTPUT_DIR`, it writes these derived networks only, for example `oceania`
 as geographs.
 """
 
+import importlib
 import os
 from collections.abc import Iterable, Sequence
 
@@ -234,6 +235,23 @@ def derive_network_file(
     return network_file.write(derived_file, arrays, metadata)
 
 
+def _find_max_km_between_nodes_of_build(pipeline_row):
+    """Return the `max_km_between_nodes` of a build, from the `pipeline` of the header
+    of its file. The header records only the options that differ from the defaults.
+    """
+    # Imported here: these modules import this one
+    from scgraph.pipelines import BUILDABLE_NETWORKS, network_builder
+
+    options = {}
+    if pipeline_row.get("name") in BUILDABLE_NETWORKS:
+        module = importlib.import_module(
+            f"scgraph.pipelines.{pipeline_row['name']}"
+        )
+        _, options = network_builder.find_pipeline_options(module)
+    options = options | pipeline_row.get("options", {})
+    return options.get("max_km_between_nodes", MAX_KM_BETWEEN_NODES)
+
+
 def _contract_chains_of_part(arrays, metadata):
     """Return the arrays of a part with its chains contracted. The function empties
     `arrays`, and writes the new count of nodes of each node mode into `metadata`.
@@ -245,11 +263,10 @@ def _contract_chains_of_part(arrays, metadata):
     # Each edge gets its own shape, and the edges of each node are sorted
     graph = assembly.renumber_nodes(arrays, range(node_count))
     arrays.clear()  # freed now: one copy of the part at a time
-    options = (metadata.get("pipeline") or {}).get("options", {})
     graph = assembly.contract_chains_of_graph(
         graph,
-        max_km_between_nodes=options.get(
-            "max_km_between_nodes", MAX_KM_BETWEEN_NODES
+        max_km_between_nodes=_find_max_km_between_nodes_of_build(
+            metadata.get("pipeline") or {}
         ),
     )
     node_mode_ids = bytes(graph.pop("node_mode_ids"))
