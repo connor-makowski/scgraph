@@ -592,3 +592,205 @@ def test_get_edges_and_get_path_edges_refuse_a_travel_profile_without_profiles(
 
     with pytest.raises(ValueError, match="has no travel profiles"):
         getattr(geograph, method)(**arguments)
+
+
+_WALK_HOURS = _STRAIGHT_KM / 5
+
+
+@pytest.fixture
+def square_with_foot_hours(square):
+    """The square of streets, with the hours of a person on foot at 5 km/h. A query
+    that names no travel profile is for a car, the default of the geograph."""
+    square.create_metric(
+        "foot_hours", weight_per_km=1 / 5, travel_profile="foot"
+    )
+    return square
+
+
+def test_a_route_by_a_metric_for_one_travel_profile_is_a_route_of_this_travel_profile(
+    square_with_foot_hours,
+):
+    route = square_with_foot_hours.get_route(
+        _CORNER_0, _CORNER_1, metric="foot_hours"
+    )
+
+    # The one-way street, and not the way of a car around the square
+    assert route["travel_profile"] == "foot"
+    assert route["length"] == pytest.approx(_STRAIGHT_KM)
+
+
+@pytest.mark.parametrize(
+    "find_hours",
+    [
+        lambda g: g.get_weight_matrix(
+            [_CORNER_0], [_CORNER_1], metric="foot_hours"
+        )[0][0],
+        lambda g: g.get_weight_matrices(
+            [_CORNER_0], [_CORNER_1], metric="foot_hours"
+        )["foot_hours"][0][0],
+        lambda g: g.get_weight_matrices(
+            [_CORNER_0], [_CORNER_1], output_metrics=["foot_hours"]
+        )["foot_hours"][0][0],
+        lambda g: g.get_pareto_routes(
+            _CORNER_0, _CORNER_1, ["length", "foot_hours"]
+        )[0]["metric_weights"]["foot_hours"],
+        lambda g: g.get_path_weight(
+            {"path": [0, 1], "coordinate_path": _CORNERS[:2]},
+            metric="foot_hours",
+        ),
+        lambda g: g.get_graph_object("foot_hours").dijkstra(0, 1)["weight"],
+        lambda g: g.create_contraction_hierarchy(metric="foot_hours").search(
+            0, 1
+        )["weight"],
+        lambda g: g.create_tnr_hierarchy(metric="foot_hours").search(0, 1)[
+            "weight"
+        ],
+    ],
+    ids=[
+        "get_weight_matrix",
+        "get_weight_matrices",
+        "output_metrics of get_weight_matrices",
+        "get_pareto_routes",
+        "get_path_weight",
+        "get_graph_object",
+        "create_contraction_hierarchy",
+        "create_tnr_hierarchy",
+    ],
+)
+def test_a_query_takes_the_travel_profile_of_its_metric(
+    square_with_foot_hours, find_hours
+):
+    square_with_foot_hours.remove_reduction()  # the hierarchies keep the node ids
+
+    assert find_hours(square_with_foot_hours) == pytest.approx(_WALK_HOURS)
+
+
+def test_a_query_without_metric_takes_the_travel_profile_of_the_default_metric(
+    square_with_foot_hours,
+):
+    square_with_foot_hours.default_metric = "foot_hours"
+
+    route = square_with_foot_hours.get_route(_CORNER_0, _CORNER_1)
+
+    assert route["length"] == pytest.approx(_STRAIGHT_KM)
+
+
+def test_the_closest_node_is_a_node_of_the_travel_profile_of_the_default_metric(
+    road_and_footway,
+):
+    road_and_footway.create_metric(
+        "foot_hours", weight_per_km=1 / 5, travel_profile="foot"
+    )
+    road_and_footway.default_metric = "foot_hours"
+
+    # The start of the footway, which is closer to the point than the road
+    assert road_and_footway.get_closest_node_id(_point(0.0015, 0.0)) == 2
+
+
+def test_a_query_for_another_travel_profile_than_its_metric_is_refused(
+    square_with_foot_hours,
+):
+    with pytest.raises(ValueError, match="'foot_hours' .* 'foot', not .*'car'"):
+        square_with_foot_hours.get_route(
+            _CORNER_0, _CORNER_1, metric="foot_hours", travel_profile="car"
+        )
+
+
+def test_the_answers_for_a_car_leave_out_a_metric_for_a_person_on_foot(
+    square_with_foot_hours,
+):
+    route = square_with_foot_hours.get_route(_CORNER_0, _CORNER_1)
+    matrices = square_with_foot_hours.get_weight_matrices(
+        [_CORNER_0], [_CORNER_1]
+    )
+
+    assert list(route["metric_weights"]) == ["length"]
+    assert list(matrices) == ["length"]
+
+
+def test_a_sum_takes_the_travel_profile_of_the_metrics_that_it_names(
+    square_with_foot_hours,
+):
+    square_with_foot_hours.create_metric(
+        "euros", weighted_sum_of={"foot_hours": 20, "length": 1}
+    )
+
+    route = square_with_foot_hours.get_route(
+        _CORNER_0, _CORNER_1, metric="euros"
+    )
+
+    assert route["metric_weights"]["euros"] == pytest.approx(
+        20 * _WALK_HOURS + _STRAIGHT_KM
+    )
+
+
+@pytest.fixture
+def square_with_foot_and_car_hours(square_with_foot_hours):
+    square_with_foot_hours.create_metric(
+        "car_hours", weight_per_km=1 / 60, travel_profile="car"
+    )
+    return square_with_foot_hours
+
+
+def test_a_sum_of_metrics_for_two_travel_profiles_is_refused(
+    square_with_foot_and_car_hours,
+):
+    with pytest.raises(ValueError, match=r"'x' would be for \['car', 'foot'\]"):
+        square_with_foot_and_car_hours.create_metric(
+            "x", weighted_sum_of={"foot_hours": 1, "car_hours": 1}
+        )
+
+
+def test_a_pareto_front_of_metrics_for_two_travel_profiles_is_refused(
+    square_with_foot_and_car_hours,
+):
+    with pytest.raises(ValueError, match="'car_hours' .* 'car', not .*'foot'"):
+        square_with_foot_and_car_hours.get_pareto_routes(
+            _CORNER_0, _CORNER_1, ["foot_hours", "car_hours"]
+        )
+
+
+def test_prepare_builds_what_a_query_by_each_metric_reads(
+    square_with_foot_and_car_hours, caplog
+):
+    for metric in ("foot_hours", "car_hours"):
+        square_with_foot_and_car_hours.create_contraction_hierarchy(
+            metric=metric, lazy=True
+        )
+    square_with_foot_and_car_hours.prepare()
+
+    with caplog.at_level("DEBUG", logger="scgraph"):
+        square_with_foot_and_car_hours.get_route(
+            _CORNER_0, _CORNER_1, metric="foot_hours"
+        )
+
+    assert "reduce the graph" not in caplog.text
+    assert "build the snapping index" not in caplog.text
+
+
+@pytest.mark.parametrize("change", [_save_and_load, _select])
+def test_a_metric_keeps_its_travel_profile_in_a_file_and_in_a_part(
+    square_with_foot_hours, tmp_path, change
+):
+    changed = change(square_with_foot_hours, tmp_path / "foot.scgraph")
+
+    route = changed.get_route(_CORNER_0, _CORNER_1, metric="foot_hours")
+
+    assert route["metric_weights"]["foot_hours"] == pytest.approx(_WALK_HOURS)
+
+
+def test_a_part_leaves_out_the_metrics_for_a_travel_profile_that_it_does_not_have(
+    square_with_foot_and_car_hours,
+):
+    part = square_with_foot_and_car_hours.select(
+        travel_profiles=["car"], min_node_count_of_component=0
+    )
+
+    assert part.metrics == ["length", "car_hours"]
+
+
+def test_a_metric_for_an_unknown_travel_profile_is_refused(square):
+    with pytest.raises(ValueError, match="Unknown travel profile 'truck'"):
+        square.create_metric(
+            "truck_hours", weight_per_km=1 / 50, travel_profile="truck"
+        )
