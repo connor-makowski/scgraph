@@ -347,8 +347,8 @@ class GeoGraphMetrics:
         if metric not in metrics:
             raise ValueError(
                 f"Unknown metric {metric!r}: the metrics of this geograph are "
-                f"{['length', *metrics]}. An edit of the network removes raw "
-                "metrics that have no definition"
+                f"{['length', *metrics]}. `create_metric` creates a metric. An "
+                "edit of the network removes raw metrics that have no definition"
                 + (
                     f". {metric!r} is the `default_metric` of this geograph: "
                     "create this metric again, or set `default_metric`"

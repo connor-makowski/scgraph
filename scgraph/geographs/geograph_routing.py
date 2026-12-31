@@ -1554,18 +1554,20 @@ class GeoGraphRouting:
         - `max_routes`
             - Type: int | None
             - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them
+            - Note: These routes are often small variants of the fastest route. For a few routes from one end of the front to the other, give a larger `dominance_tolerance` and no `max_routes`
             - Default: None (every Pareto route)
         - `dominance_tolerance`
             - Type: float
             - What: Each Pareto route has a returned route whose weight, in every metric of `metrics`, is at most `1 + dominance_tolerance` times its own. With a larger value, the search makes fewer labels, so it ends on longer trips, and it returns fewer routes
             - Default: 0 (every Pareto route)
             - Note: EG: With 0.01, each Pareto route has a returned route within 1 % of it in every metric. The first route can then have up to 1 % more hours than the fastest route
+            - Note: The value is a fraction, not a percentage: 0.05 is 5 %, and 1 is 100 %
         - `max_search_labels`
             - Type: int | None
             - What: The count of labels that the search holds at most, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric. A search that reaches this count stops, except with two metrics, a `dominance_tolerance` above 0 and no `max_routes`. The search then divides the front into parts, and searches each part with this count of labels. So a trip between continents ends, and takes minutes
             - Default: 30,000,000. None sets no limit
             - Note: With None, the search does not stop, so it does not divide the front
-            - Note: A search that stops returns the Pareto routes that it found, and warns. These routes are every Pareto route below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a route raises a MemoryError
+            - Note: A search that stops returns the Pareto routes that it found, and warns. These routes are the part of the front below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a route raises a MemoryError
             - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
         - `output_length_units`
             - Type: str
@@ -1724,16 +1726,20 @@ class GeoGraphRouting:
                 warnings.warn(
                     "The search stopped at max_search_labels="
                     f"{max_search_labels} labels. The result holds "
-                    f"{len(paths)} route(s): every Pareto route whose weight "
+                    f"{len(paths)} route(s): the part of the front whose weight "
                     f"in {metrics[0]!r} is below {bound_text}. Routes above it "
-                    f"may be missing. For every Pareto route, {advice} For the "
-                    "first Pareto routes only, give max_routes."
+                    "may be missing."
                     + (
-                        " For a route within 1 % of each Pareto route, give "
-                        "dominance_tolerance=0.01."
-                        if dominance_tolerance == 0
-                        else ""
-                    ),
+                        # The search has already gone on beyond the limit
+                        ""
+                        if len(metrics) == 2
+                        and dominance_tolerance > 0
+                        and max_routes is None
+                        else " With two metrics, dominance_tolerance=0.01 and "
+                        "no max_routes, the search goes on beyond this limit, "
+                        "and returns a route within 1 % of each Pareto route."
+                    )
+                    + f" For the rest of the front, {advice}",
                     stacklevel=2,
                 )
             if not paths:
@@ -1744,16 +1750,22 @@ class GeoGraphRouting:
                     "and `snap_to_node_modes`, which names the node modes that "
                     "the points snap to."
                 )
+            # A search that stopped has already warned, with its own advice
             if (
                 max_routes is None
+                and first_key_at_stop == inf
                 and len(paths) > _MAX_ROUTE_COUNT_WITHOUT_WARNING
             ):
                 warnings.warn(
-                    f"get_pareto_routes returned {len(paths)} routes. Give "
-                    "max_routes to keep the routes with the smallest weights "
-                    f"in {metrics[0]!r}. Or give dominance_tolerance to leave "
-                    "out a route that is close to a returned route in every "
-                    "metric.",
+                    f"get_pareto_routes returned {len(paths)} routes. For a few "
+                    "routes from one end of the front to the other, give "
+                    + (
+                        "a larger dominance_tolerance"
+                        if dominance_tolerance > 0
+                        else "dominance_tolerance, such as 0.05 for 5 %"
+                    )
+                    + ". For the routes with the smallest weights in "
+                    f"{metrics[0]!r} only, give max_routes.",
                     stacklevel=2,
                 )
         routes = []
