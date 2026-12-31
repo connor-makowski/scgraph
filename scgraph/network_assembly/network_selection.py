@@ -146,6 +146,7 @@ from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
 from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.paths_to_hubs_and_ferries import (
+    flag_all,
     keep_paths_to_hubs_and_ferries,
 )
 from scgraph.network_model import network_file
@@ -355,10 +356,7 @@ def select_part(
             is_edge_kept = (
                 is_open
                 if is_edge_kept is None
-                # As one large integer, an array of flags takes one `&`
-                else (
-                    int.from_bytes(is_edge_kept) & int.from_bytes(is_open)
-                ).to_bytes(len(is_open))
+                else flag_all(is_edge_kept, is_open)
             )
         travel_profile_count = len(travel_profile_table or ())
         if is_class_kept is not None:
