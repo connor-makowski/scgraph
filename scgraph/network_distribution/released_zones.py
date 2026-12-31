@@ -125,13 +125,13 @@ class ReleasedZones:
             self._index_bytes,
             [
                 (
-                    self._folder.joinpath(f"{row_id}.{block_name}"),
+                    self._folder.joinpath(f"{zone_or_graph_id}.{block_name}"),
                     network_zones.get_rows_with_block(self.index, block_name)[
-                        row_id
+                        zone_or_graph_id
                     ][block_name],
                 )
                 for block_name in self._list_block_names(reduced)
-                for row_id in ids
+                for zone_or_graph_id in ids
             ],
             self._offline,
         )
@@ -143,14 +143,14 @@ class ReleasedZones:
         and the errors are those of `fetch`, which the first step calls. The method
         reads one zone at a time, so the memory never holds all the blocks."""
         self.fetch(ids, reduced=reduced)
-        for row_id in ids:
+        for zone_or_graph_id in ids:
             arrays = {}
             for block_name in self._list_block_names(reduced):
                 content = self._folder.joinpath(
-                    f"{row_id}.{block_name}"
+                    f"{zone_or_graph_id}.{block_name}"
                 ).read_bytes()
                 arrays |= network_zones.read_block(
-                    self.index, row_id, block_name, content
+                    self.index, zone_or_graph_id, block_name, content
                 )
             yield arrays
 

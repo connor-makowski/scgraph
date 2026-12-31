@@ -217,14 +217,14 @@ def write_zones_file(
         for block_name in ("reduced", "graph", "shapes"):
             # The first node, edge and shape point of the zone
             first = {"node": 0, "edge": 0, "shape_point": 0}
-            for row_id, zone_or_graph in enumerate(
+            for zone_or_graph_id, zone_or_graph in enumerate(
                 get_rows_with_block(index, block_name)
             ):
                 compressor = zlib.compressobj()
                 content = bytearray()
                 for row in _list_arrays_of_block(index, block_name):
                     if block_name == "reduced":
-                        values = reduced_graphs[row_id][row["name"]]
+                        values = reduced_graphs[zone_or_graph_id][row["name"]]
                     else:
                         start = row["value_count"] * first[row["entity"]]
                         end = start + _count_values(row, zone_or_graph)
@@ -472,14 +472,14 @@ def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
 
 
 def read_block(
-    index: dict, row_id: int, block_name: str, content: bytes
+    index: dict, zone_or_graph_id: int, block_name: str, content: bytes
 ) -> dict[str, array]:
     """Return the arrays of a block, by name, with the values of the network file. An array
     whose name this version of scgraph does not know is left out, as in a network file.
 
     Args:
         index: The index of the zones file.
-        row_id: The id of the zone, or of the reduced graph: its position in
+        zone_or_graph_id: The id of the zone, or of the reduced graph: its position in
             `get_rows_with_block(index, block_name)`.
         block_name: "graph", "shapes" or "reduced".
         content: The compressed block. The caller has checked its digest.
@@ -488,7 +488,7 @@ def read_block(
         ValueError: The block does not have the size that the counts of its row give, or
             an array has a dtype that `network_file.DTYPES` does not hold.
     """
-    zone_or_graph = get_rows_with_block(index, block_name)[row_id]
+    zone_or_graph = get_rows_with_block(index, block_name)[zone_or_graph_id]
     arrays, bytes_of_each_array = {}, {}
     for row in _list_arrays_of_block(index, block_name):
         if row["dtype"] not in network_file.DTYPES:
@@ -505,8 +505,8 @@ def read_block(
     values_of_block = zlib.decompressobj().decompress(content, size + 1)
     if len(values_of_block) != size:
         raise ValueError(
-            f"the block {row_id}.{block_name} does not have the size that the index "
-            "gives"
+            f"the block {zone_or_graph_id}.{block_name} does not have the size that "
+            "the index gives"
         )
     start = 0
     for name, values in arrays.items():
