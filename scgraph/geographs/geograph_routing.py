@@ -1527,9 +1527,9 @@ class GeoGraphRouting:
             - Default: None (every Pareto route)
         - `dominance_tolerance`
             - Type: float
-            - What: A route is not returned when a returned route has, in every metric of `metrics`, a weight at most `1 + dominance_tolerance` times its own. Each Pareto route then has a returned route within this factor of it in every metric
+            - What: Each Pareto route has a returned route whose weight, in every metric of `metrics`, is at most `1 + dominance_tolerance` times its own. With a larger value, the search makes fewer labels, so it ends on longer trips, and it returns fewer routes
             - Default: 0 (every Pareto route)
-            - Note: EG: With 0.01, a route is left out when a returned route is within 1 % of it in every metric
+            - Note: EG: With 0.01, each Pareto route has a returned route within 1 % of it in every metric. The first route can then have up to 1 % more hours than the fastest route
         - `max_search_labels`
             - Type: int | None
             - What: The count of labels at which the search stops, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric
