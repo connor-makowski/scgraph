@@ -20,9 +20,8 @@ from scgraph.metrics.metric import (
     Metric,
     ARGUMENTS_OF_DEFINITION_IN_FILE,
     ARGUMENTS_OF_VEHICLE_SPEED,
-    TIME_UNITS_IN_HOUR,
     MetricDefinition,
-    apply_highest_vehicle_speed,
+    apply_max_vehicle_speed,
     copy_weights,
     decode_definition,
     parse_off_graph_weight_per_km,
@@ -159,7 +158,6 @@ class GeoGraphMetrics:
         self,
         name: str,
         definition: MetricDefinition,
-        units: str | None,
         computing: frozenset[str] = frozenset(),
         records: dict[str, Metric] | None = None,
     ) -> tuple[array | memoryview, float, frozenset[str] | None, bool]:
@@ -227,8 +225,8 @@ class GeoGraphMetrics:
             )
             time_at_vehicle_speed = None
             if definition.share_of_speed_limit is not None:
-                class_weights_per_km = apply_highest_vehicle_speed(
-                    class_weights_per_km, self.class_table, definition, units
+                class_weights_per_km = apply_max_vehicle_speed(
+                    class_weights_per_km, self.class_table, definition
                 )
                 lengths, time_at_vehicle_speed = split_lengths_into_km_and_time(
                     lengths,
@@ -236,7 +234,6 @@ class GeoGraphMetrics:
                         "edge_speed_limits_in_hundredths_of_kmh"
                     ),
                     definition,
-                    units,
                 )
             weights = compute_weights_from_km(
                 node_first_edge_ids,
@@ -288,7 +285,6 @@ class GeoGraphMetrics:
             self._compute_weights_from_definition(
                 metric_record.name,
                 metric_record.definition,
-                metric_record.units,
                 computing=next_computing,
             )
         )
@@ -407,7 +403,7 @@ class GeoGraphMetrics:
                     )
                     weights, off_graph_weight_per_km, _, _ = (
                         self._compute_weights_from_definition(
-                            name, definition, record.units, records=records
+                            name, definition, records=records
                         )
                     )
                 else:
@@ -481,7 +477,7 @@ class GeoGraphMetrics:
         off_graph_weight_per_km: float | dict | None = None,
         edge_weights: dict | None = None,
         share_of_speed_limit: float | dict | None = None,
-        highest_vehicle_speed_kmh: float | dict | None = None,
+        max_vehicle_speed_kmh: float | dict | None = None,
         units: str | None = None,
         description: str | None = None,
         lazy: bool = False,
@@ -520,15 +516,15 @@ class GeoGraphMetrics:
             - When it is None, a number of `weight_per_km` gives this weight, and a sum adds the weights per km of the off-graph legs of its metrics
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
         - `share_of_speed_limit`: With `weight_per_km` and `units`, the speed of the vehicle on an edge with a known speed limit, as a share of this limit: `0.8` is 80 %. It is above 0 and at most 1. The weight of the edge is then the time of its km at this speed, in place of its weight per km. A network has speed limits when `load_from_osm` read it with `load_speed_limits=True`, or when `build_geograph` built it with the option `load_speed_limits`
-            - `units` must be `"h"`, `"min"` or `"s"`: this time is in hours, in minutes or in seconds. Give `weight_per_km` and the other weights in the same unit. For a cost, create a `weighted_sum_of` this metric
+            - `units` must be `"h"`: this time is in hours. Give `weight_per_km` and the other weights in hours. For minutes or for a cost, create a `weighted_sum_of` this metric, such as `{"hours": 60}` for minutes
             - An edge without a known speed limit has its weight per km: that of its class, else of its edge mode. A class or an edge mode that is closed stays closed
             - A geograph of two travel profiles or more needs a dictionary with a share for each one: `{"car": 0.8, "truck": 0.8, "bike": None}`. None says that the travel profile ignores the speed limits
-        - `highest_vehicle_speed_kmh`: With `share_of_speed_limit`, the highest speed of the vehicle in km/h, such as `{"car": None, "truck": 85}`. None is for a vehicle without a highest speed
-            - On a road with a known speed limit, the speed is `min(share_of_speed_limit * speed limit, highest_vehicle_speed_kmh)`
+        - `max_vehicle_speed_kmh`: With `share_of_speed_limit`, the highest speed of the vehicle in km/h, such as `{"car": None, "truck": 85}`. None is for a vehicle without a highest speed
+            - On a road with a known speed limit, the speed is `min(share_of_speed_limit * speed limit, max_vehicle_speed_kmh)`
             - On a road without a known speed limit, the weight of 1 km is the larger of its weight per km and the time of 1 km at the highest speed. A road is an edge of the edge mode `road`, a road connector included
             - It does not apply where something carries the vehicle: the classes `ferry` and `shuttle_train`, and the other edge modes. These edges keep their weight per km. So does an edge without a class and without a known speed limit, because nothing says that it is a road
             - A weight at a hub is added after this comparison
-        - `units`: The units of the weights, as free text. With `share_of_speed_limit`, one of `"h"`, `"min"` and `"s"`
+        - `units`: The units of the weights, as free text. With `share_of_speed_limit`, only `"h"`
         - `description`: Where the weights come from, as free text; the text of this call when None
         - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
 
@@ -573,7 +569,7 @@ class GeoGraphMetrics:
             off_graph_weight_per_km=off_graph_weight_per_km,
             edge_weights=edge_weights,
             share_of_speed_limit=share_of_speed_limit,
-            highest_vehicle_speed_kmh=highest_vehicle_speed_kmh,
+            max_vehicle_speed_kmh=max_vehicle_speed_kmh,
         )
         replaces_self_in_sum = (
             weighted_sum_of is not None
@@ -596,7 +592,7 @@ class GeoGraphMetrics:
             edge_weights=copy_weights(edge_weights),
             available_metrics=available_metrics,
             share_of_speed_limit=copy_weights(share_of_speed_limit),
-            highest_vehicle_speed_kmh=copy_weights(highest_vehicle_speed_kmh),
+            max_vehicle_speed_kmh=copy_weights(max_vehicle_speed_kmh),
         )
         self._check_vehicle_speed_arguments(definition, units)
         definitions = [
@@ -645,7 +641,7 @@ class GeoGraphMetrics:
                 resolved_off_graph_weight_per_km,
                 used_metrics,
                 reads_elevations,
-            ) = self._compute_weights_from_definition(name, definition, units)
+            ) = self._compute_weights_from_definition(name, definition)
         # Replacing a metric with a definition that reads its own prior weights
         # detaches the new metric, because the prior version no longer exists.
         if replaces_self_in_sum or (
@@ -836,7 +832,7 @@ class GeoGraphMetrics:
     ) -> None:
         """Raise a ValueError when an argument of `ARGUMENTS_OF_VEHICLE_SPEED` comes
         without `weight_per_km`, on a network without speed limits, as one number for
-        two travel profiles or more, or without a unit of time."""
+        two travel profiles or more, or with other `units` than hours."""
         has_speed_limits = self._edge_classes.has_array(
             "edge_speed_limits_in_hundredths_of_kmh"
         )
@@ -858,10 +854,10 @@ class GeoGraphMetrics:
                     f"{self.travel_profiles}. A travel profile with the share None "
                     "ignores the speed limits"
                 )
-            elif units not in TIME_UNITS_IN_HOUR:
+            elif units != "h":
                 need = (
-                    "units='h', units='min' or units='s', with weight_per_km in the "
-                    f"same unit: got units={units!r}"
+                    f"units='h' and the weights in hours: got units={units!r}. For "
+                    "minutes, create a second metric: weighted_sum_of={'hours': 60}"
                 )
             else:
                 continue

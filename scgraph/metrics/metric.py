@@ -28,10 +28,10 @@ HOW THE WEIGHTS ARE COMPUTED
   times its km, plus the weight of each hub that the edge leaves or enters.
   `resolve_weights_per_km` gives its arrays to the kernel `compute_weights_from_km`.
 - From the speed limits. An edge with a known speed limit has the time of its km at
-  the speed of the vehicle, in the `units` of the metric, in place of its weight per
-  km (`split_lengths_into_km_and_time`). On the other roads, the weight per km is at
+  the speed of the vehicle, in hours, in place of its weight per km
+  (`split_lengths_into_km_and_time`). On the other roads, the weight per km is at
   least the time of 1 km at the highest speed of the vehicle
-  (`apply_highest_vehicle_speed`).
+  (`apply_max_vehicle_speed`).
 - As a weighted sum of other metrics (`compute_weights_from_weighted_sum`).
 - From a function of the caller (`compute_weights_from_function`).
 
@@ -108,17 +108,15 @@ ARGUMENTS_OF_DEFINITION_IN_FILE = frozenset(
         "off_graph_weight_per_km",
         "weighted_sum_of",
         "share_of_speed_limit",
-        "highest_vehicle_speed_kmh",
+        "max_vehicle_speed_kmh",
     }
 )
 # The arguments that give the speed of a vehicle from the speed limits. For each one,
 # the largest value and the rule that an error message gives.
 ARGUMENTS_OF_VEHICLE_SPEED = {
     "share_of_speed_limit": (1, "a number above 0 and at most 1: 0.8 is 80 %"),
-    "highest_vehicle_speed_kmh": (inf, "a speed above 0, in km/h"),
+    "max_vehicle_speed_kmh": (inf, "a speed above 0, in km/h"),
 }
-# The `units` of a metric with `share_of_speed_limit`: the count of each unit in an hour
-TIME_UNITS_IN_HOUR = {"h": 1, "min": 60, "s": 3600}
 
 
 @dataclass(frozen=True)
@@ -140,7 +138,7 @@ class MetricDefinition:
     edge_weights: dict[tuple[int, int], float | None] | None = None
     available_metrics: tuple[str, ...] | None = None
     share_of_speed_limit: float | dict | None = None
-    highest_vehicle_speed_kmh: float | dict | None = None
+    max_vehicle_speed_kmh: float | dict | None = None
 
 
 @dataclass
@@ -539,26 +537,24 @@ def resolve_weights_per_km(
     return class_weights_per_km, hub_weights, off_graph_weight_per_km
 
 
-def apply_highest_vehicle_speed(
+def apply_max_vehicle_speed(
     class_weights_per_km: array,
     class_table: list[dict],
     definition: MetricDefinition,
-    units: str,
 ) -> array:
     """Return the weight per km of each class id, for a vehicle that is never faster
-    than `highest_vehicle_speed_kmh`. On a road, the weight per km is at least the time
-    of 1 km at this speed, in `units`.
+    than `max_vehicle_speed_kmh`. On a road, the weight per km is at least the time
+    of 1 km at this speed, in hours.
 
     A class of `FERRIES` keeps its weight, because a ferry or a train carries the
     vehicle. A class of another edge mode keeps its weight too. So does an edge without
-    a class: nothing says that it is a road. A closed class has the weight infinity and stays closed.
+    a class: nothing says that it is a road. A closed class has the weight infinity and
+    stays closed.
 
-    Example: with a highest speed of 80 km/h and the unit `h`, a `motorway` at 1 / 120
-    gets 1 / 80. A `track` at 1 / 20 and a `ferry` at 1 / 120 keep their weights.
+    Example: with a highest speed of 80 km/h, a `motorway` at 1 / 120 gets 1 / 80. A
+    `track` at 1 / 20 and a `ferry` at 1 / 120 keep their weights.
     """
-    shortest_time_per_km = TIME_UNITS_IN_HOUR[units] / (
-        definition.highest_vehicle_speed_kmh or inf
-    )
+    shortest_time_per_km = 1 / (definition.max_vehicle_speed_kmh or inf)
     weights_per_km = array("d", class_weights_per_km)
     for class_id, row in enumerate(class_table):
         if row["edge_mode"] == "road" and row["name"] not in FERRIES:
@@ -572,29 +568,26 @@ def split_lengths_into_km_and_time(
     lengths_km: array | memoryview,
     edge_speed_limits_in_hundredths_of_kmh: array | memoryview,
     definition: MetricDefinition,
-    units: str,
 ) -> tuple[array, array]:
-    """Return the km that an edge has at its weight per km, and the time that an edge
+    """Return the km that an edge has at its weight per km, and the hours that an edge
     has at the speed of the vehicle, both by edge id. An edge with a known speed
-    limit has no km at its weight per km. An edge without one has no such time.
+    limit has no km at its weight per km. An edge without one has no such hours.
 
     The speed is `share_of_speed_limit` times the limit, and at most
-    `highest_vehicle_speed_kmh`. `edge_speed_limits_in_hundredths_of_kmh` gives the
-    limit of each edge, or 0 for an edge without a known limit. `units` is the unit of
-    the time, a key of `TIME_UNITS_IN_HOUR`.
+    `max_vehicle_speed_kmh`. `edge_speed_limits_in_hundredths_of_kmh` gives the
+    limit of each edge, or 0 for an edge without a known limit.
 
     Example: an edge of 11 km has a limit of 110 km/h, and the next one, of 5 km, has
-    none. With the share 0.8 and the unit `h`, the km are [0, 5] and the times are
-    [11 / 88, 0]. With a highest speed of 80 km/h, the times are [11 / 80, 0].
+    none. With the share 0.8, the km are [0, 5] and the hours are [11 / 88, 0]. With a
+    highest speed of 80 km/h, the hours are [11 / 80, 0].
     """
     limits = edge_speed_limits_in_hundredths_of_kmh
     share = definition.share_of_speed_limit
-    highest_speed = definition.highest_vehicle_speed_kmh or inf
+    max_speed = definition.max_vehicle_speed_kmh or inf
     # A network has few different limits, so the loops over the edges read the time
     # of 1 km from a dictionary, and run in C.
     time_per_km = {
-        limit: limit
-        and TIME_UNITS_IN_HOUR[units] / min(share * limit / 100, highest_speed)
+        limit: limit and 1 / min(share * limit / 100, max_speed)
         for limit in set(limits)
     }
     times_per_km = map(time_per_km.__getitem__, limits)
