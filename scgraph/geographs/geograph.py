@@ -29,8 +29,6 @@ Users reach this module through `scgraph.GeoGraph`. `scgraph/network_distributio
 holds the seven networks of scgraph 3.6.0.
 """
 
-import os
-
 from scgraph.network_model.edge_classes import EdgeClasses
 from scgraph.snapping.node_snapping import (
     SnapIndexes,
@@ -536,13 +534,10 @@ class GeoGraph(
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
             travel_profiles=travel_profiles,
-        )
-        if self.scgraph_file is not None:
             # The name of the file that the geograph was opened from stays true after
             # an edit, so a part records this name and not the digest of the file
-            metadata["selection"]["parent_file_name"] = os.path.basename(
-                self.scgraph_file
-            )
+            parent_file=self.scgraph_file,
+        )
         part = GeoGraph._from_network_arrays(arrays, metadata)
         if self.default_travel_profile in part.travel_profiles:
             part.default_travel_profile = self.default_travel_profile

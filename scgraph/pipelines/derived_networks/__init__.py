@@ -188,14 +188,15 @@ def derive_network_file(
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
             travel_profiles=travel_profiles,
+            # The digest below identifies the parent file, and its name tells a
+            # reader which one it is
+            parent_file=parent_file,
         )
     except ValueError as error:
         raise ValueError(f"{parent_file}: {error}") from error
     metadata["selection"]["parent_content_sha256"] = parent_metadata[
         "content_sha256"
     ]
-    # The digest identifies the parent file, and its name tells a reader which one it is
-    metadata["selection"]["parent_file_name"] = os.path.basename(parent_file)
     if not save_shapes:
         for name in network_file.SHAPE_ARRAYS:
             arrays.pop(name, None)
