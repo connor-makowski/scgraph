@@ -20,10 +20,11 @@ HOW CHAINS ARE CONTRACTED
 these crossings then has two neighbors only. When the call gives one of these two
 arguments, `derive_network_file` contracts such chains, as a build does
 (`scgraph.network_assembly.assembly`, stages 3 and 4). The walk along a chain cuts it
-at the first node where the edge reaches the `max_km_between_nodes` of the build of the
-parent file: 10 km for a network of `osm_world_multimodal`, and 2 km for the other
-pipelines, unless the caller of the build gave another value. A junction that has
-several nodes for its turn restrictions keeps them all.
+at the first node where the edge reaches 2 km (`MAX_KM_BETWEEN_NODES`), or the
+`max_km_between_nodes` of the build of the parent file when its header gives a smaller
+one. A larger value of the parent file, such as the 10 km of the world network, has no
+effect: a query point would then start too far from its place. A junction that has several
+nodes for its turn restrictions keeps them all, and each hub stays.
 `min_node_count_of_component` counts the nodes before the contraction.
 `GeoGraph.select` contracts no chain, because each node of its part is a node of the
 geograph.
@@ -66,7 +67,6 @@ after `OUTPUT_DIR`, it writes these derived networks only, for example `oceania`
 as geographs.
 """
 
-import importlib
 import os
 from collections.abc import Iterable, Sequence
 
@@ -74,6 +74,7 @@ from scgraph.network_assembly import assembly, network_selection
 from scgraph.network_assembly.network_selection import (
     MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART,
 )
+from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
 from scgraph.network_model import network_file
 from scgraph.network_distribution.cache_directory import get_released_file_name
@@ -235,23 +236,6 @@ def derive_network_file(
     return network_file.write(derived_file, arrays, metadata)
 
 
-def _find_max_km_between_nodes_of_build(pipeline_row):
-    """Return the `max_km_between_nodes` of a build, from the `pipeline` of the header
-    of its file. The header records only the options that differ from the defaults.
-    """
-    # Imported here: these modules import this one
-    from scgraph.pipelines import BUILDABLE_NETWORKS, network_builder
-
-    options = {}
-    if pipeline_row.get("name") in BUILDABLE_NETWORKS:
-        module = importlib.import_module(
-            f"scgraph.pipelines.{pipeline_row['name']}"
-        )
-        _, options = network_builder.find_pipeline_options(module)
-    options = options | pipeline_row.get("options", {})
-    return options.get("max_km_between_nodes", MAX_KM_BETWEEN_NODES)
-
-
 def _contract_chains_of_part(arrays, metadata):
     """Return the arrays of a part with its chains contracted. The function empties
     `arrays`, and writes the new count of nodes of each node mode into `metadata`.
@@ -263,14 +247,23 @@ def _contract_chains_of_part(arrays, metadata):
     # Each edge gets its own shape, and the edges of each node are sorted
     graph = assembly.renumber_nodes(arrays, range(node_count))
     arrays.clear()  # freed now: one copy of the part at a time
+    options = (metadata.get("pipeline") or {}).get("options", {})
+    node_modes = metadata.get("node_modes", ())
     graph = assembly.contract_chains_of_graph(
         graph,
-        max_km_between_nodes=_find_max_km_between_nodes_of_build(
-            metadata.get("pipeline") or {}
+        max_km_between_nodes=min(
+            options.get("max_km_between_nodes", MAX_KM_BETWEEN_NODES),
+            MAX_KM_BETWEEN_NODES,
         ),
+        # An airport with two flights is not a point of one long flight
+        node_mode_ids_to_keep={
+            node_mode_id
+            for node_mode_id, row in enumerate(node_modes)
+            if row["name"] in HUB_NODE_MODES
+        },
     )
     node_mode_ids = bytes(graph.pop("node_mode_ids"))
-    for node_mode_id, row in enumerate(metadata.get("node_modes", ())):
+    for node_mode_id, row in enumerate(node_modes):
         row["node_count"] = node_mode_ids.count(node_mode_id)
     return graph
 
