@@ -265,7 +265,7 @@ for route in routes:
 # One line for each route, from the fastest to the one with the least CO2
 ```
 
-Each route has the keys of a result of `get_route`. For example, `"sea" in route["edge_modes"]` tells whether a route takes a ship. The routes are sorted by the weight in the first metric, then in the next ones.
+Each route has the keys of a result of `get_route`. For example, `"sea" in route["edge_modes"]` tells whether a route takes a sea lane. A car ferry is an edge of the edge mode `road`, with the class `ferry`. For the best routes without a flight, do not filter the routes of the front: a route without a flight can be missing, because a flight beats it. Close the flights in the metrics, as in [*Closing an Edge Mode, a Class or an Edge*](#closing-an-edge-mode-a-class-or-an-edge) below. The routes are sorted by the weight in the first metric, then in the next ones.
 
 A weighted sum such as `weighted_sum_of={"hours": 10, "co2": 1}` finds one route of the front, and several coefficients find more. But draw the front on a chart of the two weights. Its **convex hull** is the line of straight segments that joins some of its points and has every other point above it. A weighted sum finds only the routes on the convex hull, whatever its coefficient. `get_pareto_routes` also finds the routes above it. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/13_pareto_front_time_cost_co2.ipynb) draws the Pareto routes on a chart of two weights, and on a map.
 

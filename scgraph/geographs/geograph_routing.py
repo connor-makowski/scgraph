@@ -1511,7 +1511,7 @@ class GeoGraphRouting:
         - A route dominates another route when its weight is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto route is a route that no other route dominates. The weights of the Pareto routes form the Pareto front
         - Return a list with one dictionary for each Pareto route.
           The list is sorted by the weight in the first metric of `metrics`, then in the second, and so on.
-          Each dictionary has the keys of a result of `get_route`: `length`, `metric_weights`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
+          Each dictionary has the keys of a result of `get_route`: `length`, `metric_weights`, `coordinate_path`, and `path`, `legs`, `edge_modes` and `transfers` on request.
           On a geograph of two travel profiles or more, it also has `travel_profiles`: the list of the travel profiles of the route, such as `["bike"]`. It has no key `travel_profile`.
           `metric_weights` gives the weight of the route in every metric of the geograph, also in a metric that `metrics` does not name
         - EG: `geograph.get_pareto_routes(origin, destination, ["hours", "euros"])` returns the fastest route, the cheapest route, and every route between them that no other route makes both faster and cheaper
