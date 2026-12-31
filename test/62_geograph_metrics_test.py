@@ -6,6 +6,11 @@ import math
 import pytest
 
 from scgraph import GeoGraph, PathNotFoundError
+from scgraph.metrics.reference_tables import (
+    HOURS_PER_HUB_OF_FREIGHT_2022,
+    KG_CO2E_PER_TONNE_KM_DESNZ_2026,
+    KM_PER_HOUR_OF_FREIGHT_2026,
+)
 from scgraph.search.graph import Graph as PythonGraph
 
 from helpers import great_circle_km
@@ -600,6 +605,40 @@ def test_the_hours_of_speeds_are_the_weights_per_km_of_these_speeds(network):
     minutes = _get_weight_of_each_edge(network, "minutes")
     assert {edge: 60 * h for edge, h in hours.items()} == pytest.approx(minutes)
     assert network.metric_table[1]["units"] == "h"
+
+
+def test_the_reference_tables_give_the_hours_and_the_co2_of_goods():
+    # A line of places with each change of mode of the table
+    hubs = ["port"] * 3 + ["rail_terminal"] * 2 + ["airport"] * 3
+    truck, train = (6.0, "road_connector"), (190.0, "rail_main")
+    legs = [truck, train, (600.0, "open_sea"), truck, train, truck]
+    legs += [(1500.0, "flight"), (1500.0, "flight"), truck]
+    line = _build_network(
+        [(m, 0.0, k / 100) for k, m in enumerate(["road", *hubs, "road"])],
+        [(k, k + 1, *leg) for k, leg in enumerate(legs)],
+        {**CLASSES, "flight": "air"},
+    )
+    line.create_hours_metric(
+        "hours",
+        speed_kmh={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},
+        hours_at_hub=HOURS_PER_HUB_OF_FREIGHT_2022,
+    )
+    co2 = KG_CO2E_PER_TONNE_KM_DESNZ_2026
+    line.create_metric(
+        "co2", weight_per_km=co2, off_graph_weight_per_km=co2["road"]
+    )
+
+    route = line.get_route((0.0, 0.0), (0.0, 0.09), metric="hours")
+
+    # Truck to train at a port, train to ship, ship to truck, truck to train and
+    # train to truck at two rail terminals, truck to plane, plane to plane, plane
+    # to truck
+    hours_at_hubs = 32 + 50 + 50 + 32 + 32 + 40 + 18 + 40
+    hours_of_travel = 24 / 60 + 380 / 38 + 600 / 30 + 3000 / 750
+    co2_of_legs = 24 * 0.09634 + 380 * 0.03274 + 600 * 0.01977 + 3000 * 0.66646
+    weights = route["metric_weights"]
+    assert weights["hours"] == pytest.approx(hours_at_hubs + hours_of_travel)
+    assert weights["co2"] == pytest.approx(co2_of_legs)
 
 
 # The toll of each class: 7 on the motorway. The dict has the classes of the
