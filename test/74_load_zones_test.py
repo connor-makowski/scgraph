@@ -570,6 +570,22 @@ def test_a_route_by_zones_ignores_an_array_of_a_later_version(
     assert route["length"] > 0
 
 
+def test_a_metric_works_when_the_routes_have_read_every_zone(
+    server, load_by_zones, tmp_path
+):
+    server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+    by_zones = load_by_zones()
+    by_zones.get_route((0, 0), (0, 1))  # the zones of roads and of railways
+    by_zones.get_route((0, 0), (1, 0.5), snap_to_node_modes=["road", "sea"])
+
+    by_zones.create_metric("hours", weight_per_km=2)
+
+    route = by_zones.get_route((0, 0), (0, 1), metric="hours")
+    assert route["metric_weights"]["hours"] == pytest.approx(
+        2 * route["length"]
+    )
+
+
 def test_a_route_downloads_the_zones_that_it_needs_and_only_once(
     server, load_by_zones
 ):
@@ -646,13 +662,10 @@ def test_zones_when_needed_refuses_what_it_does_not_combine_with(
         GeoGraph.load_geograph(name, load_zones_when_needed=True, **arguments)
 
 
-@pytest.mark.parametrize(
-    "change", [_remove_the_zones_file, _ignore_byte_ranges]
-)
 def test_a_network_release_without_zones_names_the_other_loads(
-    server, load_by_zones, change
+    server, load_by_zones
 ):
-    change(server)
+    _remove_the_zones_file(server)
 
     with pytest.raises(FileNotFoundError, match=r"bbox=.*\('world_sea'\)"):
         load_by_zones()

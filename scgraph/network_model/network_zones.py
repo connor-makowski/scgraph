@@ -141,8 +141,8 @@ def write_zones_file(
 
     The function maps the network file. It holds one zone and all the reduced graphs in
     memory. It writes the blocks to a temporary file first, because the index comes
-    before the blocks and holds their digests. It runs on a little-endian computer: the blocks are
-    copies of the mapped values.
+    before the blocks and holds their digests. It runs on a little-endian computer:
+    the blocks are copies of the mapped values.
 
     Args:
         network_filename: The network file, with the node modes, the classes and the
