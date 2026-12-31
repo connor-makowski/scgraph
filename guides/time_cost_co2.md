@@ -71,7 +71,7 @@ On a network of two travel profiles or more, a leg of the mode `road`, `off_grap
 
 | Way | Argument | Use it when |
 |---|---|---|
-| Weights per km | `weight_per_km`, with `class_weight_per_km` and `weight_at_hub` | Each edge mode or each class has a weight per km, as in `hours` above. A road can have the hours of its [speed limit](#hours-from-the-speed-limits) |
+| Weights per km | `weight_per_km`, with `class_weight_per_km` and `weight_at_hub` | Each edge mode or each class has a weight per km, as in `hours` above. For hours, [`create_hours_metric`](#hours-from-the-speed-limits) takes speeds in km/h, and the speed limits of the roads |
 | A weighted sum | `weighted_sum_of` | A metric combines other metrics, for example a cost of the hours and of the km |
 | A function of an edge | `edge_weight_fn`, with `off_graph_weight_per_km` | The weight of an edge is not its km times a weight per km |
 
@@ -113,7 +113,7 @@ A weighted sum can also add two metrics of different units: `weighted_sum_of={"c
 
 **The rules of a call.**
 
-- **The way.** A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. `class_weight_per_km`, `weight_at_hub` and `share_of_speed_limit` need `weight_per_km`.
+- **The way.** A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. `class_weight_per_km` and `weight_at_hub` need `weight_per_km`.
 - **The off-graph legs.** `off_graph_weight_per_km` gives the weight of 1 km of an off-graph leg. A call with `edge_weight_fn` or with a dict of `weight_per_km` gives it. Without it, a number of `weight_per_km` gives this weight, and a weighted sum adds the weights of its metrics.
 - **The classes.** Each class that has an edge needs a weight per km: its own, or that of its edge mode. A geograph without classes takes one number as `weight_per_km`.
 - **The values.** A weight is a number of zero or more. A wrong value raises a `ValueError` that names the argument, and a wrong type raises a `TypeError`.
@@ -124,7 +124,7 @@ The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scg
 
 ## Hours from the Speed Limits
 
-A primary road at 110 km/h can be faster than a shorter primary road at 30 km/h. A speed by class does not see the difference, because the two roads have one class. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it, and `share_of_speed_limit` gives the speed of the vehicle as a share of this limit:
+`create_hours_metric` creates a metric of hours from speeds in km/h. It can also read the speed limit of each road. A primary road at 110 km/h can be faster than a shorter primary road at 30 km/h. A speed by class does not see the difference, because the two roads have one class. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it, and `share_of_speed_limit` gives the speed of the vehicle as a share of this limit:
 
 ```py
 monaco = GeoGraph.build_geograph(
@@ -132,14 +132,8 @@ monaco = GeoGraph.build_geograph(
     pipeline_options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "load_speed_limits": True},
 )
 
-# Hours of a car at 80 % of the speed limit, and at 25 km/h on a road without a known limit
-monaco.create_metric(
-    "hours",
-    share_of_speed_limit=0.8,
-    weight_per_km={"road": 1 / 25},  # the hours of 1 km: 25 km/h
-    off_graph_weight_per_km=1 / 20,
-    units="h",
-)
+# A car at 80 % of the speed limit, and at 25 km/h on a road without a known limit
+monaco.create_hours_metric("hours", speed_kmh=25, share_of_speed_limit=0.8)
 
 palace = {"latitude": 43.7314, "longitude": 7.4202}
 beach = {"latitude": 43.7475, "longitude": 7.4349}
@@ -150,15 +144,25 @@ route["metric_weights"]  # {'length': ..., 'hours': ...}
 sum(edge["length"] for edge in monaco.get_path_edges(route["path"]) if edge["speed_limit_kmh"])
 ```
 
-- **The share of the limit.** A vehicle is slower than the limit on average, because of the crossings, the lights and the traffic. scgraph has no measure of this speed, so 80 % is only an example. Choose the share that gives the duration of some trips that you know.
-- **The unit of time.** `units` must be `"h"`, and the weights must be in hours: `1 / 25` is 25 km/h. For another unit or for a cost, create the hours first, then a sum: `weighted_sum_of={"hours": 60}` gives minutes, and `weighted_sum_of={"hours": 30, "length": 0.5}` gives a cost.
-- **A road without a known limit** has its weight per km: that of its class in `class_weight_per_km`, else that of its edge mode. Many roads have no `maxspeed` in OpenStreetMap, or a value such as `none` or `FR:urban`. A ferry and a railway line have no limit either.
-  - This speed can change the routes, so give each class its usual speed on your network: `class_weight_per_km={"residential": 1 / 25, "primary": 1 / 50}`.
-  - A German motorway with `maxspeed=none` also counts as a road without a known limit, so give the class `motorway` its own weight, such as `1 / 110`.
+The speed on a road is the first of these that is known:
+
+| The road | Its speed |
+|---|---|
+| It has a known speed limit | `share_of_speed_limit` times this limit |
+| Its class is in `class_speed_kmh` | The speed of its class |
+| Every other road | The speed of the edge mode `road` in `speed_kmh`, or `speed_kmh` when it is a number |
+
+`max_vehicle_speed_kmh` is the highest speed of the vehicle in the three cases.
+
+- **Hours of driving.** The hours hold no break of the driver and no traffic jam. Only `hours_at_hub` adds a wait, at a port, an airport or a rail terminal.
+- **The share of the limit.** A vehicle is slower than the limit on average, because of the crossings and the lights. scgraph has no measure of this speed. Two routing programs have a fixed share: 0.8 in OSRM and 0.9 in GraphHopper. These shares are conventions, not measures. Choose the share that gives the duration of some trips that you know.
+- **A road without a known limit.** Many roads have no `maxspeed` in OpenStreetMap, or a value such as `none` or `FR:urban`. Their speed can change the routes, so give each class its usual speed on your network: `class_speed_kmh={"residential": 25, "primary": 50}`. A German motorway with `maxspeed=none` is also such a road, so give a speed to the class `motorway`, such as 110.
+- **A ferry.** A ferry that carries vehicles has the edge mode `road`. Without a speed of its own, it has the speed of the roads. Give the speed of its class: `class_speed_kmh={"ferry": 30}`.
 - **A truck** is slower than the limit of a motorway. `max_vehicle_speed_kmh=85` gives its highest speed on every road, with or without a known limit. It does not apply to the classes `ferry` and `shuttle_train` and to the other edge modes, because something carries the truck there. scgraph does not read the limits of trucks (`maxspeed:hgv`).
+- **Minutes or a cost.** Create the hours first, then a sum: `weighted_sum_of={"hours": 60}` gives minutes, and `weighted_sum_of={"hours": 30, "length": 0.5}` gives a cost.
 - **The networks.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. The released networks have no speed limits. A network that you build with `osm_region_multimodal` has them with the option `load_speed_limits` ([Building Networks from Their Sources](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#building-networks-from-their-sources)).
 
-On a network of two travel profiles or more, a dictionary gives the value of each travel profile. None says that a bike ignores the speed limits:
+**One metric for each vehicle.** On a network of two travel profiles or more, name the vehicle of the metric in `travel_profile`. A query by this metric then takes the roads of this vehicle ([A Metric for One Travel Profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-for-one-travel-profile)):
 
 ```py
 streets = GeoGraph.build_geograph(
@@ -169,16 +173,28 @@ streets = GeoGraph.build_geograph(
         "travel_profiles": ["car", "truck", "bike"],
     },
 )
-streets.create_metric(
-    "hours",
-    share_of_speed_limit={"car": 0.8, "truck": 0.8, "bike": None},
-    max_vehicle_speed_kmh={"car": None, "truck": 85},  # a car at 80 % of a limit needs no highest speed
-    weight_per_km={"road": {"car": 1 / 25, "truck": 1 / 20, "bike": 1 / 15}},
-    off_graph_weight_per_km=1 / 20,
-    units="h",
+streets.create_hours_metric(
+    "truck_hours",
+    travel_profile="truck",
+    speed_kmh=20,
+    share_of_speed_limit=0.8,
+    max_vehicle_speed_kmh=85,
 )
-streets.create_metric("euros", weighted_sum_of={"hours": 30, "length": 0.5}, units="EUR")
-streets.get_route(origin=palace, destination=beach, metric="euros", travel_profile="truck")
+streets.create_hours_metric("bike_hours", travel_profile="bike", speed_kmh=15)
+streets.create_metric("euros", weighted_sum_of={"truck_hours": 30, "length": 0.5}, units="EUR")
+streets.get_route(origin=palace, destination=beach, metric="euros")  # the cheapest route of the truck
+```
+
+**Several modes.** On a released network, leave out `share_of_speed_limit`, and give a speed for each edge mode:
+
+```py
+europe.create_hours_metric(
+    "truck_hours",
+    travel_profile="truck",
+    speed_kmh={"road": 60, "rail": 50, "sea": 30, "air": 750},
+    class_speed_kmh={"ferry": 30},
+    hours_at_hub={"port": {"sea": 12}, "airport": {"air": 3}, "rail_terminal": {"rail": 4}},
+)
 ```
 
 **A rule of your own.** `get_edges` and the function of a metric give the speed limit of an edge in its direction, in km/h, under the key `speed_limit_kmh`: `30 mph` is 48.28. It is None without a known limit. For example, a car drives at 90 % of a limit above 80 km/h, and at 70 % of a lower limit:

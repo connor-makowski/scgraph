@@ -145,7 +145,7 @@ class GeoGraph(
         - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_route`, `get_weight_matrix`, `get_weight_matrices`, `get_path_weight` and `get_graph_object` use it
         - `default_metric` is 'length', until a loader or the caller sets it to another name in `metrics`
         - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have. This happens, for example, after an edit removes a raw metric
-        - The attribute `default_travel_profile` is the name of the travel profile that a query uses when it gets no `travel_profile` (`get_route`, `get_weight_matrix`, `get_path_weight`, `get_graph_object`, `get_closest_node_id`, `create_contraction_hierarchy` and `create_tnr_hierarchy`). `get_edges` and `get_path_edges` do not use it. After the load of a network, it is 'car' when the network has this travel profile. Otherwise it is the only travel profile of the network, or None. Set it to another name in `travel_profiles` to change the default
+        - The attribute `default_travel_profile` is the name of the travel profile that a query uses when neither its call nor its metric has one (`get_route`, `get_weight_matrix`, `get_path_weight`, `get_graph_object`, `get_closest_node_id`, `create_contraction_hierarchy` and `create_tnr_hierarchy`). `get_edges` and `get_path_edges` do not use it. After the load of a network, it is 'car' when the network has this travel profile. Otherwise it is the only travel profile of the network, or None. Set it to another name in `travel_profiles` to change the default
         - A raw metric has weights and no definition, such as a metric loaded from a file or from OSMnx
 
         Required Arguments:
@@ -463,7 +463,7 @@ class GeoGraph(
 
         - Return a new geograph of a part of this geograph: some node modes, some classes, the nodes inside a bounding box, and the strongly connected components of a minimum size
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
-        - The part keeps every metric, the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
+        - The part keeps every metric, except a metric for a travel profile that the part does not have (`travel_profile` of `create_metric`). It keeps the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
         - The part is not the network file of this geograph: its `scgraph_file` is None
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
@@ -751,7 +751,7 @@ class GeoGraph(
             - Default: None
         - `travel_profiles`:
             - Type: Iterable[str] | None
-            - What: The names of the travel profiles to prepare. Each one takes its own memory. None prepares the `default_travel_profile`
+            - What: The names of the travel profiles to prepare. Each one takes its own memory. None prepares the travel profile that a query by each metric takes: the one of the metric, else the `default_travel_profile`
             - Default: None
             - Example: `geograph.prepare(travel_profiles=["car", "foot"])` makes the first query by car and the first query on foot as fast as the next ones
 
@@ -768,19 +768,23 @@ class GeoGraph(
         if not selected:
             return
         check_is_not_string(travel_profiles, "travel_profiles")
-        travel_profile_ids = [
-            self._find_travel_profile_id_of_query(travel_profile)
-            for travel_profile in (
-                [None] if travel_profiles is None else travel_profiles
-            )
-        ]
+        travel_profile_ids = dict.fromkeys(
+            [
+                self._find_travel_profile_id_of_query(None, m)
+                for m in self.metrics
+            ]
+            if travel_profiles is None
+            else map(self._find_travel_profile_id_of_query, travel_profiles)
+        )
         if selected & {"metrics", "reduction", "hierarchy"}:
             for travel_profile_id in travel_profile_ids:
                 self._read_metrics_for_travel_profile(travel_profile_id)
         if selected & {"reduction", "hierarchy"}:
             for travel_profile_id in travel_profile_ids:
                 if self._read_reduction(travel_profile_id) is not None:
-                    for metric in self.metrics:
+                    for metric in self._read_metrics_for_travel_profile(
+                        travel_profile_id
+                    ):
                         self._get_graph_object(metric, travel_profile_id)
         if "hierarchy" in selected:
             self._prepare_hierarchies(travel_profile_ids)
