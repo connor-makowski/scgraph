@@ -23,6 +23,7 @@ from scgraph.sources.osm import (
 )
 from scgraph.sources.osm.reader import TurnRestriction, read_turn_restrictions
 from scgraph.sources.osm.travel_profiles import read_travel_profile_table
+from scgraph.sources.osm.way_filter import build_way_filter
 from scgraph.utils import has_cpp
 
 osmium = pytest.importorskip("osmium")
@@ -1778,6 +1779,58 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
             closed_access=1,
         )
     ]
+
+
+@pytest.fixture
+def copy_of_primary_roads(planet_url, tmp_path):
+    """A copy of the primary roads of the PBF, with their nodes."""
+    layout = str(tmp_path / "layout.json")
+    step1_osm_sources.PLANET["download"](planet_url, layout)
+    select_roads, _, tag_keys = build_way_filter(
+        ["primary"], read_travel_profile_table(["car"])
+    )
+    copy = str(tmp_path / "copy.osm.pbf")
+    osm.copy_ways_with_their_nodes(
+        step1_osm_sources.get_source(layout), copy, [select_roads], tag_keys
+    )
+    return copy
+
+
+def test_the_copy_of_some_ways_gives_the_network_of_these_ways(
+    copy_of_primary_roads, osm_file
+):
+    copy, whole = (
+        GeoGraph.load_from_osm(file, classes=["primary"])
+        for file in (copy_of_primary_roads, osm_file)
+    )
+
+    assert copy.nodes == whole.nodes
+    assert copy.graph == whole.graph
+
+
+def test_the_copy_of_some_ways_holds_their_turn_restrictions(
+    copy_of_primary_roads,
+):
+    restrictions = read_turn_restrictions(
+        copy_of_primary_roads, read_travel_profile_table(["car"])
+    )
+
+    assert [r.via_node_id for r in restrictions] == [2]
+
+
+def test_the_copy_of_some_ways_holds_no_other_way_and_no_other_node(
+    copy_of_primary_roads,
+):
+    ids = {"n": set(), "w": set(), "r": set()}
+    for item in osmium.FileProcessor(copy_of_primary_roads):
+        ids[item.type_str()].add(item.id)
+
+    primary_roads = [way for way in _WAYS if way[2].get("highway") == "primary"]
+    assert ids["w"] == {way_id for way_id, _, _ in primary_roads}
+    # The node 99 is missing from the file
+    assert ids["n"] == {n for _, nodes, _ in primary_roads for n in nodes} - {
+        99
+    }
 
 
 # Each case writes a file of the mirror: a new ETag makes the PBF a new file,

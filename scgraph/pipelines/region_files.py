@@ -2,7 +2,7 @@
 
 `osm_region_multimodal` builds one network from one OpenStreetMap file, and the whole graph is
 in memory. The streets of the world need more memory than one computer of a public runner has.
-This module cuts such a build in jobs. No pipeline uses it yet: its functions are internal.
+This module cuts such a build in jobs. `scgraph.pipelines.osm_world_streets` runs them.
 
 THE TWO STEPS
 
@@ -30,6 +30,8 @@ WHAT DIFFERS FROM ONE BUILD
 - A hub near a border can join another road or another railway than in one build. A region
   chooses the connectors with the components of its own roads, and the merge keeps the shortest
   one of each travel profile.
+- The merge removes the small components after the contraction. A node where one of them joined
+  a road can stay in the middle of this road, so a place can snap to another node.
 - A dead end whose only road crosses a border can disappear with this road: the contraction
   removes a chain that comes back to its own start.
 - A border node on the ground is one more sample of the elevations, so the climb of a road that

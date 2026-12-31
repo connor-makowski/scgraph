@@ -302,6 +302,63 @@ def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
                     break
 
 
+def copy_ways_with_their_nodes(
+    source: "str | os.PathLike | object",
+    filename: str | os.PathLike,
+    selects: Sequence[Callable],
+    tag_keys: tuple[str, ...],
+) -> None:
+    """Write an OpenStreetMap file that holds only the ways that a build may read, the nodes
+    of these ways, and the turn restrictions.
+
+    A build that keeps some of these ways reads the same ways from the copy as from `source`.
+    Example: the streets, the railways and the ferries of the planet take about a fifth of
+    the planet file, and each region of `scgraph.pipelines.osm_world_streets` is cut out of
+    this copy.
+
+    Python tests the tags of the ways that have one of `tag_keys`. osmium copies the other
+    objects without a step in Python, because the planet has more than ten billion nodes.
+    The memory follows the largest id of a node: about 2 GB, whatever the count of the ways.
+
+    Args:
+        source: The path of a sorted OSM file, or a source object, as `locate_ways` takes.
+        filename: The path of the copy, which ends with `.osm.pbf`. The function writes the
+            ways in a file beside it first, because the nodes come before them.
+        selects: The way filters of the builds that read the copy. A way stays when one of
+            them keeps it.
+        tag_keys: The tag keys of these ways, as `locate_ways` takes.
+    """
+    osmium = require_osmium()
+    kinds = osmium.osm
+    ways_file = f"{filename}.ways.osm.pbf"
+    node_ids = osmium.IdTracker()
+    with osmium.SimpleWriter(ways_file, overwrite=True) as writer:
+        with _open_source(source, kinds.WAY) as file:
+            for way in osmium.FileProcessor(file, kinds.WAY).with_filter(
+                osmium.filter.KeyFilter(*tag_keys)
+            ):
+                if any(select(way.tags) is not None for select in selects):
+                    writer.add(way)
+                    node_ids.add_references(way)
+        with _open_source(source, kinds.RELATION) as file:
+            osmium.apply(
+                osmium.io.Reader(file, kinds.RELATION),
+                osmium.filter.TagFilter(("type", "restriction")),
+                writer,
+            )
+    header = osmium.io.Header()
+    header.set("sorting", "Type_then_ID")
+    with osmium.SimpleWriter(
+        str(filename), header=header, overwrite=True
+    ) as writer:
+        with _open_source(source, kinds.NODE) as file:
+            osmium.apply(
+                osmium.io.Reader(file, kinds.NODE), node_ids.id_filter(), writer
+            )
+        osmium.apply(osmium.io.Reader(ways_file), writer)
+    os.remove(ways_file)
+
+
 def _is_bridge_or_tunnel(tags):
     """Return True when the tag `bridge` or `tunnel` has a value other than `no`."""
     return tags.get("bridge", "no") != "no" or tags.get("tunnel", "no") != "no"
