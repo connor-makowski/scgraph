@@ -9,8 +9,9 @@ previous network release, or nothing. The script writes the draft into RELEASE:
 
 - each network file, compressed with gzip. A user decompresses a file before loading
   it;
-- the zones file of each network, such as `europe.zones`. `load_geograph` downloads one
-  area from it (`scgraph.network_model.network_zones`);
+- the zones file of each network, such as `europe.zones`, in parts of about 2 GB at
+  most. `load_geograph` downloads one area from it
+  (`scgraph.network_model.network_zones`);
 - `networks.json`, the index of the release: its tag, and one entry per file. An entry
   gives the `content_sha256` of the file once decompressed, and the commit of the run
   that made the file. A file is carried over when a file of the previous release has
@@ -344,7 +345,7 @@ def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
             "shapes of its edges. The lengths of its routes are the same. A "
             "`.zones` file holds a network cut by place. scgraph downloads one area "
             "from it (`GeoGraph.load_geograph(name, bbox=...)`). It is not a file "
-            "to load by hand.",
+            "to load by hand. A name that ends with `.zones.1` is its next part.",
             "",
             f"A new file comes from commit {commit}. The world network passed the "
             "validation cases of its pipeline when it was built. A derived file "
