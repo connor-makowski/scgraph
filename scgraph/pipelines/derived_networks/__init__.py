@@ -20,7 +20,9 @@ HOW CHAINS ARE CONTRACTED
 these crossings then has two neighbors only. When the call gives one of these two
 arguments, `derive_network_file` contracts such chains, as a build does
 (`scgraph.network_assembly.assembly`, stages 3 and 4). The walk along a chain cuts it
-at the first node where the edge is 2 km long or longer (`MAX_KM_BETWEEN_NODES`). A
+at the first node where the edge reaches the `max_km_between_nodes` of the build of the
+parent file. This length is 2 km (`MAX_KM_BETWEEN_NODES`) when the header of the parent
+file does not record this option. A
 junction that has several nodes for its turn restrictions keeps them all.
 `min_node_count_of_component` counts the nodes before the contraction.
 `GeoGraph.select` contracts no chain, because each node of its part is a node of the
@@ -243,8 +245,12 @@ def _contract_chains_of_part(arrays, metadata):
     # Each edge gets its own shape, and the edges of each node are sorted
     graph = assembly.renumber_nodes(arrays, range(node_count))
     arrays.clear()  # freed now: one copy of the part at a time
+    options = (metadata.get("pipeline") or {}).get("options", {})
     graph = assembly.contract_chains_of_graph(
-        graph, max_km_between_nodes=MAX_KM_BETWEEN_NODES
+        graph,
+        max_km_between_nodes=options.get(
+            "max_km_between_nodes", MAX_KM_BETWEEN_NODES
+        ),
     )
     node_mode_ids = bytes(graph.pop("node_mode_ids"))
     for node_mode_id, row in enumerate(metadata.get("node_modes", ())):
