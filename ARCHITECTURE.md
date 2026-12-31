@@ -852,13 +852,7 @@ A mapped read does not check the values; the C++ graph checks node_first_edge_id
 
 ### Zones File
 
-A network release may publish a second file for each network, such as `europe.zones`. It holds the arrays of the network file, cut into **zones**, so that `load_geograph(name, bbox=...)` downloads one area. A zone is a range of consecutive nodes of one node mode, 12,000 at most, with the edges that leave them and the shape points of these edges. The order of the nodes along the Hilbert curve puts near nodes in the same zone.
-
-| Part | Content |
-| :--- | :--- |
-| Start | The magic bytes `SCGZONE1`, the SHA-256 digest of the index, and the length of the index |
-| Index | JSON, compressed with zlib: the `metadata` of the network file, the format of the arrays, and one row for each zone. A row gives the counts of the zone, its range on the Hilbert curve, and the offset, the size and the digest of its two blocks |
-| Blocks | The graph block of each zone, then the shapes block of each zone. A block is compressed with zlib |
+A network release may publish a second file for each network, such as `europe.zones`. It holds the arrays of the network file, cut into **zones**, so that `load_geograph(name, bbox=...)` downloads one area. A zone is a range of consecutive nodes of one node mode, with the edges that leave them and the shape points of these edges. The order of the nodes along the Hilbert curve puts near nodes in the same zone. The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file.
 
 A load of an area has four steps:
 
@@ -866,8 +860,6 @@ A load of an area has four steps:
 2. `network_zones.find_zones_of_area` gives the zones that can hold a node of the area. One request downloads each run of consecutive blocks that the cache does not hold. The digest of each block is checked before its decompression.
 3. `zone_joining.join_zones` puts the zones one after the other, gives new ids to their nodes, and drops the edges to the other zones.
 4. `network_selection.select_part` takes the area, as from a whole network. The result has the same arrays and the same header.
-
-The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file.
 
 ### Node Mode Counts and Edge Class Ids
 

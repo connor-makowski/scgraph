@@ -83,7 +83,7 @@ The **node mode** of a node is the kind of place where the node is: `road`, `rai
 | The network release does not have the network | Raises `FileNotFoundError` |
 | `offline=True`, and the cache does not have the file | Raises `FileNotFoundError` |
 
-After a failed download, the cache is as it was before the call. You can make the call again.
+After a failed download, you can make the call again. The cache keeps no damaged file.
 
 ### Loading the Same Network Again
 
