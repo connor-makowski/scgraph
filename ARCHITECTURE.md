@@ -863,8 +863,8 @@ A network release may publish a second file for each network, such as `europe.zo
 | Part | Content |
 | :--- | :--- |
 | Start | The magic bytes `SCGZONE1`, the SHA-256 digest of the index, and the length of the index |
-| Index | JSON, compressed with zlib: the `metadata` of the network file, the format of the arrays, and one row for each zone. A row gives the counts of the zone, its range on the Hilbert curve, and the offset, the size and the digest of its three blocks |
-| Blocks | The block of the reduced graph of each zone, then the graph blocks, then the shapes blocks. A block is compressed with zlib |
+| Index | JSON, compressed with zlib: the `metadata` of the network file, the format of the arrays, and one row for each zone and for each reduced graph. The row of a zone gives its counts and its range on the Hilbert curve. Each row gives the offset, the size and the digest of its blocks |
+| Blocks | The block of the reduced graph of each zone and of each group, then the graph blocks, then the shapes blocks. A block is compressed with zlib |
 
 A load of an area has four steps:
 
@@ -875,7 +875,7 @@ A load of an area has four steps:
 
 The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file.
 
-**A route by zones.** The **reduced graph** of a zone holds the nodes with an edge to another zone, some nodes where routes meet, and contracted edges between them. It takes a few percent of the bytes of the zone. `GeoGraphByZones` keeps one `GeoGraph`, made of the zones that it read and of the reduced graph of every other zone. The weight of a contracted edge is never above the weight of the route that it stands for, in each metric and for each travel profile. `get_route` searches this geograph, reads the zones of the route that are not read, and searches again. The route is exact when all its zones are read. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method.
+**A route by zones.** The **reduced graph** of a zone holds the nodes with an edge to another zone, some nodes where routes meet, and contracted edges between them. It takes a few percent of the bytes of the zone. A **group** is a range of 64 consecutive zones at most, of one node mode, and it has a reduced graph too. `GeoGraphByZones` keeps one `GeoGraph`. It is made of the zones that it read, of the reduced graph of each group without a read zone, and of the reduced graph of each other zone. The weight of a contracted edge is never above the weight of the route that it stands for, in each metric and for each travel profile. `get_route` searches this geograph, reads the zones of the route that are not read, and searches again. The route is exact when all its zones are read. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method.
 
 ### Node Mode Counts and Edge Class Ids
 

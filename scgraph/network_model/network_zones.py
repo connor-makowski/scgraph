@@ -26,6 +26,9 @@ Example: a network has 30,000 road nodes, then 500 ports. With zones of 12,000 n
 the zones hold the nodes 0 to 11,999, 12,000 to 23,999, 24,000 to 29,999, and 30,000 to
 30,499. The last zone holds the ports.
 
+A "group" is a range of consecutive zones of one node mode, 64 at most. With 200 zones of
+roads, the groups hold the zones 0 to 63, 64 to 127, 128 to 191, and 192 to 199.
+
 HOW THE FILE IS STORED
 
 | Bytes | Content |
@@ -34,33 +37,38 @@ HOW THE FILE IS STORED
 | 8 to 39 | The SHA-256 digest of the bytes from 40 to the end of the index |
 | 40 to 47 | The length of the index, as a little-endian uint64 |
 | from 48 | The index: JSON, compressed with zlib |
-| next | The reduced block of each zone, then the graph blocks, then the shapes blocks |
+| next | The reduced block of each zone, then of each group |
+| next | The graph block of each zone, then the shapes block of each zone |
 
-A "block" is a part of the arrays of one zone, compressed with zlib. The graph block
-holds the arrays of the nodes and of the edges. The shapes block holds the three arrays
-of the shapes. The reduced block holds the reduced graph of the zone, which lets a route
-cross the zone without its other blocks (`scgraph.network_model.zone_reduction`). The
-reduced blocks are one after the other, so one request reads all of them. A load without
-shapes reads no shapes block, and a load of an area reads no reduced block. Before the
-compression, a block is the values of its arrays, one array after the other, in
-little-endian order. The values are those of the network file: an edge keeps the id of
-its destination in the whole network.
+A "block" is a part of the arrays of one zone or of one group, compressed with zlib. The
+graph block holds the arrays of the nodes and of the edges. The shapes block holds the
+three arrays of the shapes. The reduced block holds the reduced graph of a zone or of a
+group, which lets a route cross it without the other blocks
+(`scgraph.network_model.zone_reduction`).
+One request can read the reduced blocks of all the groups, or those of all the zones of a
+group, because they are one after the other. A load without shapes reads no shapes block,
+and a load of an area reads no reduced block. Before the compression, a block is the
+values of its arrays, one array after the other, in little-endian order. The values are
+those of the network file: an edge keeps the id of its destination in the whole network.
 
 The keys of the index:
 
 - `metadata`: the header of the network file;
 - `class_ids_of_node_modes`: for each node mode, the ids of the classes of the edges that
-  the reduced graphs of its zones contract;
+  the reduced graphs contract;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph",
   "shapes" or "reduced"), its `name`, the `typecode` of its values (as in the
   Python module `array`), the `entity` ("node", "edge", "shape_point", "kept_node" or
   "kept_edge") and the `value_count` of one entity: 2 for the points, else 1;
 - `zones`: one row for each zone, in the order of the nodes. A row gives the
   `node_mode_id`, the `node_count`, the `edge_count`, the `shape_point_count`, the
-  `kept_node_count` and the `kept_edge_count` of its reduced graph, the positions on the
-  Hilbert curve of its first and of its last node (`first_position`, `last_position`),
-  and the blocks `graph`, `shapes` and `reduced`. A block has its `offset` after the
-  index, its size in `bytes`, and its `sha256`.
+  positions on the Hilbert curve of its first and of its last node (`first_position`,
+  `last_position`), and the blocks `graph` and `shapes`. A block has its `offset` after
+  the index, its size in `bytes`, and its `sha256`;
+- `reduced_graphs`: one row for the reduced graph of each zone, in the order of `zones`,
+  then one row for the reduced graph of each group. A row gives the `first_zone_id` and
+  the `zone_count` of the zones that the graph stands for, its `kept_node_count` and its
+  `kept_edge_count`, and the block `reduced`.
 
 HOW THE ZONES OF AN AREA ARE FOUND
 
@@ -87,7 +95,7 @@ import zlib
 from array import array
 from bisect import bisect_right
 from collections.abc import Sequence
-from itertools import accumulate
+from itertools import accumulate, groupby, pairwise
 
 from scgraph.geometry.coordinates import (
     decode_coordinate,
@@ -105,6 +113,7 @@ from scgraph.network_model.zone_reduction import (
     ARRAYS_OF_REDUCED_GRAPH,
     build_reduced_graph,
     find_border_nodes,
+    join_reduced_graphs,
 )
 
 # The last digit is the version of the format
@@ -114,11 +123,14 @@ PREAMBLE_BYTES = 48
 # The arrays of a zone then take about 1 MiB. A smaller zone makes more requests for
 # the same area, and a larger zone reads more nodes outside the area.
 MAX_NODE_COUNT_OF_A_ZONE = 12_000
+# Larger groups make the reduced graphs of the groups smaller. But a route reads the
+# reduced graphs of all the zones of each group that it enters, and that costs more.
+MAX_ZONE_COUNT_OF_A_GROUP = 64
 # The side, in cells of the Hilbert curve, of the smallest square that a search of zones
 # reads: about 5 km by 2.5 km at the equator. A zone of streets has a similar size.
 SIDE_OF_SMALLEST_SQUARE = 8
 # A reader refuses a longer index, before and after its decompression. The JSON takes about
-# 500 bytes for each zone, so this length allows a network of a billion nodes.
+# 650 bytes for each zone, so this length allows a network of a billion nodes.
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 
 
@@ -151,8 +163,8 @@ def write_zones_file(
         "external_node_ids", memoryview(array("q", range(node_count)))
     )
     zones = _cut_into_zones(arrays, metadata, node_count)
-    reduced_graphs, class_ids_of_node_modes = _reduce_zones(
-        arrays, zones, metadata
+    reduced_graphs, rows_of_reduced_graphs, class_ids_of_node_modes = (
+        _reduce_zones(arrays, zones, metadata)
     )
     index = {
         "metadata": metadata,
@@ -180,32 +192,35 @@ def write_zones_file(
             for name, (typecode, entity) in ARRAYS_OF_REDUCED_GRAPH.items()
         ],
         "zones": zones,
+        "reduced_graphs": rows_of_reduced_graphs,
     }
     folder = os.path.dirname(os.path.abspath(zones_filename))
     with tempfile.TemporaryFile(dir=folder) as blocks:
         for block_name in ("reduced", "graph", "shapes"):
             # The first node, edge and shape point of the zone
             first = {"node": 0, "edge": 0, "shape_point": 0}
-            for zone, reduced_graph in zip(zones, reduced_graphs):
+            for owner_id, owner in enumerate(
+                get_owners_of_blocks(index, block_name)
+            ):
                 compressor = zlib.compressobj()
                 content = bytearray()
                 for row in _list_arrays_of_block(index, block_name):
                     if block_name == "reduced":
-                        values = reduced_graph[row["name"]]
+                        values = reduced_graphs[owner_id][row["name"]]
                     else:
                         start = row["value_count"] * first[row["entity"]]
-                        end = start + _count_values(row, zone)
+                        end = start + _count_values(row, owner)
                         values = arrays[row["name"]][start:end]
                     content += compressor.compress(values)
                 content += compressor.flush()
-                zone[block_name] = {
+                owner[block_name] = {
                     "offset": blocks.tell(),
                     "bytes": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 }
                 blocks.write(content)
                 for entity in first:
-                    first[entity] += zone[f"{entity}_count"]
+                    first[entity] += owner.get(f"{entity}_count", 0)
         text = zlib.compress(json.dumps(index, sort_keys=True).encode())
         text = len(text).to_bytes(8, "little") + text
         digest = hashlib.sha256(text)
@@ -258,33 +273,71 @@ def _cut_into_zones(arrays, metadata, node_count):
 
 
 def _reduce_zones(arrays, zones, metadata):
-    """The reduced graph of each zone, and the ids of the classes that the contracted
-    edges of each node mode stand for. The row of a zone gets the two counts of its
-    reduced graph."""
+    """`(reduced_graphs, rows, class_ids_of_node_modes)`: the reduced graph of each zone,
+    then of each group, their rows of the index without the blocks, and the ids of the
+    classes that the contracted edges of each node mode stand for."""
     first_node_ids = list(
         accumulate((zone["node_count"] for zone in zones), initial=0)
     )
-    is_border_node = find_border_nodes(arrays, first_node_ids)
     edge_count = len(arrays["edge_destination_node_ids"])
     arrays = {
         "edge_class_ids": bytes([network_file.NO_CLASS_ID]) * edge_count,
         **arrays,  # a network without classes has no such array
     }
-    reduced_graphs = []
+    first_zone_ids_of_groups = []
+    for _, zone_ids in groupby(
+        range(len(zones)), lambda zone_id: zones[zone_id]["node_mode_id"]
+    ):
+        first_zone_ids_of_groups += list(zone_ids)[::MAX_ZONE_COUNT_OF_A_GROUP]
+    reduced_graphs, rows = [], []
     class_ids_of_node_modes = [set() for _ in metadata["node_modes"]]
-    for zone, first, end in zip(zones, first_node_ids, first_node_ids[1:]):
-        node_mode_id = zone["node_mode_id"]
-        reduced_graph, class_ids = build_reduced_graph(
-            arrays,
-            range(first, end),
-            is_border_node,
-            len(metadata.get("classes", ())) + node_mode_id,
+    for are_groups, first_zone_ids in (
+        (False, range(len(zones) + 1)),
+        (True, [*first_zone_ids_of_groups, len(zones)]),
+    ):
+        is_border_node = find_border_nodes(
+            arrays, [first_node_ids[zone_id] for zone_id in first_zone_ids]
         )
-        zone["kept_node_count"] = len(reduced_graph["kept_node_ids"])
-        zone["kept_edge_count"] = len(reduced_graph["metric_length"])
-        reduced_graphs.append(reduced_graph)
-        class_ids_of_node_modes[node_mode_id] |= class_ids
-    return reduced_graphs, list(map(sorted, class_ids_of_node_modes))
+        for first_zone_id, end_zone_id in pairwise(first_zone_ids):
+            if are_groups:
+                graph = join_reduced_graphs(
+                    reduced_graphs[first_zone_id:end_zone_id]
+                )
+                node_ids = graph["kept_node_ids"]
+            else:
+                first = first_node_ids[first_zone_id]
+                end = first_node_ids[end_zone_id]
+                graph = {
+                    **arrays,
+                    "node_first_edge_ids": arrays["node_first_edge_ids"][
+                        first : end + 1
+                    ],
+                }
+                node_ids = range(first, end)
+            node_mode_id = zones[first_zone_id]["node_mode_id"]
+            reduced_graph, class_ids = build_reduced_graph(
+                graph,
+                node_ids,
+                is_border_node,
+                len(metadata.get("classes", ())) + node_mode_id,
+            )
+            reduced_graphs.append(reduced_graph)
+            rows.append(
+                {
+                    "first_zone_id": first_zone_id,
+                    "zone_count": end_zone_id - first_zone_id,
+                    "kept_node_count": len(reduced_graph["kept_node_ids"]),
+                    "kept_edge_count": len(reduced_graph["metric_length"]),
+                }
+            )
+            class_ids_of_node_modes[node_mode_id] |= class_ids
+    return reduced_graphs, rows, list(map(sorted, class_ids_of_node_modes))
+
+
+def get_owners_of_blocks(index: dict, block_name: str) -> list[dict]:
+    """Return the rows of the index that have a block of this name: the reduced graphs for
+    "reduced", else the zones."""
+    return index["reduced_graphs" if block_name == "reduced" else "zones"]
 
 
 def _list_arrays_of_block(index, block_name):
@@ -292,9 +345,9 @@ def _list_arrays_of_block(index, block_name):
     return [row for row in index["arrays"] if row["block"] == block_name]
 
 
-def _count_values(row, zone):
-    """The count of the values of an array in a zone."""
-    return row["value_count"] * zone[f"{row['entity']}_count"]
+def _count_values(row, owner):
+    """The count of the values of an array in a zone or in a reduced graph."""
+    return row["value_count"] * owner[f"{row['entity']}_count"]
 
 
 def read_index_length(preamble: bytes) -> int:
@@ -408,34 +461,35 @@ def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
 
 
 def read_block(
-    index: dict, zone_id: int, block_name: str, content: bytes
+    index: dict, owner_id: int, block_name: str, content: bytes
 ) -> dict[str, array]:
     """Return the arrays of a block, by name, with the values of the network file.
 
     Args:
         index: The index of the zones file.
-        zone_id: The id of the zone.
-        block_name: "graph" or "shapes".
+        owner_id: The id of the zone, or of the reduced graph: its position in
+            `get_owners_of_blocks(index, block_name)`.
+        block_name: "graph", "shapes" or "reduced".
         content: The compressed block. The caller has checked its digest.
 
     Raises:
-        ValueError: The block does not have the size that the counts of the zone give.
+        ValueError: The block does not have the size that the counts of its row give.
     """
-    zone = index["zones"][zone_id]
+    owner = get_owners_of_blocks(index, block_name)[owner_id]
     arrays, bytes_of_each_array = {}, {}
     for row in _list_arrays_of_block(index, block_name):
         values = array(row["typecode"])
         arrays[row["name"]] = values
         bytes_of_each_array[row["name"]] = values.itemsize * _count_values(
-            row, zone
+            row, owner
         )
     size = sum(bytes_of_each_array.values())
     # One byte more shows a block that is too long. zlib takes a limit of 0 for none
     values_of_block = zlib.decompressobj().decompress(content, size + 1)
     if len(values_of_block) != size:
         raise ValueError(
-            f"the {block_name} block of the zone {zone_id} does not have the size "
-            "that the index gives"
+            f"the block {owner_id}.{block_name} does not have the size that the index "
+            "gives"
         )
     start = 0
     for name, values in arrays.items():

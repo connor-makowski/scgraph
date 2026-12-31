@@ -294,7 +294,7 @@ europe = GeoGraph.load_geograph("europe", load_zones_when_needed=True)
 route = europe.get_route((45.76, 4.84), (52.52, 13.40))  # Lyon to Berlin
 ```
 
-- The first route also downloads the reduced graph of the network. A **reduced graph** holds few nodes, and lets a search cross the zones that are not loaded.
+- The first route also downloads the reduced graphs of the network. A **reduced graph** holds few nodes, and lets a search cross the zones that are not loaded.
 - The object answers `get_route` with the snap type `closest`, and `create_metric` with weights per km, weights at the hubs and sums of metrics. For anything else, such as a weight matrix, load an area or the whole network.
 - A route that needs new zones takes longer than a route on a loaded network, because the object builds its graph again. For many routes in one region, choose `bbox`.
 - When the network release has no zones file, or when the cache holds the whole network file, the call returns the `GeoGraph` of the whole network.

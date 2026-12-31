@@ -8,10 +8,11 @@ each network, such as `europe.zones` (`scgraph.network_model.network_zones`).
 HOW THE CACHE KEEPS THE ZONES
 
 The folder `releases/networks-2026.11.20/europe.zones/` holds the file `index`, and one
-file for each block, such as `12.graph` and `12.reduced` for the zone 12. A block enters the
-cache once its digest is checked, with an atomic rename. So a download that stops keeps
-the blocks that it received, and two processes can fill the same folder. Each load
-checks the digest of the blocks that it reads. A damaged block is downloaded again.
+file for each block, such as `12.graph` for the zone 12 and `12.reduced` for the reduced
+graph 12. A block enters the cache once its digest is checked, with an atomic rename. So a
+download that stops keeps the blocks that it received, and two processes can fill the same
+folder. Each load checks the digest of the blocks that it reads. A damaged block is
+downloaded again.
 
 HOW MANY REQUESTS A LOAD MAKES
 
@@ -96,12 +97,12 @@ class ReleasedZones:
             self._url, self._folder, recorded if is_pinned else None, offline
         )
 
-    def fetch(self, zone_ids: Iterable[int], *, reduced: bool = False) -> None:
-        """Put in the cache the blocks of some zones.
+    def fetch(self, ids: Iterable[int], *, reduced: bool = False) -> None:
+        """Put in the cache the blocks of some zones, or some reduced graphs.
 
         Args:
-            zone_ids: The ids of the zones, in increasing order.
-            reduced: True for the reduced graphs of the zones, False for the zones.
+            ids: The ids of the zones, or of the reduced graphs, in increasing order.
+            reduced: True for reduced graphs, False for zones.
 
         Raises:
             FileNotFoundError: `offline` is True and the cache does not hold a block, or
@@ -116,29 +117,31 @@ class ReleasedZones:
             self._index_bytes,
             [
                 (
-                    self._folder.joinpath(f"{zone_id}.{block_name}"),
-                    self.index["zones"][zone_id][block_name],
+                    self._folder.joinpath(f"{owner_id}.{block_name}"),
+                    network_zones.get_owners_of_blocks(self.index, block_name)[
+                        owner_id
+                    ][block_name],
                 )
                 for block_name in self._list_block_names(reduced)
-                for zone_id in zone_ids
+                for owner_id in ids
             ],
             self._offline,
         )
 
     def read(
-        self, zone_ids: Iterable[int], *, reduced: bool = False
+        self, ids: Iterable[int], *, reduced: bool = False
     ) -> Iterator[dict[str, array]]:
-        """Yield the arrays of each zone, by name. The arguments are those of `fetch`,
-        which must have put the blocks in the cache. The method reads one zone at a
-        time, so the memory never holds all the blocks."""
-        for zone_id in zone_ids:
+        """Yield the arrays of each zone, or of each reduced graph, by name. The arguments
+        are those of `fetch`, which must have put the blocks in the cache. The method
+        reads one zone at a time, so the memory never holds all the blocks."""
+        for owner_id in ids:
             arrays = {}
             for block_name in self._list_block_names(reduced):
                 content = self._folder.joinpath(
-                    f"{zone_id}.{block_name}"
+                    f"{owner_id}.{block_name}"
                 ).read_bytes()
                 arrays |= network_zones.read_block(
-                    self.index, zone_id, block_name, content
+                    self.index, owner_id, block_name, content
                 )
             yield arrays
 

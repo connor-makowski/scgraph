@@ -270,11 +270,23 @@ def load_by_zones(tmp_path):
 
 @pytest.mark.parametrize("metric", ["length", "hours", "cost"])
 @pytest.mark.parametrize(
-    "origin, destination",
-    [(SUVA, SANTOS), (ROTTERDAM, MUMBAI), (SANTOS, MADRID)],
+    "origin, destination, snap_to_node_modes",
+    [
+        (SUVA, SANTOS, None),
+        (ROTTERDAM, MUMBAI, None),
+        (SANTOS, MADRID, None),
+        # No zone of the sea lanes is read when the search starts
+        (SUVA, SANTOS, ["port"]),
+    ],
 )
 def test_a_route_by_zones_is_the_route_of_the_whole_network(
-    server, load_by_zones, tmp_path, origin, destination, metric
+    server,
+    load_by_zones,
+    tmp_path,
+    origin,
+    destination,
+    snap_to_node_modes,
+    metric,
 ):
     whole_network = _load_whole_network(server, tmp_path)
     by_zones = load_by_zones()
@@ -289,6 +301,7 @@ def test_a_route_by_zones_is_the_route_of_the_whole_network(
             origin,
             destination,
             metric=metric,
+            snap_to_node_modes=snap_to_node_modes,
             output_path=True,
             output_legs=True,
         )
@@ -307,44 +320,51 @@ def test_a_route_by_zones_is_the_route_of_the_whole_network(
     assert route == expected
 
 
+# The last node of the network of `_write_zones_of_two_ways`
+LAST = 12_004
+
+
 def _write_zones_of_two_ways(folder):
     """Return the zones file of a network with ways between two towns, the nodes 0 and 2.
 
     - The roads are in one zone: the nodes 0 to 2. The nodes 1 and 2 are one junction with
       a turn restriction. The ways arrive at the node 2.
     - The sea is in one zone: the node 3.
-    - The railways are in one zone: the nodes 4 to 7. The short way, through the node 6,
-      is open to cars only, and so is a road of 10 m more. The long way goes
-      through the node 5.
+    - The railways are in one group of two zones: the nodes 4 to 12,003, and the node
+      `LAST`. The short way, through the node 6, is open to cars only, and so is a road of
+      10 m more. The long way goes through the node 5. The nodes after 6 have no edge: they
+      fill the zone. The edges from one zone to the other have a class of their own.
     - The edge 0 -> 4 reads the shape of the edge 4 -> 0, which is in another zone.
     """
     points = [(0, 0), (0, 1), (0, 1), (1, 0.5)]
-    points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8)]
+    points += [(0, 0.2), (0.4, 0.5)] + [(0, 0.5)] * (LAST - 6) + [(0, 0.8)]
     car, every_profile = 1, 3
-    road, sea, rail = 0, 1, 2
+    road, sea, rail, fast_rail = 0, 1, 2, 3
     edges = [  # origin id, destination id, km, access, class id
         (0, 4, 20, every_profile, road),
         (0, 2, 100.01, car, road),
-        (1, 7, 20, every_profile, road),
-        (2, 7, 20, every_profile, road),
+        (1, LAST, 20, every_profile, road),
+        (2, LAST, 20, every_profile, road),
         (3, 4, 90, every_profile, sea),
         (4, 0, 20, every_profile, road),
         (4, 3, 90, every_profile, sea),
         (4, 5, 60, every_profile, rail),
         (4, 6, 30, car, rail),
-        (5, 7, 60, every_profile, rail),
-        (6, 7, 30, car, rail),
-        (7, 2, 20, every_profile, road),
+        (5, LAST, 60, every_profile, fast_rail),
+        (6, LAST, 30, car, fast_rail),
+        (LAST, 2, 20, every_profile, road),
     ]
     _, destination_ids, lengths, accesses, class_ids = zip(*edges)
     network_file.write(
         str(folder / "network.scgraph"),
         {
-            "node_first_edge_ids": array("i", [0, 2, 3, 4, 5, 9, 10, 11, 12]),
+            "node_first_edge_ids": array(
+                "i", [0, 2, 3, 4, 5, 9, 10] + [11] * (LAST - 6) + [12]
+            ),
             "edge_destination_node_ids": array("i", destination_ids),
             "metric_length": array("d", lengths),
             "node_points": array("d", [x for point in points for x in point]),
-            "external_node_ids": array("q", [0, 1, 1, 3, 4, 5, 6, 7]),
+            "external_node_ids": array("q", [0, 1, 1, *range(3, LAST + 1)]),
             "edge_class_ids": array("B", class_ids),
             "edge_first_shape_point_ids": array("i", [0] * 6 + [1] * 7),
             "shape_points": array("d", [0.1, 0.1]),
@@ -362,12 +382,13 @@ def _write_zones_of_two_ways(folder):
                     "has_turn_restrictions": True,
                 },
                 {"name": "sea", "node_count": 1},
-                {"name": "rail", "node_count": 4},
+                {"name": "rail", "node_count": LAST - 3},
             ],
             "classes": [
                 {"name": "road", "edge_mode": "road"},
                 {"name": "sea", "edge_mode": "sea"},
                 {"name": "rail", "edge_mode": "rail"},
+                {"name": "fast_rail", "edge_mode": "rail"},
             ],
             "travel_profiles": [{"name": "car"}, {"name": "bike"}],
         },
@@ -377,25 +398,38 @@ def _write_zones_of_two_ways(folder):
 
 
 @pytest.mark.parametrize(
-    "travel_profile, path",
-    [("car", [0, 4, 6, 7, 2]), ("bike", [0, 4, 5, 7, 2])],
+    "travel_profile, metric, path",
+    [
+        ("car", "length", [0, 4, 6, LAST, 2]),
+        ("bike", "length", [0, 4, 5, LAST, 2]),
+        ("car", "hours", [0, 4, 6, LAST, 2]),
+    ],
 )
 def test_a_route_by_zones_is_open_to_its_travel_profile(
-    server, load_by_zones, tmp_path, travel_profile, path
+    server, load_by_zones, tmp_path, travel_profile, metric, path
 ):
     server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+    by_zones = load_by_zones()
+    # The train is faster than the road because of the edges between its two zones
+    by_zones.create_metric(
+        "hours",
+        weight_per_km={"road": 1, "sea": 1, "rail": 1.2},
+        class_weight_per_km={"fast_rail": 0.1},
+        off_graph_weight_per_km=1,
+    )
 
-    route = load_by_zones().get_route(
+    route = by_zones.get_route(
         (0, 0),
         (0, 1),
         travel_profile=travel_profile,
+        metric=metric,
         output_path=True,
         output_legs=True,
     )
 
     assert route["path"] == path
-    # The route takes the train at the node 4 and leaves it at the node 7
-    assert [row["node_id"] for row in route["transfers"]] == [4, 7]
+    # The route takes the train at the node 4 and leaves it at the node `LAST`
+    assert [row["node_id"] for row in route["transfers"]] == [4, LAST]
     # The point (0, 0), its node, then the shape of the edge 0 -> 4
     assert route["coordinate_path"][2] == (0.1, 0.1)
 
