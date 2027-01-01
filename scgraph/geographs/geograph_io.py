@@ -186,6 +186,7 @@ class GeoGraphIO:
         - The file holds the lines of the edges only: a geograph loaded from it follows no turn restriction
         - To save a part of a network, select it with `select`, then save it
         - The file is written one edge at a time, so a large network does not need the whole file in memory
+        - The method writes a new file in the folder of `filename`, then replaces the previous file with it. So the folder must allow new files, and a save that fails keeps the previous file
         - Returns None
 
         Required Arguments:
@@ -322,6 +323,7 @@ class GeoGraphIO:
 
         - Save the current geograph as a JSON file that can be used to recreate the geograph later
         - This is particularly useful for larger geographs that you want to save and load later without having to recreate them from scratch
+        - The method writes a new file in the folder of `filename`, then replaces the previous file with it. So the folder must allow new files, and a save that fails keeps the previous file
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
         - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
