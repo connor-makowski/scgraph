@@ -827,7 +827,7 @@ class GeoGraphRouting:
                 - `length` and `metric_weights` are the length and the weights of the leg, as those of the route. The length of the route is the sum of the lengths of its legs, and so is each weight of `metric_weights`
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_length_units`. It is empty for an off-graph leg
                 - `coordinate_path` holds the points of the leg, in the format of `output_coordinate_path`
-            - `edge_modes`: With `output_legs=True`, the edge mode of each leg on the network, in the order of the legs. EG: `["road", "sea", "road"]`. It omits the off-graph legs, so it is empty for a route without an edge
+            - `edge_modes`: With `output_legs=True`, the edge mode of each leg on the network, in the order of the legs. EG: `["road", "sea", "road"]`. It omits the off-graph legs, so it is empty for a route without an edge. It is `[None]` on a geograph without classes
             - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
                 - Each dictionary gives a node where the route goes from a leg of one edge mode to a leg of another
                 - It also gives the node mode of this node, such as road, sea or port (see `node_modes`)
