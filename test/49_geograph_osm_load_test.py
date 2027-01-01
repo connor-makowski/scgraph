@@ -1347,21 +1347,24 @@ def test_a_ferry_edge_does_not_start_and_end_on_the_same_bank(tmp_path):
     } == {(6, 3)}
 
 
+# A ferry of 5.6 km goes from node 2 to node 3, on a quay. The town starts at node 5,
+# 0.3 km from node 3, and its road ends at node 6, 3.3 km from node 3.
+FERRY_TO_A_QUAY = {
+    1: (0.0, -0.03),
+    2: (0.0, 0.0),
+    3: (0.0, 0.05),
+    4: (0.0, 0.051),
+    5: (0.0, 0.053),
+    6: (0.0, 0.08),
+}
+
+
 def test_a_ferry_that_lands_on_an_isolated_quay_also_joins_the_town(tmp_path):
-    # A ferry of 5.6 km runs from node 2 to node 3. Node 3 is on a quay: a road of
-    # 0.1 km that meets no other road. The road of the town starts at node 5,
-    # 0.3 km from node 3, and ends at node 6, 3.3 km from node 3.
+    # The quay is a road of 0.1 km that meets no other road
     crossing_file = tmp_path / "ferry_to_a_quay.osm"
     _write_osm(
         crossing_file,
-        {
-            1: (0.0, -0.03),
-            2: (0.0, 0.0),
-            3: (0.0, 0.05),
-            4: (0.0, 0.051),
-            5: (0.0, 0.053),
-            6: (0.0, 0.08),
-        },
+        FERRY_TO_A_QUAY,
         [
             (1, [1, 2], {"highway": "primary"}),
             (2, [2, 3], {"route": "ferry"}),
@@ -1377,6 +1380,58 @@ def test_a_ferry_that_lands_on_an_isolated_quay_also_joins_the_town(tmp_path):
         (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
         for edge in network.get_edges(edge_class="ferry")
     } == {(2, 3), (3, 2), (2, 5), (5, 2)}
+
+
+def test_a_car_lands_in_the_town_when_only_a_cycleway_leaves_the_quay(tmp_path):
+    crossing_file = tmp_path / "quay_with_a_cycleway.osm"
+    _write_osm(
+        crossing_file,
+        FERRY_TO_A_QUAY,
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [2, 3], {"route": "ferry"}),
+            (3, [3, 4], {"highway": "primary"}),
+            (4, [4, 5], {"highway": "cycleway"}),
+            (5, [5, 6], {"highway": "primary"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        crossing_file,
+        classes=["primary", "cycleway", "ferry"],
+        travel_profiles=["car", "bike"],
+        min_node_count_of_component=0,
+    )
+
+    route = network.get_route(
+        FERRY_TO_A_QUAY[1], FERRY_TO_A_QUAY[6], travel_profile="car"
+    )
+    # 3.3 km of road, 5.6 km of ferry, 0.3 km to the town and 3 km of road
+    assert route["length"] == pytest.approx(12.2, abs=0.1)
+
+
+def test_a_car_lands_in_the_town_when_the_road_of_the_quay_only_leads_to_it(
+    tmp_path,
+):
+    crossing_file = tmp_path / "one_way_road_to_the_quay.osm"
+    _write_osm(
+        crossing_file,
+        FERRY_TO_A_QUAY,
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [2, 3], {"route": "ferry"}),
+            (3, [3, 4], {"highway": "primary"}),
+            (4, [5, 4], {"highway": "primary", "oneway": "yes"}),
+            (5, [5, 6], {"highway": "primary"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(
+        crossing_file, min_node_count_of_component=0
+    )
+
+    route = network.get_route(FERRY_TO_A_QUAY[1], FERRY_TO_A_QUAY[6])
+    assert route["length"] == pytest.approx(12.2, abs=0.1)
 
 
 def test_a_short_ferry_does_not_join_two_places_of_the_same_bank(tmp_path):
