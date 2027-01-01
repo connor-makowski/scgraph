@@ -10,7 +10,7 @@ route as in the whole network.
 
 THE ZONES
 
-The file of the network is cut into small areas, the "zones"
+The file of the network is cut into small pieces, the "zones"
 (`scgraph.network_model.network_zones`). This module uses two kinds of zones:
 
 - A "loaded zone" has all its nodes and edges in memory.
@@ -130,6 +130,7 @@ from scgraph.network_assembly.zone_joining import (
     get_name_of_contracted_edges,
     join_zones,
 )
+from scgraph.network_model.network_file import RESERVED_METADATA_KEYS
 from scgraph.network_model.network_zones import (
     find_zones_near_bbox,
     list_first_node_ids,
@@ -178,15 +179,16 @@ _ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION = (
 
 class GeoGraphByZones:
     """
-    A released network that loads its areas, the "zones", when a route needs them.
+    A released network that loads its pieces, the "zones", when a route needs them.
 
     It answers `get_route`, with the metrics of `create_metric`. For anything else, load an
     area with `load_geograph(name, bbox=...)`, or the whole network with
     `load_geograph(name)`: these calls return a `GeoGraph`.
 
     The attributes `classes`, `node_modes` and `travel_profiles` list the names that you can
-    give to these two methods, as in a `GeoGraph`. `metadata` is the header of the network
-    file, read-only. When you publish a route, cite the credits that its `sources` give.
+    give to these two methods, as in a `GeoGraph`. `metadata` has the same content as in
+    the `GeoGraph` of the whole network, and is read-only. When you publish a route, cite
+    the credits that its `sources` give.
 
     Give `metric` and `travel_profile` to each call of `get_route` that needs them. The
     object has no `default_metric` and no `default_travel_profile` to set.
@@ -220,11 +222,20 @@ class GeoGraphByZones:
         self._name = name
         self._zones = zones
         index = zones.index
-        # A copy, so that a change by the user cannot reach the index: each new `GeoGraph`
-        # is built from the index
-        self.metadata = ReadOnlyDict(deepcopy(index["metadata"]))
+        header = index["metadata"]
+        # The same keys as in the `metadata` of a `GeoGraph`. This is a copy, so that a
+        # change by the user cannot reach the index: each new `GeoGraph` is built from it
+        self.metadata = ReadOnlyDict(
+            deepcopy(
+                {
+                    key: value
+                    for key, value in header.items()
+                    if key not in RESERVED_METADATA_KEYS
+                }
+            )
+        )
         self.node_modes, self.classes, self.travel_profiles = (
-            ReadOnlyList(row["name"] for row in self.metadata.get(key, ()))
+            ReadOnlyList(row["name"] for row in header.get(key, ()))
             for key in ("node_modes", "classes", "travel_profiles")
         )
         self._first_node_ids = list_first_node_ids(index["zones"])
@@ -327,7 +338,7 @@ class GeoGraphByZones:
         Function:
 
         - Find the shortest route between two points of the network. The result is the one that `GeoGraph.get_route` gives on the whole network
-        - The network is cut into small areas, the zones. The first call of `create_metric` or of `get_route` downloads small graphs that stand for the other zones, and give the length to cross them. So a search can cross a zone that is not loaded. Each call then downloads the zones that its route needs, when the cache does not hold them
+        - The network is cut into small pieces, the zones. The first call of `create_metric` or of `get_route` downloads small graphs that stand for the other zones, and give the length to cross them. So a search can cross a zone that is not loaded. Each call then downloads the zones that its route needs, when the cache does not hold them
 
         Required Arguments:
 
@@ -343,8 +354,7 @@ class GeoGraphByZones:
 
         Raises:
 
-        - `ValueError`: An option breaks one of the three limits. Or a downloaded block is
-          damaged
+        - `ValueError`: An option breaks one of the three limits. Or a downloaded zone is damaged
         - `TypeError`: `GeoGraph.get_route` has no such option
         - `FileNotFoundError`: The call may not download (`offline`), and the cache does not hold a zone that the route needs
         - `ConnectionError`, `requests.RequestException`: A download fails. The cache keeps the zones received, and the same call continues with the missing ones

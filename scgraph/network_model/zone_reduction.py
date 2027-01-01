@@ -4,7 +4,7 @@ them in a search.
 WHAT IT ANSWERS
 
 A user asks for the route from Lyon to Berlin. The file of the network of Europe is cut into
-small areas, the "zones" (`scgraph.network_model.network_zones`), and the user wants to
+small pieces, the "zones" (`scgraph.network_model.network_zones`), and the user wants to
 download only the zones of this route. But scgraph does not know these zones before the
 search. And the search cannot go from Lyon to Berlin when the graph has a hole between them.
 
@@ -43,8 +43,8 @@ shortest length between 4 and 7. This is the reduced graph of the zone 1:
 
 In a larger zone, the reduced graph also keeps some other nodes, where many routes meet.
 Example: 10 nodes have an edge to another zone, and all the routes between them go through
-one crossroads. With the crossroads, the reduced graph has 10 edges to it and 10 edges from
-it. Without the crossroads, it would need one edge for each pair: 10 x 9 = 90 edges.
+one junction. With the junction, the reduced graph has 10 edges to it and 10 edges from it.
+Without the junction, it would need one edge for each pair: 10 x 9 = 90 edges.
 
 HOW A RUN GOES
 

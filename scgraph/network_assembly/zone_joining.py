@@ -2,7 +2,7 @@
 
 WHAT IT ANSWERS
 
-The file of a large network is cut into small areas, the "zones"
+The file of a large network is cut into small pieces, the "zones"
 (`scgraph.network_model.network_zones`). A user loads the roads around one city, and scgraph
 downloads only the zones that this area needs: the "loaded zones". `join_zones` makes one
 network from them, as if the rest of the world did not exist.

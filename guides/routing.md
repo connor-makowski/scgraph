@@ -504,6 +504,7 @@ world_sea.get_route({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08
 - `origin_snap_distance` and `destination_snap_distance` are the distances from each query point to the closest node that it snaps to, in `distance_units`.
 - `metrics` is the number of metrics that the reduction holds, and `levels` gives the rows of `reduction_level_statistics` for each level built. `edges` is the number of edges read from a network file.
 - `get_pareto_routes` on a reduced geograph searches the graph of the kept nodes of the reduction. `kept_nodes` is its count of kept nodes, and `kept_node_graph_edges` is the number of its edges.
+- `blocks` is the number of pieces of the zones file that the step downloaded: the roads of one zone are a block, for example.
 - `mapped` is true when the load maps the file and reads it in place. `sorted_for_the_index` is true when scgraph had to sort a copy of the nodes.
 
 | Step | Values |
