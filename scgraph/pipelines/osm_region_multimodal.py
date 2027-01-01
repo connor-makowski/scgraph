@@ -132,8 +132,8 @@ NODES AND SHAPES
   loss and its steepest grade (`step3_elevation`), read every 30 m along its
   simplified shape from the AWS Terrain Tiles.
 - One edge at most goes from a node to another. Of several roads from one junction
-  to another, the build keeps the shortest of each class and travel profile access
-  (`scgraph.network_assembly.assembly`). The shortest of all joins
+  to another, the build keeps the shortest of each class, travel profile access and
+  speed limit (`scgraph.network_assembly.assembly`). The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
   middle, with a negative id. The same rule holds for ferries and railways.
 

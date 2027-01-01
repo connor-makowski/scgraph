@@ -328,7 +328,8 @@ def _read_speed_limits(tags):
         kmh = read_number_with_unit(
             tags.get(key, tags.get("maxspeed")), _KMH_IN_UNIT
         )
-        limit = round(100 * (kmh or 0))
+        # `min` first: a number too long for a float is infinity
+        limit = round(min(100 * (kmh or 0), 1 << 16))
         limits.append(limit if limit < 1 << 16 else 0)
     return limits[0], limits[1]
 

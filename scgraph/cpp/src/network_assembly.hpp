@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -93,13 +94,14 @@ struct EdgeTable {
     std::vector<double> weights;
 };
 
-// edge_class_ids and edge_travel_profile_access are null for edges without classes or
-// without access. A missing array counts as one value for every edge. Without both,
-// parallel_edges is empty
+// edge_class_ids, edge_travel_profile_access and edge_speed_limits are null for edges
+// without classes, without access or without speed limits. A missing array counts as one
+// value for every edge. Without the three, parallel_edges is empty
 inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* destinations,
                               const double* weights, int64_t edge_count,
                               const uint8_t* edge_class_ids = nullptr,
-                              const uint8_t* edge_travel_profile_access = nullptr) {
+                              const uint8_t* edge_travel_profile_access = nullptr,
+                              const uint16_t* edge_speed_limits = nullptr) {
     if (edge_count > INT32_MAX) throw std::invalid_argument("at most 2**31 - 1 edges");
     // The origins, then the destinations that are not origins (few: most nodes are both)
     EdgeTable table;
@@ -157,14 +159,12 @@ inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* des
     table.edge_destination_node_ids.reserve(edges.size());
     table.weights.reserve(edges.size());
     table.kept.reserve(edges.size());
-    // The shortest edge so far of each pair (class, access) between two nodes, -1 for a
-    // pair without an edge. A class and an access are one byte each, so 65536 entries
-    // hold every pair
-    const bool has_classes_or_access = edge_class_ids || edge_travel_profile_access;
-    std::vector<int64_t> shortest_of_class_and_access(has_classes_or_access ? 65536 : 0, -1);
-    auto class_and_access = [&](uint32_t edge_id) {
-        return (edge_class_ids ? edge_class_ids[edge_id] << 8 : 0) |
-               (edge_travel_profile_access ? edge_travel_profile_access[edge_id] : 0);
+    const bool has_kinds = edge_class_ids || edge_travel_profile_access || edge_speed_limits;
+    // The class, the access and the speed limit of an edge, in one number
+    auto kind = [&](uint32_t edge_id) {
+        return (edge_class_ids ? uint32_t{edge_class_ids[edge_id]} << 24 : 0) |
+               (edge_travel_profile_access ? uint32_t{edge_travel_profile_access[edge_id]} << 16 : 0) |
+               (edge_speed_limits ? edge_speed_limits[edge_id] : 0);
     };
     int32_t begin = 0;
     for (int32_t u = 0; u < n; ++u) {
@@ -185,20 +185,18 @@ inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* des
             table.edge_destination_node_ids.push_back(destination_id);
             table.kept.push_back(best);
             table.weights.push_back(weights[best]);
-            if (!has_classes_or_access || i - first < 2) continue;
-            // The edges first to i - 1 join the same two nodes, in input order. The
-            // shortest of each pair (class, access) is parallel, except the kept edge
+            if (!has_kinds || i - first < 2) continue;
+            // The edges first to i - 1 join the same two nodes. Sorted by kind, then by weight
+            // and by input index, the first edge of each kind is its shortest. It is parallel,
+            // except the kept edge
+            std::sort(edges.begin() + first, edges.begin() + i, [&](uint64_t a, uint64_t b) {
+                const uint32_t x = static_cast<uint32_t>(a), y = static_cast<uint32_t>(b);
+                return std::make_tuple(kind(x), weights[x], x) < std::make_tuple(kind(y), weights[y], y);
+            });
             for (int32_t j = first; j < i; ++j) {
                 const uint32_t edge_id = static_cast<uint32_t>(edges[j]);
-                int64_t& shortest = shortest_of_class_and_access[class_and_access(edge_id)];
-                if (shortest < 0 || weights[edge_id] < weights[shortest]) shortest = edge_id;
-            }
-            for (int32_t j = first; j < i; ++j) {
-                int64_t& shortest =
-                    shortest_of_class_and_access[class_and_access(static_cast<uint32_t>(edges[j]))];
-                if (shortest >= 0 && shortest != best) table.parallel_edges.push_back(static_cast<int32_t>(shortest));
-                // Each pair (class, access) once, and the table is empty for the next two nodes
-                shortest = -1;
+                const bool is_shortest = j == first || kind(edge_id) != kind(static_cast<uint32_t>(edges[j - 1]));
+                if (is_shortest && edge_id != best) table.parallel_edges.push_back(static_cast<int32_t>(edge_id));
             }
         }
         begin = end;

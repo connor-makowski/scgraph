@@ -28,7 +28,8 @@ HOW THE WEIGHTS ARE COMPUTED
   times its km, plus the weight of each hub that the edge leaves or enters.
   `resolve_weights_per_km` gives its arrays to the kernel `compute_weights_from_km`.
 - From speeds (`GeoGraph.create_hours_metric`): 50 km/h is a weight per km of 1 / 50.
-  `split_lengths_into_km_and_hours` gives the hours of the edges with a speed limit.
+  An edge with a speed limit takes the hours at this limit instead
+  (`compute_weights_from_weights_per_km`).
 - As a weighted sum of other metrics (`compute_weights_from_weighted_sum`).
 - From a function of the caller (`compute_weights_from_function`).
 
@@ -80,20 +81,25 @@ from dataclasses import dataclass, replace
 from itertools import compress
 from math import inf, isfinite, nan
 import numbers
-from operator import mul, not_, truediv
+from operator import truediv
 from typing import TYPE_CHECKING, Any
 
-from scgraph.network_model.edge_classes import find_edge_id
+from scgraph.network_model.edge_classes import FERRIES, find_edge_id
 from scgraph.network_model.network_file import NO_CLASS_ID
 from scgraph.network_model.node_modes import list_node_mode_names
 from scgraph.geometry.distances import check_units, distance_converter
 
 try:
-    from scgraph.cpp import check_edge_weights, compute_weighted_sum
+    from scgraph.cpp import (
+        check_edge_weights,
+        compute_weighted_sum,
+        compute_weights_from_km,
+    )
 except ImportError:
     from scgraph.metrics.metric_weights import (
         check_edge_weights,
         compute_weighted_sum,
+        compute_weights_from_km,
     )
 
 if TYPE_CHECKING:  # Only for an annotation
@@ -111,6 +117,17 @@ ARGUMENTS_OF_DEFINITION_IN_FILE = frozenset(
         "weighted_sum_of",
     }
 )
+
+
+# For each argument of `create_metric`, the argument of `create_hours_metric` that gives
+# its value. An error names the argument that the user wrote.
+_ARGUMENTS_OF_HOURS = {
+    "weight_per_km": "speed_kmh",
+    "class_weight_per_km": "class_speed_kmh",
+    "weight_at_hub": "hours_at_hub",
+    "off_graph_weight_per_km": "off_graph_speed_kmh",
+    "weight": "speed",
+}
 
 
 @dataclass(frozen=True)
@@ -134,6 +151,14 @@ class MetricDefinition:
     # The two arguments of `create_hours_metric` that are no weights
     share_of_speed_limit: float | None = None
     max_vehicle_speed_kmh: float | None = None
+    # True when `create_hours_metric` made the definition
+    is_of_hours: bool = False
+
+    def get_argument_name(self, argument: str) -> str:
+        """Return the name under which the user gave `argument`, for an error."""
+        if self.is_of_hours:
+            return _ARGUMENTS_OF_HOURS.get(argument, argument)
+        return argument
 
 
 @dataclass
@@ -331,7 +356,7 @@ def encode_definition(definition: MetricDefinition) -> dict:
             lambda weight: None if weight in (None, inf) else float(weight),
         )
         for argument, value in vars(definition).items()
-        if value is not None
+        if argument in ARGUMENTS_OF_DEFINITION_IN_FILE and value is not None
     }
 
 
@@ -355,6 +380,7 @@ def resolve_weights_per_km(
     class_table: list[dict],
     node_mode_table: list[dict],
     edge_class_ids: array | memoryview | None,
+    get_argument_name: Callable[[str], str] = str,
 ) -> tuple[array, array, float]:
     """Return the arrays that the kernel `compute_weights_from_km` reads, from the
     first four arguments, which `GeoGraph.create_metric` describes.
@@ -370,6 +396,8 @@ def resolve_weights_per_km(
         node_mode_table: The row of each node mode (`GeoGraph.node_mode_table`).
         edge_class_ids: The class id of each edge, by edge id, or None to
             validate settings without reading edges.
+        get_argument_name: Gives the name of an argument in an error
+            (`MetricDefinition.get_argument_name`).
 
     Returns:
         `class_weights_per_km`, `hub_weights` and the weight of 1 km of an
@@ -385,6 +413,15 @@ def resolve_weights_per_km(
     """
     class_id_count = NO_CLASS_ID + 1
     class_weight_per_km = class_weight_per_km or {}
+    name_per_km, name_per_km_of_class, name_at_hub, name_off_graph = map(
+        get_argument_name,
+        (
+            "weight_per_km",
+            "class_weight_per_km",
+            "weight_at_hub",
+            "off_graph_weight_per_km",
+        ),
+    )
     edge_modes = sorted(
         {class_row["edge_mode"] for class_row in class_table} - {None}
     )
@@ -392,22 +429,23 @@ def resolve_weights_per_km(
     for class_name in class_weight_per_km:
         if class_name not in class_names:
             raise ValueError(
-                f"class_weight_per_km has the key {class_name!r}, which is no "
+                f"{name_per_km_of_class} has the key {class_name!r}, which is no "
                 "class of this geograph: `classes` gives its classes"
             )
     if isinstance(weight_per_km, dict):
         if not class_table:
             raise ValueError(
-                "weight_per_km must be a number: this geograph has no classes"
+                f"{name_per_km} must be a number: this geograph has no classes"
             )
         if "off_graph" in weight_per_km:
             raise ValueError(
-                "weight_per_km has the key 'off_graph': give the weight of 1 km "
-                "of an off-graph leg as off_graph_weight_per_km"
+                f"{name_per_km} has the key 'off_graph': give the "
+                f"{get_argument_name('weight')} of 1 km of an off-graph leg as "
+                f"{name_off_graph}"
             )
         # The edge mode of an edge without a class is None
         _refuse_unknown_edge_modes(
-            weight_per_km, "weight_per_km", [*edge_modes, None]
+            weight_per_km, name_per_km, [*edge_modes, None]
         )
         if off_graph_weight_per_km is None:
             raise ValueError(
@@ -423,12 +461,12 @@ def resolve_weights_per_km(
         )
     if isinstance(weight_per_km, dict):
         for edge_mode, weight in weight_per_km.items():
-            _check_weight_per_km_value(f"weight_per_km[{edge_mode!r}]", weight)
+            _check_weight_per_km_value(f"{name_per_km}[{edge_mode!r}]", weight)
     else:
-        _check_weight_per_km_value("weight_per_km", weight_per_km)
+        _check_weight_per_km_value(name_per_km, weight_per_km)
     for class_name, weight in class_weight_per_km.items():
         _check_weight_per_km_value(
-            f"class_weight_per_km[{class_name!r}]", weight
+            f"{name_per_km_of_class}[{class_name!r}]", weight
         )
     count_edges_of_class_id = (
         bytes(edge_class_ids).count
@@ -441,8 +479,9 @@ def resolve_weights_per_km(
         class_weights_per_km[NO_CLASS_ID] = parse_weight(weight)
     elif count_edges_of_class_id(NO_CLASS_ID):
         raise ValueError(
-            "weight_per_km gives no weight for the edge mode None of the edges "
-            "without a class: give the key None"
+            f"{name_per_km} gives no {get_argument_name('weight')} for the edge "
+            "mode None of the edges without a class: give the key None, or an "
+            "edge_class to each added edge"
         )
     for class_id, class_row in enumerate(class_table):
         class_name, edge_mode = class_row["name"], class_row["edge_mode"]
@@ -452,9 +491,9 @@ def resolve_weights_per_km(
             weight = weight_per_km_of_edge_mode[edge_mode]
         elif count_edges_of_class_id(class_id):
             raise ValueError(
-                "weight_per_km gives no weight for the edge mode "
-                f"{edge_mode!r} of the class {class_name!r}, which has edges: "
-                "name the edge mode, or name the class in class_weight_per_km"
+                f"{name_per_km} gives no {get_argument_name('weight')} for the edge "
+                f"mode {edge_mode!r} of the class {class_name!r}, which has edges: "
+                f"name the edge mode, or name the class in {name_per_km_of_class}"
             )
         else:
             # The class has no edge (or settings are validated lazily before
@@ -463,12 +502,12 @@ def resolve_weights_per_km(
         class_weights_per_km[class_id] = inf if weight is None else weight
 
     node_mode_names = list_node_mode_names(
-        node_mode_table, weight_at_hub or (), "weight_at_hub"
+        node_mode_table, weight_at_hub or (), name_at_hub
     )
     hub_weights = array("d", bytes(8 * len(node_mode_table) * class_id_count))
     for hub_mode, weights_of_hub in (weight_at_hub or {}).items():
         _refuse_unknown_edge_modes(
-            weights_of_hub, f"weight_at_hub[{hub_mode!r}]", edge_modes
+            weights_of_hub, f"{name_at_hub}[{hub_mode!r}]", edge_modes
         )
         for class_id, class_row in enumerate(class_table):
             edge_mode = class_row["edge_mode"]
@@ -477,14 +516,14 @@ def resolve_weights_per_km(
             weight = weights_of_hub[edge_mode]
             if isinstance(weight, bool) or not isinstance(weight, numbers.Real):
                 raise TypeError(
-                    f"weight_at_hub[{hub_mode!r}][{edge_mode!r}] must be a "
+                    f"{name_at_hub}[{hub_mode!r}][{edge_mode!r}] must be a "
                     "number of zero or more, added to an edge that enters the "
                     f"hub or leaves it: got {weight!r}"
                 )
             # `not >=` also refuses NaN.
             if not weight >= 0:
                 raise ValueError(
-                    f"weight_at_hub[{hub_mode!r}][{edge_mode!r}] must be a "
+                    f"{name_at_hub}[{hub_mode!r}][{edge_mode!r}] must be a "
                     "number of zero or more, added to an edge that enters the "
                     f"hub or leaves it: got {weight!r}"
                 )
@@ -497,11 +536,77 @@ def resolve_weights_per_km(
     return class_weights_per_km, hub_weights, off_graph_weight_per_km
 
 
-def split_lengths_into_km_and_hours(
+def compute_weights_from_weights_per_km(
+    definition: MetricDefinition,
+    class_table: list[dict],
+    node_mode_table: list[dict],
+    node_first_edge_ids: array | memoryview,
+    edge_destination_node_ids: array | memoryview,
+    lengths_km: array | memoryview,
+    edge_class_ids: array | memoryview,
+    node_mode_ids: array | memoryview | None,
+    edge_speed_limits_in_hundredths_of_kmh: array | memoryview | None,
+) -> tuple[array | memoryview, float]:
+    """Return the weight of each edge, by edge id, from a definition with weights per
+    km, and the weight of 1 km of an off-graph leg.
+
+    In a definition of hours, a vehicle drives a road at the share of its speed limit,
+    or at the speed of its class when the limit is unknown. It is never faster than its
+    highest speed. Something else carries it on a ferry, a train or a ship, which keeps
+    its own speed.
+
+    Args:
+        node_mode_ids: The id of the node mode of each node, or None.
+        edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge, 0 when it
+            is unknown. The function reads it with `share_of_speed_limit` only.
+
+    Raises:
+        ValueError: The definition breaks a rule of `resolve_weights_per_km`.
+    """
+    class_weights_per_km, hub_weights, off_graph_weight_per_km = (
+        resolve_weights_per_km(
+            definition.weight_per_km,
+            definition.class_weight_per_km,
+            definition.weight_at_hub,
+            definition.off_graph_weight_per_km,
+            class_table,
+            node_mode_table,
+            edge_class_ids,
+            definition.get_argument_name,
+        )
+    )
+    if definition.max_vehicle_speed_kmh is not None:
+        hours_per_km = 1 / definition.max_vehicle_speed_kmh
+        for class_id, row in enumerate(class_table):
+            if row["edge_mode"] == "road" and row["name"] not in FERRIES:
+                class_weights_per_km[class_id] = max(
+                    class_weights_per_km[class_id], hours_per_km
+                )
+    hours_at_limits = None
+    if definition.share_of_speed_limit is not None:
+        lengths_km, hours_at_limits = _split_lengths_into_km_and_hours(
+            lengths_km, edge_speed_limits_in_hundredths_of_kmh, definition
+        )
+    weights = compute_weights_from_km(
+        node_first_edge_ids,
+        edge_destination_node_ids,
+        lengths_km,
+        edge_class_ids,
+        node_mode_ids,
+        class_weights_per_km,
+        hub_weights,
+    )
+    if hours_at_limits is not None:
+        weights = compute_weighted_sum(
+            [weights, hours_at_limits], array("d", [1.0, 1.0])
+        )
+    return weights, off_graph_weight_per_km
+
+
+def _split_lengths_into_km_and_hours(
     lengths_km: array | memoryview,
     edge_speed_limits_in_hundredths_of_kmh: array | memoryview,
-    share_of_speed_limit: float,
-    max_vehicle_speed_kmh: float | None,
+    definition: MetricDefinition,
 ) -> tuple[array, array]:
     """Return two arrays by edge id: the km of the edges without a known speed limit,
     whose limit is 0, and the hours of the edges with one.
@@ -511,16 +616,25 @@ def split_lengths_into_km_and_hours(
     highest speed of 80 km/h, the hours are [11 / 80, 0].
     """
     limits = edge_speed_limits_in_hundredths_of_kmh
-    max_speed_kmh = max_vehicle_speed_kmh or inf
-    # A network has few different limits: the loops over the edges run in C
+    max_speed_kmh = definition.max_vehicle_speed_kmh or inf
     hours_per_km = {
-        limit: limit
-        and 1 / min(share_of_speed_limit * limit / 100, max_speed_kmh)
-        for limit in set(limits)
+        limit: 1
+        / min(definition.share_of_speed_limit * limit / 100, max_speed_kmh)
+        for limit in set(limits) - {0}
     }
+    # No product with zero: an edge of infinite length is closed, and infinity times
+    # zero is not a number
     return (
-        array("d", map(mul, lengths_km, map(not_, limits))),
-        array("d", map(mul, lengths_km, map(hours_per_km.__getitem__, limits))),
+        array(
+            "d", [0.0 if limit else km for km, limit in zip(lengths_km, limits)]
+        ),
+        array(
+            "d",
+            [
+                km * hours_per_km[limit] if limit else 0.0
+                for km, limit in zip(lengths_km, limits)
+            ],
+        ),
     )
 
 
@@ -743,9 +857,13 @@ def _refuse_unknown_edge_modes(
         if key not in edge_modes:
             raise ValueError(
                 f"{argument_name} has the key {key!r}, which is no edge mode of "
-                f"this geograph: its edge modes are {edge_modes}. A weight per km "
-                "by travel profile has the form {edge mode: {travel profile: "
-                "weight}}"
+                f"this geograph: its edge modes are {edge_modes}"
+                + (
+                    ". A weight per km by travel profile has the form "
+                    "{edge mode: {travel profile: weight}}"
+                    if argument_name == "weight_per_km"
+                    else ""
+                )
             )
 
 
