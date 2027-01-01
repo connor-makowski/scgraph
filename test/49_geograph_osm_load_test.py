@@ -1161,6 +1161,35 @@ def test_an_edge_mode_without_a_speed_is_refused(roads):
         )
 
 
+def test_an_error_found_at_the_query_names_the_argument_of_the_speeds(roads):
+    roads.create_hours_metric(
+        "hours", speed_kmh={None: 30}, off_graph_speed_kmh=40, lazy=True
+    )
+
+    with pytest.raises(ValueError, match="^speed_kmh gives no speed for"):
+        roads.get_route(_NODES[1], _NODES[3], metric="hours")
+
+
+# An infinite length closes an edge. The road 1-2 has a speed limit, and 2-3 has none
+@pytest.mark.parametrize("closed_edge", [(1, 2), (2, 3)])
+def test_a_closed_road_stays_closed_in_the_hours_at_the_speed_limits(
+    roads, closed_edge
+):
+    osm_id = list(roads.external_node_ids)
+    origin_id, destination_id = map(osm_id.index, closed_edge)
+    roads.add_edge(origin_id, destination_id, math.inf, edge_class="primary")
+
+    roads.create_hours_metric("hours", speed_kmh=40, share_of_speed_limit=0.8)
+
+    hours = {
+        edge["metric_weights"]["hours"]
+        for edge in roads.get_edges()
+        if edge["origin_id"] == origin_id
+        and edge["destination_id"] == destination_id
+    }
+    assert hours == {math.inf}
+
+
 def test_a_share_of_the_speed_limit_needs_a_network_with_speed_limits():
     street = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[8, 0], [8, 0.01]])
 
