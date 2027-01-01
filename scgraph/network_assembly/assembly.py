@@ -176,6 +176,12 @@ from scgraph.network_model.turn_restrictions import (
 
 logger = logging.getLogger(__name__)
 
+# A large network can be built region by region. A "border node" is a node that the build adds
+# where a road crosses the border of a region (`scgraph.sources.osm.region_cut`). Its id must not
+# be the id of a node of OpenStreetMap. Those ids are below 2**34 today, so the ids of
+# the border nodes start far above them. An id of this value or more is always a border node
+FIRST_BORDER_NODE_ID = 2**50
+
 
 def build_csr_from_edges_python(
     origins: Sequence[int],

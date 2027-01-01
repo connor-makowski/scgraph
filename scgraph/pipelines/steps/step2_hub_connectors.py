@@ -39,7 +39,9 @@ railway (1.2 times 0.76), 4.90 km to the road (1.2 times 4.08) and 0.99 km to th
 
 import math
 from array import array
+from bisect import bisect_left
 from collections.abc import Iterable, Sequence
+from itertools import repeat
 from typing import TYPE_CHECKING, NamedTuple
 
 from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
@@ -54,6 +56,7 @@ from scgraph.network_model import network_file
 from scgraph.network_model.travel_profile_access import (
     OPEN_TO_EVERY_TRAVEL_PROFILE,
 )
+from scgraph.network_assembly.assembly import FIRST_BORDER_NODE_ID
 
 if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask
@@ -124,6 +127,7 @@ def join_networks_at_hubs(
     class_table: Sequence[dict],
     travel_profile_count: int,
     flights: Iterable[tuple[int, int]] = (),
+    network_count_of_each_hub_elsewhere: Sequence[int] | None = None,
 ) -> tuple[dict, dict[str, int]]:
     """Join several networks at their hubs.
 
@@ -150,6 +154,13 @@ def join_networks_at_hubs(
         travel_profile_count: The count of the travel profiles of
             `edge_travel_profile_access`, for the layers that hold this array.
         flights: The two airport ids of each pair with regular flights.
+        network_count_of_each_hub_elsewhere: For each hub, the count of the networks that
+            it reaches outside `layers`. None when `layers` holds every network. A
+            large network is built region by region, then merged
+            (`scgraph.pipelines.region_files`). No call then sees all the networks of a
+            hub. Example: a port joins a road and the sea lanes. The build of the region
+            sees the road only, and the merge sees the sea lanes only. With a count of 1,
+            each call knows that the port reaches two networks, and keeps it.
 
     Returns:
         The joined network as the network file's arrays, and the number of hubs
@@ -195,30 +206,32 @@ def join_networks_at_hubs(
     }
     if "sea" in layers:
         connect["sea"] = _build_sea_connector(layers["sea"], land_mask)
-    # Each hub, with the connectors it finds: network -> [(node, km, shape, access)]
+    # For each hub: the hub, the count of the networks that it reaches, here and elsewhere, and
+    # the connectors that it finds here: network -> [(node, km, shape, access)]
     connectors = []
-    for hub in hubs:
+    for hub, count_elsewhere in zip(
+        hubs, network_count_of_each_hub_elsewhere or repeat(0)
+    ):
         edges = {
             mode: connect[mode](hub)
             for mode in hub.joined_node_modes
             if mode in connect
         }
-        connectors.append(
-            (hub, {mode: edge for mode, edge in edges.items() if edge})
-        )
+        edges = {mode: edge for mode, edge in edges.items() if edge}
+        connectors.append((hub, count_elsewhere + len(edges), edges))
     # A flight is kept when both its airports have a road connector
     reached = {
         hub.id
-        for hub, edges in connectors
-        if hub.node_mode == "airport" and edges
+        for hub, network_count, _ in connectors
+        if hub.node_mode == "airport" and network_count
     }
     flights = [flight for flight in flights if set(flight) <= reached]
     flying = {a for flight in flights for a in flight}
     kinds, ids, airport = [], array("q"), {}
-    for hub, edges in connectors:
+    for hub, network_count, edges in connectors:
         flies = hub.node_mode == "airport" and hub.id in flying
         if (
-            len(edges) + flies < 2
+            network_count + flies < 2
         ):  # the flights count as a network of an airport
             continue
         h = n + len(points)
@@ -278,7 +291,7 @@ def join_networks_at_hubs(
         joined["node_mode_ids"] += array("B", [node_mode_id] * len(layer))
         layer.release()  # freed before the next layer is copied
     for h in range(n, n + len(points)):
-        _append_edges(joined, added[h])
+        _append_edges(joined, added.get(h, {}))
     (hub_points,) = encode_coordinates(
         [[x for point in points for x in point]], "int32"
     )
@@ -332,10 +345,24 @@ def _build_land_connector(
     """`connect(hub)` -> [(node of `layer`, km, shape, travel profile access)], by the
     rule of the module docstring for road and rail."""
     edge_travel_profile_access = layer.network.get("edge_travel_profile_access")
+    first_edge_ids = layer.node_first_edge_ids
+    ends = layer.edge_destination_node_ids
+    # A hub joins the closest node of the largest component. The build of one region does not
+    # see the roads of the other regions. Example: two roads of `west` leave by the border, and
+    # meet in `east` only. In `west` they look like two components, and the hub could join the
+    # wrong one. A "border node" is a node that the build adds where a road crosses the border
+    # of a region (`scgraph.sources.osm.region_cut`). The search supposes that the other regions
+    # join all the border nodes, so it takes them as one node, the first of them. Their ids are
+    # the largest ones and the nodes are sorted by id, so the border nodes are the last nodes
+    first_border_node_id = bisect_left(layer.ids, FIRST_BORDER_NODE_ID)
+    if first_border_node_id < len(layer):
+        first_edge_ids = array("i", first_edge_ids[: first_border_node_id + 1])
+        first_edge_ids.append(len(ends))
+        ends = array("i", map(min, ends, repeat(first_border_node_id)))
     search = LandConnectorSearch(
-        layer.network["node_points"],
-        layer.node_first_edge_ids,
-        layer.edge_destination_node_ids,
+        layer.network["node_points"][: 2 * len(first_edge_ids) - 2],
+        first_edge_ids,
+        ends,
         edge_travel_profile_access,
         0 if edge_travel_profile_access is None else travel_profile_count,
     )
@@ -345,9 +372,9 @@ def _build_land_connector(
         found = search.find_nodes(
             hub.point,
             max_km,
-            lambda u, km: _measure_water_km(
-                land_mask, hub.point, layer.point(u), km
-            )
+            # A hub never joins a border node: one build of everything does not have it
+            lambda u, km: u != first_border_node_id
+            and _measure_water_km(land_mask, hub.point, layer.point(u), km)
             < water_km,
         )
         return [
