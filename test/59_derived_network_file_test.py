@@ -870,12 +870,12 @@ def test_the_index_of_a_network_release_describes_every_file(
     )
 
 
-def _pin_network_release(index):
-    """Return the names of the module that `utils/pin_network_release.py` writes.
+def _run_pinned_module(index):
+    """Return the constants of the module that `utils/pin_network_release.py` writes, by name.
 
     A maintainer runs this script after the publication of a network release. The script reads
-    the index of this release, `networks.json`, and writes a Python module. Here, `index` is the
-    index of a draft, which needs no publication."""
+    `networks.json` of this release, and writes a Python module. Here, `index` is the content of
+    the `networks.json` of a draft, so the test needs no publication."""
     utils = Path(__file__).parent.parent / "utils"
     pin_network_release = runpy.run_path(str(utils / "pin_network_release.py"))
     module = {}
@@ -922,7 +922,7 @@ def test_a_network_release_publishes_the_streets_of_the_world_as_zones_only(
     assert [file.name for file in release.glob("world_streets*")] == [
         "world_streets.zones"
     ]
-    module = _pin_network_release(
+    module = _run_pinned_module(
         json.loads((release / "networks.json").read_text())
     )
     # Bytes 8 to 39 of a zones file hold the digest of its index

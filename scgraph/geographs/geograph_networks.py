@@ -150,10 +150,11 @@ def _load_network(
                     offline=offline,
                 )
             except FileNotFoundError as error:
-                # Advise the two other ways to load the network, except in two cases. The user
-                # already gave a `bbox`. Or the call is offline: the cache may hold no zone
-                # either, so the advice could fail too. But a network that is published as
-                # zones only has no other way, so its error always gives the advice
+                # The whole file is missing. The error then tells the user to load the network
+                # by its zones, except in two cases. First, the user already gave a `bbox`.
+                # Second, the call is offline: the cache may hold no zone either, so a load by
+                # zones could fail too. But a network that is published as zones only has no
+                # other way to load it, so its error always says it
                 if bbox is not None or (
                     offline and not is_published_as_zones_only(name)
                 ):

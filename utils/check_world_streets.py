@@ -14,7 +14,8 @@ The route takes one edge mode: the road, the rail or the sea. The script checks 
 cases:
 
 - `road_distances`, `rail_corridors` and `sea_distances` also give a published length;
-- `crossings` gives the two ends of a bridge, a ferry or a tunnel. Only the route counts.
+- `crossings` gives two places that a bridge, a ferry or a tunnel joins. The script checks that a
+  route exists, and does not compare its length.
 
 The script prints a table with one row for each case. It fails in three cases: no route exists,
 an end is too far from the network, or a length is too far from the published one. With SOUTH
@@ -53,10 +54,12 @@ def read_pieces(url, start, sizes):
 
 
 def check_case(case, cache_path):
-    """Return the km of the route of a case, or 0, and its fault, or an empty text."""
-    edge_mode, node_modes, max_km_to_network, lowest, highest = RULES[
-        case["kind"]
-    ]
+    """Return the km of the route of a case, and its fault. The km is 0 when no route exists. The
+    fault is a short text, such as "no route". It is empty when the route is right.
+    """
+    edge_mode, node_modes, max_km_to_network, lowest_error, highest_error = (
+        RULES[case["kind"]]
+    )
     zones = released_zones.ReleasedZones(
         "world_streets", "networks-2000.01.01", True, cache_path, False
     )
@@ -86,13 +89,15 @@ def check_case(case, cache_path):
     km = route["length"]
     if max(route["legs"][i]["length"] for i in (0, -1)) > max_km_to_network:
         return km, "an end is far from the network"
-    if lowest is not None:
+    if lowest_error is not None:
+        # A case can give its own limits, in place of those of its kind
         if case["tolerance"]:
-            lowest, highest = -case["tolerance"], case["tolerance"]
+            lowest_error, highest_error = -case["tolerance"], case["tolerance"]
         km_of_reference = float(case["reference"])
         # The approach to a port is a large part of a short route by sea
         is_close = edge_mode == "sea" and abs(km - km_of_reference) <= 30
-        if not (is_close or lowest <= km / km_of_reference - 1 <= highest):
+        error = km / km_of_reference - 1
+        if not (is_close or lowest_error <= error <= highest_error):
             return km, "too far from the reference"
     return km, ""
 

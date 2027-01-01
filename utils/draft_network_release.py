@@ -280,8 +280,9 @@ def write_release_draft(
                     f"{file.name}: the license of the source "
                     f"'{source['name']}' is not established"
                 )
-        # A network has two files: one with the shapes of its edges, and one without them. One
-        # zones file, made from the first one, serves both kinds of loads
+        # A network has two files: one with the shapes of its edges, and one without them. It has
+        # one zones file only, made from the file with the shapes. A load without the shapes
+        # leaves them out of the download
         zones_file = Path(release, get_zones_file_name(file.stem))
         zones_index_sha256 = None
         if info["has_shapes"]:

@@ -654,10 +654,12 @@ def describe_other_loads(name: str) -> str:
     load_geograph('europe')". A network that a network release publishes as zones only, such as
     `world_streets`, cannot be loaded whole. The message then gives only the first way.
     """
-    load_of_area = f"Load an area with load_geograph({name!r}, bbox=...)"
+    advice_to_load_an_area = (
+        f"Load an area with load_geograph({name!r}, bbox=...)"
+    )
     if is_published_as_zones_only(name):
-        return load_of_area
-    return f"{load_of_area}, or the whole network with load_geograph({name!r})"
+        return advice_to_load_an_area
+    return f"{advice_to_load_an_area}, or the whole network with load_geograph({name!r})"
 
 
 def _build_bbox_around(

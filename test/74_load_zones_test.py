@@ -267,7 +267,7 @@ def test_a_load_without_zones_downloads_the_whole_network_file(
     assert server.requested == ["world_sea.zones", "world_sea.scgraph.gz"]
 
 
-def test_a_network_release_without_the_whole_file_names_the_loads_by_zones(
+def test_the_error_for_a_missing_network_file_gives_the_two_loads_by_zones(
     server, tmp_path
 ):
     del server.files["world_sea.scgraph.gz"]
@@ -281,7 +281,7 @@ def test_a_network_release_without_the_whole_file_names_the_loads_by_zones(
     assert "bbox=(south, west, north, east)" in str(error.value)
 
 
-def test_an_offline_load_from_an_empty_cache_advises_no_load_by_zones(
+def test_the_error_of_an_offline_load_does_not_give_the_loads_by_zones(
     server, tmp_path
 ):
     with pytest.raises(FileNotFoundError, match="offline") as error:

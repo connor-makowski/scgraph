@@ -9,8 +9,9 @@ name: Build the reference networks
 #
 # Two networks are built from their sources. The pipeline `osm_world_multimodal` builds
 # `world_multimodal` in one job. The pipeline `osm_world_streets` builds `world_streets`, which
-# is too large for one job: its docstring explains the jobs `streets-*`. The release has the
-# zones of this network only. Every other file is derived from `world_multimodal` by
+# is too large for one job. The jobs `streets-*` build it, and `scgraph/pipelines/README.md`
+# (*Run Steps*) explains them. This network is also too large to load whole, so the release has
+# only its zones, the small pieces that a user downloads one by one. Every other file is derived from `world_multimodal` by
 # `scgraph.pipelines.derived_networks`, with no download: `DERIVED_NETWORKS` of that module
 # names the derived networks. Every run builds the two networks: a tag is the choice of a
 # maintainer to build them, and the tag names the network release.

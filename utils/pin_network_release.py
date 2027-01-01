@@ -88,9 +88,9 @@ def format_module(tag: str, networks: list[dict]) -> str:
         for network in sorted(networks, key=lambda network: network["file"])
         if network["file"].endswith(".scgraph.gz")
     )
-    # The index of an older network release has no key `zones_index_sha256`, because its networks
-    # have no zones file. `europe.scgraph.gz` and `world_streets.zones` both give the name before
-    # their first point
+    # In an older network release, the networks have no zones file, and `networks.json` has no key
+    # `zones_index_sha256`. The name of a network is the start of the name of its file, up to the
+    # first point: `europe` for `europe.scgraph.gz`, `world_streets` for `world_streets.zones`
     rows_of_zones_files = "".join(
         f'\n    "{network["file"].split(".")[0]}": "{sha256}",'
         for network in sorted(networks, key=lambda network: network["file"])
