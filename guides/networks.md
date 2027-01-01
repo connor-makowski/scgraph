@@ -312,7 +312,7 @@ derive_network_file(
 iberia = GeoGraph.load_from_scgraph("iberia.scgraph")
 ```
 
-With `classes` or `travel_profiles`, `derive_network_file` also removes the crossings that lost their streets. One edge replaces the short edges between them. It ends at the first node where it reaches 2 km, or the `max_km_between_nodes` that you gave to the build when it is smaller. Every port, airport and rail terminal stays. The routes between the other nodes keep their length and their shape. A query point near a removed crossing starts at another node, so its route can change by some km. To keep each crossing, call `select` with the same arguments, then `save_as_scgraph`.
+With `classes` or `travel_profiles`, `derive_network_file` also removes most crossings that lost their streets. One edge then replaces the short edges between two kept nodes. This edge ends at the first node where it is 2 km long or more. When the parent file was built with a smaller `max_km_between_nodes`, this value replaces the 2 km. Every port, airport and rail terminal of the part stays. A route between two kept nodes has the same length. Its line is the same too, except in a file without shapes: there, it does not pass through the removed crossings. A query point near a removed crossing starts at another node. Its route can change by some km, and by tens of km in the worst places. To keep each crossing, call `select` with the same arguments, then `save_as_scgraph`.
 
 ## Joining Networks
 
