@@ -14,11 +14,11 @@ writes all the derived files of a network release.
 
 Each route of the derived file is a route of the parent file, with the same length.
 
-WHY THE DERIVED FILE LOSES SOME CROSSINGS
+WHY THE DERIVED FILE LOSES SOME JUNCTIONS
 
 A user can ask for the main roads only, with `classes`. In the parent file, a main road
-crosses many streets, and each crossing is a node. Without the streets, a vehicle that
-arrives at such a crossing can only go on along the main road. The node is then useless: it
+crosses many streets, and each junction is a node. Without the streets, a vehicle that
+arrives at such a junction can only go on along the main road. The node is then useless: it
 makes the file larger, and it offers no choice to a route.
 
 So `derive_network_file` removes these nodes when the call gives `classes` or
@@ -57,7 +57,7 @@ Three more rules:
   limit and 2 km counts. The world network has 10 km, so its derived files take 2 km.
 - `min_node_count_of_component` counts the nodes before the chains are contracted.
 - With the other arguments only, no chain is contracted. A bbox removes roads at its border
-  only, so few crossings lose their streets. `DERIVED_NETWORKS` uses these arguments only.
+  only, so few junctions lose their streets. `DERIVED_NETWORKS` uses these arguments only.
 
 `GeoGraph.select` never contracts a chain: each node of its part is a node of the geograph.
 
@@ -192,10 +192,10 @@ def derive_network_file(
     the steps.
 
     `classes` and `travel_profiles` can remove the streets that cross a kept road. With one
-    of them, the function also removes most of the crossings that lost their streets. One
-    edge then replaces the edges on both sides of the crossing. The module docstring gives
+    of them, the function also removes most of the junctions that lost their streets. One
+    edge then replaces the edges on both sides of the junction. The module docstring gives
     the rule and an example. Without shapes, this edge is a straight line, which does not
-    pass through the removed crossing. To keep each crossing, save the part of
+    pass through the removed junction. To keep each junction, save the part of
     `GeoGraph.select` with `save_as_scgraph`.
 
     Args:
@@ -257,7 +257,7 @@ def derive_network_file(
     if not save_shapes:
         for name in network_file.SHAPE_ARRAYS:
             arrays.pop(name, None)
-    # These two arguments can remove the streets that cross a kept road. The crossings are
+    # These two arguments can remove the streets that cross a kept road. The junctions are
     # then useless nodes. The other arguments leave few of them
     if classes is not None or travel_profiles is not None:
         arrays = _contract_chains_of_part(arrays, metadata)
@@ -265,8 +265,8 @@ def derive_network_file(
 
 
 def _contract_chains_of_part(arrays, metadata):
-    """Remove the crossings that lost their streets from a part of a network (module
-    docstring, *Why the derived file loses some crossings*).
+    """Remove the junctions that lost their streets from a part of a network (module
+    docstring, *Why the derived file loses some junctions*).
 
     Args:
         arrays: The arrays of the part, as `select_part` returns them. The function
@@ -296,7 +296,7 @@ def _contract_chains_of_part(arrays, metadata):
             ),
             MAX_KM_BETWEEN_NODES,
         ),
-        # An airport with two flights has two neighbors, as a useless crossing has. But a
+        # An airport with two flights has two neighbors, as a useless junction has. But a
         # traveller can stop there. So the ports, the airports and the rail terminals stay
         node_mode_ids_to_keep={
             node_mode_id

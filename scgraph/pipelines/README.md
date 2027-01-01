@@ -406,7 +406,7 @@ extension. The parent file is the `world_multimodal` of the network release
   rest, in strongly connected components of fewer than 10 nodes, and removes them. A
   junction that lost a road at the border of the bbox stays as a node. A derivation with
   `classes` or `travel_profiles` has one more step. It can remove the streets that cross a kept
-  road, so it also removes the crossings where a route can only go straight on.
+  road, so it also removes the junctions where a route can only go straight on.
 
 The derivation of the two files took 9 s, without the validation. The derived file is 27.3 MB,
 and 16.6 MB without the shapes. Each file has the `content_sha256` of the same file in the
@@ -625,7 +625,7 @@ Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_
 - **A part of a released network.** `GeoGraph.select` takes any node modes, classes and bbox,
   and `derive_network_file` writes this part as a network file. With `classes` or
   `travel_profiles`, a kept road can lose the streets that cross it. The file does not hold most
-  of these crossings, so it is smaller. The guide
+  of these junctions, so it is smaller. The guide
   [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#selecting-a-part-of-a-network) gives the call.
 - **Another pipeline.** Copy the pipeline that is closest to your need, and change its sources,
   its select functions or its constants. The docstring of `scgraph.pipelines` gives a short

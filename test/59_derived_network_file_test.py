@@ -311,7 +311,7 @@ def file_with_a_street(tmp_path_factory):
         {"travel_profiles": ["car"]},
     ],
 )
-def test_a_crossing_that_lost_its_street_is_not_a_node_of_a_derived_file(
+def test_a_junction_that_lost_its_street_is_not_a_node_of_a_derived_file(
     file_with_a_street, tmp_path, selection
 ):
     path = tmp_path / "road.scgraph"
@@ -367,7 +367,7 @@ def test_an_airport_between_two_flights_stays_in_a_derived_file(
     assert _name_each_edge(arrays) == flights
 
 
-def test_a_derived_road_passes_through_the_crossing_that_lost_its_street(
+def test_a_derived_road_passes_through_the_junction_that_lost_its_street(
     file_with_a_street, tmp_path
 ):
     path = tmp_path / "road.scgraph"
@@ -379,7 +379,7 @@ def test_a_derived_road_passes_through_the_crossing_that_lost_its_street(
         min_node_count_of_component=1,
     )
 
-    # From node 0 to node 2: the bend at (0.001, 0.002), then the removed crossing, node
+    # From node 0 to node 2: the bend at (0.001, 0.002), then the removed junction, node
     # 1 at (0, 0.01). In the other direction, the same points in the reverse order
     shapes = GeoGraph.load_from_scgraph(path).intermediate_nodes
     assert shapes[0][1] == [(0.001, 0.002), (0, 0.01)]

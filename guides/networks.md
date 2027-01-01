@@ -312,7 +312,7 @@ derive_network_file(
 iberia = GeoGraph.load_from_scgraph("iberia.scgraph")
 ```
 
-**Fewer nodes with `classes` or `travel_profiles`.** These two arguments can remove the streets that cross a kept road. At such a crossing, a route can then only go straight on. So `derive_network_file` removes most of these crossings, and the file is smaller. One edge replaces the short edges between two kept nodes.
+**Fewer nodes with `classes` or `travel_profiles`.** These two arguments can remove the streets that cross a kept road. At such a junction, a route can then only go straight on. So `derive_network_file` removes most of these junctions, and the file is smaller. One edge replaces the short edges between two kept nodes.
 
 Example: a main road crosses a street 1 km after its start, and another street 1 km further. The file without the streets has one edge of 2 km in place of two edges of 1 km. This edge ends at the first node where it is 2 km long or more, so that a query point is never far from a node. When the parent file was built with a smaller `max_km_between_nodes`, this value replaces the 2 km.
 
@@ -322,10 +322,10 @@ The table compares this file with the part that `select` gives for the same argu
 |---|---|
 | The ports, the airports and the rail terminals | They all stay |
 | The length of a route between two kept nodes | The same |
-| The line of this route | The same. In a file without shapes, the line does not pass through the removed crossings |
-| A route from a query point near a removed crossing | It starts at another node. Its length can change by some km, and by tens of km in the worst places |
+| The line of this route | The same. In a file without shapes, the line does not pass through the removed junctions |
+| A route from a query point near a removed junction | It starts at another node. Its length can change by some km, and by tens of km in the worst places |
 
-To keep each crossing, call `select` with the same arguments, then `save_as_scgraph`.
+To keep each junction, call `select` with the same arguments, then `save_as_scgraph`.
 
 ## Joining Networks
 
