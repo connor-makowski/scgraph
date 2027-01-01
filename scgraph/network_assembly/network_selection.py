@@ -414,7 +414,7 @@ def select_part(
                 part, is_node_kept, is_edge_kept, min_node_count_of_component
             )
         # 4. Select the part
-        part = _select_nodes_and_edges(part, is_node_kept, is_edge_kept, labels)
+        part = select_nodes_and_edges(part, is_node_kept, is_edge_kept, labels)
         counts.update(assembly.count_nodes_and_edges(part, "kept_"))
     if len(part["node_first_edge_ids"]) == 1:
         raise ValueError(
@@ -741,13 +741,28 @@ def _find_used_sources(node_mode_table):
     }
 
 
-def _select_nodes_and_edges(arrays, is_node_kept, is_edge_kept, labels):
-    """The arrays of the flagged nodes, and of the kept edges between them.
+def select_nodes_and_edges(
+    arrays: dict[str, array | memoryview],
+    is_node_kept: bytes | bytearray,
+    is_edge_kept: bytes | bytearray | None,
+    labels: array | None = None,
+) -> dict[str, array | memoryview]:
+    """Return the arrays of a part of a network: the kept nodes, and the kept edges
+    between two kept nodes.
 
-    `select_edges` computes the arrays whose values change. For the other arrays, it
-    gives runs: the ranges of positions of the network that the part keeps
+    `select_edges` computes the arrays whose values change, such as the destination of
+    each edge, because the nodes get new ids. For the other arrays, it gives "runs": the
+    ranges of positions of the network that the part keeps
     (`scgraph/cpp/src/edge_selection.hpp` explains them). An array that keeps one run
     is a slice of the array of the network.
+
+    Args:
+        arrays: The arrays of the network, by name.
+        is_node_kept: One byte for each node: 1 for a kept node, else 0.
+        is_edge_kept: One byte for each edge: 1 for a kept edge, else 0. None keeps
+            every edge between two kept nodes.
+        labels: The number of the strongly connected component of each node, to drop
+            the edges between two components. None keeps these edges.
     """
     (
         node_first_edge_ids,

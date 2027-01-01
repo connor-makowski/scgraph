@@ -45,6 +45,12 @@ CONTENT_SHA256 = {
     "world_sea.no_shapes": "5ece34bcfda869858ef5d0b61078fb9ad2cdd09166204358a7e7fd90263c8de5",
     "world_sea": "03ae6620a1eb5e855f38ad1bc224e5865c9d4fb8cb4ed51c33e3fe0f07cc9b5d",
 }
+# A zones file holds a network cut into small pieces, the "zones", so that a user downloads
+# only the area that a program needs (`scgraph.network_model.network_zones`). It starts with an
+# index. This table gives the digest of the index for each network of this release:
+# `load_geograph` checks the index that it downloads against this value. A network without a
+# zones file is not listed.
+ZONES_INDEX_SHA256 = {}
 # What `GeoGraph.list_geographs` says of each network of this release: its numbers of
 # nodes and of edges, the size in MB of its download with and without the shapes of the
 # edges, the time of its newest source data (None when no source gives a time), and its

@@ -28,7 +28,24 @@ from scgraph.network_model import network_file
 
 logger = logging.getLogger(__name__)
 
-_RELEASE_URL = "https://github.com/connor-makowski/scgraph/releases/download"
+RELEASE_URL = "https://github.com/connor-makowski/scgraph/releases/download"
+
+
+def resolve_tag(tag: str | None) -> str:
+    """Return the tag of the network release to load: the one that the user gives, or the
+    release that this version of scgraph loads by default when `tag` is None.
+
+    Raises:
+        ValueError: `tag` is not a valid tag. The tag becomes a part of a path and of a URL,
+            so a text such as `../other` must not pass.
+    """
+    tag = pinned_network_release.TAG if tag is None else tag
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
+        raise ValueError(
+            f"Invalid network_release '{tag}': a network release is named by its tag, "
+            f"such as '{pinned_network_release.TAG}'"
+        )
+    return tag
 
 
 def fetch_released_file(
@@ -77,12 +94,7 @@ def fetch_released_file(
             True, or the network release does not have the file.
         ConnectionError: The server answers the download with another error status.
     """
-    tag = pinned_network_release.TAG if tag is None else tag
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
-        raise ValueError(
-            f"Invalid network_release '{tag}': a network release is named by its tag, "
-            f"such as '{pinned_network_release.TAG}'"
-        )
+    tag = resolve_tag(tag)
     file_name = get_released_file_name(name, has_shapes)
     # `network_release` lists the digest of a file under its name without `.scgraph`
     stem = file_name.removesuffix(".scgraph")
@@ -90,11 +102,11 @@ def fetch_released_file(
     if not file.is_file():
         if offline:
             raise FileNotFoundError(
-                f"The network '{stem}' of the network release '{tag}' is not in the "
+                f"The whole network '{stem}' of the network release '{tag}' is not in the "
                 f"cache ({cache_path}) and offline=True (or "
                 "SCGRAPH_OFFLINE=1) forbids downloading it"
             )
-        url = f"{_RELEASE_URL}/{tag}/{stem}.scgraph.gz"
+        url = f"{RELEASE_URL}/{tag}/{stem}.scgraph.gz"
         releases = cache_path.joinpath(RELEASES_FOLDER)
         create_cache_folder(releases)
         compressed = None

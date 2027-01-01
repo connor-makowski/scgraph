@@ -563,7 +563,7 @@ def write(
                         values = array(
                             DTYPES[header["arrays"][name]["dtype"]], values
                         )
-                    put(memoryview(_to_little_endian(values)).cast("B"))
+                    put(memoryview(to_little_endian(values)).cast("B"))
                 file.seek(len(MAGIC))
                 file.write(content.digest())
     except PermissionError as error:
@@ -774,7 +774,7 @@ def _read(filename, file, mapped):
             continue
         file.seek(start)
         values.fromfile(file, count)
-        arrays[name] = _to_little_endian(values)
+        arrays[name] = to_little_endian(values)
     metadata = dict(header["metadata"])
     metadata["content_sha256"] = digest.hex()
     return arrays, metadata
@@ -1027,7 +1027,11 @@ def _align(position):
     return -(-position // _ALIGN) * _ALIGN
 
 
-def _to_little_endian(values):
+def to_little_endian(values: array) -> array:
+    """Change the byte order of an array between the one of the computer and the one of a
+    file, which is always little-endian. The same call works in both directions. On most
+    computers, the two orders are the same, and the array does not change. On a big-endian
+    computer, the function swaps the bytes of the array itself."""
     if sys.byteorder == "big":
         values.byteswap()
     return values

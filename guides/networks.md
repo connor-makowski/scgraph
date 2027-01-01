@@ -83,7 +83,7 @@ The **node mode** of a node is the kind of place where the node is: `road`, `rai
 | The network release does not have the network | Raises `FileNotFoundError` |
 | `offline=True`, and the cache does not have the file | Raises `FileNotFoundError` |
 
-After a failed download, the cache is as it was before the call. You can make the call again.
+After a failed download, you can make the call again. The cache keeps no damaged file.
 
 ### Loading the Same Network Again
 
@@ -121,7 +121,7 @@ GeoGraph.list_geographs()
 # [..., {"name": "europe", "cached": True, "kind": "released", "description": "...", "nodes": ..., ...},
 #  {"name": "marnet", "cached": False, "kind": "built-in", "description": "...", "superseded_by": "world_sea"}, ...]
 
-# What the cache holds: one dict per file, with its kind, name, regions, file and bytes
+# What the cache holds: one dict per file or folder, with its kind, name, regions, file and bytes
 GeoGraph.list_geograph_cache()
 ```
 
@@ -274,14 +274,22 @@ The part keeps the metrics, the classes, the elevations and the shapes of its ed
 paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 ```
 
-- The first call still downloads the whole network file. The cache keeps it, and a later call for another area makes no request.
+- You do not download the whole of Europe. scgraph cuts a released network into small pieces, the **zones**. A zone holds some thousands of nodes that are near each other, with their roads. The call downloads only the zones that touch your box:
+
+| Case | What the call downloads |
+|---|---|
+| The cache holds the whole network file, for the same `load_shapes` | Nothing |
+| The network release has a zones file, such as `europe.zones` | The zones of your area that the cache does not hold |
+| The network release has no zones file | The whole network file. The cache keeps it for a later call |
+
+- The network releases up to `networks-2026.12.22` have no zones file.
 - For a small area of a large network, the call takes less time and less memory than a load and a `select`. For an area that holds most of the network, the difference is small.
 - A route stays inside the box. So it can be longer than in the whole network, where the best road may leave the box for a few kilometers.
 - Add a margin of 20 km to your area. Without it, a port or an airport near the border of the box can lose its road, when this road is outside the box. This margin is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris.
 - `node_modes_cut_by_bbox` has the same meaning as in `select`.
 - To keep one travel profile, call `select` on the result: `paris_area.select(travel_profiles=["car"])`.
 - To keep some classes of roads, load the whole network, and give `bbox` and `classes` in one call of `select`. The reason is the ports: `select(classes=...)` keeps a path from each port to the kept roads. But a load with `bbox` has already dropped some small pieces of roads at the border of the box, and the path can need one of them.
-- For several areas of one network, load the network once, then call `select` for each area.
+- For several areas that hold most of a network together, load the network once, then call `select` for each area.
 
 **The hubs of a part of some classes.** A "hub" is a port, an airport or a rail terminal. It often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport.
 
@@ -334,7 +342,7 @@ The file keeps the data of the day when you saved it. A new version of scgraph c
 ```py
 from scgraph.pipelines import derive_network_file
 
-# Pass the path of a network file on disk, such as one from list_geograph_cache()
+# Pass the path of a network file on disk, such as a .scgraph file from list_geograph_cache()
 derive_network_file(
     "europe.scgraph",
     "iberia.scgraph",
