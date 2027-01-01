@@ -1,4 +1,4 @@
-"""Write and read a zones file: the file of a network, cut into small areas called "zones". A
+"""Write and read a zones file: the file of a network, cut into small pieces called "zones". A
 user who needs one city then downloads a few zones, and not the whole network.
 
 WHAT IT ANSWERS

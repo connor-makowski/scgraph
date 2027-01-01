@@ -1,6 +1,6 @@
 """`GeoGraph.load_geograph` with a `bbox`, for a network release with zones files.
 
-A zones file holds a network cut into small areas, the "zones"
+A zones file holds a network cut into small pieces, the "zones"
 (`scgraph.network_model.network_zones`). A user who loads one area downloads only the zones of
 this area. The tests replace the download: the fixture `server` stands for a network release. It
 holds one small network, which this file builds, under the name `world_sea`.

@@ -1,6 +1,6 @@
 """Download the zones of one area from a network release, and keep them in the cache.
 
-This module is internal. The file of a large network is cut into small areas, the "zones"
+This module is internal. The file of a large network is cut into small pieces, the "zones"
 (`scgraph.network_model.network_zones`). A network release can publish such a zones file beside
 the files of each network: `europe.zones` beside `europe.scgraph.gz`. A user calls
 `load_geograph("europe", bbox=...)` for the roads around Paris. `fetch_zones_of_area` then

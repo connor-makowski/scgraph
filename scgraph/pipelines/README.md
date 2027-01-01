@@ -521,7 +521,7 @@ The network release `networks-2026.12.22` holds 23 files.
   a result.
 
 A network release after `networks-2026.12.22` also holds one **zones file** for each network,
-such as `oceania.zones`. It holds the network cut into small areas, the zones. A user who calls
+such as `oceania.zones`. It holds the network cut into small pieces, the zones. A user who calls
 `load_geograph("oceania", bbox=...)` downloads only the zones of this area. One zones file serves
 the loads with the shapes and the loads without them.
 

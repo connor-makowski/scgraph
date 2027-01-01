@@ -121,7 +121,7 @@ GeoGraph.list_geographs()
 # [..., {"name": "europe", "cached": True, "kind": "released", "description": "...", "nodes": ..., ...},
 #  {"name": "marnet", "cached": False, "kind": "built-in", "description": "...", "superseded_by": "world_sea"}, ...]
 
-# What the cache holds: one dict per file, with its kind, name, regions, file and bytes
+# What the cache holds: one dict per file or folder, with its kind, name, regions, file and bytes
 GeoGraph.list_geograph_cache()
 ```
 
@@ -274,7 +274,7 @@ The part keeps the metrics, the classes, the elevations and the shapes of its ed
 paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 ```
 
-- You do not download the whole of Europe. scgraph cuts a released network into small areas, the **zones**. A zone holds some thousands of nodes that are near each other, with their roads. The call downloads only the zones that touch your box:
+- You do not download the whole of Europe. scgraph cuts a released network into small pieces, the **zones**. A zone holds some thousands of nodes that are near each other, with their roads. The call downloads only the zones that touch your box:
 
 | Case | What the call downloads |
 |---|---|
@@ -342,7 +342,7 @@ The file keeps the data of the day when you saved it. A new version of scgraph c
 ```py
 from scgraph.pipelines import derive_network_file
 
-# Pass the path of a network file on disk, such as one from list_geograph_cache()
+# Pass the path of a network file on disk, such as a .scgraph file from list_geograph_cache()
 derive_network_file(
     "europe.scgraph",
     "iberia.scgraph",
