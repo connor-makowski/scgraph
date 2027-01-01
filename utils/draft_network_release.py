@@ -221,6 +221,9 @@ def format_contents_of_networks(world_info: dict, commit: str) -> list[str]:
         f"{MIN_NODE_COUNT_OF_COMPONENT:,} nodes when no ferry, port, airport or rail "
         "terminal joins the group to the rest of the network. So a road that is open to "
         "a bike can be missing for a bike only.",
+        "- A road has its speed limit when OpenStreetMap gives one (`maxspeed`). Many "
+        "roads have none. The networks do not hold the lower limits of trucks "
+        "(`maxspeed:hgv`).",
         "- The networks do not hold the limits of height, width or weight of the "
         "roads.",
         "- The sea lanes, the ports, the airports, the rail terminals and the flights do "
