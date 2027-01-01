@@ -253,12 +253,27 @@ def test_a_derived_file_keeps_the_elevations_of_its_edges(
     assert list(arrays["edge_elevation_losses_dm"]) == [100 + g for g in gains]
 
 
-# A primary road joins the nodes 0, 1, 2 and 3, with one bend between the nodes 0 and
-# 1. A residential street for walkers goes from node 1 to node 4.
 @pytest.fixture(scope="module")
 def file_with_a_street(tmp_path_factory):
+    """A primary road 0-1-2-3, and a residential street that leaves it at node 1:
+
+        0 --- 1 --- 2 --- 3
+              |
+              4
+
+    | Link | Class       | km   | hours | Open to           |
+    |------|-------------|------|-------|-------------------|
+    | 0-1  | primary     | 1.25 | 0.25  | cars and walkers  |
+    | 1-2  | primary     | 0.75 | 0.5   | cars and walkers  |
+    | 2-3  | primary     | 0.5  | 1     | cars and walkers  |
+    | 1-4  | residential | 12   | 2     | walkers           |
+
+    The link 0-1 has one bend. Without the street, a route can only go straight on at
+    node 1."""
     path = str(tmp_path_factory.mktemp("street") / "street.scgraph")
-    # The edges are 0-1, 1-0, 1-2, 1-4, 2-1, 2-3, 3-2 and 4-1
+    # Each link gives two edges. In the order of the arrays: 0-1, 1-0, 1-2, 1-4, 2-1, 2-3,
+    # 3-2 and 4-1. In the access of an edge, 1 stands for the cars and 2 for the walkers,
+    # so 3 stands for both
     arrays = {
         "node_first_edge_ids": array("i", [0, 1, 4, 6, 7, 8]),
         "edge_destination_node_ids": array("i", [1, 0, 2, 4, 1, 3, 2, 1]),
@@ -305,8 +320,8 @@ def test_a_crossing_that_lost_its_street_is_not_a_node_of_a_derived_file(
         file_with_a_street, path, **selection, min_node_count_of_component=1
     )
 
-    # An edge from 0 to 2 has the sums of the weights of 0-1 and 1-2. Node 2 stays,
-    # because the road is cut where it reaches 2 km.
+    # One edge 0-2 replaces 0-1 and 1-2: 1.25 + 0.75 = 2 km, and 0.25 + 0.5 = 0.75 h.
+    # Node 2 stays, because an edge ends where it reaches 2 km
     arrays, _ = network_file.read(path)
     assert _name_each_edge(arrays) == ["0-2", "2-0", "2-3", "3-2"]
     assert list(arrays["metric_length"]) == [2, 2, 0.5, 0.5]
@@ -326,7 +341,8 @@ def test_a_derived_file_keeps_the_max_km_between_nodes_of_its_parent(
         parent, path, classes=["primary"], min_node_count_of_component=1
     )
 
-    # The edge 0-1 has 1.25 km, so the road is cut at the crossing 1
+    # The limit is 1 km. The edge 0-1 has 1.25 km, so it ends at node 1, which stays. The
+    # edge 1-2 has 0.75 km only, so it goes on to node 3
     arrays, _ = network_file.read(path)
     assert _name_each_edge(arrays) == ["0-1", "1-0", "1-3", "3-1"]
 
@@ -334,7 +350,8 @@ def test_a_derived_file_keeps_the_max_km_between_nodes_of_its_parent(
 def test_an_airport_between_two_flights_stays_in_a_derived_file(
     file_with_a_street, tmp_path
 ):
-    # The nodes of the road stand for airports, and each edge for a flight
+    # The same graph, where each node is an airport and each edge a flight. Node 1 has two
+    # flights. A traveller can stop there, so it must stay
     arrays, metadata = network_file.read(file_with_a_street)
     metadata["node_modes"][0]["name"] = "airport"
     parent = tmp_path / "parent.scgraph"
@@ -362,7 +379,8 @@ def test_a_derived_road_passes_through_the_crossing_that_lost_its_street(
         min_node_count_of_component=1,
     )
 
-    # The bend, then the crossing
+    # From node 0 to node 2: the bend at (0.001, 0.002), then the removed crossing, node
+    # 1 at (0, 0.01). In the other direction, the same points in the reverse order
     shapes = GeoGraph.load_from_scgraph(path).intermediate_nodes
     assert shapes[0][1] == [(0.001, 0.002), (0, 0.01)]
     assert shapes[1][0] == [(0, 0.01), (0.001, 0.002)]
