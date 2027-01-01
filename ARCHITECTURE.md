@@ -784,7 +784,7 @@ The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitud
 | `metric_<name>` *(opt)* | `float64` | $M$ | edge | Its weight in the metric `<name>`, infinity if closed, never below zero or NaN. A metric with a `definition` in its row has no array. |
 | `edge_class_ids` *(opt)* | `uint8` | $M$ | edge | Its class id: a row of `metadata.classes`, or 255 for no class. |
 | `edge_travel_profile_access` *(opt)* | `uint8` | $M$ | edge | Its travel profile access: bit $i$ is set when the travel profile of row $i$ of `metadata.travel_profiles` may take the edge, in its direction. 255 opens it to every travel profile. With the rows `car` and `foot`, 2 is an edge open to `foot` only. |
-| `edge_speed_limits_in_hundredths_of_kmh` *(opt)* | `uint16` | $M$ | edge | The speed limit of the road in its direction, in hundredths of km/h: 50 km/h is 5000, and 30 mph is 4828. 0 says that the source gives no limit. A lower limit for some vehicles only, such as trucks, is not in the array. |
+| `edge_speed_limits_in_hundredths_of_kmh` *(opt)* | `uint16` | $M$ | edge | The speed limit of the road in its direction, in hundredths of km/h: 50 km/h is 5000, and 30 mph is 4828. 0 is an edge with no known speed limit. A lower limit for some vehicles only, such as trucks, is not in the array. |
 | `edge_elevation_gains_dm` *(opt)* | `uint16` | $M$ | edge | The height that it climbs along its line, in decimetres (`add_elevations`). |
 | `edge_elevation_losses_dm` *(opt)* | `uint16` | $M$ | edge | The height that it descends along its line, in decimetres. |
 | `edge_steepest_grades_permille` *(opt)* | `uint16` | $M$ | edge | Its steepest grade, in permille, in its direction. A file with the other elevation arrays may lack it. |

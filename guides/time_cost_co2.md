@@ -140,7 +140,7 @@ monaco = GeoGraph.build_geograph(
 )
 
 # The crossings and the lights make a car slower than the limit. This example supposes that
-# its mean speed is 80 % of the limit, and 25 km/h on a road without a known limit.
+# its mean speed is 80 % of the limit, and 25 km/h on a road with no known speed limit.
 # 1 km with a limit of 50 km/h takes 1 / (0.8 * 50) = 0.025 hours, 90 seconds
 monaco.create_hours_metric("hours", speed_kmh=25, share_of_speed_limit=0.8)
 
@@ -149,7 +149,7 @@ beach = {"latitude": 43.7475, "longitude": 7.4349}
 route = monaco.get_route(origin=palace, destination=beach, metric="hours", output_path=True)
 route["metric_weights"]  # {'length': ..., 'hours': ...}
 
-# The km of the route on the roads with a known limit
+# The km of the route on the roads with a known speed limit
 sum(edge["length"] for edge in monaco.get_path_edges(route["path"]) if edge["speed_limit_kmh"])
 ```
 
