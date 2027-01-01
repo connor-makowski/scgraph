@@ -171,7 +171,7 @@ A point of a query is often at some distance from its node, where the network ha
 - **A truck.** The limit of a motorway is above the speed of a truck. `max_vehicle_speed_in_km_per_hour=85` gives the highest speed of the truck on every road, with a known speed limit or not. It does not apply to the classes `ferry` and `shuttle_train`, nor to the other edge modes, because something else carries the truck there. scgraph does not read the limits of trucks (`maxspeed:hgv`).
 - **What the hours leave out.** They count no break of the driver and no traffic jam. Only `hours_at_hub` adds a wait, at a port, an airport or a rail terminal.
 - **Minutes or a cost.** Create the hours first, then a weighted sum. `weighted_sum_of={"hours": 60}` gives minutes. `weighted_sum_of={"hours": 30, "length": 0.5}` gives a cost of 30 euros for each hour and 0.5 euro for each km.
-- **The networks with speed limits.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. The released networks have no speed limits. A network that you build with the pipeline `osm_region_multimodal` has them with the option `load_speed_limits` ([Building Networks from Their Sources](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#building-networks-from-their-sources)).
+- **The networks with speed limits.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. Of the networks that `load_geograph` downloads, those of a network release after `networks-2026.12.22` have speed limits. `geograph.has_speed_limits` is True when a network has them. A network that you build with the pipeline `osm_region_multimodal` has them with the option `load_speed_limits` ([Building Networks from Their Sources](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#building-networks-from-their-sources)).
 
 **One metric for each vehicle.** A truck and a bike do not have the same speeds, and they may not take the same roads. A network can hold the roads of several vehicles, its travel profiles. On such a network, create one metric for each vehicle, and name the vehicle in `travel_profile`. A query by this metric then takes the roads of this vehicle ([A Metric for One Travel Profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-for-one-travel-profile)):
 
@@ -196,7 +196,7 @@ streets.create_metric("euros", weighted_sum_of={"truck_hours": 30, "length": 0.5
 streets.get_route(origin=palace, destination=beach, metric="euros")  # the cheapest route of the truck
 ```
 
-**Freight that takes a train, a ship or a plane.** Give a speed for each edge mode of the network. The hours are then those of the freight, and `travel_profile` is the vehicle that carries it on the roads. Leave out `share_of_speed_limit`, because the released networks have no speed limits:
+**Freight that takes a train, a ship or a plane.** Give a speed for each edge mode of the network. The hours are then those of the freight, and `travel_profile` is the vehicle that carries it on the roads. If `europe.has_speed_limits` is True, you can add `share_of_speed_limit` for the roads. Without speed limits, `share_of_speed_limit` raises an error:
 
 ```py
 europe.create_hours_metric(

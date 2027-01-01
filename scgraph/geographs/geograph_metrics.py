@@ -742,7 +742,7 @@ class GeoGraphMetrics:
 
         - `class_speed_in_km_per_hour`: `{name of a class: speed}`, such as `{"motorway": 90, "ferry": 30}`: the speed on the edges of this class, in place of the speed of their edge mode. None in place of a speed closes the class, also on a road with a known speed limit. A ferry that carries vehicles has the edge mode `road`. So give a speed to the class `ferry`: without it, a ferry is as fast as a road
         - `hours_at_hub`: The hours that freight waits at a port, an airport or a rail terminal, such as `{"port": {"sea": 12}}`. The route then waits 12 hours at a port when it takes a ship there, and 12 hours when it leaves a ship there. So a change from one ship to another at a port takes 24 hours. The form is that of `weight_at_hub` in `create_metric`
-        - `share_of_speed_limit`: The speed of the vehicle on a road with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. A share below 1 counts the time that the vehicle loses at the junctions and the traffic lights. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`
+        - `share_of_speed_limit`: The speed of the vehicle on a road with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. A share below 1 counts the time that the vehicle loses at the junctions and the traffic lights. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`. A network of `load_geograph` has them in a recent network release. `has_speed_limits` is then True
         - `max_vehicle_speed_in_km_per_hour`: The highest speed of the vehicle, on the edges of the edge mode `road` and between a point of a query and its node. It does not apply to the classes `ferry` and `shuttle_train`, which carry the vehicle. On an edge without a class, it applies only when the edge has a known speed limit
         - `off_graph_speed_in_km_per_hour`: The speed between a point of a query and its node, where the network has no road. None takes the speed of the roads in `speed_in_km_per_hour`
         - `travel_profile`: The travel profile that the metric is for, as in `create_metric`. A geograph of two travel profiles or more needs it: create one metric for each vehicle
@@ -762,13 +762,12 @@ class GeoGraphMetrics:
             check_speed_or_share(
                 "share_of_speed_limit", share_of_speed_limit, largest=1
             )
-            if not self._edge_classes.has_array(
-                "edge_speed_limits_in_hundredths_of_km_per_hour"
-            ):
+            if not self.has_speed_limits:
                 raise ValueError(
-                    "share_of_speed_limit needs a network with speed limits. Load "
-                    "the roads with load_from_osm(..., load_speed_limits=True), or "
-                    "leave out share_of_speed_limit"
+                    "share_of_speed_limit needs a network with speed limits, and "
+                    "has_speed_limits is False for this one. Read the roads with "
+                    "load_from_osm(..., load_speed_limits=True), load a newer "
+                    "network release, or leave out share_of_speed_limit"
                 )
         if max_vehicle_speed_in_km_per_hour is not None:
             check_speed_or_share(
@@ -1028,6 +1027,17 @@ class GeoGraphMetrics:
         """
         self._read_edge_arrays()  # an edit drops the elevations of the geograph
         return self._elevations is not None
+
+    @property
+    def has_speed_limits(self) -> bool:
+        """
+        True when the geograph keeps a speed limit for each edge. `create_hours_metric` can then compute the hours from the limits, with `share_of_speed_limit`. The limits come from `load_speed_limits=True` of `load_from_osm` or of `build_geograph`, or from a network file that holds them.
+
+        True does not say that every road has a known speed limit. `get_edges` gives the limit of each edge in `speed_limit_in_km_per_hour`, and None for an edge with no known speed limit.
+        """
+        return self._edge_classes.has_array(
+            "edge_speed_limits_in_hundredths_of_km_per_hour"
+        )
 
     def add_elevations(
         self,

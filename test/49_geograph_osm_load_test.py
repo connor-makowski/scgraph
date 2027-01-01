@@ -1027,6 +1027,7 @@ def test_a_saved_network_keeps_its_speed_limits(road_ferry_road, tmp_path):
 
     loaded = GeoGraph.load_from_scgraph(tmp_path / "road.scgraph")
 
+    assert loaded.has_speed_limits
     assert _speed_limit_of_each_edge(loaded) == LIMITS_OF_ROAD_FERRY_ROAD
 
 
