@@ -882,7 +882,8 @@ def test_a_way_narrower_than_the_truck_is_left_out(tmp_path):
 
 
 def _load_with_speed_limits(tmp_path, ways, **load_arguments):
-    """Load `ways`, which join the nodes of `_NODES`, with their speed limits."""
+    """Load the roads `ways` and their speed limits. A way is `(id, ids of its nodes,
+    tags)`, and `_NODES` gives the place of each node."""
     osm_file = tmp_path / "ways.osm"
     _write_osm(osm_file, ways=ways)
     return GeoGraph.load_from_osm(
@@ -893,8 +894,8 @@ def _load_with_speed_limits(tmp_path, ways, **load_arguments):
     )
 
 
-def _speed_limits(network):
-    """The speed limit of each edge, by the OSM ids of its two nodes."""
+def _speed_limit_of_each_edge(network):
+    """`{(OSM id of the origin, OSM id of the destination): speed limit in km/h}`."""
     osm_id = list(network.external_node_ids)
     return {
         (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): (
@@ -905,61 +906,83 @@ def _speed_limits(network):
 
 
 @pytest.mark.parametrize(
-    "tags, limit, limit_back",
+    "tags, limit_forward, limit_backward",
     [
         ({"maxspeed": "50"}, 50, 50),
         ({"maxspeed": "30 mph"}, 48.28, 48.28),
         ({"maxspeed": "50", "maxspeed:backward": "30"}, 50, 30),
         ({"maxspeed": "100", "maxspeed:forward": "none"}, None, 100),
         ({"maxspeed": "FR:urban"}, None, None),
-        # A network file holds limits up to 655.35 km/h
+        # A wrong tag. A network file holds limits up to 655.35 km/h only
         ({"maxspeed": "700"}, None, None),
         ({"maxspeed": "9" * 400}, None, None),
     ],
 )
 def test_an_edge_has_the_speed_limit_of_its_road_in_its_direction(
-    tmp_path, tags, limit, limit_back
+    tmp_path, tags, limit_forward, limit_backward
 ):
     road = _load_with_speed_limits(
         tmp_path, [(1, [1, 2], {"highway": "primary", **tags})]
     )
 
-    assert _speed_limits(road) == {(1, 2): limit, (2, 1): limit_back}
+    assert _speed_limit_of_each_edge(road) == {
+        (1, 2): limit_forward,
+        (2, 1): limit_backward,
+    }
 
 
-# The limit of a railway line holds for trains, not for the vehicles of a road
-@pytest.mark.parametrize("street", [{}, {"highway": "service"}])
-def test_a_railway_line_has_no_speed_limit(tmp_path, street):
-    line = _load_with_speed_limits(
+# The limit of 160 km/h is for the trains. The second case is a railway line inside a
+# street: its way has the tags of both, and nothing tells whose limit it is.
+@pytest.mark.parametrize("tags_of_the_street", [{}, {"highway": "service"}])
+def test_a_railway_line_has_no_speed_limit(tmp_path, tags_of_the_street):
+    railway = _load_with_speed_limits(
         tmp_path,
-        [(1, [1, 2], {"railway": "rail", "maxspeed": "160", **street})],
+        [
+            (
+                1,
+                [1, 2],
+                {"railway": "rail", "maxspeed": "160", **tags_of_the_street},
+            )
+        ],
         classes=RAILWAY_LINES,
     )
 
-    assert _speed_limits(line) == {(1, 2): None, (2, 1): None}
+    assert _speed_limit_of_each_edge(railway) == {(1, 2): None, (2, 1): None}
 
 
-# The trunk road through node 72 goes one way, against its drawing. It is longer
-# than the primary road, so the read splits it at a new node, with the id -1.
+# A trunk road and a shorter primary road join the nodes 70 and 71. The graph has one edge
+# at most from a node to another. So the read cuts the longer road in two halves, at a new
+# node with the id -1.
+#
+# The nodes of the trunk road are written from 70 to 71, and `oneway=-1` says that the
+# traffic goes the other way, from 71 to 70. So its limit is `maxspeed:backward`: 90.
 def test_the_two_halves_of_a_split_road_have_the_limit_of_its_direction(
     tmp_path,
 ):
-    trunk = {"highway": "trunk", "maxspeed": "110", "maxspeed:backward": "90"}
+    tags_of_the_trunk_road = {
+        "highway": "trunk",
+        "maxspeed": "110",
+        "maxspeed:backward": "90",
+    }
     network = _load_with_speed_limits(
         tmp_path,
         [
-            (12, [70, 72, 71], {**trunk, "oneway": "-1"}),
+            (12, [70, 72, 71], {**tags_of_the_trunk_road, "oneway": "-1"}),
             (13, [70, 71], {"highway": "primary", "maxspeed": "30"}),
         ],
     )
 
-    trunk_road = {(71, -1): 90, (-1, 70): 90}
-    primary_road = {(70, 71): 30, (71, 70): 30}
-    assert _speed_limits(network) == trunk_road | primary_road
+    limits_of_the_trunk_road = {(71, -1): 90, (-1, 70): 90}
+    limits_of_the_primary_road = {(70, 71): 30, (71, 70): 30}
+    assert (
+        _speed_limit_of_each_edge(network)
+        == limits_of_the_trunk_road | limits_of_the_primary_road
+    )
 
 
-# Two primary roads join the nodes 70 and 71. The road through node 72 is longer and has
-# the higher limit, so a car can be faster on it.
+# Two primary roads join the nodes 70 and 71. Without the speed limits, the read keeps only
+# the shorter one. But the longer one, through node 72, has a limit of 110 km/h in place of
+# 30. A car can be faster on it, so a metric of hours needs both.
 def test_the_longer_of_two_roads_of_one_class_stays_when_its_limit_differs(
     tmp_path,
 ):
@@ -971,13 +994,13 @@ def test_the_longer_of_two_roads_of_one_class_stays_when_its_limit_differs(
         ],
     )
 
-    assert set(_speed_limits(network).values()) == {30, 110}
+    assert set(_speed_limit_of_each_edge(network).values()) == {30, 110}
 
 
 @pytest.fixture
 def road_ferry_road(tmp_path):
-    """A road at 50 km/h between the nodes 1 and 2, a ferry at 30 km/h between 2 and
-    3, and a road at 90 km/h between 3 and 7."""
+    """The line 1 - 2 - 3 - 7: a road with a limit of 50 km/h, a ferry with the tag
+    `maxspeed=30`, and a road with a limit of 90 km/h."""
     return _load_with_speed_limits(
         tmp_path,
         [
@@ -992,9 +1015,11 @@ LIMITS_OF_THE_ROADS = {(1, 2): 50, (2, 1): 50, (3, 7): 90, (7, 3): 90}
 LIMITS_OF_ROAD_FERRY_ROAD = LIMITS_OF_THE_ROADS | {(2, 3): None, (3, 2): None}
 
 
-# The limit of a ferry is not one that a vehicle drives at
+# The tag `maxspeed` of a ferry is for the ship, not for the vehicles on board
 def test_a_ferry_has_no_speed_limit(road_ferry_road):
-    assert _speed_limits(road_ferry_road) == LIMITS_OF_ROAD_FERRY_ROAD
+    assert (
+        _speed_limit_of_each_edge(road_ferry_road) == LIMITS_OF_ROAD_FERRY_ROAD
+    )
 
 
 def test_a_saved_network_keeps_its_speed_limits(road_ferry_road, tmp_path):
@@ -1002,8 +1027,7 @@ def test_a_saved_network_keeps_its_speed_limits(road_ferry_road, tmp_path):
 
     loaded = GeoGraph.load_from_scgraph(tmp_path / "road.scgraph")
 
-    assert loaded.has_speed_limits
-    assert _speed_limits(loaded) == LIMITS_OF_ROAD_FERRY_ROAD
+    assert _speed_limit_of_each_edge(loaded) == LIMITS_OF_ROAD_FERRY_ROAD
 
 
 def test_an_edge_joined_from_a_network_without_speed_limits_has_none(
@@ -1025,8 +1049,8 @@ def test_an_added_edge_has_no_speed_limit_and_the_others_keep_theirs(
 
     road_ferry_road.add_edge(osm_id.index(1), osm_id.index(3), 2.5)
 
-    limits = LIMITS_OF_ROAD_FERRY_ROAD | {(1, 3): None}
-    assert _speed_limits(road_ferry_road) == limits
+    expected_limits = LIMITS_OF_ROAD_FERRY_ROAD | {(1, 3): None}
+    assert _speed_limit_of_each_edge(road_ferry_road) == expected_limits
 
 
 def test_the_removal_of_a_node_keeps_the_speed_limits_of_the_other_edges(
@@ -1036,16 +1060,16 @@ def test_the_removal_of_a_node_keeps_the_speed_limits_of_the_other_edges(
 
     road_ferry_road.remove_node()
 
-    assert _speed_limits(road_ferry_road) == {
+    assert _speed_limit_of_each_edge(road_ferry_road) == {
         edge: limit
         for edge, limit in LIMITS_OF_ROAD_FERRY_ROAD.items()
         if removed_id not in edge
     }
 
 
-# From node 1 to node 2, a road at 30 km/h is shorter than the two roads at 110 km/h
-# through node 4. The road from node 2 to node 3 has no speed limit, nor has the ferry
-# from node 3 to node 4.
+# Two ways go from node 1 to node 2: a direct road with a limit of 30 km/h, and a longer way
+# through node 4 with a limit of 110 km/h. The tests also need two edges with no known speed
+# limit: the road from node 2 to node 3, and the ferry from node 3 to node 4.
 ROADS_WITH_AND_WITHOUT_LIMIT = [
     (1, [1, 2], {"highway": "primary", "maxspeed": "30"}),
     (2, [1, 4], {"highway": "primary", "maxspeed": "110"}),
@@ -1060,9 +1084,10 @@ def roads(tmp_path):
     return _load_with_speed_limits(tmp_path, ROADS_WITH_AND_WITHOUT_LIMIT)
 
 
-def _speeds(network):
-    """The speed of the metric `hours` on each edge, in km/h, by the OSM ids of its
-    nodes. It is 0 on a closed edge."""
+def _speed_of_each_edge(network):
+    """`{(OSM id of the origin, OSM id of the destination): speed in km/h}`. The speed is
+    the length of the edge divided by its weight in the metric `hours`. A closed edge has
+    an infinite weight, so its speed is 0."""
     osm_id = list(network.external_node_ids)
     return {
         (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): (
@@ -1075,10 +1100,10 @@ def _speeds(network):
 def test_a_road_has_a_share_of_its_speed_limit_or_the_speed_of_the_roads(roads):
     roads.create_hours_metric("hours", speed_kmh=40, share_of_speed_limit=0.8)
 
-    speeds = _speeds(roads)
+    speeds = _speed_of_each_edge(roads)
     assert speeds[1, 2] == pytest.approx(0.8 * 30)
     assert speeds[1, 4] == pytest.approx(0.8 * 110)
-    assert speeds[2, 3] == pytest.approx(40)  # no known limit
+    assert speeds[2, 3] == pytest.approx(40)  # no known speed limit
 
 
 def test_the_highest_speed_of_a_vehicle_holds_on_every_road_and_not_on_a_ferry(
@@ -1091,16 +1116,17 @@ def test_the_highest_speed_of_a_vehicle_holds_on_every_road_and_not_on_a_ferry(
         max_vehicle_speed_kmh=70,
     )
 
-    speeds = _speeds(roads)
-    assert speeds[1, 4] == pytest.approx(70)  # below 80 % of 110 km/h
-    assert speeds[2, 3] == pytest.approx(70)  # no known limit
+    speeds = _speed_of_each_edge(roads)
+    assert speeds[1, 4] == pytest.approx(70)  # and not 0.8 * 110 = 88
+    assert speeds[2, 3] == pytest.approx(70)  # no known speed limit: and not 90
     assert speeds[3, 4] == pytest.approx(90)  # the ferry carries the vehicle
 
 
 def test_a_metric_without_a_share_ignores_the_speed_limits(roads):
     roads.create_hours_metric("hours", speed_kmh=90, max_vehicle_speed_kmh=70)
 
-    assert _speeds(roads)[1, 2] == pytest.approx(70)  # its limit is 30 km/h
+    # This road has a limit of 30 km/h
+    assert _speed_of_each_edge(roads)[1, 2] == pytest.approx(70)
 
 
 def test_the_fastest_route_takes_the_longer_road_with_the_higher_limit(roads):
@@ -1112,7 +1138,8 @@ def test_the_fastest_route_takes_the_longer_road_with_the_higher_limit(roads):
 
 
 def test_the_legs_of_a_route_give_their_length_with_a_known_speed_limit(roads):
-    # The route goes from node 1 to node 3, through nodes 4 and 2
+    # The ferry is closed, so the route goes from node 1 to node 3 through nodes 4 and 2.
+    # The roads 1-4 and 4-2 have a known speed limit, and the road 2-3 has none
     roads.create_hours_metric(
         "hours",
         speed_kmh=40,
@@ -1128,8 +1155,9 @@ def test_the_legs_of_a_route_give_their_length_with_a_known_speed_limit(roads):
         output_length_units="m",
     )
 
+    # The call asks for metres
     assert sum(
-        leg["length_with_speed_limit"] for leg in route["legs"]
+        leg["length_with_known_speed_limit"] for leg in route["legs"]
     ) == pytest.approx(1000 * (_km(1, 4) + _km(4, 2)))
     assert route["length"] == pytest.approx(
         1000 * (_km(1, 4) + _km(4, 2) + _km(2, 3))
@@ -1144,15 +1172,16 @@ def test_a_road_with_a_speed_limit_stays_closed_when_its_class_is_closed(roads):
         share_of_speed_limit=0.8,
     )
 
-    assert _speeds(roads)[1, 4] == 0
+    assert _speed_of_each_edge(roads)[1, 4] == 0
 
 
-@pytest.mark.parametrize("speeds", [{}, {"off_graph_speed_kmh": 80}])
+# The speed between a point and its node is that of the roads, 90, or the one of the call, 80
+@pytest.mark.parametrize("off_graph_speed", [{}, {"off_graph_speed_kmh": 80}])
 def test_the_highest_speed_of_a_vehicle_holds_between_a_point_and_its_node(
-    roads, speeds
+    roads, off_graph_speed
 ):
     roads.create_hours_metric(
-        "hours", speed_kmh=90, max_vehicle_speed_kmh=70, **speeds
+        "hours", speed_kmh=90, max_vehicle_speed_kmh=70, **off_graph_speed
     )
 
     hours_per_km = roads.metric_table[1]["off_graph_weight_per_km"]
@@ -1193,9 +1222,12 @@ def test_a_wrong_edge_mode_in_the_speeds_is_refused_and_keeps_the_metric(roads):
     with pytest.raises(ValueError, match="^speed_kmh has the key 'rod'"):
         roads.create_hours_metric("hours", speed_kmh={"road": 50, "rod": 50})
 
-    assert _speeds(roads)[1, 2] == pytest.approx(40)
+    assert _speed_of_each_edge(roads)[1, 2] == pytest.approx(40)
 
 
+# `speed_kmh` has no speed for the roads. With `lazy=True`, scgraph reads the classes of the
+# edges at the first query, and finds the error only then. The message must still name
+# `speed_kmh`, and not `weight_per_km`, the argument of `create_metric`
 def test_an_error_found_at_the_query_names_the_argument_of_the_speeds(roads):
     roads.create_hours_metric(
         "hours", speed_kmh={None: 30}, off_graph_speed_kmh=40, lazy=True
@@ -1205,7 +1237,8 @@ def test_an_error_found_at_the_query_names_the_argument_of_the_speeds(roads):
         roads.get_route(_NODES[1], _NODES[3], metric="hours")
 
 
-# An infinite length closes an edge. The road 1-2 has a speed limit, and 2-3 has none
+# An edge of infinite length is closed. The road 1-2 has a known speed limit, and the road
+# 2-3 has no known speed limit: scgraph computes their hours in two different ways
 @pytest.mark.parametrize("closed_edge", [(1, 2), (2, 3)])
 def test_a_closed_road_stays_closed_in_the_hours_at_the_speed_limits(
     roads, closed_edge

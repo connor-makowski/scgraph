@@ -332,7 +332,7 @@ class GeoGraphHierarchies:
                 if metric_name not in self._read_metrics_for_travel_profile(
                     travel_profile_id
                 ):
-                    continue  # a metric for another travel profile
+                    continue  # the hours of a truck need no hierarchy for a car
                 graph = self._get_graph_object(metric_name, travel_profile_id)
                 try:
                     graph.prepare(["hierarchy"])

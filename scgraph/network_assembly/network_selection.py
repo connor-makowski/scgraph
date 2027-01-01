@@ -361,9 +361,12 @@ def select_part(
     ):
         travel_profile_table = None
         del part["edge_travel_profile_access"]
-    # A part with travel profiles leaves out a metric for another one. A part without
-    # travel profiles leaves out a metric that has one weight for each of them: the row
-    # of such a metric holds its definition
+    # Some metrics have no meaning in the part:
+    # - A part for cars only leaves out the hours of a truck, whose row has the key
+    #   `travel_profile`.
+    # - A part without roads has no travel profiles. So it leaves out a metric that has
+    #   one weight for a car and another one for a bike. Only the row of such a metric has
+    #   the key `definition`.
     metric_table = list(metadata.get("metrics") or ())
     travel_profiles_of_part = {r["name"] for r in travel_profile_table or ()}
     for row in list(metric_table):
