@@ -729,7 +729,7 @@ class GeoGraphMetrics:
             2. The speed of the class of the road in `class_speed_in_km_per_hour`, such as `{"motorway": 90}`
             3. The speed of the roads in `speed_in_km_per_hour`: the number, or the value of the key `road`
         - `max_vehicle_speed_in_km_per_hour` then lowers a speed that the vehicle cannot reach. With 85 for a truck, a limit of 130 km/h gives 85 km/h, and not 0.8 x 130 = 104 km/h
-        - The hours are an estimate. Many roads have no known speed limit, so their hours depend on the speeds that you give. The hours count no break of the driver and no traffic jam. The only waits are those of `hours_at_hub`
+        - The hours are an estimate. Many roads have no known speed limit, so their hours depend on the speeds that you give. `length_with_known_speed_limit` of each leg of `get_route(output_legs=True)` tells how many km of the route do not depend on them. The hours count no break of the driver and no traffic jam. The only waits are those of `hours_at_hub`
         - The metric has the units `h`, and works like a metric of `create_metric`. A weighted sum makes a cost from it: `geograph.create_metric("euros", weighted_sum_of={"freight_hours": 30, "length": 0.5})` counts 30 euros for each hour and 0.5 euro for each km
         - Example: `geograph.create_hours_metric("freight_hours", travel_profile="truck", speed_in_km_per_hour={"road": 60, "sea": 30}, class_speed_in_km_per_hour={"ferry": 30}, hours_at_hub={"port": {"sea": 12}}, share_of_speed_limit=0.8, max_vehicle_speed_in_km_per_hour=85)`
 

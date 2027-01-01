@@ -1146,6 +1146,33 @@ def test_the_fastest_route_takes_the_longer_road_with_the_higher_limit(roads):
     assert route["length"] == pytest.approx(_km(1, 4) + _km(4, 2))
 
 
+def test_the_legs_of_a_route_give_their_length_with_a_known_speed_limit(roads):
+    # The ferry is closed, so the route goes from node 1 to node 3 through nodes 4 and 2.
+    # The roads 1-4 and 4-2 have a known speed limit, and the road 2-3 has none
+    roads.create_hours_metric(
+        "hours",
+        speed_in_km_per_hour=40,
+        class_speed_in_km_per_hour={"ferry": None},
+        share_of_speed_limit=0.8,
+    )
+
+    route = roads.get_route(
+        _NODES[1],
+        _NODES[3],
+        metric="hours",
+        output_legs=True,
+        output_length_units="m",
+    )
+
+    # The call asks for metres
+    assert sum(
+        leg["length_with_known_speed_limit"] for leg in route["legs"]
+    ) == pytest.approx(1000 * (_km(1, 4) + _km(4, 2)))
+    assert route["length"] == pytest.approx(
+        1000 * (_km(1, 4) + _km(4, 2) + _km(2, 3))
+    )
+
+
 def test_a_road_with_a_speed_limit_stays_closed_when_its_class_is_closed(roads):
     roads.create_hours_metric(
         "hours",

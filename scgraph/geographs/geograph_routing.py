@@ -116,8 +116,12 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
     Returns:
         One dict for each leg: its `edge_mode`, its `length`, its weights
         `metric_weights` by metric name, its lengths by class `class_lengths`
-        and its node ids `path`. A leg starts at the node where the leg before
-        it ends.
+        and its node ids `path`. When the edges have the key `speed_limit_in_km_per_hour`,
+        the leg also has `length_with_known_speed_limit`: the length of its edges
+        whose `speed_limit_in_km_per_hour` is not None. For example, a leg has an edge of 10
+        km at 90 km/h and an edge of 4 km with no known speed limit. Its `length` is 14, and
+        its `length_with_known_speed_limit` is 10. A leg starts at the node where the leg
+        before it ends.
     """
     legs = []
     for edge in edges:
@@ -133,6 +137,8 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
                     "path": [edge["origin_id"]],
                 }
             )
+            if "speed_limit_in_km_per_hour" in edge:
+                legs[-1]["length_with_known_speed_limit"] = 0.0
         leg = legs[-1]
         leg["length"] += edge["length"]
         for name, weight in edge["metric_weights"].items():
@@ -141,6 +147,8 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
         class_lengths[edge["edge_class"]] = (
             class_lengths.get(edge["edge_class"], 0.0) + edge["length"]
         )
+        if edge.get("speed_limit_in_km_per_hour"):
+            leg["length_with_known_speed_limit"] += edge["length"]
         leg["path"].append(edge["destination_id"])
     return legs
 
@@ -751,6 +759,9 @@ class GeoGraphRouting:
                     "coordinate_path": points,
                 }
             )
+            if self.has_speed_limits:
+                # No road joins a point to its node, so nothing gives a speed limit
+                off_graph_legs[-1]["length_with_known_speed_limit"] = 0.0
         return off_graph_legs
 
     def _format_leg(
@@ -760,11 +771,15 @@ class GeoGraphRouting:
         `output_length_units`, and its coordinate path in the format
         `output_coordinate_path`. Its `metric_weights` get its length. The leg
         is changed in place."""
-        leg["length"] = distance_converter(
-            leg["length"],
-            input_units=self.geograph_units,
-            output_units=output_length_units,
-        )
+        # A leg has the second length only on a geograph with speed limits
+        for length_key in {"length", "length_with_known_speed_limit"} & set(
+            leg
+        ):
+            leg[length_key] = distance_converter(
+                leg[length_key],
+                input_units=self.geograph_units,
+                output_units=output_length_units,
+            )
         leg["class_lengths"] = {
             name: distance_converter(
                 length,
@@ -826,6 +841,7 @@ class GeoGraphRouting:
                 - A route without an edge is one leg of the mode 'off_graph'
                 - `length` and `metric_weights` are the length and the weights of the leg, as those of the route. The length of the route is the sum of the lengths of its legs, and so is each weight of `metric_weights`
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_length_units`. It is empty for an off-graph leg
+                - `length_with_known_speed_limit` is the length of the leg on the edges with a known speed limit, in `output_length_units`. A leg has this key only when `has_speed_limits` is True. It tells how far to trust the hours of `create_hours_metric` with a `share_of_speed_limit`. For a leg of 100 km where it is 80, the limits give the hours of 80 km. The speeds that you gave to `create_hours_metric` decide the hours of the other 20 km
                 - `coordinate_path` holds the points of the leg, in the format of `output_coordinate_path`
             - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
                 - Each dictionary gives a node where the route goes from a leg of one edge mode to a leg of another
