@@ -759,7 +759,7 @@ The row of a metric by travel profile has a `definition` in place of `off_graph_
     "off_graph_weight_per_km": {"car": 0.0333, "bike": 0.0667}}}
 ```
 
-**The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve. scgraph writes this order and does not check it when it reads a file. `GeoGraph.select` and `GeoGraph.get_nodes` rely on it to find the nodes of a bounding box. `read` refuses a header with another `node_order`. So only a file whose header does not tell its true order gives a result that lacks some nodes.
+**The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve. `GeoGraph.select` and `GeoGraph.get_nodes` use this order to find the nodes of a bounding box. `read` checks the `node_order` of the header. It does not compare the points with this order. If the points have another order, the result can lack some nodes.
 
 **One node mode.** The file has no `node_modes` only if its one node mode is the row with `name: None` and no other key.
 
@@ -857,14 +857,14 @@ A network release may publish a second file for each network, such as `europe.zo
 
 A load of an area has four steps:
 
-1. `released_zones.ReleasedZones` reads the index, and checks its digest against `network_release.ZONES_INDEX_SHA256`.
+1. `released_zones.ReleasedZones` reads the index and checks its digest. For the pinned network release, this digest must be the one of `network_release.ZONES_INDEX_SHA256`.
 2. `network_zones.find_zones_of_area` gives the zones that can hold a node of the area. One request downloads each run of consecutive blocks that the cache does not hold. The digest of each block is checked before its decompression.
 3. `zone_joining.join_zones` puts the zones one after the other, gives new ids to their nodes, and drops the edges to the other zones.
 4. `network_selection.select_part` takes the area, as from a whole network. The result has the same arrays and the same header.
 
-The `format_version` of a zones file is `1`, and it is not the one of the network file. It changes when an earlier version of scgraph would refuse a zones file or read it incorrectly. A new optional array with a dtype of the table above does not change it: an earlier version leaves this array out.
+The `format_version` of a zones file is `1`, and it is not the one of the network file. It changes when an earlier version of scgraph would refuse a zones file or read it incorrectly. A later version can add a key to the index, or an optional array with a dtype of `network_file.DTYPES`, and keep this version: an earlier version ignores them.
 
-**A route by zones.** `GeoGraphByZones` keeps one `GeoGraph`, made of the zones that it read and of small **reduced graphs** for the other zones: one for each **group** of consecutive zones without a read zone, else one for each zone. `get_route` searches this geograph, reads the zones of the route that are not read, and searches again. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method, and why the route is exact.
+**A route by zones.** `GeoGraphByZones` keeps one `GeoGraph`. It holds the zones that the object read. A **group** of consecutive zones without a read zone is there as one small **reduced graph**. In a group with a read zone, each other zone has its own reduced graph. `get_route` searches this geograph, reads the zones of the route that are not read, and searches again. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method, and why the route is exact.
 
 ### Node Mode Counts and Edge Class Ids
 
