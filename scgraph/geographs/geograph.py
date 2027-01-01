@@ -414,7 +414,7 @@ class GeoGraph(
         Optional Arguments:
 
         - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
-        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north raises a ValueError
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north raises a ValueError. On a network file, the bbox is rounded to 1e-7 degree, as the points of the file
 
         Returns:
 
