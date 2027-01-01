@@ -47,6 +47,7 @@ its access 1 (car) becomes 0: the selection drops this edge.
 
 from array import array
 from collections.abc import Sequence
+from itertools import pairwise
 
 # One bit of a byte for each travel profile
 MAX_TRAVEL_PROFILE_COUNT = 8
@@ -126,6 +127,24 @@ def flag_edges_open_to(
     """
     return bytes(edge_travel_profile_access).translate(
         bytes(access >> travel_profile_id & 1 for access in range(256))
+    )
+
+
+def flag_nodes_with_an_open_edge(
+    node_first_edge_ids: array | memoryview, edge_is_open: bytes | memoryview
+) -> bytes:
+    """Return one byte for each node: 1 when an open edge leaves it, 0 otherwise.
+    `scgraph/cpp/src/edge_selection.hpp` explains the C++ version, which returns the same
+    bytes, with an example.
+
+    Args:
+        node_first_edge_ids: The edges of the node u have the ids node_first_edge_ids[u] to
+            node_first_edge_ids[u + 1] - 1.
+        edge_is_open: One byte for each edge, as `flag_edges_open_to` returns them.
+    """
+    return bytes(
+        edge_is_open.find(1, first, last) >= 0
+        for first, last in pairwise(node_first_edge_ids)
     )
 
 

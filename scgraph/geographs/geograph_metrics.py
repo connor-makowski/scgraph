@@ -52,9 +52,9 @@ from collections.abc import Callable, Iterable, Mapping
 from scgraph.search.graph_backend import Graph
 
 try:
-    from scgraph.cpp import compute_weighted_sum
+    from scgraph.cpp import close_edges
 except ImportError:
-    from scgraph.metrics.metric_weights import compute_weighted_sum
+    from scgraph.metrics.metric_weights import close_edges
 
 
 class GeoGraphMetrics:
@@ -369,17 +369,8 @@ class GeoGraphMetrics:
         ).metrics
         missing_names = [name for name in metrics if name not in records]
         if missing_names:
-            # The weights of each metric, with infinity on each edge that the
-            # travel profile may not take. An open edge keeps its weight bit
-            # for bit, because w * 1 + 0 is w.
-            closing_weights = array(
-                "d",
-                map(
-                    (inf, 0.0).__getitem__,
-                    self._read_edge_is_open_to_travel_profile(
-                        travel_profile_id
-                    ),
-                ),
+            edge_is_open = self._read_edge_is_open_to_travel_profile(
+                travel_profile_id
             )
             for name in missing_names:
                 record = metrics[name]
@@ -397,9 +388,7 @@ class GeoGraphMetrics:
                     weights = self._read_metric_weights(name)
                 records[name] = replace(
                     record,
-                    weights=compute_weighted_sum(
-                        [weights, closing_weights], array("d", [1.0, 1.0])
-                    ),
+                    weights=close_edges(weights, edge_is_open),
                     off_graph_weight_per_km=off_graph_weight_per_km,
                     min_weight_per_length_unit=None,
                     graph_object=None,

@@ -32,7 +32,8 @@ void check_edge_weights(std::span<const int32_t> node_first_edge_ids,
 std::vector<double> compute_weights_from_km(
     std::span<const int32_t> node_first_edge_ids, std::span<const int32_t> edge_destination_node_ids, std::span<const double> lengths_km,
     std::span<const uint8_t> edge_class_ids, std::span<const uint8_t> node_mode_ids,
-    std::span<const double> class_weights_per_km, std::span<const double> hub_weights) {
+    std::span<const double> class_weights_per_km, std::span<const double> hub_weights,
+    std::span<const uint16_t> edge_speed_limits, std::span<const double> weights_per_km_at_limits) {
     constexpr double INFINITE = std::numeric_limits<double>::infinity();
     const int64_t node_count = (int64_t)node_first_edge_ids.size() - 1;
     const int64_t edge_count = (int64_t)edge_destination_node_ids.size();
@@ -43,6 +44,10 @@ std::vector<double> compute_weights_from_km(
     }
     if (class_count == 0 || hub_weights.size() % class_count != 0) {
         throw std::invalid_argument("expected one hub weight per node mode and per class");
+    }
+    if (!edge_speed_limits.empty() &&
+        ((int64_t)edge_speed_limits.size() != edge_count || weights_per_km_at_limits.size() != SPEED_LIMIT_COUNT)) {
+        throw std::invalid_argument("expected one speed limit per edge, and one weight per km for each of the 65536 speed limits");
     }
     const size_t node_mode_count = hub_weights.size() / class_count;
     for (uint8_t node_mode_id : node_mode_ids) {
@@ -64,7 +69,11 @@ std::vector<double> compute_weights_from_km(
             }
             if (destination_id < 0 || destination_id >= node_count) throw std::invalid_argument("edge to a missing node");
             // 1. The weight per km of the class times the km, or infinity for a closed class
-            const double weight_per_km = class_weights_per_km[class_id];
+            double weight_per_km = class_weights_per_km[class_id];
+            // A class without a weight has a value that is not a number: the comparison is false
+            if (!edge_speed_limits.empty() && edge_speed_limits[edge_id] != 0 && weight_per_km < INFINITE) {
+                weight_per_km = weights_per_km_at_limits[edge_speed_limits[edge_id]];
+            }
             double weight = weight_per_km == INFINITE ? INFINITE : weight_per_km * lengths_km[edge_id];
             // 2. The weight of the hub that the edge leaves
             const double weight_leaving_hub = hub_weights_of_origin[class_id];
@@ -78,6 +87,15 @@ std::vector<double> compute_weights_from_km(
         }
     }
     return weights;
+}
+
+std::vector<double> close_edges(std::span<const double> weights, std::span<const uint8_t> edge_is_open) {
+    if (weights.size() != edge_is_open.size()) throw std::invalid_argument("expected one weight and one flag per edge");
+    std::vector<double> closed(weights.begin(), weights.end());
+    for (size_t edge_id = 0; edge_id < closed.size(); ++edge_id) {
+        if (!edge_is_open[edge_id]) closed[edge_id] = std::numeric_limits<double>::infinity();
+    }
+    return closed;
 }
 
 std::vector<double> compute_weighted_sum(const std::vector<std::span<const double>>& weights_of_metrics,

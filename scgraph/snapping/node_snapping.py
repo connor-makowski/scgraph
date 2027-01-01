@@ -121,8 +121,15 @@ from scgraph.network_model.turn_restrictions import (
 from scgraph.geometry.distances import haversine
 
 try:
-    from scgraph.cpp import NodeOrderError, OrderedSnapIndex
+    from scgraph.cpp import (
+        NodeOrderError,
+        OrderedSnapIndex,
+        flag_nodes_with_an_open_edge,
+    )
 except ImportError:
+    from scgraph.network_model.travel_profile_access import (
+        flag_nodes_with_an_open_edge,
+    )
     from scgraph.snapping.snap_index import NodeOrderError, OrderedSnapIndex
 
 if TYPE_CHECKING:  # Only for an annotation
@@ -493,20 +500,10 @@ def _build_index_of_node_mode(
             travel_profile_id
         )
         node_first_edge_ids = geograph._read_edge_arrays()[0]
-        # A generator: a list of the ids would hold an int object for each node
-        node_ids = array(
-            "q",
-            (
-                node_id
-                for node_id in node_ids
-                if edge_is_open.find(
-                    1,
-                    node_first_edge_ids[node_id],
-                    node_first_edge_ids[node_id + 1],
-                )
-                != -1
-            ),
+        has_open_edge = flag_nodes_with_an_open_edge(
+            node_first_edge_ids, edge_is_open
         )
+        node_ids = array("q", filter(has_open_edge.__getitem__, node_ids))
     if not node_ids:
         return None
     if len(node_ids) == len(geograph.nodes):

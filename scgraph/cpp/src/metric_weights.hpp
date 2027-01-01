@@ -3,7 +3,7 @@
 #include <span>
 #include <vector>
 
-// The two kernels of this file compute a "metric" of a network: one weight for each edge,
+// The kernels of this file compute a "metric" of a network: one weight for each edge,
 // under a name such as `hours` or `cost`. GeoGraph.create_metric calls them, and a search
 // then adds these weights in place of the lengths.
 //
@@ -51,6 +51,18 @@
 //   road and 1 / 25 = 0.04 hour by sea. With 3 node modes and 2 classes, `hub_weights` has 6
 //   values: hub_weights = [0, 0, 2, 6, 0, 0]. Only the port, the node mode 1, has values.
 //
+// THE SPEED LIMITS
+//   The hours of a road depend on its speed limit, and two roads of one class can have two
+//   limits. So compute_weights_from_km also takes `edge_speed_limits`, the speed limit of each
+//   edge in hundredths of km/h, and `weights_per_km_at_limits`, the weight per km of each
+//   possible limit: 65536 values. An edge with a known speed limit takes its weight per km
+//   from this table, and not from its class. The limit 0 means that the limit is not known:
+//   the edge keeps the weight per km of its class. A closed class stays closed.
+//   Example: the road connector 0 -> 1 has the limit 4000, which is 40 km/h, and the truck
+//   drives at the limit: weights_per_km_at_limits[4000] = 1 / 40 = 0.025. Its weight is
+//   0.025 * 3 = 0.075, in place of 0.02 * 3 = 0.06, plus the 2 hours of the port.
+//   Without speed limits, both arrays are empty.
+//
 // AN EDGE WITHOUT A CLASS
 //   The class id 255 is the id of no class. The kernels have no rule for it: the caller
 //   gives it a weight per km and hub weights, as to a class. GeoGraph.create_metric gives
@@ -64,7 +76,7 @@
 //
 // HOW A WEIGHT IS COMPUTED FROM THE KM
 //   For the edge e of the class c, from the node u to the node v:
-//   1. Start with the weight per km of the class times the km of the edge. For a closed
+//   1. Start with the weight per km of the class, or of the speed limit, times the km of the edge. For a closed
 //      class, start with infinity. The kernel does not multiply an infinite weight per km by
 //      a length, because infinity times 0 km is not a number.
 //   2. Add hub_weights[node_mode_ids[u] * C + c], if it is not zero: the edge leaves a hub.
@@ -84,6 +96,12 @@
 //   the sum: a coefficient times infinity is infinity.
 //   Example: `cost` is 30 times `hours` plus 0.5 times the length. For the edge 0 -> 1,
 //   30 * 2.06 + 0.5 * 3 = 61.8 + 1.5 = 63.3.
+//
+// HOW AN EDGE IS CLOSED TO A TRAVEL PROFILE
+//   A travel profile is the rules of one kind of traffic, such as `car`. close_edges returns
+//   the same weights, with infinity for each edge that the travel profile may not take.
+//   Example: with the weights [2.06, 2.06, 6.2, 6.2] and edge_is_open = [1, 0, 1, 1], it
+//   returns [2.06, infinity, 6.2, 6.2].
 //
 // WHY BOTH BUILDS GIVE THE SAME WEIGHTS
 //   scgraph.metrics.metric_weights holds the pure-Python version of the kernels. Both
@@ -107,6 +125,9 @@
 // A comparison with a value that is not a number is false, so this test also refuses it.
 inline bool is_refused_weight(double weight) { return !(weight >= 0.0); }
 
+// The speed limits are 16-bit numbers
+inline constexpr size_t SPEED_LIMIT_COUNT = 65536;
+
 // Throws std::invalid_argument when a weight is refused. The message names the two nodes
 // of the first such edge, as the message of compute_weights_from_km does.
 void check_edge_weights(std::span<const int32_t> node_first_edge_ids,
@@ -117,7 +138,10 @@ std::vector<double> compute_weights_from_km(
     std::span<const int32_t> node_first_edge_ids, std::span<const int32_t> edge_destination_node_ids,
     std::span<const double> lengths_km,
     std::span<const uint8_t> edge_class_ids, std::span<const uint8_t> node_mode_ids,
-    std::span<const double> class_weights_per_km, std::span<const double> hub_weights);
+    std::span<const double> class_weights_per_km, std::span<const double> hub_weights,
+    std::span<const uint16_t> edge_speed_limits, std::span<const double> weights_per_km_at_limits);
+
+std::vector<double> close_edges(std::span<const double> weights, std::span<const uint8_t> edge_is_open);
 
 std::vector<double> compute_weighted_sum(const std::vector<std::span<const double>>& weights_of_metrics,
                                          std::span<const double> coefficients);

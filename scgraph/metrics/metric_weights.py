@@ -1,7 +1,7 @@
 """
-Pure-Python version of the two C++ kernels that compute the weight of each edge in a
-metric: `compute_weights_from_km` and `compute_weighted_sum`, and of the kernel
-`check_edge_weights`, which checks the weights of a metric. This module is internal.
+Pure-Python version of the C++ kernels that compute the weight of each edge in a
+metric: `compute_weights_from_km`, `close_edges` and `compute_weighted_sum`, and of the
+kernel `check_edge_weights`, which checks the weights of a metric. This module is internal.
 `scgraph/cpp/src/metric_weights.hpp` explains the kernels, their parameters and their
 steps. Read it first.
 
@@ -9,8 +9,9 @@ Both versions make the same operations on each weight, in the same order. So the
 return the same weights, bit for bit.
 
 This version differs in one way: a pass over all the edges runs in C (`map`,
-`compress`, `translate`), not in a Python loop. Step 1 multiplies every edge, then
-writes infinity on the edges of a closed class. Steps 2 and 3 visit only the edges
+`compress`, `translate`), not in a Python loop. Step 1 multiplies every edge by the weight
+per km of its class. It then visits the edges with a known speed limit, and writes
+infinity on the edges of a closed class. Steps 2 and 3 visit only the edges
 that leave or enter a hub. Step 4 checks the weights at the end.
 """
 
@@ -18,7 +19,10 @@ from array import array
 from bisect import bisect_right
 from itertools import compress, count, repeat
 from math import inf
-from operator import add, mul
+from operator import add, mul, not_
+
+# The speed limits are 16-bit numbers
+SPEED_LIMIT_COUNT = 65536
 
 
 def compute_weights_from_km(
@@ -29,11 +33,16 @@ def compute_weights_from_km(
     node_mode_ids: array | memoryview,
     class_weights_per_km: array | memoryview,
     hub_weights: array | memoryview,
+    edge_speed_limits_in_hundredths_of_km_per_hour: (
+        array | memoryview | None
+    ) = None,
+    weights_per_km_at_limits: array | memoryview | None = None,
 ) -> array:
     """
     Return the float64 weight of each edge, in the order of the edge ids: the weight
     per km of its class times its km, plus the weight of each hub that it leaves or
-    enters. A closed edge has the weight infinity.
+    enters. A closed edge has the weight infinity. With speed limits, an edge with a known
+    speed limit takes its weight per km from `weights_per_km_at_limits`, by its limit.
 
     Raises:
         ValueError: The lengths of the arrays do not agree, or a weight is below zero
@@ -54,6 +63,15 @@ def compute_weights_from_km(
         )
     if class_count == 0 or len(hub_weights) % class_count != 0:
         raise ValueError("expected one hub weight per node mode and per class")
+    limits = edge_speed_limits_in_hundredths_of_km_per_hour
+    if limits is not None and (
+        len(limits) != edge_count
+        or weights_per_km_at_limits is None
+        or len(weights_per_km_at_limits) != SPEED_LIMIT_COUNT
+    ):
+        raise ValueError(
+            "expected one speed limit per edge, and one weight per km for each of the 65536 speed limits"
+        )
     if max(node_mode_ids, default=-1) >= len(hub_weights) // class_count:
         raise ValueError(
             "an edge has a class without a weight per km, or a node has a node mode without hub weights"
@@ -66,6 +84,15 @@ def compute_weights_from_km(
             list(class_weights_per_km).__getitem__, edge_class_ids
         )
         weights = array("d", map(mul, lengths_km, weights_per_km))
+        if limits is not None:
+            for edge_id in compress(count(), limits):
+                # The weight of a class without a weight is not a number: the edge keeps it,
+                # and step 4 refuses it
+                if class_weights_per_km[edge_class_ids[edge_id]] >= 0.0:
+                    weights[edge_id] = (
+                        weights_per_km_at_limits[limits[edge_id]]
+                        * lengths_km[edge_id]
+                    )
         is_closed = bytes(
             weight_per_km == inf for weight_per_km in class_weights_per_km
         )
@@ -154,6 +181,27 @@ def check_edge_weights(
         f"The weight of the edge from node {origin_id} to node "
         f"{edge_destination_node_ids[edge_id]} is below zero or not a number"
     )
+
+
+def close_edges(
+    weights: array | memoryview, edge_is_open: bytes | memoryview
+) -> array:
+    """
+    Return the same weights, with infinity for each edge that is not open.
+
+    Args:
+        weights: The float64 weight of each edge.
+        edge_is_open: One byte for each edge: 1 for an open edge, 0 for a closed one.
+
+    Raises:
+        ValueError: The arrays do not have one value for each edge.
+    """
+    if len(weights) != len(edge_is_open):
+        raise ValueError("expected one weight and one flag per edge")
+    closed = array("d", weights)
+    for edge_id in compress(count(), map(not_, edge_is_open)):
+        closed[edge_id] = inf
+    return closed
 
 
 def compute_weighted_sum(

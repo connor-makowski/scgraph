@@ -149,3 +149,17 @@ std::vector<uint8_t> flag_edges_between_flagged_nodes(std::span<const int32_t> n
     }
     return is_edge_flagged;
 }
+
+std::vector<uint8_t> flag_nodes_with_an_open_edge(std::span<const int32_t> node_first_edge_ids,
+                                                  std::span<const uint8_t> edge_is_open) {
+    if (node_first_edge_ids.empty()) throw std::invalid_argument("invalid node_first_edge_ids");
+    std::vector<uint8_t> has_open_edge(node_first_edge_ids.size() - 1, 0);
+    for (size_t node = 0; node < has_open_edge.size(); ++node) {
+        const int64_t first = node_first_edge_ids[node], last = node_first_edge_ids[node + 1];
+        if (first < 0 || first > last || last > (int64_t)edge_is_open.size()) {
+            throw std::invalid_argument("invalid node_first_edge_ids");
+        }
+        for (int64_t edge = first; edge < last && !has_open_edge[node]; ++edge) has_open_edge[node] = edge_is_open[edge];
+    }
+    return has_open_edge;
+}

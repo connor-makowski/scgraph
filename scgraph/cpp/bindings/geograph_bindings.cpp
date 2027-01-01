@@ -247,15 +247,21 @@ void bind_geograph(nb::module_& m) {
 
     m.def("compute_weights_from_km", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray lengths_km,
                                           Uint8Array edge_class_ids, Uint8Array node_mode_ids,
-                                          DoubleArray class_weights_per_km, DoubleArray hub_weights) {
+                                          DoubleArray class_weights_per_km, DoubleArray hub_weights,
+                                          std::optional<Uint16Array> edge_speed_limits,
+                                          std::optional<DoubleArray> weights_per_km_at_limits) {
         return owned_view(compute_weights_from_km(
             {node_first_edge_ids.data(), node_first_edge_ids.shape(0)}, {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)},
             {lengths_km.data(), lengths_km.shape(0)}, {edge_class_ids.data(), edge_class_ids.shape(0)},
             {node_mode_ids.data(), node_mode_ids.shape(0)},
             {class_weights_per_km.data(), class_weights_per_km.shape(0)},
-            {hub_weights.data(), hub_weights.shape(0)}));
+            {hub_weights.data(), hub_weights.shape(0)},
+            edge_speed_limits ? std::span(edge_speed_limits->data(), edge_speed_limits->shape(0)) : std::span<const uint16_t>(),
+            weights_per_km_at_limits ? std::span(weights_per_km_at_limits->data(), weights_per_km_at_limits->shape(0))
+                                     : std::span<const double>()));
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("lengths_km"), nb::arg("edge_class_ids"),
        nb::arg("node_mode_ids"), nb::arg("class_weights_per_km"), nb::arg("hub_weights"),
+       nb::arg("edge_speed_limits_in_hundredths_of_km_per_hour") = nb::none(), nb::arg("weights_per_km_at_limits") = nb::none(),
        "The weight of each edge from a weight per km for each class and the weight added to it at "
        "a hub; explained in scgraph/cpp/src/metric_weights.hpp, same result as "
        "scgraph.metrics.metric_weights.compute_weights_from_km");
@@ -268,6 +274,19 @@ void bind_geograph(nb::module_& m) {
        "Raise ValueError when a weight is below zero or not a number; explained in "
        "scgraph/cpp/src/metric_weights.hpp, same result as "
        "scgraph.metrics.metric_weights.check_edge_weights");
+
+    m.def("close_edges", [](DoubleArray weights, Uint8Array edge_is_open) {
+        return owned_view(close_edges({weights.data(), weights.shape(0)}, {edge_is_open.data(), edge_is_open.shape(0)}));
+    }, nb::arg("weights"), nb::arg("edge_is_open"),
+       "The same weights, with infinity for each edge that is not open; explained in "
+       "scgraph/cpp/src/metric_weights.hpp, same result as scgraph.metrics.metric_weights.close_edges");
+
+    m.def("flag_nodes_with_an_open_edge", [](Int32Array node_first_edge_ids, Uint8Array edge_is_open) {
+        return owned_view(flag_nodes_with_an_open_edge({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
+                                                       {edge_is_open.data(), edge_is_open.shape(0)}));
+    }, nb::arg("node_first_edge_ids"), nb::arg("edge_is_open"),
+       "One byte for each node: 1 when an open edge leaves it; explained in scgraph/cpp/src/edge_selection.hpp, "
+       "same result as scgraph.network_model.travel_profile_access.flag_nodes_with_an_open_edge");
 
     m.def("compute_weighted_sum", [](std::vector<DoubleArray> weights_of_metrics, DoubleArray coefficients) {
         std::vector<std::span<const double>> weights;
