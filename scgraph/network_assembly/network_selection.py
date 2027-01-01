@@ -419,9 +419,9 @@ def select_part(
     ):
         travel_profile_table = None
         del part["edge_travel_profile_access"]
-    # The part leaves out a metric for a travel profile that it does not have. Without
-    # travel profiles, it leaves out a metric that has one weight for each of them: the
-    # row of such a metric holds its definition
+    # A part with travel profiles leaves out a metric for another one. A part without
+    # travel profiles leaves out a metric that has one weight for each of them: the row
+    # of such a metric holds its definition
     metric_table = list(metadata.get("metrics") or ())
     travel_profiles_of_part = {r["name"] for r in travel_profile_table or ()}
     for row in list(metric_table):
