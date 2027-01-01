@@ -732,7 +732,7 @@ class GeoGraphMetrics:
 
         - `class_speed_kmh`: `{name of a class: speed}`: the speed on the edges of this class, in place of the speed of their edge mode. None closes a class. A ferry that carries vehicles has the edge mode `road`: without a speed for the class `ferry`, it has the speed of the roads
         - `hours_at_hub`: The hours at a port, an airport or a rail terminal, in the form of `weight_at_hub` in `create_metric`
-        - `share_of_speed_limit`: The speed on an edge with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`
+        - `share_of_speed_limit`: The speed on an edge with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`. A released network has them when `has_speed_limits` is True
         - `max_vehicle_speed_kmh`: The highest speed of the vehicle on the edges of the edge mode `road` and between a point of a query and its node. It does not apply to the classes `ferry` and `shuttle_train`, which carry the vehicle. On an edge without a class, it applies only where the speed limit is known
         - `off_graph_speed_kmh`: The speed between a point of a query and its node. None takes the speed of the roads in `speed_kmh`
         - `travel_profile`: The travel profile that the metric is for, as in `create_metric`. A geograph of two travel profiles or more needs it: create one metric for each vehicle
@@ -753,7 +753,8 @@ class GeoGraphMetrics:
             if not self.has_speed_limits:
                 raise ValueError(
                     "share_of_speed_limit needs a network with speed limits. Load "
-                    "the roads with load_from_osm(..., load_speed_limits=True), or "
+                    "the roads with load_from_osm(..., load_speed_limits=True), load "
+                    "a newer network release (has_speed_limits tells), or "
                     "leave out share_of_speed_limit"
                 )
         if max_vehicle_speed_kmh is not None:
