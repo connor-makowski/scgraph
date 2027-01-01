@@ -165,6 +165,7 @@ class GeoGraphArrays:
                 row.get("description"),
                 weights,
                 row["off_graph_weight_per_km"],
+                travel_profile=row.get("travel_profile"),
             )
         if names_of_metrics_left_out:
             warnings.warn(

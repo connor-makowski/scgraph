@@ -329,7 +329,8 @@ class GeoGraphMetrics:
             raise ValueError(
                 f"Unknown metric {metric!r}: the metrics of this geograph are "
                 f"{['length', *metrics]}. An edit of the network removes raw "
-                "metrics that have no definition"
+                "metrics that have no definition, and a part leaves out a metric "
+                "for a travel profile that it does not have"
                 + (
                     f". {metric!r} is the `default_metric` of this geograph: "
                     "create this metric again, or set `default_metric`"
@@ -349,7 +350,8 @@ class GeoGraphMetrics:
         # by name, `length` first. With the id None, they are the records of the
         # geograph. A call first syncs the edits of `graph_object`. It then
         # builds every record that is missing: so the routes of a query do not
-        # depend on the queries before it.
+        # depend on the queries before it. A metric for another travel profile is left
+        # out: the hours of a truck have no meaning on the route of a car.
         self._sync_graph_edits()
         metrics = {
             "length": self._read_metric("length"),
@@ -357,6 +359,12 @@ class GeoGraphMetrics:
         }
         if travel_profile_id is None:
             return metrics
+        travel_profile = self.travel_profiles[travel_profile_id]
+        metrics = {
+            name: record
+            for name, record in metrics.items()
+            if record.travel_profile in (None, travel_profile)
+        }
         records = self._get_or_create_travel_profile_network(
             travel_profile_id
         ).metrics
@@ -374,7 +382,6 @@ class GeoGraphMetrics:
                     ),
                 ),
             )
-            travel_profile = self.travel_profiles[travel_profile_id]
             for name in missing_names:
                 record = metrics[name]
                 off_graph_weight_per_km = record.off_graph_weight_per_km
@@ -424,7 +431,8 @@ class GeoGraphMetrics:
         `description` of the lengths of its file. The info of another metric has
         its `name`, its `units` and `description` if it has them, and
         `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg. A metric by
-        travel profile has its `definition` in place of this weight. The list and its
+        travel profile has its `definition` in place of this weight. A metric for one
+        travel profile also has the name of this profile, `travel_profile`. The list and its
         rows are read-only: `create_metric` takes the arguments of a `definition`.
         """
         length = {"name": "length", "units": self.geograph_units}
@@ -457,6 +465,7 @@ class GeoGraphMetrics:
         edge_weight_fn: Callable | None = None,
         off_graph_weight_per_km: float | dict | None = None,
         edge_weights: dict | None = None,
+        travel_profile: str | None = None,
         units: str | None = None,
         description: str | None = None,
         lazy: bool = False,
@@ -494,6 +503,10 @@ class GeoGraphMetrics:
             - `edge_weight_fn` and a dict of `weight_per_km` need it
             - When it is None, a number of `weight_per_km` gives this weight, and a sum adds the weights per km of the off-graph legs of its metrics
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
+        - `travel_profile`: The travel profile that the metric is for, such as `"truck"` for the hours or the CO2 of a truck. None gives a metric for every travel profile, such as a length
+            - A query by this metric then takes the roads of a truck without naming it. A query by this metric with another travel profile raises a ValueError
+            - The route of a car leaves this metric out of its `metric_weights`
+            - A weighted sum takes the travel profile of the metrics that it names. So a cost computed from the hours of a truck is also for the truck. An `edge_weight_fn` can read the hours of a truck too, but scgraph does not see it: give `travel_profile` in this case
         - `units`: The units of the weights, as free text
         - `description`: Where the weights come from, as free text; the text of this call when None
         - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
@@ -568,6 +581,17 @@ class GeoGraphMetrics:
             # One travel profile or none takes every edge: the metric is as any other
             definition = definitions[0]
         summed_names = self._metrics.keys() & (weighted_sum_of or {}).keys()
+        self._find_travel_profile_id(travel_profile)  # refuses an unknown name
+        travel_profiles_of_metric = {
+            travel_profile,
+            *(self._metrics[n].travel_profile for n in summed_names),
+        } - {None}
+        if len(travel_profiles_of_metric) > 1:
+            raise ValueError(
+                f"A metric is for one travel profile at most: {name!r} would be for "
+                f"{sorted(travel_profiles_of_metric)}, the travel profiles of this "
+                "call and of the metrics in weighted_sum_of"
+            )
         is_by_travel_profile = len(definitions) > 1 and (
             definitions[0] != definition
             or any(self._metrics[n].is_by_travel_profile for n in summed_names)
@@ -654,6 +678,7 @@ class GeoGraphMetrics:
             ),
             reads_elevations=reads_elevations,
             is_by_travel_profile=is_by_travel_profile,
+            travel_profile=next(iter(travel_profiles_of_metric), None),
         )
 
     def _try_to_create_metric_of_header(
@@ -677,6 +702,7 @@ class GeoGraphMetrics:
             self.create_metric(
                 metric_row["name"],
                 **arguments,
+                travel_profile=metric_row.get("travel_profile"),
                 units=metric_row.get("units"),
                 description=metric_row.get("description"),
                 lazy=True,
@@ -1043,7 +1069,8 @@ class GeoGraphMetrics:
         - `ValueError`: The metric is unknown, or `travel_profile` breaks a rule of `get_route`
         """
         return self._get_graph_object(
-            metric, self._find_travel_profile_id_of_query(travel_profile)
+            metric,
+            self._find_travel_profile_id_of_query(travel_profile, metric),
         )
 
     def _get_graph_object(

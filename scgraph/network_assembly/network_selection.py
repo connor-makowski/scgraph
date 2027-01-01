@@ -361,6 +361,22 @@ def select_part(
     ):
         travel_profile_table = None
         del part["edge_travel_profile_access"]
+    # Some metrics have no meaning in the part:
+    # - A part for cars only leaves out the hours of a truck, whose row has the key
+    #   `travel_profile`.
+    # - A part without roads has no travel profiles. So it leaves out a metric that has
+    #   one weight for a car and another one for a bike. Only the row of such a metric has
+    #   the key `definition`.
+    metric_table = list(metadata.get("metrics") or ())
+    travel_profiles_of_part = {r["name"] for r in travel_profile_table or ()}
+    for row in list(metric_table):
+        if (
+            row.get("travel_profile") not in {None, *travel_profiles_of_part}
+            if travel_profiles_of_part
+            else "definition" in row
+        ):
+            metric_table.remove(row)
+            part.pop(f"metric_{row['name']}", None)
     node_mode_ids = bytes(part.pop("node_mode_ids"))
     removed_sources = _find_used_sources(node_mode_table) - _find_used_sources(
         kept_node_mode_table
@@ -403,7 +419,7 @@ def select_part(
                 if is_kept
             ]
         ),
-        metric_table=metadata.get("metrics"),
+        metric_table=metric_table,
         class_table=metadata.get("classes"),
         travel_profile_table=travel_profile_table,
         geograph_defaults=metadata,

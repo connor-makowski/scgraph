@@ -201,7 +201,7 @@ class GeoGraphReduction:
         Function:
 
         - Configure the reduction of this geograph, and build it unless `lazy` is True. One reduction serves `length` and every other metric.
-        - On a geograph of two travel profiles or more, each travel profile has its own reduction, with the same settings. The call builds the one of `default_travel_profile`. `prepare(["reduction"], travel_profiles=[...])` or the first query of another travel profile builds the others.
+        - On a geograph of two travel profiles or more, each travel profile has its own reduction, with the same settings. The call builds those of the travel profiles that a query takes when its call names none: the travel profile of each metric that has one, and `default_travel_profile`. `prepare(["reduction"], travel_profiles=[...])` or the first query of another travel profile builds the others.
         - `Graph.create_reduction` defines the words of a reduction, and describes each setting.
         - With `lazy=True`, the reduction is built at `prepare()` or at the first query that needs it. Every loader and the constructor of `GeoGraph` call `create_reduction(lazy=True)`.
         - A call with the same settings keeps the built reduction.
@@ -322,7 +322,7 @@ class GeoGraphReduction:
 
         - Gives one row for each level that the reduction of this geograph has built, in the order of the levels.
         - The rows describe the levels that the graph of `length` reads: `get_graph_object("length")`. The first level serves every metric.
-        - On a geograph of two travel profiles or more, they are the levels of `default_travel_profile`.
+        - On a geograph of two travel profiles or more, they are the levels of the travel profile of the `default_metric`, else of `default_travel_profile`.
         - The graph of each other metric builds its own second level with the same kept nodes, and builds any higher levels from its own weights.
         - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`, and when a query needs a `default_travel_profile` that the geograph does not have. A read builds nothing.
         - `Graph.reduction_level_statistics` describes the rows.
