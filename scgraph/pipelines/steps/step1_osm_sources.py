@@ -414,7 +414,7 @@ def _write_pbf_layout_file(
 # byte ranges. Change the URL to take newer data. This mirror serves byte ranges.
 PLANET = {
     **GEOFABRIK,
-    "url": "https://osm-planet-eu-central-1.s3.dualstack.eu-central-1.amazonaws.com/planet/pbf/2026/planet-261102.osm.pbf",
+    "url": "https://osm-planet-eu-central-1.s3.dualstack.eu-central-1.amazonaws.com/planet/pbf/2026/planet-261228.osm.pbf",
     "download": _write_pbf_layout_file,
 }
 _RANGE_STREAMER_SCRIPT = str(
