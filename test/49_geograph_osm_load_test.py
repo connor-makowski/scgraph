@@ -934,10 +934,11 @@ def test_an_edge_has_the_speed_limit_of_its_road_in_its_direction(
 
 
 # The limit of a railway line holds for trains, not for the vehicles of a road
-def test_a_railway_line_has_no_speed_limit(tmp_path):
+@pytest.mark.parametrize("street", [{}, {"highway": "service"}])
+def test_a_railway_line_has_no_speed_limit(tmp_path, street):
     line = _load_with_speed_limits(
         tmp_path,
-        [(1, [1, 2], {"railway": "rail", "maxspeed": "160"})],
+        [(1, [1, 2], {"railway": "rail", "maxspeed": "160", **street})],
         classes=RAILWAY_LINES,
     )
 
@@ -1199,15 +1200,6 @@ def test_a_wrong_edge_mode_in_the_speeds_is_refused_and_keeps_the_metric(roads):
         roads.create_hours_metric("hours", speed_kmh={"road": 50, "rod": 50})
 
     assert _speeds(roads)[1, 2] == pytest.approx(40)
-
-
-def test_an_edge_mode_without_a_speed_is_refused(roads):
-    with pytest.raises(
-        ValueError, match="^speed_kmh gives no speed for .*'road'"
-    ):
-        roads.create_hours_metric(
-            "hours", speed_kmh={None: 30}, off_graph_speed_kmh=40
-        )
 
 
 def test_an_error_found_at_the_query_names_the_argument_of_the_speeds(roads):

@@ -1668,7 +1668,7 @@ def test_weight_matrices_returns_only_the_requested_output_metrics(
     matrices = network_with_minutes.get_weight_matrices(
         [WEST_POINT, EAST_POINT],
         metric="length",
-        output_metrics=["minutes"],
+        output_metrics=iter(["minutes"]),
     )
 
     expected_minutes = 120 + 2 * OFF_GRAPH_LEG_KM * 4.0

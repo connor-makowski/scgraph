@@ -30,7 +30,7 @@ scgraph/               # One folder for each domain; the map of imports is in AR
   network_model/       # network_file.py (.scgraph I/O), node_modes.py, edge_classes.py, elevations.py (the rules of the elevations), turn_restrictions.py, array_views.py
   network_assembly/    # assembly.py (pieces to arrays, node order), network_selection.py (select), paths_to_hubs_and_ferries.py (the hubs and the ferries of a part), network_joining.py (join), zone_joining.py (the zones of an area or of a route), region_merging.py (merge the networks of several regions), edge_selection.py, polylines.py
   sources/             # osm/ (reader, classes, travel profiles, way filter), geojson.py, osmnx.py, elevation_tiles.py
-  metrics/, snapping/  # metric.py, metric_weights.py; node_snapping.py, snap_index.py
+  metrics/, snapping/  # metric.py, metric_weights.py, reference_tables.py (published speeds, hours and CO2); node_snapping.py, snap_index.py
   network_distribution/  # network_release.py (the pinned release), released_files.py and released_zones.py (downloads), built_in_geographs.py (3.6 networks), cache_directory.py
   geometry/, infrastructure/  # Coordinates, distances, Hilbert order, line simplification; files, step logs, deprecations, checks of arguments, read-only values
   pipelines/           # Buildable networks and build steps (steps/); runner: network_builder.py, command line: __main__.py; guide: README.md

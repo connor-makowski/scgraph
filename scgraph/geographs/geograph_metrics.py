@@ -327,7 +327,9 @@ class GeoGraphMetrics:
             raise ValueError(
                 f"Unknown metric {metric!r}: the metrics of this geograph are "
                 f"{['length', *metrics]}. `create_metric` creates a metric. An "
-                "edit of the network removes raw metrics that have no definition"
+                "edit of the network removes raw metrics that have no definition, "
+                "and a part leaves out a metric for a travel profile that it does "
+                "not have"
                 + (
                     f". {metric!r} is the `default_metric` of this geograph: "
                     "create this metric again, or set `default_metric`"
@@ -428,7 +430,8 @@ class GeoGraphMetrics:
         `description` of the lengths of its file. The info of another metric has
         its `name`, its `units` and `description` if it has them, and
         `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg. A metric by
-        travel profile has its `definition` in place of this weight. The list and its
+        travel profile has its `definition` in place of this weight. A metric for one
+        travel profile also has its `travel_profile`. The list and its
         rows are read-only: `create_metric` takes the arguments of a `definition`.
         """
         length = {"name": "length", "units": self.geograph_units}
@@ -500,7 +503,7 @@ class GeoGraphMetrics:
             - `edge_weight_fn` and a dict of `weight_per_km` need it
             - When it is None, a number of `weight_per_km` gives this weight, and a sum adds the weights per km of the off-graph legs of its metrics
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
-        - `travel_profile`: The travel profile that the metric is for, such as `"truck"` for the CO2 of a truck. A query by this metric takes this travel profile, and refuses another one. The `metric_weights` of a route of another travel profile leave the metric out. A sum takes the travel profile of the metrics that it names. None gives a metric for every travel profile
+        - `travel_profile`: The travel profile that the metric is for, such as `"truck"` for the CO2 of a truck. A query by this metric takes this travel profile, and refuses another one. The `metric_weights` of a route of another travel profile leave the metric out. A sum takes the travel profile of the metrics that it names. A metric of `edge_weight_fn` takes none from the metrics that the function reads: name it here. None gives a metric for every travel profile
         - `units`: The units of the weights, as free text
         - `description`: Where the weights come from, as free text; the text of this call when None
         - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
@@ -716,9 +719,9 @@ class GeoGraphMetrics:
         Function:
 
         - Create a metric of the hours of one vehicle, from its speeds in km/h. `get_route(metric=name)` then finds its fastest route. With a speed for the sea, the rail or the air, the hours are those of goods that this vehicle carries on the roads
-        - The speed on a road is the first of these that is known, and at most `max_vehicle_speed_kmh`: the share of its speed limit, the speed of its class, the speed of the edge mode `road`
-        - The hours are hours of driving. They hold no break, no traffic jam and no wait, except those of `hours_at_hub`
-        - The metric is as any metric of `create_metric`, with the units `h`. A cost is a sum of it: `geograph.create_metric("euros", weighted_sum_of={"freight_hours": 30, "length": 0.5})`
+        - The speed on a road is the first of these that is known, and at most `max_vehicle_speed_kmh`: its speed limit times `share_of_speed_limit`, the speed of its class, the speed of the edge mode `road`. Without `share_of_speed_limit`, the speed limits have no effect
+        - The hours are an estimate. Many roads have no known speed limit: their hours rest on the speeds that you give. `length_with_speed_limit` of a leg gives the length with a known limit. The hours hold no break, no traffic jam and no wait, except those of `hours_at_hub`
+        - It is a metric like those of `create_metric`, with the units `h`. A cost is a sum of it: `geograph.create_metric("euros", weighted_sum_of={"freight_hours": 30, "length": 0.5})`
         - Example: `geograph.create_hours_metric("freight_hours", travel_profile="truck", speed_kmh={"road": 60, "sea": 30}, class_speed_kmh={"ferry": 30}, hours_at_hub={"port": {"sea": 12}}, share_of_speed_limit=0.8, max_vehicle_speed_kmh=85)`
 
         Required Arguments:
@@ -730,8 +733,8 @@ class GeoGraphMetrics:
 
         - `class_speed_kmh`: `{name of a class: speed}`: the speed on the edges of this class, in place of the speed of their edge mode. None closes a class. A ferry that carries vehicles has the edge mode `road`: without a speed for the class `ferry`, it has the speed of the roads
         - `hours_at_hub`: The hours at a port, an airport or a rail terminal, in the form of `weight_at_hub` in `create_metric`
-        - `share_of_speed_limit`: The speed on an edge with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`
-        - `max_vehicle_speed_kmh`: The highest speed of the vehicle on the edges of the edge mode `road` and between a point of a query and its node. It does not apply to the classes `ferry` and `shuttle_train`, which carry the vehicle, nor to an edge without a class
+        - `share_of_speed_limit`: The speed on an edge with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`. A released network has them when `has_speed_limits` is True
+        - `max_vehicle_speed_kmh`: The highest speed of the vehicle on the edges of the edge mode `road` and between a point of a query and its node. It does not apply to the classes `ferry` and `shuttle_train`, which carry the vehicle. On an edge without a class, it applies only where the speed limit is known
         - `off_graph_speed_kmh`: The speed between a point of a query and its node. None takes the speed of the roads in `speed_kmh`
         - `travel_profile`: The travel profile that the metric is for, as in `create_metric`. A geograph of two travel profiles or more needs it: create one metric for each vehicle
         - `description`, `lazy`: As in `create_metric`
@@ -751,7 +754,8 @@ class GeoGraphMetrics:
             if not self.has_speed_limits:
                 raise ValueError(
                     "share_of_speed_limit needs a network with speed limits. Load "
-                    "the roads with load_from_osm(..., load_speed_limits=True), or "
+                    "the roads with load_from_osm(..., load_speed_limits=True), load "
+                    "a newer network release (has_speed_limits tells), or "
                     "leave out share_of_speed_limit"
                 )
         if max_vehicle_speed_kmh is not None:

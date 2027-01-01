@@ -708,7 +708,7 @@ class GeoGraph(
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`. On a geograph of two travel profiles or more, the node has an edge that leaves it and is open to the travel profile, as the node where a query of this travel profile starts
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the `default_metric`, else the `default_travel_profile` of the geograph)
 
         Returns:
 

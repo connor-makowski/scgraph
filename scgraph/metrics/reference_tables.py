@@ -5,7 +5,7 @@ to `create_metric`. The name of a table gives its unit and the year of its newes
 source. A table never changes: values of another year come in a new table.
 
 The keys are edge modes, and node modes of hubs. No table gives the speed on a road:
-each published value that we read is for one country, or is a convention.
+it depends on the country, on the vehicle and on the rests of the driver.
 """
 
 from scgraph.infrastructure.read_only_values import ReadOnlyDict
@@ -22,8 +22,9 @@ KM_PER_HOUR_OF_FREIGHT_2026 = ReadOnlyDict(
     {
         # The median of the six large railroads of the United States: 38.4 km/h, the
         # mean of the 52 weekly reports of 2026, without the stops in terminals
-        # (Surface Transportation Board, EP 724). In Europe, some international routes
-        # have 18 km/h (European Court of Auditors, special report 08/2016).
+        # (Surface Transportation Board, EP 724). In the European Union, many
+        # international routes have 18 km/h (European Court of Auditors, special
+        # report 08/2016).
         "rail": 38,
         # A container ship and a plane (Verschuur, Koks and Hall 2022, supplementary
         # table 3, cited below)
@@ -32,8 +33,9 @@ KM_PER_HOUR_OF_FREIGHT_2026 = ReadOnlyDict(
     }
 )
 
-# The hours that goods wait when they change from one mode to another, for
-# `hours_at_hub`. A route adds two values at a hub: that of the mode by which it
+# The hours to load and unload goods that change from one mode to another, for
+# `hours_at_hub`. They are settings of a model of world trade, which its authors took
+# from earlier studies. A route adds two values at a hub: that of the mode by which it
 # enters, and that of the mode by which it leaves. Their sum is the published value.
 # Source: Verschuur, Koks and Hall, "Ports' criticality in international trade and
 # global supply-chains", Nature Communications 13, 4351 (2022),
@@ -43,10 +45,11 @@ HOURS_PER_HUB_OF_FREIGHT_2022 = ReadOnlyDict(
     {
         # 16 + 34 = 50 hours between a truck or a train and a ship, 16 + 16 = 32 between
         # a truck and a train. The article adds the stay on the quay, which this table
-        # omits: 3 to 6 days for a container.
+        # omits: 3 days for a container in the richer countries, 6 days in the others.
         "port": ReadOnlyDict({"road": 16, "rail": 16, "sea": 34}),
         # 31 + 9 = 40 hours between a truck and a plane, 9 + 9 = 18 between two planes.
-        # The article adds a stay of 4 to 48 hours, which this table omits.
+        # The article adds a stay, which this table omits: 4 hours in the richer
+        # countries, 48 hours in the others.
         "airport": ReadOnlyDict({"road": 31, "air": 9}),
         "rail_terminal": ReadOnlyDict({"rail": 32}),
     }
