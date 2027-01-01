@@ -1745,7 +1745,7 @@ def test_the_legs_of_a_route_are_its_parts_on_one_mode(network_with_minutes):
         (leg["edge_mode"], leg["length"], leg["class_lengths"])
         for leg in route["legs"]
     ] == [off_graph_leg, road_leg, rail_leg, road_leg, off_graph_leg]
-    assert route["transport_modes"] == ["road", "rail", "road"]
+    assert route["edge_modes"] == ["road", "rail"]
     assert route["transfers"] == [
         {"node_id": WEST_TERMINAL, "node_mode": "rail_terminal"},
         {"node_id": EAST_TERMINAL, "node_mode": "rail_terminal"},

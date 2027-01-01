@@ -28,7 +28,7 @@ A **metric** gives each edge a weight under a name, such as its hours. The **wei
 
 - A **geograph** is a `GeoGraph` object, such as `europe`.
 - A **weight per km** is the weight of 1 km of an edge. One number as `weight_per_km` gives this weight to every edge and to the off-graph legs. The numbers above are examples: scgraph gives no speed, no cost and no emission factor.
-- The **edge mode** of an edge is its kind of transport: `road`, `rail`, `sea` or `air`.
+- An **edge** is a link between two nodes of the network, such as a piece of motorway. Its **edge mode** is its kind of transport: `road`, `rail`, `sea` or `air`. A ferry that carries trucks has the edge mode `road`, because the truck stays the vehicle of the trip.
 - The **class** of an edge is its category in the source, such as `motorway`, `suez` or `flight`. Each class has one edge mode.
 - The **node mode** of a node is the kind of place where the node is. A **hub** is a node of the node mode `port`, `airport` or `rail_terminal`.
 - A **query point** is the origin or the destination of a query. An **off-graph leg** is the straight line from a query point to its node. The weight of a route includes its two off-graph legs.
@@ -50,14 +50,14 @@ Metrics created by `create_metric()` keep their definition across edits and reco
 
 ## The Legs of a Route
 
-A **leg** is a part of a route on one edge mode. The `edge_mode` of the leg is this edge mode. A **transfer** is a node where a route goes from a leg of one edge mode to a leg of another. `output_legs=True` returns the legs of a route, its transport modes and its transfers:
+A **leg** is a part of a route on one edge mode. The `edge_mode` of the leg is this edge mode. A **transfer** is a node where a route goes from a leg of one edge mode to a leg of another. `output_legs=True` returns the legs of a route, its edge modes and its transfers:
 
 ```py
 route = europe.get_route(origin=paris, destination=berlin, metric="hours", output_legs=True)
 for leg in route["legs"]:
     print(leg["edge_mode"], round(leg["length"]), "km", round(leg["metric_weights"]["hours"], 1), "h")
 # One line for each leg: mode, km, hours
-route["transport_modes"]  # ['road', 'air', 'road']: a truck, then a plane, then a truck
+route["edge_modes"]  # ['road', 'air']: each edge mode of the route, once
 route["transfers"]  # [{'node_id': ..., 'node_mode': 'airport'}, ...]: each transfer with its node mode
 ```
 
@@ -192,7 +192,7 @@ for route in routes:
 # One line for each route, from the fastest to the one with the least CO2
 ```
 
-Each route has the keys of a result of `get_route`. For example, `"sea" in route["transport_modes"]` tells whether a route takes a sea lane. A truck that takes a car ferry stays on the mode `road`: the ferry is an edge of the class `ferry`. For the best routes without a flight, do not filter the routes of the front: a route without a flight can be missing, because a route with a flight dominates it. Close the flights in the metrics, as in [*Closing an Edge Mode, a Class or an Edge*](#closing-an-edge-mode-a-class-or-an-edge) below. The routes are sorted by the weight in the first metric, then in the next ones.
+Each route has the keys of a result of `get_route`. With `output_legs=True`, `"sea" in route["edge_modes"]` tells whether a route takes a sea lane. A ferry that carries trucks is not a sea lane: it has the edge mode `road` and the class `ferry`. For the best routes without a flight, do not filter the routes of the front: a route without a flight can be missing, because a route with a flight dominates it. Close the flights in the metrics, as in [*Closing an Edge Mode, a Class or an Edge*](#closing-an-edge-mode-a-class-or-an-edge) below. The routes are sorted by the weight in the first metric, then in the next ones.
 
 A weighted sum such as `weighted_sum_of={"hours": 10, "co2": 1}` finds one route of the front, and several coefficients find more. But draw the front on a chart of the two weights. Its **convex hull** is the line of straight segments that joins some of its points and has every other point above it. A weighted sum finds only the routes on the convex hull, whatever its coefficient. `get_pareto_routes` also finds the routes above it. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/13_pareto_front_time_cost_co2.ipynb) draws the Pareto routes on a chart of two weights, and on a map.
 
