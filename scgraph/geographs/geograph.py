@@ -500,7 +500,7 @@ class GeoGraph(
         - `bbox`
             - Type: Sequence[float] | None
             - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`: a west larger than the east crosses longitude 180. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
-            - Note: The box also cuts the roads that lead to a port or an airport near its border. Give a box with a margin of 20 km around your area, the longest straight line of a connector to a road
+            - Note: The box also cuts the roads that lead to a port or an airport near its border. A connector from a port to a road is at most 20 km long, in a straight line. So add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48
             - Default: None (no node is cut)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None

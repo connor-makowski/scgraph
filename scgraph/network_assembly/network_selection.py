@@ -633,8 +633,8 @@ def _warn_when_classes_drop_the_road_connectors(
             "`classes` has no 'road_connector', so no road joins the hubs "
             f"({', '.join(hub_node_modes)}). Start from all the classes, and leave "
             "out the roads that you do not want: classes=[name for name in "
-            "network.classes if name not in (...)]. For a part without hubs, add "
-            "node_modes=['road'].",
+            "network.classes if name not in (...)]. For a part without hubs, give "
+            "`node_modes` without them, such as node_modes=['road'].",
             stacklevel=4,
         )
 
