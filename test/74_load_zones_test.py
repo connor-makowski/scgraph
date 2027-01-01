@@ -264,6 +264,23 @@ def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
     assert len(load_area(WORLD).nodes) > 0
 
 
+def test_a_damaged_file_of_the_cache_is_downloaded_again(
+    server, load_area, tmp_path
+):
+    nodes = load_area().nodes
+    for file in (tmp_path / "cache").glob("releases/*/*.zones/*"):
+        file.write_bytes(b"damaged")
+
+    assert load_area().nodes == nodes
+
+
+def test_content_sha256_is_the_digest_of_the_whole_file_for_an_area(
+    server, load_area
+):
+    with pytest.raises(ValueError, match="content_sha256"):
+        load_area(content_sha256="0" * 64)
+
+
 def test_a_network_without_shapes_has_no_zones_file(tmp_path):
     file = tmp_path / "network.scgraph"
     _build_sea_and_ports().save_as_scgraph(file, save_shapes=False)
