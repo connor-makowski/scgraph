@@ -98,8 +98,9 @@ VALIDATION = {
         "road_distances",
         "crossings",
         "coverage",
-        # Not for a bike: it may not take most trunk roads, so the main roads do
-        # not join its cities
+        # There is no "coverage:bike". This network holds the main and the secondary
+        # roads only, and a bike may not take most trunk roads. So many cities have
+        # no route for a bike, and this is not a fault of the network.
         "coverage:truck",
         "rail_corridors",
         "sea_distances",

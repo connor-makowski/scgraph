@@ -199,8 +199,8 @@ step 1. `GeoGraph.load_from_osm` calls the other functions too, so they are in
 2. Join the networks. `step2_hub_connectors.join_networks_at_hubs` joins the road, rail
    and sea networks at hubs: ports, airports and rail terminals.
    `step2_land_mask.LandMask` tells land from water for the connectors of a hub.
-   Before the join, `step2_sea_lane_corrections` leads the sea lanes around the land
-   that they cross.
+   Before the join, `step2_sea_lane_corrections` corrects the sea lanes that go
+   straight across an island or a peninsula: it leads them around the land.
 3. Assemble the graph. `scgraph.network_assembly.assembly.build_graph_from_pieces` stores the
    pieces as a graph. `scgraph.sources.osm.reader.read_turn_restrictions` reads the turn
    restrictions of the file, and `scgraph.sources.osm.reader.list_forbidden_turns` gives them as forbidden turns

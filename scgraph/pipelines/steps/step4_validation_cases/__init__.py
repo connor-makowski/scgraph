@@ -1,7 +1,8 @@
 """
 Internal step that checks a built network against known routes of the real world.
 
-Each built-in case is one row of a CSV file in `cases/`. A file of cases with two points has the
+Each built-in case is one row of a CSV file in `cases/`. Most cases have two points, and
+compare the route between them with a reference. Their files have the
 columns `id`, `origin_lat`, `origin_lon`, `destination_lat`, `destination_lon`,
 `reference`, `source`, `tolerance` and `tolerance_reason`. `source` says where
 the reference comes from. A kind adds the columns that its rule reads:
@@ -10,25 +11,32 @@ the reference comes from. A kind adds the columns that its rule reads:
 names the travel profile that the case checks, such as `truck`. The other columns of a
 file describe the case for a reader. A row is disabled when its id starts with `#`.
 
-Most cases compare the route between two points with a reference. A row without
-coordinates checks a property of the whole network:
+A row without points checks a property of the whole network. The docstring of
+`validate_network` gives the exact rules:
 
-- `every_hub.csv`: each hub with a road connector has a round trip by road to the largest
-  component of roads around it;
+- `every_hub.csv`: a trip by road can leave each hub and come back. A hub is a port, an
+  airport or a rail terminal;
 - `every_sea_lane.csv`: no sea lane crosses land.
 
-The file `steps/accepted_exceptions.csv` lists the places that these two cases accept. Its
-column `kind` gives the kind of the case. A place is a correct lane, such as a canal, or a
-hub with a known fault. The column `reason` says which, with the cause. A lane has its two
-ends. A hub has its point in `start_lat` and `start_lon`, with 5 decimals, and no end.
+These two cases check every place of the network, and some places must not stop a network
+release. The file `steps/accepted_exceptions.csv` lists them. Its columns are:
+
+- `kind`: the kind of the case that accepts the place;
+- `name`: the name of the place, for the log;
+- `start_lat`, `start_lon`, `end_lat`, `end_lon`: the two ends of a segment of a lane. A
+  hub has one point, in `start_lat` and `start_lon`, with 5 decimals. Its `end_lat` and
+  `end_lon` are empty;
+- `reason`: why the place is accepted. The network can be correct there, as on a canal that
+  the maps do not show. Or the place has a known fault, and the reason gives its cause.
 
 A pipeline lists the cases for its network in `VALIDATION = {"cases": [...]}`.
 An entry of this list is one of:
 
 - the id of a case;
 - the name of a kind, which means all the cases of that kind;
-- the name of a kind, a colon and a travel profile, such as `coverage:truck`: the cases
-  of that kind that name no travel profile, for this travel profile;
+- the name of a kind, a colon and a travel profile. Example: `coverage:truck` means all
+  the cases of `coverage`, checked for a truck. It leaves out a case whose row already
+  names a travel profile;
 - a dictionary that describes a case directly.
 
 A regional pipeline gives `{"cases": {region: [...]}}`, one such list for each
