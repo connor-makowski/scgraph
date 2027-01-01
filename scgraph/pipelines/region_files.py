@@ -34,9 +34,8 @@ WHAT DIFFERS FROM ONE BUILD
   a road can stay in the middle of this road, so a place can snap to another node.
 - A dead end whose only road crosses a border can disappear with this road: the contraction
   removes a chain that comes back to its own start.
-- A ferry near a border can join another road, or lose its road. Its closest road can be across
-  the border. And the rule of a quay whose roads lead nowhere (`scgraph.sources.osm.reader`)
-  reads the length of the part of the ferry in the region, not of the whole ferry.
+- A ferry near a border can join another road, or lose its road: its closest road can be across
+  the border.
 - The merged network allows a turn that OpenStreetMap forbids when the restriction goes through a
   way that crosses a border (`scgraph.sources.osm.region_cut`).
 - A border node on the ground is one more sample of the elevations, so the climb of a road that
