@@ -85,8 +85,8 @@
 //      reduced_graph, or of reduced_inverse_graph for an edge to a reduced destination.
 //      With no reduced end, the query reads the arrays of the edges of the graph of the kept
 //      nodes as they are.
-//   3. Run find_pareto_paths_gap_by_gap (pareto_gaps.hpp). It calls find_pareto_paths one or
-//      more times.
+//   3. Run find_pareto_paths_gap_by_gap (pareto_gaps.hpp). It calls find_pareto_paths once, or
+//      several times when the first search makes too many labels.
 //   4. Give each path its nodes of the network. Each edge of the path stands for an edge of
 //      the reduction, which gives its hidden nodes, with edge_nearest_hidden_node_ids and
 //      edge_next_expanded_edge_ids. The hidden nodes of an edge of reduced_inverse_graph are
@@ -222,7 +222,8 @@ struct KeptNodeGraph {
 
 // Returns every Pareto path from a node of origin_node_ids to a node of destination_node_ids,
 // as node ids of the network, and first_key_at_stop, as find_pareto_paths_gap_by_gap does.
-// raise_if_interrupted is the one of find_pareto_paths. weights_of_metrics and
+// The search calls raise_if_interrupted from time to time, so that the caller can stop it with an
+// exception (find_pareto_paths). weights_of_metrics and
 // inverse_weights_of_metrics give, for each metric of the query, the weight of each edge of
 // reduced_graph and of reduced_inverse_graph.
 // `network_edges` gives the edges of the network by origin, with their weights in each metric
