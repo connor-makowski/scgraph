@@ -718,9 +718,9 @@ class GeoGraphMetrics:
         Function:
 
         - Create a metric of the hours of one vehicle, from its speeds in km/h. `get_route(metric=name)` then finds its fastest route. With a speed for the sea, the rail or the air, the hours are those of goods that this vehicle carries on the roads
-        - The speed on a road is the first of these that is known, and at most `max_vehicle_speed_kmh`: the share of its speed limit, the speed of its class, the speed of the edge mode `road`
-        - The hours are hours of driving. They hold no break, no traffic jam and no wait, except those of `hours_at_hub`
-        - The metric is as any metric of `create_metric`, with the units `h`. A cost is a sum of it: `geograph.create_metric("euros", weighted_sum_of={"freight_hours": 30, "length": 0.5})`
+        - The speed on a road is the first of these that is known, and at most `max_vehicle_speed_kmh`: its speed limit times `share_of_speed_limit`, the speed of its class, the speed of the edge mode `road`. Without `share_of_speed_limit`, the speed limits have no effect
+        - The hours are an estimate. Many roads have no known speed limit: their hours rest on the speeds that you give. The hours hold no break, no traffic jam and no wait, except those of `hours_at_hub`
+        - It is a metric like those of `create_metric`, with the units `h`. A cost is a sum of it: `geograph.create_metric("euros", weighted_sum_of={"freight_hours": 30, "length": 0.5})`
         - Example: `geograph.create_hours_metric("freight_hours", travel_profile="truck", speed_kmh={"road": 60, "sea": 30}, class_speed_kmh={"ferry": 30}, hours_at_hub={"port": {"sea": 12}}, share_of_speed_limit=0.8, max_vehicle_speed_kmh=85)`
 
         Required Arguments:
@@ -733,7 +733,7 @@ class GeoGraphMetrics:
         - `class_speed_kmh`: `{name of a class: speed}`: the speed on the edges of this class, in place of the speed of their edge mode. None closes a class. A ferry that carries vehicles has the edge mode `road`: without a speed for the class `ferry`, it has the speed of the roads
         - `hours_at_hub`: The hours at a port, an airport or a rail terminal, in the form of `weight_at_hub` in `create_metric`
         - `share_of_speed_limit`: The speed on an edge with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`
-        - `max_vehicle_speed_kmh`: The highest speed of the vehicle on the edges of the edge mode `road` and between a point of a query and its node. It does not apply to the classes `ferry` and `shuttle_train`, which carry the vehicle, nor to an edge without a class
+        - `max_vehicle_speed_kmh`: The highest speed of the vehicle on the edges of the edge mode `road` and between a point of a query and its node. It does not apply to the classes `ferry` and `shuttle_train`, which carry the vehicle. On an edge without a class, it applies only where the speed limit is known
         - `off_graph_speed_kmh`: The speed between a point of a query and its node. None takes the speed of the roads in `speed_kmh`
         - `travel_profile`: The travel profile that the metric is for, as in `create_metric`. A geograph of two travel profiles or more needs it: create one metric for each vehicle
         - `description`, `lazy`: As in `create_metric`
