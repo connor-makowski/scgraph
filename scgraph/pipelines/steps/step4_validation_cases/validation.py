@@ -144,7 +144,10 @@ def _find_closest_node(network, point, node_mode=None) -> tuple:
 
 def _find_km_to_road(network, case, point) -> float:
     """Return the distance in km from `point` to the closest road that is open to the
-    travel profile of `case`. The route of the case starts or ends at this road."""
+    travel profile of `case`. The route of the case starts or ends at this road.
+
+    Example: a road passes 1 km from a town, and is closed to trucks. The closest road
+    for a truck is 40 km away. The distance is 40 km for a case of a truck."""
     node_id = network.get_closest_node_id(
         point,
         node_modes=_list_snap_to_node_modes(network, case),
@@ -156,22 +159,37 @@ def _find_km_to_road(network, case, point) -> float:
 def _find_road_component_of_each_hub(
     network, travel_profile: str | None
 ) -> dict[int, tuple[int, int, int]]:
-    """Return, for the node id of each hub that has a road connector, the component of
-    roads of the hub: `(count of road nodes, count of road nodes of the largest other
-    component, component id)`. A connector counts even if it is closed to
-    `travel_profile`.
+    """Find the part of the roads that a trip can use from each hub and back. The rule of
+    `every_hub` needs it.
 
-    The components are the strongly connected components of the roads and of the road
-    connectors that `travel_profile` may take: in one component, a trip can go from any
-    node to any other node and back. The other components are those that roads join to
-    the component of the hub, in any direction and through any count of components. The
-    second value is 0 when there is none, as on an island.
+    A "hub" is a port, an airport or a rail terminal. A "road connector" is an edge that
+    joins a hub to a road node. A "component of roads" is a part of the roads where a
+    trip can go from any node to any other node and come back. It is a strongly connected
+    component of the roads and of the road connectors that `travel_profile` may take.
+
+    Example: an airport is beside a street of 2 nodes. A one-way road goes from this
+    street to the roads of a country, which have 5,000 nodes. No road comes back. So the
+    component of the airport has 2 road nodes, and a road joins it to a larger component
+    of 5,000 road nodes. The function gives `(2, 5000, component id)` for this airport.
+
+    Returns:
+        For the node id of each hub that has a road connector, a tuple of three values:
+
+        - the count of road nodes in the component of the hub. It is 0 when no trip can
+          leave the hub by road and come back, for example when its connectors are closed
+          to `travel_profile`;
+        - the count of road nodes in the largest other component that roads join to this
+          one, in any direction, directly or through other components. It is 0 when there
+          is none, as on an island;
+        - the id of the component of the hub.
     """
     node_modes = network.node_modes
     node_mode_ids = network.node_mode_ids
-    # The node modes of the two ends of a road, or of a road connector. A flight
-    # joins two hubs, so it is not here.
-    ends_of_roads = {
+    # 1. Find the roads and the road connectors. Such an edge has a road node at one
+    # end, and a road node or a hub at the other end. This set holds the node mode ids of
+    # the two ends, such as (road, road) and (road, airport). A flight joins two
+    # airports, so (airport, airport) is not in the set.
+    node_mode_ids_at_ends_of_roads = {
         (a, b)
         for a, name in enumerate(node_modes)
         for b, other_name in enumerate(node_modes)
@@ -179,31 +197,39 @@ def _find_road_component_of_each_hub(
         and {name, other_name} <= {ROAD_NODE_MODE, *HUB_NODE_MODES}
     }
 
-    def list_ends_of_edges(values, node_first_edge_ids, destination_ids):
-        # The values of the two end nodes of each edge
+    def list_values_at_ends_of_edges(
+        value_of_each_node, node_first_edge_ids, destination_ids
+    ):
+        # For each edge, the value of its origin node and the value of its destination
+        # node. A value is, for example, the node mode id of the node.
         edge_counts = map(sub, node_first_edge_ids[1:], node_first_edge_ids)
         return zip(
-            chain.from_iterable(map(repeat, values, edge_counts)),
-            map(values.__getitem__, destination_ids),
+            chain.from_iterable(map(repeat, value_of_each_node, edge_counts)),
+            map(value_of_each_node.__getitem__, destination_ids),
         )
 
     edges = network._read_edge_arrays()[:2]
     is_edge_kept = bytes(
         map(
-            ends_of_roads.__contains__,
-            list_ends_of_edges(node_mode_ids, *edges),
+            node_mode_ids_at_ends_of_roads.__contains__,
+            list_values_at_ends_of_edges(node_mode_ids, *edges),
         )
     )
     is_road = [
         node_modes[mode_id] == ROAD_NODE_MODE for mode_id in node_mode_ids
     ]
+    # 2. List the hubs with a road connector. This comes before step 3, so that a hub
+    # whose connectors are all closed to the travel profile is in the result.
     node_ids = range(len(node_mode_ids))
     hub_ids = {
         node_id
-        for ends in compress(list_ends_of_edges(node_ids, *edges), is_edge_kept)
+        for ends in compress(
+            list_values_at_ends_of_edges(node_ids, *edges), is_edge_kept
+        )
         for node_id in ends
         if not is_road[node_id]
     }
+    # 3. Keep the edges that are open to the travel profile, and find their components
     travel_profile_id = network._find_travel_profile_id_of_query(travel_profile)
     if travel_profile_id is not None:
         is_open = network._read_edge_is_open_to_travel_profile(
@@ -213,17 +239,20 @@ def _find_road_component_of_each_hub(
     roads = build_graph_of_flagged_edges(*edges, is_edge_kept)
     component_ids, _ = find_strongly_connected_components(*roads)
     road_node_counts = Counter(compress(component_ids, is_road))
-    joined_ids = defaultdict(set)
-    for a, b in list_ends_of_edges(component_ids, *roads):
+    # 4. For each component, find the other components that an edge joins to it. Such an
+    # edge goes one way: with a way back, the two would be one component.
+    ids_of_joined_components = defaultdict(set)
+    for a, b in list_values_at_ends_of_edges(component_ids, *roads):
         if a != b:
-            joined_ids[a].add(b)
-            joined_ids[b].add(a)
+            ids_of_joined_components[a].add(b)
+            ids_of_joined_components[b].add(a)
 
+    # Many hubs are in the same component, so the answer for a component is kept
     @cache
     def count_road_nodes_of_largest_other_component(component_id):
         seen, to_visit = {component_id}, [component_id]
         while to_visit:
-            new_ids = joined_ids[to_visit.pop()] - seen
+            new_ids = ids_of_joined_components[to_visit.pop()] - seen
             seen |= new_ids
             to_visit += new_ids
         return max(
@@ -387,7 +416,10 @@ def _check_route_length(network, case) -> str | None:
 
 
 def _check_roads_of_hubs(network, case, point=None) -> str | None:
-    # The check of the hub at `point`, or of every hub without `point`
+    # Can a trip by road leave a hub and come back? The kind `every_hub` asks it for every
+    # hub, and the kind `hubs` for the hub at `point`. A hub fails when its component of
+    # roads has less than two road nodes, or when a component as large or larger is
+    # joined to it.
     component_of_each_hub = _find_road_component_of_each_hub(
         network, case.get("travel_profile")
     )
@@ -400,12 +432,15 @@ def _check_roads_of_hubs(network, case, point=None) -> str | None:
         return "no connector to the road network"
     reported_hubs = defaultdict(list)  # by component of roads
     for hub_id in hub_ids:
-        count, count_of_other, _ = component = component_of_each_hub[hub_id]
-        if count < 2 or count <= count_of_other:
+        road_node_count, road_node_count_of_other, _ = component = (
+            component_of_each_hub[hub_id]
+        )
+        if road_node_count < 2 or road_node_count <= road_node_count_of_other:
             mode = network.node_modes[network.node_mode_ids[hub_id]]
             latitude, longitude = network.nodes[hub_id]
-            # A hub without a connector in both directions is alone in its component
-            reported_hubs[component if count else (0, 0, 0)].append(
+            # A hub without a connector in both directions is alone in its component. One
+            # line of the message gives all these hubs, so they have one key.
+            reported_hubs[component if road_node_count else (0, 0, 0)].append(
                 f"{mode} at ({latitude:.4f}, {longitude:.4f})"
             )
     if not reported_hubs:
@@ -414,14 +449,18 @@ def _check_roads_of_hubs(network, case, point=None) -> str | None:
         f"{sum(map(len, reported_hubs.values()))} of {len(hub_ids)} hubs have "
         "no round trip by road to the largest component of roads around them"
     )
-    for (count, count_of_other, _), hubs in sorted(reported_hubs.items()):
+    for (road_node_count, road_node_count_of_other, _), hubs in sorted(
+        reported_hubs.items()
+    ):
         message += (
-            f"\n- component of {count} road node(s)"
-            if count
+            f"\n- component of {road_node_count} road node(s)"
+            if road_node_count
             else "\n- no connector open in both directions"
         )
-        if count_of_other:
-            message += f", joined one way to a component of {count_of_other}"
+        if road_node_count_of_other:
+            message += (
+                f", joined one way to a component of {road_node_count_of_other}"
+            )
         message += f": {', '.join(hubs)}"
     return message
 
@@ -438,8 +477,9 @@ def _check_hub(network, case) -> str | None:
     names = network.node_modes
     for mode in case["reference"].split():
         if mode == ROAD_NODE_MODE and travel_profile:
-            # The closest road node can be closed to the travel profile, so a
-            # route to that node does not tell whether the hub has a road
+            # The code below looks for a route to the closest road node. This node can
+            # be closed to trucks while another road of the hub is open to them. So a
+            # case with a travel profile checks the roads of the hub instead.
             error = _check_roads_of_hubs(network, case, hub)
             if error:
                 return error
@@ -548,8 +588,9 @@ def load_validation_cases(
             region.
 
     Raises:
-        ValueError: An entry is neither the id of a case nor the name of a kind, or
-            the travel profile after the colon is not one of scgraph.
+        ValueError: An entry is neither the id of a case nor the name of a kind. Or the
+            name after the colon is no travel profile of scgraph, as in
+            `coverage:trucks`.
     """
     entries = validation["cases"]
     if isinstance(entries, dict):  # region -> entries
@@ -597,20 +638,27 @@ def load_validation_cases(
 def keep_cases_of_travel_profiles(
     cases: Sequence[dict], travel_profiles: Sequence[str]
 ) -> list[dict]:
-    """Return the cases that name a travel profile of a network, or no travel
-    profile. `travel_profiles` holds the travel profiles of the network. A network of
-    cars only then gets no case of a truck: the log gives the count of the cases left
-    out."""
-    left_out = {case.get("travel_profile") for case in cases}
-    left_out -= {None, *travel_profiles}
+    """Return the cases that a network can answer. A case that names a travel profile
+    needs a network with this travel profile. Example: a network for cars only does not
+    say which roads are open to trucks, so the cases of a truck are left out. A case
+    that names no travel profile stays. The log gives the count of the cases left out.
+
+    Args:
+        cases: The cases, as `load_validation_cases` returns them.
+        travel_profiles: The names of the travel profiles of the network.
+    """
+    missing_travel_profiles = {case.get("travel_profile") for case in cases}
+    missing_travel_profiles -= {None, *travel_profiles}
     kept = [
-        case for case in cases if case.get("travel_profile") not in left_out
+        case
+        for case in cases
+        if case.get("travel_profile") not in missing_travel_profiles
     ]
-    if left_out:
+    if missing_travel_profiles:
         logger.info(
             "%d case(s) left out: the network has no travel profile %s",
             len(cases) - len(kept),
-            ", ".join(sorted(left_out)),
+            ", ".join(sorted(missing_travel_profiles)),
         )
     return kept
 
@@ -618,12 +666,20 @@ def keep_cases_of_travel_profiles(
 def _select_node_modes(
     geograph: "GeoGraph", node_modes: tuple, travel_profile: str | None
 ) -> "GeoGraph":
-    """Return the part of `geograph` with the nodes and edges of `node_modes` only.
-    Without `travel_profile`, the part has the edges of one travel profile when
-    `geograph` has two or more (see `validate_network`). With it, the part has the
-    edges of all of them, and each query names `travel_profile`: its points then snap
-    to the nodes that this travel profile may leave. Return `geograph` itself when
-    the part would hold all its nodes and edges."""
+    """Return the part of `geograph` that a group of cases needs: the nodes and the edges
+    of `node_modes`. Example: the part of a road distance has the roads only, so its
+    route cannot take a ship.
+
+    On a geograph of two travel profiles or more, the part depends on `travel_profile`:
+
+    - None: the part has the edges of one travel profile, `car` when the geograph has
+      it. The queries of the cases then name no travel profile.
+    - A name, such as `truck`: the part has the edges of every travel profile, and each
+      query names this one. So the point of a case snaps to a node that a truck may
+      leave, and not to a road that is closed to trucks.
+
+    Return `geograph` itself when the part would hold all its nodes and edges.
+    """
     names = {name for name in geograph.node_modes if name is not None}
     has_other_node_modes = bool(node_modes) and not names <= set(node_modes)
     travel_profiles = geograph.travel_profiles
@@ -655,12 +711,14 @@ def _normalize_case(case: dict) -> dict:
             f"{', '.join(RULES)}"
         )
     if kind == "every_hub":
-        known = {"id", "kind", "travel_profile", "name", "source"}
-        fields = {key for key, value in case.items() if value} - known
-        if fields:
+        known_fields = {"id", "kind", "travel_profile", "name", "source"}
+        unread_fields = {
+            field for field, value in case.items() if value
+        } - known_fields
+        if unread_fields:
             raise ValueError(
-                f"The kind every_hub reads no field {sorted(fields)}. Its "
-                f"fields are {', '.join(sorted(known))}"
+                f"The kind every_hub reads no field {sorted(unread_fields)}. Its "
+                f"fields are {', '.join(sorted(known_fields))}"
             )
     normalized = dict(case)
     for end in ("origin", "destination"):
@@ -675,10 +733,12 @@ def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
 
     When `metadata` holds a `selection`, the function filters the cases. It
     keeps a case only when its ends lie inside the bbox of the selection. A case
-    without ends checks the whole network, so a selection with a bbox omits it, and
-    the log names it. The function also checks that the node modes of the case are
-    in `node_modes`. A kind without node modes searches on every node mode, so it
-    stays only when the selection kept every node mode.
+    without ends, such as `every_hub`, checks the whole network. A bbox can cut the road
+    between a hub and the rest of the network. The hub would then fail, but the data has
+    no fault. So a selection with a bbox omits this case, and the log names it. The
+    function also checks that the node modes of the case are in `node_modes`. A kind
+    without node modes searches on every node mode, so it stays only when the selection
+    kept every node mode.
 
     Args:
         metadata: The header metadata of a network file or of a `GeoGraph`.
@@ -716,7 +776,7 @@ def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
         return cases
     node_modes = selection.get("node_modes")
     bbox = selection.get("bbox") or _WHOLE_GLOBE
-    left_out = []
+    ids_of_omitted_cases = []
 
     def is_selected(case):
         # A kind without node modes searches its routes on every node mode
@@ -730,7 +790,7 @@ def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
             if case.get(end) is not None
         ]
         if not points and selection.get("bbox") is not None and has_the_modes:
-            left_out.append(case["id"])
+            ids_of_omitted_cases.append(case["id"])
             return False
         is_inside_the_bbox = all(
             is_inside_bbox(*point, bbox) for point in points
@@ -738,11 +798,10 @@ def find_validation_cases_of_metadata(metadata: dict) -> list[dict]:
         return has_the_modes and is_inside_the_bbox
 
     selected = [case for case in cases if is_selected(case)]
-    if left_out:
-        # A bbox cuts roads, so it can cut a hub from them
+    if ids_of_omitted_cases:
         logger.info(
             "Not checked, because a bbox cut the network: %s",
-            ", ".join(left_out),
+            ", ".join(ids_of_omitted_cases),
         )
     return selected
 
@@ -794,31 +853,44 @@ def validate_network(
                                       the route from the hub to that network takes the
                                       connector of the hub to it. For `"air"`, the route
                                       is a direct flight to the airport of the case.
-                                      With `travel_profile`, `"road"` means that the
-                                      hub passes the rule of `every_hub`. To check
-                                      the round trip of a car, write
+                                      With a `travel_profile`, `"road"` means more: the
+                                      hub passes the rule of `every_hub`, below. To
+                                      check the round trip of a car, write
                                       `travel_profile="car"`.
-        every_hub         all         Each hub with a road connector has a round trip by
-                                      road to the largest component of roads around it.
+        every_hub         all         A trip by road can leave each hub and come back (the
+                                      rule is below).
+
+    **The kind `every_hub`.** A hub is a port, an airport or a rail terminal. A road
+    connector is an edge that joins a hub to a road. The rule checks each hub that has a
+    road connector.
 
     A component of roads is a part of the roads where a trip can go from any place to any
-    other place and come back. A hub passes the rule of `every_hub` when its component has
-    two road nodes or more, and is larger than each other component that roads join to it,
-    even in one direction. A hub on a small island passes, because no road joins the
-    island to another component. For the same reason, the rule does not find a hub on a
-    piece of roads that a missing road cuts from the rest. A hub whose connectors are all
-    closed to the travel profile fails. An example is a port that only motorways reach,
-    for a bike. A case of this kind has no `origin` and no `reference`: a field that the
-    rule does not read raises an error. In a case of another kind, a field that no
-    built-in case has, such as a misspelt field, gives a warning.
+    other place and come back. A hub passes when its component has two road nodes or more,
+    and is larger than each other component that roads join to it, even in one direction:
+
+    | The hub | Its component of roads | Result |
+    |---|---|---|
+    | A trip can go from the hub to the main roads, and come back | The main roads | Passes |
+    | A one-way road goes from the hub to the main roads, and no road comes back | A few roads, joined to a larger component | Fails |
+    | Its connectors are all closed to the travel profile. Example: a port that only motorways reach, for a bike | No road | Fails |
+    | It is on a small island without a bridge | All the roads of the island. No road joins them to another component | Passes |
+    | A road is missing in the data, and the roads of the hub are cut from the main roads | The same as on an island | Passes: the rule does not find this fault |
+
+    A case of this kind has no `origin` and no `reference`. A field that its rule does not
+    read raises an error, because this field would have no effect. In a case of another
+    kind, a field that no built-in case has, such as the misspelt `tolerence`, gives a
+    warning.
 
     The points of a case snap to the nodes of the node modes of its kind. A road
     distance uses road nodes, and a hub uses any node. The default snapping rule
-    of a query does not apply. On a network of two travel profiles or more, a case
-    runs on the travel profile that its optional field `travel_profile` names. A
-    case without this field runs on `car` when the network has it, or on the first
-    travel profile of the network. The built-in cases of a travel profile that the
-    network does not have are not checked.
+    of a query does not apply.
+
+    A travel profile is the rules of one kind of traffic, such as `car` or `truck`: it
+    says which roads are open. On a network of two travel profiles or more, a case runs on
+    the travel profile that its optional field `travel_profile` names. A case without this
+    field runs on `car` when the network has it, or on the first travel profile of the
+    network. The built-in cases of a travel profile that the network does not have are not
+    checked.
 
     Args:
         geograph: The geograph of a built or derived network, or any `GeoGraph`
@@ -885,11 +957,15 @@ def validate_network(
         resolved_cases = list(cases)
     result = ValidationResult(total=len(resolved_cases), cases=resolved_cases)
     normalized_cases = [_normalize_case(case) for case in resolved_cases]
-    known = {name for case in _read_all_cases().values() for name in case}
-    unknown = {name for case in resolved_cases for name in case} - known
-    if unknown:
+    known_fields = {
+        field for case in _read_all_cases().values() for field in case
+    }
+    unknown_fields = {
+        field for case in resolved_cases for field in case
+    } - known_fields
+    if unknown_fields:
         warnings.warn(
-            f"No rule reads the fields {sorted(unknown)} of the cases",
+            f"No rule reads the fields {sorted(unknown_fields)} of the cases",
             stacklevel=2,
         )
 
@@ -907,8 +983,9 @@ def validate_network(
         part = None  # the previous part is released before the next selection
         part = _select_node_modes(geograph, node_modes, travel_profile or None)
         cases_on_part = list(cases_on_part)
-        # A query raises an error when no edge is open to its travel profile. Here,
-        # each case fails.
+        # A network can have the travel profile `truck` and no road that is open to
+        # trucks. A query for a truck then raises an error, and the check would stop.
+        # So the loop below makes each of these cases fail instead.
         profile_id = part._find_travel_profile_id_of_query(
             travel_profile or None
         )
@@ -938,7 +1015,8 @@ def validate_network(
                 failures.append(
                     {"id": case["id"], "kind": case["kind"], "error": reason}
                 )
-        # Coverage is judged on all the cities of a travel profile together
+        # A few cities may fail (MAX_SHARE_OF_FAILED_CITIES says why). Their count is
+        # compared with the count of all the cities of this travel profile.
         cities = sum(case["kind"] == "coverage" for case in cases_on_part)
         cities_failed = sum(
             failure["kind"] == "coverage" for failure in failures

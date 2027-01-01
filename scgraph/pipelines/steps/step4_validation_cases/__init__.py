@@ -1,7 +1,8 @@
 """
 Internal step that checks a built network against known routes of the real world.
 
-Each built-in case is one row of a CSV file in `cases/`. A file of cases with two points has the
+Each built-in case is one row of a CSV file in `cases/`. Most cases have two points, and
+compare the route between them with a reference. Their files have the
 columns `id`, `origin_lat`, `origin_lon`, `destination_lat`, `destination_lon`,
 `reference`, `source`, `tolerance` and `tolerance_reason`. `source` says where
 the reference comes from. A kind adds the columns that its rule reads:
@@ -10,18 +11,18 @@ the reference comes from. A kind adds the columns that its rule reads:
 names the travel profile that the case checks, such as `truck`. The other columns of a
 file describe the case for a reader. A row is disabled when its id starts with `#`.
 
-Most cases compare the route between two points with a reference. The row of
-`every_hub.csv` has no coordinates. It checks a property of the whole network: each hub
-with a road connector has a round trip by road to the largest component of roads around
-it.
+The row of `every_hub.csv` has no points. It checks a property of the whole network: a
+trip by road can leave each hub and come back. A hub is a port, an airport or a rail
+terminal. The docstring of `validate_network` gives the exact rule.
 
 A pipeline lists the cases for its network in `VALIDATION = {"cases": [...]}`.
 An entry of this list is one of:
 
 - the id of a case;
 - the name of a kind, which means all the cases of that kind;
-- the name of a kind, a colon and a travel profile, such as `coverage:truck`: the cases
-  of that kind that name no travel profile, for this travel profile;
+- the name of a kind, a colon and a travel profile. Example: `coverage:truck` means all
+  the cases of `coverage`, checked for a truck. It leaves out a case whose row already
+  names a travel profile;
 - a dictionary that describes a case directly.
 
 A regional pipeline gives `{"cases": {region: [...]}}`, one such list for each

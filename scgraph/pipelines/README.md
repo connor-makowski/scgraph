@@ -312,12 +312,14 @@ Then the runner moves the file into the cache. A network that fails a case does 
 cache.
 
 A case checks one **travel profile**, the rules of one kind of traffic such as `car` or `truck`.
-The cases of Denmark check `car`. The cases of `world_multimodal` also check `truck` and `bike`:
+A road can be open to cars and closed to trucks. So a network whose cases pass for a car can
+still have no route for a truck. The cases of Denmark check `car`. The cases of
+`world_multimodal` also check `truck` and `bike`:
 
 | What the cases check | Travel profiles |
 |---|---|
 | The large cities of a landmass are joined by road | `car`, `truck` |
-| Each port, airport and rail terminal with a road connector has a round trip by road to the largest component of roads that roads join to it | `car`, `truck` |
+| A trip by road can leave each port, airport and rail terminal, reach the main roads around it, and come back. A place that no edge joins to a road is not checked | `car`, `truck` |
 | Some known routes have the length that a published source or another routing engine gives | `car`, `truck`, `bike` |
 
 Where to read more: the docstring of `validate_network` in `scgraph.pipelines`.
