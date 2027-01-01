@@ -10,7 +10,7 @@ The [README](README.md), the guides of [`guides/`](guides/) and the [API Documen
 * **node mode**: the kind of place where a node is: `road`, `rail`, `sea`, `port`, `airport` or `rail_terminal`.
 * **hub**: a port, an airport or a rail terminal.
 * **class**: the category of an edge in its source, such as `motorway` or `suez`.
-* **edge mode**: the kind of transport of the edges of a class: `road`, `rail`, `sea` or `air`.
+* **edge mode**: the kind of transport of the edges of a class: `road`, `rail`, `sea` or `air`. A ferry that carries trucks has the edge mode `road`, because the truck stays the vehicle of the trip.
 
 **Words of a metric.**
 
@@ -401,6 +401,7 @@ If the search ran on a reduced graph, `run_with_reduced` replaces each contracte
 * **Points**: The `coordinate_path` is built from `nodes` and `intermediate_nodes`. The points of a route are the points of its legs, one leg after the other. A point is a tuple, which no one can change, so the route holds the tuples of its legs. The routes of `get_pareto_routes` hold one tuple for each point, also when many routes take the same road. Another format of `output_coordinate_path` makes new points for each list.
 * **Legs**: With `output_legs=True`, the geograph cuts the edges of the path where the edge mode of their class changes. Each part is a leg, with its length, its weights and its length on each class. Its `edge_mode` is the edge mode of its edges.
   * One off-graph leg comes before the first leg, and one after the last leg: their `edge_mode` is `off_graph`. The sum of the lengths of the legs is `length`, and the sum of their weights is `metric_weights`.
+  * `edge_modes` lists the edge modes of the route, each one once, in the order in which the route first takes them. The off-graph legs have no edge, so `off_graph` is not in this list.
   * `transfers` lists the transfers of the route, each with its node id and its node mode. The two nodes where an off-graph leg meets the network are not transfers.
 
 ---
