@@ -35,40 +35,47 @@ bool is_dominated(const std::vector<double>& kept_totals, const double* totals_a
     return false;
 }
 
-// Step 1 for one metric: Dijkstra's algorithm on the reversed edges, from every destination
-// node at 0. Writes the smallest total from each node to a destination, or infinity, at
-// lower_bounds[node_id * metric_count + metric_id].
-void find_lower_bounds(const std::vector<int64_t>& destination_node_ids, std::span<const double> weights,
-                       const ReversedEdges& reversed, size_t metric_count, size_t metric_id,
-                       std::vector<double>& lower_bounds) {
-    const size_t node_count = reversed.node_first_edge_ids.size() - 1;
-    std::vector<double> metric_lower_bounds(node_count, INFINITE);
-    using Entry = std::pair<double, int32_t>;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
-    for (int64_t node_id : destination_node_ids) {
-        metric_lower_bounds[node_id] = 0.0;
-        queue.emplace(0.0, (int32_t)node_id);
-    }
-    while (!queue.empty()) {
-        const auto [lower_bound, node_id] = queue.top();
-        queue.pop();
-        if (lower_bound > metric_lower_bounds[node_id]) continue;
-        for (int32_t reversed_id = reversed.node_first_edge_ids[node_id];
-             reversed_id < reversed.node_first_edge_ids[node_id + 1]; ++reversed_id) {
-            const int32_t origin_id = reversed.origin_node_ids[reversed_id];
-            const double next_lower_bound = lower_bound + weights[reversed.edge_ids[reversed_id]];
-            if (next_lower_bound < metric_lower_bounds[origin_id]) {
-                metric_lower_bounds[origin_id] = next_lower_bound;
-                queue.emplace(next_lower_bound, origin_id);
-            }
-        }
-    }
-    for (size_t node_id = 0; node_id < node_count; ++node_id) {
-        lower_bounds[node_id * metric_count + metric_id] = metric_lower_bounds[node_id];
-    }
+// Whether a path through a label of the node can end below the limits of the gap, in each metric and
+// for the weighted sum. Without this test, the search of a small gap would make the labels of the
+// whole front. `totals` and `keys` are those of the label.
+bool can_end_below_limits(const GapLimits& limits, int32_t node_id, const std::vector<double>& totals,
+                     const std::vector<double>& keys) {
+    const auto& [total_limits, coefficients, smallest_sums_to_destination] = limits;
+    return keys[0] < total_limits[0] && keys[1] < total_limits[1] &&
+           coefficients[0] * totals[0] + coefficients[1] * totals[1] + smallest_sums_to_destination[node_id] <
+               coefficients[0] * total_limits[0] + coefficients[1] * total_limits[1];
 }
 
 }  // namespace
+
+SmallestTotals find_smallest_totals(const std::vector<int64_t>& destination_node_ids, std::span<const double> weights,
+                                    const ReversedEdges& reversed) {
+    const size_t node_count = reversed.node_first_edge_ids.size() - 1;
+    std::vector<double> totals(node_count, INFINITE);
+    std::vector<int32_t> next_edge_ids(node_count, -1);
+    using Entry = std::pair<double, int32_t>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+    for (int64_t node_id : destination_node_ids) {
+        totals[node_id] = 0.0;
+        queue.emplace(0.0, (int32_t)node_id);
+    }
+    while (!queue.empty()) {
+        const auto [total, node_id] = queue.top();
+        queue.pop();
+        if (total > totals[node_id]) continue;
+        for (int32_t reversed_id = reversed.node_first_edge_ids[node_id];
+             reversed_id < reversed.node_first_edge_ids[node_id + 1]; ++reversed_id) {
+            const int32_t origin_id = reversed.origin_node_ids[reversed_id];
+            const double next_total = total + weights[reversed.edge_ids[reversed_id]];
+            if (next_total < totals[origin_id]) {
+                totals[origin_id] = next_total;
+                next_edge_ids[origin_id] = reversed.edge_ids[reversed_id];
+                queue.emplace(next_total, origin_id);
+            }
+        }
+    }
+    return {std::move(totals), std::move(next_edge_ids)};
+}
 
 std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
                                                              std::span<const int32_t> edge_destination_node_ids,
@@ -76,7 +83,9 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
                                                              const std::vector<int64_t>& origin_node_ids,
                                                              const std::vector<int64_t>& destination_node_ids,
                                                              int64_t max_paths, double dominance_tolerance,
-                                                             int64_t max_search_labels) {
+                                                             int64_t max_search_labels,
+                                                             const std::function<void()>& raise_if_interrupted,
+                                                             const GapLimits* limits) {
     const int64_t node_count = (int64_t)node_first_edge_ids.size() - 1;
     const size_t edge_count = edge_destination_node_ids.size();
     const size_t metric_count = weights_of_metrics.size();
@@ -86,8 +95,12 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
     const ReversedEdges reversed = reverse_edges(node_first_edge_ids, edge_destination_node_ids);
     std::vector<double> lower_bounds(node_count * metric_count);
     for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
-        find_lower_bounds(destination_node_ids, weights_of_metrics[metric_id], reversed, metric_count, metric_id,
-                          lower_bounds);
+        raise_if_interrupted();
+        const std::vector<double> metric_lower_bounds =
+            find_smallest_totals(destination_node_ids, weights_of_metrics[metric_id], reversed).totals;
+        for (int64_t node_id = 0; node_id < node_count; ++node_id) {
+            lower_bounds[node_id * metric_count + metric_id] = metric_lower_bounds[node_id];
+        }
     }
     // The weights of each edge together, one for each metric
     std::vector<double> edge_weights(edge_count * metric_count);
@@ -204,7 +217,8 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
     std::vector<double> totals(metric_count), keys(metric_count), next_totals(metric_count), next_keys(metric_count);
     std::vector<double> path_totals(metric_count), next_path_totals(metric_count);
     double first_key_at_stop = INFINITE;
-    while (!queue.empty()) {
+    for (size_t taken_label_count = 1; !queue.empty(); ++taken_label_count) {
+        if (taken_label_count % 1024 == 0) raise_if_interrupted();
         const auto [first_key, label_id] = queue.top();
         // The stop of step 5, between two labels: every pending label is in the queue
         if (max_search_labels > 0 && (int64_t)label_node_ids.size() > max_search_labels) {
@@ -254,8 +268,10 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
                 next_keys[metric_id] = next_totals[metric_id] + lower_bounds[next_node_id * metric_count + metric_id];
                 is_open = is_open && next_keys[metric_id] != INFINITE;
             }
-            // A closed edge, or a node from which no path reaches a destination
-            if (!is_open) continue;
+            // A closed edge, a node from which no path reaches a destination, or a label that no
+            // path of the gap can continue
+            if (!is_open || (limits != nullptr && !can_end_below_limits(*limits, next_node_id, next_totals, next_keys)))
+                continue;
             if (is_dominated_at_node(next_node_id, &next_totals[1])) continue;
             if (is_dominated(found_totals, &next_keys[1], metric_count - 1, tolerance_factor)) continue;
             int64_t next_predecessor_id = label_id;

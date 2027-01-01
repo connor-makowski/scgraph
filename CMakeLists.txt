@@ -51,6 +51,7 @@ nanobind_add_module(
     scgraph/cpp/src/edge_selection.cpp
     scgraph/cpp/src/metric_weights.cpp
     scgraph/cpp/src/pareto_paths.cpp
+    scgraph/cpp/src/pareto_gaps.cpp
     scgraph/cpp/src/kept_node_graph.cpp
 )
 # No fused multiply-add (ARM compilers fuse by default), so that the comparison of the
@@ -59,7 +60,7 @@ nanobind_add_module(
 # likewise for the kernels of the pipelines, of the metrics and of the Pareto paths, and for
 # the great-circle heuristic of A* in graph.cpp, which must round as their Python twins
 if(NOT MSVC)
-    set_source_files_properties(scgraph/cpp/src/graph.cpp scgraph/cpp/src/snap_index.cpp scgraph/cpp/bindings/pipelines_bindings.cpp scgraph/cpp/src/metric_weights.cpp scgraph/cpp/src/pareto_paths.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+    set_source_files_properties(scgraph/cpp/src/graph.cpp scgraph/cpp/src/snap_index.cpp scgraph/cpp/bindings/pipelines_bindings.cpp scgraph/cpp/src/metric_weights.cpp scgraph/cpp/src/pareto_paths.cpp scgraph/cpp/src/pareto_gaps.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
 install(TARGETS cpp DESTINATION scgraph)
 

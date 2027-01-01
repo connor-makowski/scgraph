@@ -11,6 +11,8 @@
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/unique_ptr.h>
 #include <nanobind/stl/vector.h>
+#include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -24,11 +26,28 @@
 #include "../src/edge_selection.hpp"
 #include "../src/kept_node_graph.hpp"
 #include "../src/metric_weights.hpp"
-#include "../src/pareto_paths.hpp"
+#include "../src/pareto_gaps.hpp"
 #include "../src/reversed_shapes.hpp"
 #include "ndarray_types.hpp"
 
 namespace nb = nanobind;
+
+// Returns the function raise_if_interrupted that a search of Pareto paths calls from time to time.
+// Such a search can take minutes, and Python does not see Ctrl+C while C++ code runs. So this
+// function asks Python, with PyErr_CheckSignals, whether the user pressed Ctrl+C. If so, it throws
+// the KeyboardInterrupt of Python, and the search stops.
+// The search runs without the GIL, the lock of Python, so that other threads of Python can run. The
+// function needs this lock to ask Python. The search calls it very often, so it takes the lock ten
+// times a second at most.
+static std::function<void()> make_raise_if_interrupted() {
+    using clock = std::chrono::steady_clock;
+    return [last_check = clock::now()]() mutable {
+        if (clock::now() - last_check < std::chrono::milliseconds(100)) return;
+        nb::gil_scoped_acquire gil;
+        if (PyErr_CheckSignals() != 0) throw nb::python_error();
+        last_check = clock::now();
+    };
+}
 
 // Returns a new Python tuple (latitude, longitude): a point is immutable, so a route, its
 // legs and the other routes of a result can share it.
@@ -246,7 +265,7 @@ void bind_geograph(nb::module_& m) {
        "metric; explained in scgraph/cpp/src/metric_weights.hpp, same result as "
        "scgraph.metrics.metric_weights.compute_weighted_sum");
 
-    m.def("find_pareto_paths", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
+    m.def("find_pareto_paths_gap_by_gap", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                   std::vector<DoubleArray> weights_of_metrics, std::vector<int64_t> origin_node_ids,
                                   std::vector<int64_t> destination_node_ids, int64_t max_paths, double dominance_tolerance,
                                   int64_t max_search_labels) {
@@ -254,15 +273,16 @@ void bind_geograph(nb::module_& m) {
         for (const auto& metric : weights_of_metrics) weights.emplace_back(metric.data(), metric.shape(0));
         // The search reads the arrays only: other Python threads may run
         nb::gil_scoped_release release;
-        return find_pareto_paths({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
-                                 {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, weights,
-                                 origin_node_ids, destination_node_ids, max_paths, dominance_tolerance, max_search_labels);
+        return find_pareto_paths_gap_by_gap({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
+                                            {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, weights,
+                                            origin_node_ids, destination_node_ids, max_paths, dominance_tolerance,
+                                            max_search_labels, make_raise_if_interrupted());
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
        nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"), nb::arg("dominance_tolerance"),
        nb::arg("max_search_labels"),
        "Every Pareto path between two sets of nodes, as a list of (node ids, edge ids), and the first key "
        "of the next label when the search stopped at max_search_labels (else infinity); explained in "
-       "scgraph/cpp/src/pareto_paths.hpp, same result as scgraph.search.pareto_paths.find_pareto_paths");
+       "scgraph/cpp/src/pareto_gaps.hpp, same result as scgraph.search.pareto_gaps.find_pareto_paths_gap_by_gap");
 
     m.def("build_kept_node_graph", [](const GraphReduction& reduction) {
         auto [kept_node_ids, node_first_edge_ids, edge_destination_node_ids, edge_reduction_edge_ids] =
@@ -297,7 +317,8 @@ void bind_geograph(nb::module_& m) {
         // The search reads the arrays only: other Python threads may run
         nb::gil_scoped_release release;
         return find_pareto_paths_on_reduction(graph, reduction, weights, inverse_weights, network, origin_node_ids,
-                                              destination_node_ids, max_paths, dominance_tolerance, max_search_labels);
+                                              destination_node_ids, max_paths, dominance_tolerance, max_search_labels,
+                                              make_raise_if_interrupted());
     }, nb::arg("kept_node_graph"), nb::arg("reduction"), nb::arg("weights_of_metrics"), nb::arg("inverse_weights_of_metrics"),
        nb::arg("network_edges"), nb::arg("network_weights_of_metrics"),
        nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"),

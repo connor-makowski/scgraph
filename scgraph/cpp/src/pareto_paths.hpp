@@ -1,11 +1,16 @@
 #pragma once
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <utility>
 #include <vector>
 
+struct ReversedEdges;  // csr_graph.hpp
+
 // find_pareto_paths finds every best trade-off between two places of a network, for two
-// metrics or more: hours and euros, for example. GeoGraph.get_pareto_routes calls it.
+// metrics or more: hours and euros, for example. GeoGraph.get_pareto_routes calls it, through
+// find_pareto_paths_gap_by_gap (pareto_gaps.hpp).
 //
 // WHAT IT ANSWERS
 //   The "total" of a path in a metric is its weight in this metric: the sum of the
@@ -316,6 +321,8 @@
 //   checks the limit before it takes a label. Then this label adds a new label for each
 //   edge of its node. So the count of labels can pass the limit by the edge count of one
 //   node.
+//   A search that stops misses paths. With two metrics and a tolerance above 0,
+//   find_pareto_paths_gap_by_gap (pareto_gaps.hpp) finds them with several smaller searches.
 //
 // THE SOURCES
 //   The search is the label-setting algorithm of E. Q. V. Martins, "On a multicriteria
@@ -341,16 +348,52 @@
 // edges can join the same two nodes: the edge ids say which one the path takes.
 using ParetoPath = std::pair<std::vector<int32_t>, std::vector<int32_t>>;
 
+// A "gap" is a small piece of the front, such as the paths with less than 9 hours and less than 9
+// euros (pareto_gaps.hpp). GapLimits tells a search to look for the paths of one gap only. A path of
+// the gap has a total below total_limits in each of the two metrics. Its "weighted sum",
+// coefficients[0] * first total + coefficients[1] * second total, is below the weighted sum of the
+// two limits. smallest_sums_to_destination holds, by node id, the smallest weighted sum of a path
+// from this node to a destination node.
+struct GapLimits {
+    std::array<double, 2> total_limits, coefficients;
+    std::span<const double> smallest_sums_to_destination;
+};
+
 // Returns the Pareto paths found, and first_key_at_stop: the first key of the next label
 // when the search stopped at max_search_labels, or infinity when it did not stop there.
 // max_paths is the largest count of paths to return, and the search stops when it has
 // made more than max_search_labels labels; 0 means no limit for each. The caller gives two
 // metrics or more, one weight of each metric for each edge, and origin and destination nodes
 // of the graph, and checks max_paths, dominance_tolerance and max_search_labels.
+// With `limits`, the search looks only for the paths of one gap. It does not create a label when
+// no path through this label can be in the gap. The query then has two metrics.
+// A search can take minutes, and a user must be able to stop it with Ctrl+C. So the search calls
+// raise_if_interrupted from time to time, on its own thread. This function throws an exception to
+// stop the search, and the paths found are then lost. A caller that never stops a search gives [] {}.
 std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
                                                              std::span<const int32_t> edge_destination_node_ids,
                                                              const std::vector<std::span<const double>>& weights_of_metrics,
                                                              const std::vector<int64_t>& origin_node_ids,
                                                              const std::vector<int64_t>& destination_node_ids,
                                                              int64_t max_paths, double dominance_tolerance,
-                                                             int64_t max_search_labels);
+                                                             int64_t max_search_labels,
+                                                             const std::function<void()>& raise_if_interrupted,
+                                                             const GapLimits* limits = nullptr);
+
+// The best way from each node to a destination node, in one metric. Both arrays are by node id.
+// `totals` holds the smallest total of a path from the node to a destination node, or infinity when
+// there is no path. next_edge_ids holds the edge that this path takes at the node. It is -1 at a
+// destination node, and at a node without a path. To read the whole path, follow the edges from node
+// to node until -1.
+struct SmallestTotals {
+    std::vector<double> totals;
+    std::vector<int32_t> next_edge_ids;
+};
+
+// Runs Dijkstra's algorithm on the reversed edges, from every destination node at 0. `weights`
+// holds the weight of each edge, by edge id.
+// The same function also gives the smallest total from an origin node to each node. For this, give
+// the origin nodes in place of the destination nodes, and the edges in their own direction in place
+// of the reversed ones.
+SmallestTotals find_smallest_totals(const std::vector<int64_t>& destination_node_ids, std::span<const double> weights,
+                                    const ReversedEdges& reversed);

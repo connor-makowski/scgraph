@@ -27,7 +27,7 @@ import warnings
 import types
 from array import array
 from functools import partial, reduce
-from operator import add, itemgetter, le
+from operator import add, le
 from decimal import ROUND_FLOOR, Context
 from math import cos, inf, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
@@ -52,10 +52,13 @@ from scgraph.network_model.turn_restrictions import (
 )
 
 try:
-    from scgraph.cpp import find_pareto_paths, find_pareto_paths_on_reduction
+    from scgraph.cpp import (
+        find_pareto_paths_gap_by_gap,
+        find_pareto_paths_on_reduction,
+    )
 except ImportError:
-    from scgraph.search.pareto_paths import find_pareto_paths
     from scgraph.search.kept_node_graph import find_pareto_paths_on_reduction
+    from scgraph.search.pareto_gaps import find_pareto_paths_gap_by_gap
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.search.graph_backend import Graph
@@ -1512,7 +1515,8 @@ class GeoGraphRouting:
             - On a network of roads and of other edge modes, each road node keeps the routes of many combinations of edge modes.
               A label is a route from the origin to one node that the search keeps.
               The count of labels grows with the length of the route.
-              When the search reaches `max_search_labels`, it returns the Pareto routes that it found so far, and warns.
+              The argument `max_search_labels` limits this count, and its description tells what happens at the limit.
+              Ctrl+C stops the search with a KeyboardInterrupt, and the routes found are lost.
               A loaded network is already reduced, because its loader reduces it.
               A network loaded without the node mode `road` makes fewer labels
             - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto routes, with fewer labels.
@@ -1526,7 +1530,7 @@ class GeoGraphRouting:
               A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
             - A reduction that does not store its routes to the boundary (`routes_to_the_boundary` of `create_reduction()`) makes the search walk the chain of each reduced end.
               The search then makes more labels than on a reduction with stored routes, so `max_search_labels` can stop it with fewer routes
-            - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
+            - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*. `scgraph/cpp/src/pareto_gaps.hpp` explains how the call goes on after `max_search_labels`
 
         Required Arguments:
 
@@ -1546,6 +1550,7 @@ class GeoGraphRouting:
         - `max_routes`
             - Type: int | None
             - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them. With a `dominance_tolerance` above 0, one returned route can take the place of several of these routes, so the result can hold fewer routes
+            - Note: These routes are often small variants of the fastest route. To get a few routes that differ more, from the fastest to the cheapest, give a larger `dominance_tolerance` and no `max_routes`
             - Default: None (every Pareto route)
         - `dominance_tolerance`
             - Type: float
@@ -1554,12 +1559,18 @@ class GeoGraphRouting:
             - Note: EG: With 0.01, the first route can have up to 1 % more hours than the fastest route
             - Note: With a value above 0, a returned route is not always a Pareto route.
               EG: With 0.01, a network has a route of 100 hours and 150 euros. The result can hold a route of 100.5 hours and 149 euros in its place. It can also hold a route of 100.4 hours and 200 euros, which the route of 100 hours and 150 euros dominates
+            - Note: The value is a fraction, not a percentage: 0.05 is 5 %. A value of 1 or more gives a warning, because 1 is 100 %
         - `max_search_labels`
             - Type: int | None
-            - What: The count of labels at which the search stops, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric
-            - Default: 30,000,000. None sets no limit
-            - Note: A search that stops returns the Pareto routes that it found, and warns. These routes are every Pareto route below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a route raises a MemoryError
+            - What: The largest count of labels that one search makes, 1 or more. It limits the memory of the call. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric.
+              A search that reaches this count stops. The call then goes on if it has two metrics, a `dominance_tolerance` above 0 and no `max_routes`. It divides the rest of the Pareto front into parts, and makes one search for each part, with the same limit.
+              Any other call ends there, with the routes found
+            - Default: 30,000,000. None sets no limit: one search then finds the whole front
+            - Note: This argument does not limit the time. A trip between continents can take minutes with a `dominance_tolerance` of 0.01, and much more time with a much smaller value
+            - Note: A call that ends before the front is complete returns the routes found, and warns. The warning gives a weight in the first metric of `metrics`. Below this weight, the front is complete. Above it, routes can be missing. When the call stops before it finds a route, it raises a MemoryError.
+              A call that goes on can also end in this way, when a search reaches the limit in a part that is too small to divide
             - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
+            - Note: With three metrics or more, the time of a search grows with the square of the count of labels. Give a `dominance_tolerance`, such as 0.01, or a limit of about one million labels
         - `output_length_units`
             - Type: str
             - What: The units of `length`, as in `get_route`
@@ -1600,7 +1611,7 @@ class GeoGraphRouting:
         - `TypeError`: `metrics` or `travel_profiles` is a string: give a list of names
         - `ValueError`: An argument is wrong. The message names it
         - `PathNotFoundError`: No route joins the two points with edges that are open in every metric of `metrics`
-        - `MemoryError`: The search made more than `max_search_labels` labels before it found a route
+        - `MemoryError`: The search made more than `max_search_labels` labels before it found a route. With two metrics, a `dominance_tolerance` above 0 and no `max_routes`, the call goes on after this limit and does not raise this error
         """
         max_routes, max_search_labels = self._check_pareto_arguments(
             metrics, max_routes, dominance_tolerance, max_search_labels
@@ -1663,9 +1674,9 @@ class GeoGraphRouting:
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels or 0,
             )
-            # The search stopped at max_search_labels: the paths found are the
-            # Pareto paths whose weight in the first metric is below
-            # first_key_at_stop
+            # The search stopped at max_search_labels. first_key_at_stop is a weight in
+            # the first metric, such as 79 hours. Below it, the front is complete.
+            # Above it, routes can be missing
             if first_key_at_stop < inf:
                 advice = (
                     "give a larger max_search_labels, or load the network with "
@@ -1714,10 +1725,21 @@ class GeoGraphRouting:
                 warnings.warn(
                     "The search stopped at max_search_labels="
                     f"{max_search_labels} labels. The result holds "
-                    f"{len(paths)} route(s): every Pareto route whose weight "
+                    f"{len(paths)} route(s). The Pareto front is complete where the weight "
                     f"in {metrics[0]!r} is below {bound_text}. Routes above it "
-                    f"may be missing. For every Pareto route, {advice} For the "
-                    "first Pareto routes only, give max_routes.",
+                    "may be missing."
+                    + (
+                        # This call already went on after the limit, and then
+                        # stopped in a part that is too small to divide
+                        ""
+                        if len(metrics) == 2
+                        and dominance_tolerance > 0
+                        and max_routes is None
+                        else " With two metrics, dominance_tolerance=0.01 and "
+                        "no max_routes, the search goes on beyond this limit, "
+                        "and returns a route within 1 % of each Pareto route."
+                    )
+                    + f" To find the missing routes, {advice}",
                     stacklevel=2,
                 )
             if not paths:
@@ -1728,16 +1750,22 @@ class GeoGraphRouting:
                     "and `snap_to_node_modes`, which names the node modes that "
                     "the points snap to."
                 )
+            # A search that stopped has already warned, with its own advice
             if (
                 max_routes is None
+                and first_key_at_stop == inf
                 and len(paths) > _MAX_ROUTE_COUNT_WITHOUT_WARNING
             ):
                 warnings.warn(
-                    f"get_pareto_routes returned {len(paths)} routes. Give "
-                    "max_routes to keep the routes with the smallest weights "
-                    f"in {metrics[0]!r}. Or give dominance_tolerance to leave "
-                    "out a route that is close to a returned route in every "
-                    "metric.",
+                    f"get_pareto_routes returned {len(paths)} routes. To get a few "
+                    "routes that differ more from each other, give "
+                    + (
+                        "a larger dominance_tolerance"
+                        if dominance_tolerance > 0
+                        else "dominance_tolerance, such as 0.05 for 5 %"
+                    )
+                    + ". To get only the routes with the smallest weights in "
+                    f"{metrics[0]!r} only, give max_routes.",
                     stacklevel=2,
                 )
         routes = []
@@ -1814,7 +1842,7 @@ class GeoGraphRouting:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
             )
-            found_paths, first_key_at_stop = find_pareto_paths(
+            found_paths, first_key_at_stop = find_pareto_paths_gap_by_gap(
                 node_first_edge_ids,
                 edge_destination_node_ids,
                 metric_weights,
@@ -1864,20 +1892,27 @@ class GeoGraphRouting:
             )
             for _, edge_ids in found_paths
         ]
-        kept_paths = [
-            (path_weights, path)
-            for path_id, (path, path_weights) in enumerate(
-                zip(found_paths, weights_of_paths)
+        # Read the paths in the order of their weights, such as their hours. Only a path
+        # read before can then dominate the present one. So each path is compared with
+        # the kept paths only. With two metrics, such as hours and euros, the last kept
+        # path has the fewest euros of the kept paths, so it is enough to compare with
+        # this one.
+        kept_path_ids = []
+        for path_id in sorted(
+            range(len(found_paths)), key=weights_of_paths.__getitem__
+        ):
+            path_weights = weights_of_paths[path_id]
+            kept_path_ids_to_compare = (
+                kept_path_ids[-1:] if len(metrics) == 2 else kept_path_ids
             )
             if not any(
-                other_id != path_id
-                and all(map(le, other_path_weights, path_weights))
-                and (other_path_weights != path_weights or other_id < path_id)
-                for other_id, other_path_weights in enumerate(weights_of_paths)
-            )
-        ]
-        kept_paths.sort(key=itemgetter(0))
-        return [path for _, path in kept_paths], first_key_at_stop
+                all(map(le, weights_of_paths[kept_id], path_weights))
+                for kept_id in kept_path_ids_to_compare
+            ):
+                kept_path_ids.append(path_id)
+        return [
+            found_paths[path_id] for path_id in kept_path_ids
+        ], first_key_at_stop
 
     def _check_pareto_arguments(
         self,
@@ -1886,7 +1921,8 @@ class GeoGraphRouting:
         dominance_tolerance: float,
         max_search_labels: int | None,
     ) -> tuple[int | None, int | None]:
-        """Raise the error that names a wrong argument of `get_pareto_routes`."""
+        """Raise the error that names a wrong argument of `get_pareto_routes`, and
+        warn of a `dominance_tolerance` that looks like a percentage."""
         check_is_not_string(metrics, "metrics")
         if len(metrics) < 2 or len(set(metrics)) != len(metrics):
             raise ValueError(
@@ -1930,6 +1966,13 @@ class GeoGraphRouting:
             raise ValueError(
                 "dominance_tolerance must be a finite number of 0 or more: "
                 f"got {dominance_tolerance!r}"
+            )
+        if dominance_tolerance >= 1:
+            warnings.warn(
+                f"dominance_tolerance={dominance_tolerance} is "
+                f"{dominance_tolerance:.0%}: the value is a fraction. For "
+                f"{dominance_tolerance:g} %, give {dominance_tolerance / 100:g}",
+                stacklevel=3,
             )
         return normalized_limits[0], normalized_limits[1]
 

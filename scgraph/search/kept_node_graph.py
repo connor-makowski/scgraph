@@ -23,7 +23,7 @@ from bisect import bisect_left
 from itertools import repeat
 
 from scgraph.search.graph_reduction import list_hidden_nodes
-from scgraph.search.pareto_paths import find_pareto_paths
+from scgraph.search.pareto_gaps import find_pareto_paths_gap_by_gap
 
 
 def build_kept_node_graph(
@@ -122,11 +122,12 @@ def find_pareto_paths_on_reduction(
         destination_node_ids: The nodes of the network where a path may end.
         max_paths: `find_pareto_paths` describes this argument.
         dominance_tolerance: `find_pareto_paths` describes this argument.
-        max_search_labels: `find_pareto_paths` describes this argument.
+        max_search_labels: `find_pareto_paths_gap_by_gap` describes this argument.
 
     Returns:
-        The paths and `first_key_at_stop`, as `find_pareto_paths` returns them.
-        Each path is a list of node ids of the network.
+        The paths and `first_key_at_stop`, as `find_pareto_paths_gap_by_gap`
+        returns them. Each path is a list of node ids of the network. It has no
+        edge ids.
 
     The ends of a query are its origin nodes and its destination nodes. The
     caller gives the ends as nodes of the network. It checks that no origin
@@ -295,7 +296,7 @@ def find_pareto_paths_on_reduction(
             append_added_edges(node_id)
 
     # 3. The search
-    paths, first_key_at_stop = find_pareto_paths(
+    paths, first_key_at_stop = find_pareto_paths_gap_by_gap(
         node_first_edge_ids,
         edge_destination_node_ids,
         query_weights,
