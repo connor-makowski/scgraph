@@ -22,13 +22,33 @@ This version differs in two ways:
   stores the totals in the label arrays.
 - With two metrics, the C++ version keeps one second total for each node. This version
   keeps the list of the second totals of each node, and reads its last item.
+
+With a `dominance_tolerance` above 0, the search also merges the labels of one node that
+have nearly the same totals. The part THE TOLERANCE of `pareto_paths.hpp` explains why no
+good path is lost. Here is its example, with a tolerance of 0.1. Two roads, X and Y, join
+node 0 to node 1, and the search needs only one label at node 1:
+
+| label at node 1           | hours | euros | its path             |
+|---------------------------|-------|-------|----------------------|
+| the label of X, pending   | 10    | 23    | X                    |
+| the new label of Y        | 11    | 20    | Y                    |
+| the label that stays      | 10    | 20    | Y, with (11, 20)     |
+
+1. The "merged totals" are the smaller total in each metric: 10 hours and 20 euros.
+2. A path can stand for both labels when each of its totals is at most 1.1 times the
+   merged total. The limits are 11 hours and 22 euros. X has 23 euros, which is too much.
+   Y has 11 hours and 20 euros.
+3. So one label stays, with two rows of totals: the merged totals, and the totals of Y.
+   The merged totals order the queue, and they remember the 10 hours of X. The next merge
+   compares a path with these 10 hours, so several errors of 10 % do not add up.
 """
 
 from array import array
+from collections import defaultdict
 from heapq import heapify, heappop, heappush
 from itertools import accumulate, repeat
 from math import inf
-from operator import le
+from operator import add, le
 
 
 def find_pareto_paths(
@@ -58,9 +78,8 @@ def find_pareto_paths(
         destination_node_ids: The nodes where a path may end.
         max_paths: The largest count of paths to return, 0 for no limit. The
             search then stops at the paths with the smallest totals.
-        dominance_tolerance: A path is not returned when a returned path has,
-            in every metric, a total at most `1 + dominance_tolerance` times its
-            own.
+        dominance_tolerance: Each Pareto path has a returned path whose total,
+            in every metric, is at most `1 + dominance_tolerance` times its own.
         max_search_labels: The search stops before it takes its next label when
             it has made more than `max_search_labels` labels, 0 for no limit. A
             label is a path from an origin node to one node.
@@ -112,6 +131,15 @@ def find_pareto_paths(
     # 2. One label at each origin node, with zero totals
     label_node_ids, label_predecessor_ids = array("i"), array("i")
     label_edge_ids = array("i")
+    # With a tolerance above 0, two labels of one node with nearly the same
+    # totals merge into one. This dict holds the labels that a new label can
+    # merge with: the pending labels that no other label replaced. They are in
+    # the dict by node id, then by label id. Each label is a tuple of four parts:
+    # its merged totals, the totals of its path, the id of its predecessor and
+    # the id of its last edge
+    tolerance_factor = 1.0 + dominance_tolerance
+    merges_close_labels = tolerance_factor > 1.0
+    mergeable_labels = defaultdict(dict)
     zero_totals = (0.0,) * len(weights_of_metrics)
     queue = []
     for node_id in origin_node_ids:
@@ -120,6 +148,8 @@ def find_pareto_paths(
         )
         if inf not in key:
             queue.append((key, len(label_node_ids), zero_totals))
+            parts_of_label = (zero_totals, zero_totals, -1, -1)
+            mergeable_labels[node_id][len(label_node_ids)] = parts_of_label
             label_node_ids.append(node_id)
             label_predecessor_ids.append(-1)
             label_edge_ids.append(-1)
@@ -129,10 +159,11 @@ def find_pareto_paths(
     is_destination = bytearray(node_count)
     for node_id in destination_node_ids:
         is_destination[node_id] = 1
-    tolerance_factor = 1.0 + dominance_tolerance
     # The last totals of the permanent labels of each node, by node id
     permanent_totals = {}
-    found_label_ids, found_totals, paths = [], [], []
+    # For each path found, the pair (totals of the path, id of its label), and
+    # the same totals without the first one
+    labels_of_found_paths, found_totals = [], []
     first_key_at_stop = inf
     while queue:
         # The stop of step 5, between two labels: every pending label is in the
@@ -142,6 +173,12 @@ def find_pareto_paths(
             break
         key, label_id, totals = heappop(queue)
         node_id = label_node_ids[label_id]
+        path_totals = totals
+        if merges_close_labels:
+            parts_of_label = mergeable_labels[node_id].pop(label_id, None)
+            if parts_of_label is None:  # Another label replaced this one
+                continue
+            path_totals = parts_of_label[1]
         node_totals = permanent_totals.get(node_id)
         if node_totals and _is_dominated(node_totals, totals[1:], 1.0):
             continue
@@ -151,30 +188,31 @@ def find_pareto_paths(
             continue
         permanent_totals.setdefault(node_id, []).append(totals[1:])
         if is_destination[node_id]:
-            found_label_ids.append(label_id)
-            found_totals.append(totals[1:])
-            paths.append(([], []))
-            if len(paths) == max_paths:
+            if merges_close_labels:
+                # The queue compares the merged totals, and not the totals of
+                # the paths. So the path of this label can dominate a path found
+                # before it
+                labels_of_found_paths = [
+                    found_path
+                    for found_path in labels_of_found_paths
+                    if not all(map(le, path_totals, found_path[0]))
+                ]
+            labels_of_found_paths.append((path_totals, label_id))
+            found_totals.append(path_totals[1:])
+            if len(labels_of_found_paths) == max_paths:
                 break
             continue
         for edge_id in range(
             node_first_edge_ids[node_id], node_first_edge_ids[node_id + 1]
         ):
             next_node_id = edge_destination_node_ids[edge_id]
-            next_totals = tuple(
-                [
-                    total + weights[edge_id]
-                    for total, weights in zip(totals, weights_of_metrics)
-                ]
-            )
-            next_key = tuple(
-                [
-                    total + lower_bounds[next_node_id]
-                    for total, lower_bounds in zip(
-                        next_totals, lower_bounds_of_metrics
-                    )
-                ]
-            )
+            edge_weights = [weights[edge_id] for weights in weights_of_metrics]
+            next_totals = tuple(map(add, totals, edge_weights))
+            next_lower_bounds = [
+                lower_bounds[next_node_id]
+                for lower_bounds in lower_bounds_of_metrics
+            ]
+            next_key = tuple(map(add, next_totals, next_lower_bounds))
             # A closed edge, or a node from which no path reaches a destination
             if inf in next_key:
                 continue
@@ -187,14 +225,30 @@ def find_pareto_paths(
                 found_totals, next_key[1:], tolerance_factor
             ):
                 continue
+            next_predecessor_id, next_edge_id = label_id, edge_id
+            if merges_close_labels:
+                next_path_totals = tuple(map(add, path_totals, edge_weights))
+                new_label = _merge_into_new_label(
+                    (next_totals, next_path_totals, label_id, edge_id),
+                    mergeable_labels[next_node_id],
+                    tolerance_factor,
+                )
+                if new_label is None:
+                    continue
+                mergeable_labels[next_node_id][len(label_node_ids)] = new_label
+                next_totals, _, next_predecessor_id, next_edge_id = new_label
+                next_key = tuple(map(add, next_totals, next_lower_bounds))
             heappush(queue, (next_key, len(label_node_ids), next_totals))
             label_node_ids.append(next_node_id)
-            label_predecessor_ids.append(label_id)
-            label_edge_ids.append(edge_id)
+            label_predecessor_ids.append(next_predecessor_id)
+            label_edge_ids.append(next_edge_id)
 
     # 6. The node ids and the edge ids of each path, from its predecessor
-    # labels
-    for label_id, (node_ids, edge_ids) in zip(found_label_ids, paths):
+    # labels. The queue returned the merged labels in the order of their merged
+    # totals, so sort them by the totals of their paths.
+    paths = []
+    for _, label_id in sorted(labels_of_found_paths):
+        node_ids, edge_ids = [], []
         while label_id != -1:
             node_ids.append(label_node_ids[label_id])
             edge_ids.append(label_edge_ids[label_id])
@@ -202,7 +256,32 @@ def find_pareto_paths(
         node_ids.reverse()
         edge_ids.pop()
         edge_ids.reverse()
+        paths.append((node_ids, edge_ids))
     return paths, first_key_at_stop
+
+
+def _merge_into_new_label(
+    new_label: tuple, labels_at_node: dict[int, tuple], tolerance_factor: float
+) -> tuple | None:
+    # Before the search creates `new_label`, merge into it each label of
+    # `labels_at_node` that is close to it, and remove this label from the dict.
+    # Each label is a tuple of four parts, as in `mergeable_labels`. Return the
+    # four parts of the label to create. Return None when the new label adds
+    # nothing: the merged totals of a label of the node are not above its own.
+    # The docstring of this file gives an example.
+    for label_id, pending_label in list(labels_at_node.items()):
+        merged_totals = tuple(map(min, new_label[0], pending_label[0]))
+        if merged_totals == pending_label[0]:
+            return None
+        highest_accepted_totals = [
+            total * tolerance_factor for total in merged_totals
+        ]
+        for _, path_totals, *predecessor_and_edge in (new_label, pending_label):
+            if all(map(le, path_totals, highest_accepted_totals)):
+                new_label = (merged_totals, path_totals, *predecessor_and_edge)
+                del labels_at_node[label_id]
+                break
+    return new_label
 
 
 def _is_dominated(

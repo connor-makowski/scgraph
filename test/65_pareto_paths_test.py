@@ -131,6 +131,36 @@ def _grid_geograph():
     }
 
 
+def _stages_geograph(stages):
+    """Return a geograph that is a line of places, and the points of its first and
+    of its last place. A "stage" joins a place to the next one. It is a list of
+    branches, and each branch has its (hours, euros). A route takes one branch of
+    each stage, and adds their weights.
+
+    Example: `[[(1, 5), (2, 3)], [(4, 1)]]` has three places, and two routes, of
+    (5, 6) and (6, 4).
+
+    Two edges of a graph cannot join the same two nodes, so each branch passes a
+    node of its own. Its first edge has its weights, and its second edge has 0.
+    """
+    hours, euros, next_node_id = {}, {}, 0
+    for branches in stages:
+        start_id, end_id = next_node_id, next_node_id + len(branches) + 1
+        for branch_id, hours_and_euros in enumerate(branches):
+            edge = (start_id, start_id + 1 + branch_id)
+            hours[edge], euros[edge] = hours_and_euros
+            hours[(edge[1], end_id)] = euros[(edge[1], end_id)] = 0
+        next_node_id = end_id
+    graph = [{} for _ in range(next_node_id + 1)]
+    for origin_id, destination_id in hours:
+        graph[origin_id][destination_id] = 1.0
+    nodes = [[0, node_id / 100] for node_id in range(len(graph))]
+    geograph = GeoGraph(graph=graph, nodes=nodes)
+    geograph.create_metric("hours", weight_per_km=1, edge_weights=hours)
+    geograph.create_metric("euros", weight_per_km=1, edge_weights=euros)
+    return geograph, nodes[0], nodes[-1]
+
+
 def _paths_and_weights(results):
     return [
         (
@@ -163,35 +193,18 @@ def test_pareto_routes_include_the_route_that_no_weighted_sum_finds(
 
 
 def test_a_result_of_more_than_1000_routes_warns_and_names_max_routes():
-    # Ten diamonds in a row. The diamond d has two branches from the node 3 * d
-    # to the node 3 * d + 3: one of (1 + 2**d) hours and 1 euro, and one of
-    # 1 hour and (1 + 2**d) euros. Each choice of ten branches has other hours,
-    # and its euros are 1053 minus its hours: the front has 2**10 routes.
-    edges = {}
-    for diamond_id in range(10):
-        first_id, weight = 3 * diamond_id, 1 + 2**diamond_id
-        for middle_id, weights in [
-            (first_id + 1, (weight, 1)),
-            (first_id + 2, (1, weight)),
-        ]:
-            edges[(first_id, middle_id)] = weights
-            edges[(middle_id, first_id + 3)] = (0.5, 0.5)
-    graph = [{} for _ in range(31)]
-    for origin_id, destination_id in edges:
-        graph[origin_id][destination_id] = 1.0
-    geograph = GeoGraph(graph=graph, nodes=[[0, id / 100] for id in range(31)])
-    for metric_id, name in enumerate(["hours", "euros"]):
-        geograph.create_metric(
-            name,
-            weight_per_km=1,
-            edge_weights={edge: w[metric_id] for edge, w in edges.items()},
-        )
+    # Ten stages of two branches give 2**10 = 1024 routes. In the stage k, one
+    # branch has 1 + 2**k hours and 1 euro, and the other one has 1 hour and
+    # 1 + 2**k euros. So no two routes have the same hours, and the hours and the
+    # euros of each route add up to 1043. A faster route always costs more, so
+    # each route is a Pareto route.
+    geograph, origin, destination = _stages_geograph(
+        [[(1 + 2**k, 1), (1, 1 + 2**k)] for k in range(10)]
+    )
 
     with pytest.warns(UserWarning, match="returned 1024 routes.*max_routes"):
         routes = geograph.get_pareto_routes(
-            {"latitude": 0, "longitude": 0},
-            {"latitude": 0, "longitude": 0.3},
-            ["hours", "euros"],
+            origin, destination, ["hours", "euros"]
         )
 
     assert len(routes) == 1024
@@ -209,7 +222,9 @@ def test_max_routes_keeps_the_routes_with_the_smallest_first_weight():
 
 
 def test_dominance_tolerance_drops_a_route_close_to_a_returned_route():
-    # A (1, 10) is at most twice B (6, 6) in hours and in euros
+    # With a tolerance of 1, a route may have twice the weights of another one.
+    # A has 1 hour and 10 euros, B has 6 hours and 6 euros. A is below 12 hours
+    # and 12 euros, so the result holds A and leaves out B
     results = _example_geograph().get_pareto_routes(
         ORIGIN,
         DESTINATION,
@@ -219,6 +234,126 @@ def test_dominance_tolerance_drops_a_route_close_to_a_returned_route():
     )
 
     assert _paths_and_weights(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
+
+
+def test_each_pareto_route_has_a_returned_route_within_dominance_tolerance():
+    # Ten routes join two places. Each one has 0.9 % more hours and 0.9 % fewer
+    # euros than the one before, so each one is within 1 % of the next one. If the
+    # search replaced the first route by the second one, then the second one by
+    # the third one, and so on, only the last route would be left. It has 8 % more
+    # hours than the first one, and this is not within 1 %.
+    # The reduction makes one edge of each route. So the ten labels wait together
+    # at the destination, where the search can merge them.
+    pareto_weights = [(100 * 1.009**k, 100 / 1.009**k) for k in range(10)]
+    geograph, origin, destination = _stages_geograph([pareto_weights])
+    geograph.create_reduction(reduction_rule="pass_through")
+
+    routes = geograph.get_pareto_routes(
+        origin, destination, ["hours", "euros"], dominance_tolerance=0.01
+    )
+
+    returned_weights = [route["metric_weights"] for route in routes]
+    for hours, euros in pareto_weights:
+        assert any(
+            returned["hours"] <= 1.01 * hours
+            and returned["euros"] <= 1.01 * euros
+            for returned in returned_weights
+        )
+
+
+def test_routes_with_dominance_tolerance_are_in_order_and_none_dominates_another():
+    # With a tolerance, the search does not find the routes in the order of their
+    # weights. In this network, it finds three routes, in this order of their
+    # (hours, euros, kg): (4, 0, 1), (3, 3, 0), (3, 1, 0). The last one dominates
+    # the second one. So the result must hold (3, 1, 0), then (4, 0, 1).
+    edges = {(0, 1): (3, 0, 0), (0, 2): (2, 0, 0), (0, 4): (2, 1, 1)}
+    edges |= {(1, 4): (0, 3, 0), (2, 1): (0, 0, 1), (2, 3): (0, 0, 0)}
+    edges |= {(2, 4): (2, 0, 1), (3, 4): (1, 1, 0)}
+    graph = [{v: 1.0 for u, v in edges if u == node_id} for node_id in range(5)]
+    geograph = GeoGraph(graph=graph, nodes=[[0, k] for k in range(5)])
+    metrics = ["hours", "euros", "kg"]
+    for metric_id, name in enumerate(metrics):
+        weights = {edge: edges[edge][metric_id] for edge in edges}
+        geograph.create_metric(name, weight_per_km=1, edge_weights=weights)
+    geograph.remove_reduction()
+
+    routes = geograph.get_pareto_routes(
+        [0, 0], [0, 4], metrics, dominance_tolerance=1
+    )
+
+    hours, euros = (
+        [route["metric_weights"][name] for route in routes]
+        for name in ("hours", "euros")
+    )
+    assert hours == sorted(set(hours)) and len(hours) > 1
+    assert euros == sorted(set(euros), reverse=True)
+
+
+@pytest.mark.filterwarnings("error")
+def test_no_route_with_dominance_tolerance_comes_back_to_a_node():
+    # The places 1 and 2 are 0.1 hour and 0.1 euro apart. The place 1 is the faster
+    # one to reach, and the place 2 the cheaper one. With a tolerance of 1 %, the
+    # search takes one for the other. It finds the path 0, 1, 2, 1, 4, 5, which goes
+    # from place 1 to place 2 and back. The returned route must not have this detour
+    hours_and_euros = {
+        (0, 1): (100, 100),
+        (0, 2): (100.5, 99.5),
+        (1, 2): (0.1, 0.1),
+        (2, 1): (0.1, 0.1),
+        (1, 3): (1, 50),
+        (1, 4): (50, 1),
+        (3, 5): (1, 1),
+        (4, 5): (1, 1),
+    }
+    geograph = GeoGraph(
+        nodes=[[0, node_id] for node_id in range(6)],
+        graph=[
+            {end: 1.0 for start, end in hours_and_euros if start == node_id}
+            for node_id in range(6)
+        ],
+    )
+    for metric_id, metric in enumerate(["hours", "euros"]):
+        geograph.create_metric(
+            metric,
+            weight_per_km=1,
+            edge_weights={
+                edge: weights[metric_id]
+                for edge, weights in hours_and_euros.items()
+            },
+        )
+    geograph.remove_reduction()
+
+    routes = geograph.get_pareto_routes(
+        [0, 0],
+        [0, 5],
+        ["hours", "euros"],
+        dominance_tolerance=0.01,
+        output_path=True,
+    )
+
+    assert [route["path"] for route in routes] == [[0, 1, 3, 5], [0, 1, 4, 5]]
+
+
+# A search that stops at the limit of labels gives a warning
+@pytest.mark.filterwarnings("error")
+def test_a_search_with_dominance_tolerance_ends_with_fewer_labels():
+    # Each stage has two branches that differ by 1.8 %: one is faster, and the other
+    # one is cheaper. The search makes 54 labels, so it ends before the limit of 100
+    # labels. It would make 151 labels if it did not merge the labels of a node.
+    geograph, origin, destination = _stages_geograph(
+        [[(2**k, 1.018 * 2**k), (1.018 * 2**k, 2**k)] for k in range(6)]
+    )
+    geograph.remove_reduction()
+
+    routes = geograph.get_pareto_routes(
+        origin,
+        destination,
+        ["hours", "euros"],
+        dominance_tolerance=0.01,
+        max_search_labels=100,
+    )
+
+    assert routes
 
 
 def test_a_route_is_not_returned_when_another_has_the_same_first_weight_and_a_smaller_second_weight():
@@ -495,7 +630,10 @@ def test_a_wrong_argument_raises_a_value_error_that_names_it(wrong_argument):
 
 
 @needs_the_cpp_extension
-def test_both_builds_return_the_same_pareto_paths(us_freeway):
+@pytest.mark.parametrize("dominance_tolerance", [0.0, 0.01])
+def test_both_builds_return_the_same_pareto_paths(
+    us_freeway, dominance_tolerance
+):
     from scgraph.cpp import find_pareto_paths as find_pareto_paths_in_cpp
 
     # Three metrics: the km, and two metrics of km times a random factor per edge
@@ -525,7 +663,7 @@ def test_both_builds_return_the_same_pareto_paths(us_freeway):
     # 0 sets no limit
     limits = {
         "max_paths": 0,
-        "dominance_tolerance": 0.0,
+        "dominance_tolerance": dominance_tolerance,
         "max_search_labels": 0,
     }
 
