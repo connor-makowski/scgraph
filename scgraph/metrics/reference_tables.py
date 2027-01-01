@@ -58,15 +58,17 @@ HOURS_PER_HUB_OF_FREIGHT_2022 = ReadOnlyDict(
 # The kg of CO2 equivalent of 1 tonne over 1 km, for `weight_per_km`. Each value is
 # the sum of two published factors: the use of the fuel, and its production.
 # Source: "Greenhouse gas reporting: conversion factors 2026", version 1.2,
-# Department for Energy Security and Net Zero (DESNZ) of the United Kingdom. Contains
-# public sector information licensed under the Open Government Licence v3.0.
+# Department for Energy Security and Net Zero (DESNZ) of the United Kingdom,
+# https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2026.
+# Contains public sector information licensed under the Open Government Licence v3.0.
 KG_CO2E_PER_TONNE_KM_DESNZ_2026 = ReadOnlyDict(
     {
         "road": 0.09634,  # 0.07835 + 0.01799: articulated truck above 33 t, mean load
         "rail": 0.03274,  # 0.02583 + 0.00691: British trains, almost all diesel
         "sea": 0.01977,  # 0.01612 + 0.00365: container ship, mean of all sizes
-        # 0.5313 + 0.13516: long flight. It omits the other effects of a plane on the
-        # climate, such as its condensation trails. With them, it is 1.03455.
+        # 0.5313 + 0.13516: long flight, rows "Freight flights, Long-haul, to/from UK,
+        # Without RF". It omits the other effects of a plane on the climate, such as its
+        # condensation trails. With them (rows "With RF"), it is 1.03455.
         "air": 0.66646,
     }
 )
