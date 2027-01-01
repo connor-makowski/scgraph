@@ -584,13 +584,15 @@ def test_the_hub_weight_is_added_to_an_edge_that_enters_or_leaves_it(network):
 
 
 def test_the_hours_of_speeds_are_the_weights_per_km_of_these_speeds(network):
-    # The weights per km of MINUTES as speeds: 2 minutes for 1 km is 30 km/h
+    # The speeds are the weights per km of MINUTES, converted: 2 minutes for 1 km is
+    # 30 km/h, and 0.25 minute is 240 km/h. So each edge has the same duration in the two
+    # metrics
     network.create_hours_metric(
         "hours",
         speed_kmh={"road": 30, "rail": 240, "sea": 30},
         class_speed_kmh={"primary": 40, "motorway": 120},
         hours_at_hub={"rail_terminal": {"rail": 0.25}},
-        max_vehicle_speed_kmh=120,  # on the roads, and not on the railway
+        max_vehicle_speed_kmh=120,  # the train at 240 km/h keeps its speed
     )
     network.create_metric(
         "minutes", **MINUTES, weight_at_hub={"rail_terminal": {"rail": 15.0}}
