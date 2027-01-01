@@ -956,6 +956,22 @@ def test_the_two_halves_of_a_split_road_have_the_limit_of_its_direction(
     assert _speed_limits(network) == trunk_road | primary_road
 
 
+# Two primary roads join the nodes 70 and 71. The road through node 72 is longer and has
+# the higher limit, so a car can be faster on it.
+def test_the_longer_of_two_roads_of_one_class_stays_when_its_limit_differs(
+    tmp_path,
+):
+    network = _load_with_speed_limits(
+        tmp_path,
+        [
+            (12, [70, 72, 71], {"highway": "primary", "maxspeed": "110"}),
+            (13, [70, 71], {"highway": "primary", "maxspeed": "30"}),
+        ],
+    )
+
+    assert set(_speed_limits(network).values()) == {30, 110}
+
+
 @pytest.fixture
 def road_ferry_road(tmp_path):
     """A road at 50 km/h between the nodes 1 and 2, a ferry at 30 km/h between 2 and
