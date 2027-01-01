@@ -1827,18 +1827,30 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
     ]
 
 
+def _copy_primary_roads_and_ferries(source, copy):
+    """Copy the primary roads, the ferries and the service ways that lead to a ferry."""
+    car = read_travel_profile_table(["car"])
+    select_roads, select_ferries, tag_keys = build_way_filter(
+        ["primary", "ferry"], car
+    )
+    select_service_ways, *_ = build_way_filter(["service"], car)
+    osm.copy_ways_with_their_nodes(
+        source,
+        copy,
+        [select_roads],
+        select_ferries,
+        select_service_ways,
+        tag_keys,
+    )
+
+
 @pytest.fixture
 def copy_of_some_ways(planet_url, tmp_path):
     """A copy of the primary roads and of the ferry of the PBF, with their nodes."""
     layout = str(tmp_path / "layout.json")
     step1_osm_sources.PLANET["download"](planet_url, layout)
-    *selects, tag_keys = build_way_filter(
-        ["primary", "ferry"], read_travel_profile_table(["car"])
-    )
     copy = str(tmp_path / "copy.osm.pbf")
-    osm.copy_ways_with_their_nodes(
-        step1_osm_sources.get_source(layout), copy, selects, tag_keys
-    )
+    _copy_primary_roads_and_ferries(step1_osm_sources.get_source(layout), copy)
     return copy
 
 
@@ -1879,6 +1891,39 @@ def test_the_copy_of_some_ways_holds_no_other_way_and_no_other_node(
     assert ids["w"] == {way_id for way_id, _, _ in ways}
     # The node 99 is missing from the file
     assert ids["n"] == {n for _, nodes, _ in ways for n in nodes} - {99}
+
+
+def test_the_copy_of_some_ways_holds_the_service_ways_from_a_ferry_to_a_road(
+    tmp_path,
+):
+    # The ferry lands at node 2, on a boarding bridge. Two service ways join the bridge to
+    # the road 5-6 of the town
+    nodes = {node_id: (0.0, node_id / 1000) for node_id in range(1, 9)}
+    ferry, bridge, road = (10, [1, 2]), (11, [2, 3]), (12, [5, 6])
+    ways_to_the_ferry = [(21, [3, 4]), (20, [4, 5])]
+    service_ways_of_the_town = [(22, [5, 7]), (23, [6, 8])]
+    tags_of_ways = [
+        ([ferry], {"route": "ferry"}),
+        ([bridge, road], {"highway": "primary"}),
+        (
+            ways_to_the_ferry + service_ways_of_the_town,
+            {"highway": "service"},
+        ),
+    ]
+    port = tmp_path / "port.osm"
+    _write_osm(
+        port,
+        nodes,
+        sorted((*way, tags) for ways, tags in tags_of_ways for way in ways),
+    )
+
+    copy = str(tmp_path / "copy.osm.pbf")
+    _copy_primary_roads_and_ferries(str(port), copy)
+
+    way_ids = [way.id for way in osmium.FileProcessor(copy, osmium.osm.WAY)]
+    node_ids = [node.id for node in osmium.FileProcessor(copy, osmium.osm.NODE)]
+    assert way_ids == [10, 11, 12, 20, 21]
+    assert node_ids == [1, 2, 3, 4, 5, 6]
 
 
 # Each case writes a file of the mirror: a new ETag makes the PBF a new file,

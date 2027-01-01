@@ -7,13 +7,16 @@ streets, and built box by box.
 - Roads. A way of `ALL_ROADS` or `BIKE_AND_FOOT_WAYS` (`scgraph.sources.osm.classes`) is in
   the network when the rules of a car, a truck or a bike open it. A way for persons on foot
   alone is left out.
-- Service ways and tracks (`service`, `track`) are left out. An address on a private drive or
-  in a car park joins the closest street: the last metres of a delivery are the straight line
-  that a query adds between a point and its node.
-- Ferries. Some ferries land on a quay that only service ways join to the town. Such a ferry
-  does not reach the streets of the town. Example: the ferry from Geelong to Devonport, so
-  Tasmania has no route to the rest of Australia. Up to 258 quays of the world are in this case
-  for a car. Some of them are on a small island, where the ferry goes no farther.
+- Service ways and tracks (`service`, `track`) are left out, except the ways to the ferries. An
+  address on a private drive or in a car park joins the closest street: the last metres of a
+  delivery are the straight line that a query adds between a point and its node.
+- Ways to the ferries. Some ferries land on a quay that only service ways join to the town.
+  The network keeps the service ways that lead from a ferry to the first street. Example: the
+  ferry from Geelong lands in Devonport on such a quay. Without these ways, Tasmania has no
+  route to the rest of Australia.
+- A quay stays cut from the town when this first street is itself cut from the others. In the
+  areas around 4,337 quays, service ways could join 187 quays for a car or a truck, and the
+  network joins 133 of them.
 - Paths. A bike takes a path (`path`) only when a tag such as `bicycle=yes` opens it. The
   bike rules of the other networks also open a path without such a tag. This network leaves
   out these paths: 62 % of their km in Luxembourg and 59 % in Saarland.
@@ -72,6 +75,8 @@ PIPELINE_VERSION = 1
 SOURCE_TABLE = osm_world_multimodal.SOURCE_TABLE
 # The travel profiles say which of these ways are open
 CLASSES = sorted(ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES)
+# The copy of the ways holds a way of this class only when it leads to a ferry
+CLASS_OF_WAYS_TO_FERRIES = "service"
 TRAVEL_PROFILES = (
     osm_world_multimodal.regional.TRAVEL_PROFILES_OF_RELEASED_NETWORKS
 )
@@ -87,7 +92,7 @@ TRAVEL_PROFILE_RULES = {
     }
 }
 BUILD_OPTIONS = {
-    "classes": CLASSES,
+    "classes": sorted([*CLASSES, CLASS_OF_WAYS_TO_FERRIES]),
     "travel_profiles": TRAVEL_PROFILES,
     "travel_profile_rules": TRAVEL_PROFILE_RULES,
     "max_km_between_nodes": osm_world_multimodal.MAX_KM_BETWEEN_NODES,
@@ -109,14 +114,21 @@ def read_boxes() -> dict[str, tuple[float, float, float, float]]:
 def copy_ways(folder: Path) -> None:
     """Download the sources, and copy the ways of the network out of the planet file."""
     files, _ = _get_sources(folder)
+    travel_profile_table = read_travel_profile_table(
+        TRAVEL_PROFILES, TRAVEL_PROFILE_RULES
+    )
     select_roads, select_ferries, tag_keys = build_way_filter(
-        CLASSES,
-        read_travel_profile_table(TRAVEL_PROFILES, TRAVEL_PROFILE_RULES),
+        CLASSES, travel_profile_table
+    )
+    select_ways_to_ferries, *_ = build_way_filter(
+        [CLASS_OF_WAYS_TO_FERRIES], travel_profile_table
     )
     copy_ways_with_their_nodes(
         get_source(files["osm"]),
         folder / "sources" / "streets.osm.pbf",
-        [select_roads, select_ferries, select_rail_with_class],
+        [select_roads, select_rail_with_class],
+        select_ferries,
+        select_ways_to_ferries,
         ("railway", *tag_keys),
     )
 
