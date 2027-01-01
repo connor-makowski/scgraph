@@ -131,16 +131,16 @@ ARGUMENTS_OF_DEFINITION_IN_FILE = frozenset(
 
 
 # `create_hours_metric` converts its speeds into the arguments of `create_metric`: a speed
-# of 50 km/h in `speed_kmh` becomes 1 / 50 in `weight_per_km`. The same code then checks the
-# arguments of the two methods. An error about `weight_per_km` would confuse a user who
-# wrote `speed_kmh`. So this table gives, for each argument of `create_metric`, the name
-# that the user of `create_hours_metric` knows. The last row is a word of the messages, and
-# not an argument.
+# of 50 km/h in `speed_in_km_per_hour` becomes 1 / 50 in `weight_per_km`. The same code then
+# checks the arguments of the two methods. An error about `weight_per_km` would confuse a
+# user who wrote `speed_in_km_per_hour`. So this table gives, for each argument of
+# `create_metric`, the name that the user of `create_hours_metric` knows. The last row is a
+# word of the messages, and not an argument.
 _NAME_IN_CREATE_HOURS_METRIC_OF_EACH_ARGUMENT = {
-    "weight_per_km": "speed_kmh",
-    "class_weight_per_km": "class_speed_kmh",
+    "weight_per_km": "speed_in_km_per_hour",
+    "class_weight_per_km": "class_speed_in_km_per_hour",
     "weight_at_hub": "hours_at_hub",
-    "off_graph_weight_per_km": "off_graph_speed_kmh",
+    "off_graph_weight_per_km": "off_graph_speed_in_km_per_hour",
     "weight": "speed",
 }
 
@@ -167,14 +167,14 @@ class MetricDefinition:
     # for a whole class of roads, and a speed limit holds for one road. So these two become
     # hours only with the limit of each road (`compute_weights_from_weights_per_km`)
     share_of_speed_limit: float | None = None
-    max_vehicle_speed_kmh: float | None = None
+    max_vehicle_speed_in_km_per_hour: float | None = None
     # True when the user called `create_hours_metric`, and False for `create_metric`
     is_from_create_hours_metric: bool = False
 
     def get_argument_name(self, argument: str) -> str:
         """Return the name that an error gives to `argument`, an argument of
         `create_metric`. For a user who called `create_hours_metric`, `weight_per_km` is
-        `speed_kmh`."""
+        `speed_in_km_per_hour`."""
         if self.is_from_create_hours_metric:
             return _NAME_IN_CREATE_HOURS_METRIC_OF_EACH_ARGUMENT.get(
                 argument, argument
@@ -419,9 +419,9 @@ def resolve_weights_per_km(
         edge_class_ids: The class id of each edge, by edge id, or None to
             validate settings without reading edges.
         get_argument_name: The function that gives the name of an argument in an error.
-            A user of `create_hours_metric` wrote `speed_kmh`, and not `weight_per_km`
-            (`MetricDefinition.get_argument_name`). The default keeps the names of
-            `create_metric`.
+            A user of `create_hours_metric` wrote `speed_in_km_per_hour`, and not
+            `weight_per_km` (`MetricDefinition.get_argument_name`). The default keeps the
+            names of `create_metric`.
 
     Returns:
         `class_weights_per_km`, `hub_weights` and the weight of 1 km of an
@@ -576,7 +576,7 @@ def compute_weights_from_weights_per_km(
     lengths_km: array | memoryview,
     edge_class_ids: array | memoryview,
     node_mode_ids: array | memoryview | None,
-    edge_speed_limits_in_hundredths_of_kmh: array | memoryview | None,
+    edge_speed_limits_in_hundredths_of_km_per_hour: array | memoryview | None,
 ) -> tuple[array | memoryview, float]:
     """Return the weight of each edge, by edge id, from a definition with weights per
     km, and the weight of 1 km of an off-graph leg.
@@ -588,13 +588,14 @@ def compute_weights_from_weights_per_km(
     - A road with a known speed limit has another speed: `share_of_speed_limit` times its
       limit. Without this rule, two primary roads would have the same speed, although one
       has a limit of 30 km/h and the other one a limit of 110 km/h.
-    - On a road, the vehicle is never faster than `max_vehicle_speed_kmh`. Without this
-      rule, a truck would drive at the limit of the cars on a motorway. The rule does not
-      apply on a ferry, a train, a ship or a plane, because they carry the vehicle.
+    - On a road, the vehicle is never faster than `max_vehicle_speed_in_km_per_hour`.
+      Without this rule, a truck would drive at the limit of the cars on a motorway. The
+      rule does not apply on a ferry, a train, a ship or a plane, because they carry the
+      vehicle.
 
     Example. A truck has the speeds 50 km/h on a road and 30 km/h on a ferry, a
-    `share_of_speed_limit` of 0.8, and a `max_vehicle_speed_kmh` of 85. Each edge is 10 km
-    long:
+    `share_of_speed_limit` of 0.8, and a `max_vehicle_speed_in_km_per_hour` of 85. Each edge
+    is 10 km long:
 
     | Edge         | Known speed limit | Speed of the truck          | Hours           |
     |--------------|-------------------|-----------------------------|-----------------|
@@ -605,8 +606,8 @@ def compute_weights_from_weights_per_km(
 
     Args:
         node_mode_ids: The id of the node mode of each node, or None.
-        edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge, 0 for an
-            edge with no known speed limit. None is accepted when the definition has no
+        edge_speed_limits_in_hundredths_of_km_per_hour: The speed limit of each edge, 0 for
+            an edge with no known speed limit. None is accepted when the definition has no
             `share_of_speed_limit`.
 
     Raises:
@@ -624,11 +625,13 @@ def compute_weights_from_weights_per_km(
             definition.get_argument_name,
         )
     )
-    if definition.max_vehicle_speed_kmh is not None:
+    if definition.max_vehicle_speed_in_km_per_hour is not None:
         # A lower speed is a higher number of hours for 1 km, hence `max`. This loop treats
         # the roads with no known speed limit. `_split_lengths_into_km_and_hours` applies
         # the highest speed to the roads with a known speed limit
-        hours_per_km_at_max_speed = 1 / definition.max_vehicle_speed_kmh
+        hours_per_km_at_max_speed = (
+            1 / definition.max_vehicle_speed_in_km_per_hour
+        )
         for class_id, class_row in enumerate(class_table):
             if (
                 class_row["edge_mode"] == "road"
@@ -643,7 +646,9 @@ def compute_weights_from_weights_per_km(
         # below gives it no hours, and `hours_at_limits` has them. The kernel still adds the
         # hours of the hubs, and still closes the edges of a closed class
         lengths_km, hours_at_limits = _split_lengths_into_km_and_hours(
-            lengths_km, edge_speed_limits_in_hundredths_of_kmh, definition
+            lengths_km,
+            edge_speed_limits_in_hundredths_of_km_per_hour,
+            definition,
         )
     weights = compute_weights_from_km(
         node_first_edge_ids,
@@ -663,7 +668,7 @@ def compute_weights_from_weights_per_km(
 
 def _split_lengths_into_km_and_hours(
     lengths_km: array | memoryview,
-    edge_speed_limits_in_hundredths_of_kmh: array | memoryview,
+    edge_speed_limits_in_hundredths_of_km_per_hour: array | memoryview,
     definition: MetricDefinition,
 ) -> tuple[array, array]:
     """Separate the edges with a known speed limit from the others. Return two arrays by
@@ -683,21 +688,26 @@ def _split_lengths_into_km_and_hours(
     | 11 km | 110 km/h          | 0               | 11 / (0.8 x 110) = 0.125 |
     | 5 km  | none              | 5               | 0                        |
 
-    With a `max_vehicle_speed_kmh` of 80 too, the first edge has the speed 80 km/h in place
-    of 88, and takes 11 / 80 = 0.1375 hours.
+    With a `max_vehicle_speed_in_km_per_hour` of 80 too, the first edge has the speed 80
+    km/h in place of 88, and takes 11 / 80 = 0.1375 hours.
 
     Args:
         lengths_km: The length of each edge in km.
-        edge_speed_limits_in_hundredths_of_kmh: The limit of each edge, such as 11000 for
-            110 km/h, or 0 for an edge with no known speed limit.
+        edge_speed_limits_in_hundredths_of_km_per_hour: The limit of each edge, such as
+            11000 for 110 km/h, or 0 for an edge with no known speed limit.
         definition: A definition with a `share_of_speed_limit`.
     """
-    limits = edge_speed_limits_in_hundredths_of_kmh
-    max_speed_kmh = definition.max_vehicle_speed_kmh or inf
+    limits = edge_speed_limits_in_hundredths_of_km_per_hour
+    max_speed_in_km_per_hour = (
+        definition.max_vehicle_speed_in_km_per_hour or inf
+    )
     # A network has few different limits, so this loop is short. 11000 / 100 is 110 km/h
     hours_per_km_at_limit = {
         limit: 1
-        / min(definition.share_of_speed_limit * limit / 100, max_speed_kmh)
+        / min(
+            definition.share_of_speed_limit * limit / 100,
+            max_speed_in_km_per_hour,
+        )
         for limit in set(limits) - {0}
     }
     # An edge that the user closed has an infinite length. Each array takes 0.0 or the

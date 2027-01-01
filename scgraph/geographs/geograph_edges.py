@@ -202,7 +202,7 @@ class GeoGraphEdges:
         # Keep the arrays of the edges of `graph_object` for `_read_edge_arrays`:
         # `node_first_edge_ids`, `edge_destination_node_ids` and the lengths.
         # `values_of_edges` gives the arrays `edge_class_ids`,
-        # `edge_travel_profile_access` and `edge_speed_limits_in_hundredths_of_kmh`
+        # `edge_travel_profile_access` and `edge_speed_limits_in_hundredths_of_km_per_hour`
         # of these edges, by name, when a network file holds them.
         # `_read_values_of_edges` computes a missing one.
         # `arrays_of_loaded_edges` gives the other arrays of these edges that
@@ -277,7 +277,7 @@ class GeoGraphEdges:
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
         - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric. A metric by travel profile (see `create_metric`) is included only when `travel_profile` is given
         - A geograph with travel profiles (see `travel_profile_table`) also gives `travel_profiles`, the names of the travel profiles that may take the edge in its direction
-        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_kmh`: the speed limit of the road in the direction of the edge, in km/h. It is the limit for every vehicle: a lower limit for trucks only is not in it. None is a road with no known speed limit: the source gives no number for it. A ferry, a railway, a sea lane and a flight also have None, because only a road has a speed limit
+        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_in_km_per_hour`: the speed limit of the road in the direction of the edge, in km/h. It is the limit for every vehicle: a lower limit for trucks only is not in it. None is a road with no known speed limit: the source gives no number for it. A ferry, a railway, a sea lane and a flight also have None, because only a road has a speed limit
         - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
         node_first_edge_ids, edge_destination_node_ids, _ = (
@@ -344,7 +344,7 @@ class GeoGraphEdges:
             "edge_travel_profile_access", edges
         )
         edge_speed_limits = self._read_values_of_edges(
-            "edge_speed_limits_in_hundredths_of_kmh", edges
+            "edge_speed_limits_in_hundredths_of_km_per_hour", edges
         )
         class_rows_by_id = self._edge_classes.class_rows_by_id
         class_id_to_keep = (
@@ -424,7 +424,7 @@ class GeoGraphEdges:
                 edge[key] = values[edge_id] / 10
             if edge_speed_limits is not None:
                 # 0 is an edge with no known speed limit: the user reads None
-                edge["speed_limit_kmh"] = (
+                edge["speed_limit_in_km_per_hour"] = (
                     edge_speed_limits[edge_id] / 100 or None
                 )
             if travel_profiles:
