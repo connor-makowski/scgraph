@@ -182,6 +182,7 @@ def test_an_area_of_a_network_of_3_6_0_is_the_part_that_select_gives(
     "arguments",
     [
         {"bbox": (46, -6, 30, 36.5)},  # the south is above the north
+        {"bbox": (30, -6, 46)},  # the east is missing
         {"node_modes_cut_by_bbox": ["port"]},  # no bbox
     ],
 )
