@@ -1,4 +1,5 @@
-"""Build the reduced graph of a zone: a small graph that stands for the zone in a search.
+"""Build the reduced graph of a zone, or of a group of zones: a small graph that stands for
+them in a search.
 
 WHAT IT ANSWERS
 

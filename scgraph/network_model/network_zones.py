@@ -403,9 +403,9 @@ def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
 
 def _reduce_zones(arrays, zones, metadata):
     """Build the reduced graph of each zone, then of each group. Return
-    `(reduced_graphs, rows_of_reduced_graphs, class_ids_of_node_modes)`: the list of these graphs, the row of each
-    one in the index, without its block, and the key `class_ids_of_node_modes` of the index
-    (module docstring)."""
+    three values: the list of these graphs, the row of each one in the index, without its
+    block, and the key `class_ids_of_node_modes` of the index (module docstring).
+    """
     first_node_ids = list_first_node_ids(zones)
     # Cut the zones of each node mode into groups of 64 zones. Example: the zones 0 to 199
     # are on roads, and the zones 200 to 210 are ports. The groups start at the zones 0, 64,
@@ -417,9 +417,9 @@ def _reduce_zones(arrays, zones, metadata):
         first_zone_ids_of_groups += list(zone_ids)[::MAX_ZONE_COUNT_OF_GROUP]
     reduced_graphs, rows_of_reduced_graphs = [], []
     class_ids_of_node_modes = [set() for _ in metadata["node_modes"]]
-    # The first_node_id turn builds the reduced graphs of the zones. The second turn builds
-    # those of the groups, and reads the graphs of the first_node_id turn. `first_zone_ids`
-    # gives the first_node_id zone of each part, then the count of the zones
+    # The first turn builds the reduced graphs of the zones. The second turn builds
+    # those of the groups, and reads the graphs of the first turn. `first_zone_ids`
+    # gives the first zone of each part, then the count of the zones
     for are_groups, first_zone_ids in (
         (False, range(len(zones) + 1)),
         (True, [*first_zone_ids_of_groups, len(zones)]),

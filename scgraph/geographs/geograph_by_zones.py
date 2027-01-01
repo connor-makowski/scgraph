@@ -281,7 +281,7 @@ class GeoGraphByZones:
 
         - `ValueError`: The call gives another argument. Or it replaces a metric that another metric sums (`weighted_sum_of`). Or an argument breaks a rule of `GeoGraph.create_metric`
         - `TypeError`: An argument has a type that `GeoGraph.create_metric` refuses
-        - `FileNotFoundError`, `ConnectionError`, `requests.RequestException`: As in `get_route`. The first call of `create_metric` or of `get_route` downloads the zones of the ports, the airports and the rail terminals, and a small graph for each other zone
+        - `FileNotFoundError`, `ConnectionError`, `requests.RequestException`: As in `get_route`. The first call of `create_metric` or of `get_route` downloads the zones of the ports, the airports and the rail terminals, and small graphs that stand for the other zones
         """
         for argument, value in arguments.items():
             if (
@@ -327,7 +327,7 @@ class GeoGraphByZones:
         Function:
 
         - Find the shortest route between two points of the network. The result is the one that `GeoGraph.get_route` gives on the whole network
-        - The network is cut into small areas, the zones. The first call of `create_metric` or of `get_route` downloads a small graph for each zone, which gives the length to cross the zone. So a search can cross a zone that is not loaded. Each call then downloads the zones that its route needs, when the cache does not hold them
+        - The network is cut into small areas, the zones. The first call of `create_metric` or of `get_route` downloads small graphs that stand for the other zones, and give the length to cross them. So a search can cross a zone that is not loaded. Each call then downloads the zones that its route needs, when the cache does not hold them
 
         Required Arguments:
 

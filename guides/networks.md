@@ -317,7 +317,7 @@ route = europe.get_route(  # Lyon to Berlin
 )
 ```
 
-- To find the way between two cities, the search must cross zones that are not loaded. For this, the first call of `create_metric` or of `get_route` downloads a small graph for each zone. It gives the length to cross the zone, but not the roads. This first call also downloads the zones of the ports, the airports and the rail terminals.
+- To find the way between two cities, the search must cross zones that are not loaded. For this, the first call of `create_metric` or of `get_route` downloads small graphs that stand for these zones. They give the length to cross a zone, but not its roads. This first call also downloads the zones of the ports, the airports and the rail terminals.
 - The cache keeps the downloaded zones. With `offline=True`, a route works when earlier calls downloaded what it needs.
 - The object has two methods, `create_metric` and `get_route`, with some limits. Each point snaps to its closest node (the snap type `closest`). A metric takes weights per km, weights at the hubs and sums of metrics, but not a function that gives the weight of an edge. For anything else, such as a weight matrix, load an area or the whole network.
 - A route that needs new zones is slower than a route on a loaded network, because the object builds its graph again. The object keeps every zone that it loaded, so its memory only grows. For many routes in one region, choose `bbox`.

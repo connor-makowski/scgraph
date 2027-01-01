@@ -305,14 +305,24 @@ def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
 
 
 def _replace_in_index(content, old, new):
-    """The zones file `content`, with another text in its index."""
-    # The magic bytes, the digest of the index, the length of the index, then the index
-    end = 48 + int.from_bytes(content[40:48], "little")
-    index = zlib.decompress(content[48:end])
+    """Return the zones file `content`, with the text `new` in its index in place of
+    `old`. The length and the digest of the index are right, so scgraph accepts the
+    file. This makes a file of a later version of scgraph."""
+    # The file starts with 8 magic bytes, 32 bytes for the digest of the index and 8 bytes
+    # for its length. The index comes next
+    end_of_index = 48 + int.from_bytes(content[40:48], "little")
+    index = zlib.decompress(content[48:end_of_index])
     assert old in index
-    text = zlib.compress(index.replace(old, new))
-    text = len(text).to_bytes(8, "little") + text
-    return content[:8] + hashlib.sha256(text).digest() + text + content[end:]
+    length_and_index = zlib.compress(index.replace(old, new))
+    length_and_index = (
+        len(length_and_index).to_bytes(8, "little") + length_and_index
+    )
+    return (
+        content[:8]
+        + hashlib.sha256(length_and_index).digest()
+        + length_and_index
+        + content[end_of_index:]
+    )
 
 
 def _use_a_later_format_version(server):
@@ -581,7 +591,10 @@ def test_a_route_by_zones_is_open_to_its_travel_profile(
 ):
     server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
     by_zones = load_by_zones()
-    # The train is faster than the road because of the edges between its two zones
+    # In hours, a car takes the railway: 20 + 30 * 1.2 + 30 * 0.1 + 20 = 79, and the road
+    # has 100.01. The edges between the two zones of railways make the difference. A search
+    # that forgets their class, `fast_rail`, finds 20 + 60 * 1.2 + 20 = 112, and takes the
+    # road
     by_zones.create_metric(
         "hours",
         weight_per_km={"road": 1, "sea": 1, "rail": 1.2},
