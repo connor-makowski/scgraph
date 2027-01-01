@@ -119,9 +119,10 @@ NO_CLASS_ID = 255
 # edge_travel_profile_access (optional, with metadata["travel_profiles"]): for each
 # edge, the bits of the travel profiles that may take it, or 255 for every travel
 # profile (`scgraph.network_model.travel_profile_access`).
-# edge_speed_limits_in_hundredths_of_kmh (optional): for each edge, the speed limit of the
-# road in the direction of the edge, in hundredths of km/h: 5000 is 50 km/h, and 0 is an
-# edge with no known speed limit. Hundredths keep a limit in miles per hour: 30 mph is 4828.
+# edge_speed_limits_in_hundredths_of_km_per_hour (optional): for each edge, the speed limit
+# of the road in the direction of the edge, in hundredths of km/h: 5000 is 50 km/h, and 0 is
+# an edge with no known speed limit. Hundredths keep a limit in miles per hour: 30 mph is
+# 4828.
 # edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
 # together): the elevation gain and loss of each edge in decimetres, and the
 # elevation of each node in metres (`GeoGraph.add_elevations`).
@@ -153,7 +154,7 @@ ARRAYS = {
         is_equal_along_chain=True,
         value_without_data=OPEN_TO_EVERY_TRAVEL_PROFILE,
     ),
-    "edge_speed_limits_in_hundredths_of_kmh": ArrayFormat(
+    "edge_speed_limits_in_hundredths_of_km_per_hour": ArrayFormat(
         "edge", ("uint16",), value_without_data=0
     ),
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
@@ -667,7 +668,8 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
         "coordinate_dtype": get_coordinate_dtype(arrays),
         "has_shapes": "shape_points" in arrays,
         "has_elevations": ELEVATION_ARRAYS[0] in arrays,
-        "has_speed_limits": "edge_speed_limits_in_hundredths_of_kmh" in arrays,
+        "has_speed_limits": "edge_speed_limits_in_hundredths_of_km_per_hour"
+        in arrays,
         "has_external_node_ids": "external_node_ids" in arrays,
     }
     if "sources" in info:

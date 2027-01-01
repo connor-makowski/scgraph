@@ -118,7 +118,7 @@ class GeoGraphArrays:
             for name in (
                 "edge_class_ids",
                 "edge_travel_profile_access",
-                "edge_speed_limits_in_hundredths_of_kmh",
+                "edge_speed_limits_in_hundredths_of_km_per_hour",
             )
             if name in arrays
         }
@@ -325,7 +325,7 @@ class GeoGraphArrays:
             arrays.update(self._arrays_of_loaded_edges)
         for name in (
             "edge_travel_profile_access",
-            "edge_speed_limits_in_hundredths_of_kmh",
+            "edge_speed_limits_in_hundredths_of_km_per_hour",
         ):
             values = self._read_values_of_edges(name)
             if values is not None:
