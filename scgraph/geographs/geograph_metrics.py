@@ -25,6 +25,7 @@ from scgraph.metrics.metric import (
     parse_off_graph_weight_per_km,
     compute_weights_from_weighted_sum,
     compute_weights_from_function,
+    compute_weights_from_weights_per_km,
     build_default_description,
     resolve_definition_for_travel_profile,
     resolve_weighted_sum_off_graph_weight,
@@ -33,10 +34,8 @@ from scgraph.metrics.metric import (
     check_speed,
     check_weights,
     compute_hours_per_km,
-    split_lengths_into_km_and_hours,
 )
 from scgraph.network_model import network_file
-from scgraph.network_model.edge_classes import FERRIES
 from scgraph.search.graph_utils import check_node_id
 from scgraph.sources import elevation_tiles
 from scgraph.metrics.metric import ELEVATION_KEYS
@@ -53,12 +52,9 @@ from collections.abc import Callable, Iterable, Mapping
 from scgraph.search.graph_backend import Graph
 
 try:
-    from scgraph.cpp import compute_weighted_sum, compute_weights_from_km
+    from scgraph.cpp import compute_weighted_sum
 except ImportError:
-    from scgraph.metrics.metric_weights import (
-        compute_weighted_sum,
-        compute_weights_from_km,
-    )
+    from scgraph.metrics.metric_weights import compute_weighted_sum
 
 
 class GeoGraphMetrics:
@@ -213,48 +209,24 @@ class GeoGraphMetrics:
                     bytes([network_file.NO_CLASS_ID])
                     * len(edge_destination_node_ids),
                 )
-            class_weights_per_km, hub_weights, off_graph_weight_per_km = (
-                resolve_weights_per_km(
-                    definition.weight_per_km,
-                    definition.class_weight_per_km,
-                    definition.weight_at_hub,
-                    definition.off_graph_weight_per_km,
+            speed_limits = None
+            if definition.share_of_speed_limit is not None:
+                speed_limits = self._read_values_of_edges(
+                    "edge_speed_limits_in_hundredths_of_kmh"
+                )
+            weights, off_graph_weight_per_km = (
+                compute_weights_from_weights_per_km(
+                    definition,
                     self.class_table,
                     self.node_mode_table,
-                    edge_class_ids,
-                )
-            )
-            if definition.max_vehicle_speed_kmh is not None:
-                hours_per_km = 1 / definition.max_vehicle_speed_kmh
-                for class_id, row in enumerate(self.class_table):
-                    if row["edge_mode"] != "road" or row["name"] in FERRIES:
-                        continue  # something carries the vehicle, at its own speed
-                    class_weights_per_km[class_id] = max(
-                        class_weights_per_km[class_id], hours_per_km
-                    )
-            hours_at_limits = None
-            if definition.share_of_speed_limit is not None:
-                lengths, hours_at_limits = split_lengths_into_km_and_hours(
+                    node_first_edge_ids,
+                    edge_destination_node_ids,
                     lengths,
-                    self._read_values_of_edges(
-                        "edge_speed_limits_in_hundredths_of_kmh"
-                    ),
-                    definition.share_of_speed_limit,
-                    definition.max_vehicle_speed_kmh,
+                    edge_class_ids,
+                    self.node_mode_ids,
+                    speed_limits,
                 )
-            weights = compute_weights_from_km(
-                node_first_edge_ids,
-                edge_destination_node_ids,
-                lengths,
-                edge_class_ids,
-                self.node_mode_ids,
-                class_weights_per_km,
-                hub_weights,
             )
-            if hours_at_limits is not None:
-                weights = compute_weighted_sum(
-                    [weights, hours_at_limits], array("d", [1.0, 1.0])
-                )
         if definition.edge_weights:
             weights = copy_with_edge_weights(
                 weights,
@@ -575,9 +547,7 @@ class GeoGraphMetrics:
         self._check_one_weight_definition(
             weight_per_km, weighted_sum_of, edge_weight_fn
         )
-        self._check_weight_per_km_arguments(
-            weight_per_km, class_weight_per_km, weight_at_hub
-        )
+        self._check_weight_per_km_arguments(definition)
         self._check_edge_weight_fn_arguments(
             edge_weight_fn, off_graph_weight_per_km
         )
@@ -588,12 +558,16 @@ class GeoGraphMetrics:
             ("edge_weights", edge_weights),
         ):
             if arg_value is not None and not isinstance(arg_value, Mapping):
-                raise TypeError(f"{arg_name} must be a dict, not {arg_value!r}")
+                raise TypeError(
+                    f"{definition.get_argument_name(arg_name)} must be a dict, "
+                    f"not {arg_value!r}"
+                )
         if weight_at_hub is not None:
             for hub, modes in weight_at_hub.items():
                 if not isinstance(modes, Mapping):
                     raise TypeError(
-                        f"weight_at_hub[{hub!r}] must be a dict, "
+                        f"{definition.get_argument_name('weight_at_hub')}"
+                        f"[{hub!r}] must be a dict, "
                         f"not {modes!r}"
                     )
         description = description or build_default_description(
@@ -813,20 +787,11 @@ class GeoGraphMetrics:
             ),
             share_of_speed_limit=share_of_speed_limit,
             max_vehicle_speed_kmh=max_vehicle_speed_kmh,
+            is_of_hours=True,
         )
-        try:
-            self._create_metric_from_definition(
-                name, definition, travel_profile, "h", description, lazy
-            )
-        except (TypeError, ValueError) as error:
-            # The checks of a weight per km name the arguments of `create_metric`,
-            # and may end with a sentence on its dictionaries by travel profile
-            message = str(error).partition(". A weight per km by travel")[0]
-            message = message.replace("weight_per_km", "speed_kmh")
-            message = message.replace("gives no weight", "gives no speed")
-            raise type(error)(
-                message.replace("weight_at_hub", "hours_at_hub")
-            ) from None
+        self._create_metric_from_definition(
+            name, definition, travel_profile, "h", description, lazy
+        )
 
     def _try_to_create_metric_of_header(
         self, metric_row: dict, names_of_metrics_left_out: list[str]
@@ -905,6 +870,7 @@ class GeoGraphMetrics:
                 self.class_table,
                 self.node_mode_table,
                 edge_class_ids,
+                definition.get_argument_name,
             )
             return parse_off_graph_weight_per_km(name, off_graph)
         return parse_off_graph_weight_per_km(
@@ -940,28 +906,26 @@ class GeoGraphMetrics:
             )
 
     def _check_weight_per_km_arguments(
-        self,
-        weight_per_km: float | dict | None,
-        class_weight_per_km: dict | None,
-        weight_at_hub: dict | None,
+        self, definition: MetricDefinition
     ) -> None:
         """Raise a ValueError when `class_weight_per_km` or `weight_at_hub` comes
         without `weight_per_km`, or when `weight_per_km` comes on a geograph whose
         lengths are not in km."""
-        if weight_per_km is None:
-            if class_weight_per_km is not None:
+        if definition.weight_per_km is None:
+            if definition.class_weight_per_km is not None:
                 raise ValueError(
                     "class_weight_per_km needs weight_per_km: it replaces the "
                     "weight per km of the edge mode of a class"
                 )
-            if weight_at_hub is not None:
+            if definition.weight_at_hub is not None:
                 raise ValueError(
                     "weight_at_hub needs weight_per_km: a hub weight is added "
                     "to the weight that a weight per km gives"
                 )
         elif self.geograph_units != "km":
             raise ValueError(
-                "weight_per_km needs lengths in km: the lengths of this "
+                f"{definition.get_argument_name('weight_per_km')} needs lengths "
+                "in km: the lengths of this "
                 f"geograph are in {self.geograph_units!r}"
             )
 
