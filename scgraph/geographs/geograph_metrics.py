@@ -874,18 +874,22 @@ class GeoGraphMetrics:
         """
         Function:
 
-        - Add the elevation of each node, and the elevation gain, the elevation loss and the steepest grade of each edge, from the elevation of the ground. The call creates no metric
+        - Add the elevation of each node, and the elevation gain, the elevation loss and the steepest grade of each edge, from the elevation tiles described below. The call creates no metric
         - `get_node_elevations` gives the elevations of the nodes. In the dictionary of an edge (see `get_edges`), `elevation_gain` and `elevation_loss` give the metres that the edge climbs and descends along its line. `steepest_grade_percent` gives its steepest grade. The `edge_weight_fn` of a metric can read these keys (see `create_metric`)
         - Example: `city.add_elevations()`, then `city.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0, units="m")`. `city.get_route(origin, destination, metric="climb")` then finds the route that climbs the fewest metres
         - The line of an edge goes from its origin node through its shape points to its destination node. The call reads the elevation every 30 m along this line, so a climb between two nodes counts. Each edge reads its own line in its own direction. So on a two-way street, the gain of one edge is the loss of the other
         - Take a route without a ferry, a sea lane, a flight or a node on a void. Along it, the gains minus the losses equal the difference of the elevations of its two end nodes. The error is at most 1 m plus 0.1 m for each edge. It comes from two roundings. `get_node_elevations` rounds each elevation to the metre, and the geograph keeps each gain and loss in decimetres
         - The steepest grade of an edge is the largest rise over run between two consecutive points of its line, in the direction of the edge. The points are 30 m apart or less. The grade is 0 for an edge that never climbs. The dictionary of an edge gives the grade in percent. The geograph keeps it, and the file stores it, in permille
-        - The mean grade of a long edge hides a steep part. To close the edges that are steeper than 8 %, give a metric `edge_weight_fn=lambda edge: None if edge["steepest_grade_percent"] > 8 else edge["length"]`
+        - The mean grade of a long edge hides a steep part. To avoid the edges that are steeper than 8 %, count each of them as 3 times longer: `edge_weight_fn=lambda edge: edge["length"] * (3 if edge["steepest_grade_percent"] > 8 else 1)`. Example: a steep street of 200 m then counts as 600 m. A route takes it only when the way around has more than 600 m
         - The geograph keeps the values until an edit. A save writes them. A geograph loaded from such a file has them at once, without a read of the tiles (see `has_elevations`)
         - A call on a geograph that already has elevations changes nothing, and gives a `UserWarning`. Read `has_elevations` before the call
-        - The elevations come from the AWS Terrain Tiles. A tile is a file in the format `skadi`, with the elevation of the ground on a grid of about 30 m. Each tile covers a square of 1 x 1 degree and has up to 19 MB. The first call downloads the tiles of the area of the geograph into the cache directory. A later call reads them from the cache. `clear_geograph_cache` does not remove them
+        - The elevations come from the AWS Terrain Tiles. A tile is a file in the format `skadi`, with one elevation every 30 m or so, on a grid. This is often the elevation of a roof or of a tree, with an error of a few metres. A flat street then seems to go up and down, and each false rise counts in its elevation gain. To lower these false climbs, the call reads each elevation of the grid as the mean of the 5 x 5 elevations around it
+        - This mean has two limits:
+            - It does not remove every false climb. In the five cities that were measured, the streets on flat ground still climb 5 to 10 m for each km
+            - It hides some short steep streets. In five hilly cities, `steepest_grade_percent` finds 64 to 79 % of the km that are steeper than 8 %. It also gives a value above 8 % to some streets that are less steep: 3 to 8 % of all the km. So do not close a street with this value alone. A street that is closed by error can leave a place without a route
+        - Each tile covers a square of 1 x 1 degree and has up to 19 MB. The first call downloads the tiles of the area of the geograph into the cache directory. A later call reads them from the cache. `clear_geograph_cache` does not remove them
         - Before it downloads, the call counts the missing tiles. When they exceed 100 MB (`scgraph.infrastructure.files.LARGE_DOWNLOAD_BYTES`), it logs one warning with their count and their size
-        - During the call, the memory holds one tile at a time (26 MB). It also holds 28 bytes for each edge, 6 bytes for each node, and about 650 bytes for each edge on a bridge or in a tunnel. The call reads each tile once. Its time grows with the total length of the edges. The streets of a large city take a few seconds. After the call, the geograph keeps 6 bytes for each edge and 2 bytes for each node
+        - During the call, the memory holds one tile at a time (26 MB) and the means of its grid points (up to 26 MB). It also holds 28 bytes for each edge, 6 bytes for each node, and about 650 bytes for each edge on a bridge or in a tunnel. The call reads each tile once. Its time grows with the total length of the edges. The streets of a large city take about ten seconds. After the call, the geograph keeps 6 bytes for each edge and 2 bytes for each node
         - An edit of the network removes the elevations with a `UserWarning`. It also removes each metric whose `edge_weight_fn` read them (see `add_edge`)
         - A metric whose `edge_weight_fn` read an elevation key before the call, such as `edge.get("elevation_gain", 0)`, computes its weights again with the elevations. A metric that depends on this metric computes its weights again too
         - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its gain, loss and steepest grade are 0, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
@@ -966,11 +970,11 @@ class GeoGraphMetrics:
         """
         Function:
 
-        - Get the elevation of each node, in metres above the EGM96 geoid (the mean sea level), as the elevation tiles give it, rounded to the metre
+        - Get the elevation of each node, in metres above the EGM96 geoid (the mean sea level), as `add_elevations` reads it in the elevation tiles, rounded to the metre
         - A node inside a bridge or a tunnel gets an elevation on the line between its ends, as `add_elevations` says. A node on a void of the tiles gets None. A node of the node mode `sea` gets 0: the tiles give the sea floor under a ship. A port gets the elevation of the road node, or else the rail node, that its connector joins, so the connector climbs nothing: the point of a port is rounded in its table, and its ground may be a hill above the quay or the bed of a lake. A port joined to no road or rail node gets 0
         - A geograph with elevations (see `has_elevations`) reads them. Another geograph reads the tiles of the requested nodes only, and of the two ends of a requested node inside a bridge or a tunnel, with the same reader and rounding, and keeps nothing. Both give the same values
         - The highest point of an edge that reads the tiles may lie between its two nodes. It is at most the smaller of (the elevation of its origin + its elevation gain) and (the elevation of its destination + its elevation loss). The bound does not hold for a ferry, a sea lane or a flight, which climb nothing
-        - Example: `geograph.get_node_elevations([0, 1])` gives `[2370, 2394]`
+        - Example: `geograph.get_node_elevations([0, 1])` gives `[2367, 2394]`
 
         Optional Arguments:
 

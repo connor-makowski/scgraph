@@ -33,8 +33,8 @@ edge of an edge has the same line in the other direction. So its gain is the los
 the edge.
 
 Example: a residential street in the west of Mexico City goes from the OSM node
-2335902133 to the OSM node 2335914457. It is 151 m long. Its line rises from 2,369.6 m
-to 2,394.4 m and never falls: elevation gain 24.8 m, elevation loss 0 m.
+2335902133 to the OSM node 2335914457. It is 151 m long. Its line rises from 2,366.5 m
+to 2,394.0 m and never falls: elevation gain 27.5 m, elevation loss 0 m.
 
 Example of a grade: three samples 30 m apart read 100 m, 103 m and 104.5 m. The two
 rises are 3 m and 1.5 m over 30 m: grades of 10 % and 5 %. The steepest grade is 10 %.
@@ -65,19 +65,60 @@ upper bound.
 
 HOW AN ELEVATION IS READ
 
-The elevation of a point is the bilinear interpolation of the four grid points around
-it: first along each of the two rows, then between the two rows. A point next to a
-void gets no elevation. A grid point below 0 m reads 0 m. Under water, the tiles give
-the bed of the sea or of a fjord: in the tiles of the Sognefjord, two grid points 30 m
-apart hold 1 m and -679 m. A road beside the water must not dive to that bed. The few
-roads below sea level, such as at the Dead Sea, then read 0 m.
+Each grid point has an error of a few metres, because the tiles often give the top of a
+building or of a tree. On a flat street, the samples then go up and down. The elevation
+gain adds up every rise, so it adds up these errors. Without a correction, the streets
+on the flat bed of an old lake in Mexico City climb 14.8 m for each km.
 
-Example: the Zocalo, at 19.4326 N, 99.1332 W, is in the tile `N19W100`. It lies
-between the rows 2,042 and 2,043, at 0.64 of the way down, because (20 - 19.4326) x
-3,600 = 2,042.64. It lies between the columns 3,120 and 3,121, at 0.48 of the way
-across. The upper row holds 2,226 and 2,228 m, and the lower row 2,227 and 2,230 m.
-The upper row gives 2,226 + 0.48 x 2 = 2,226.96 m, and the lower row 2,228.44 m. The
-point gets 2,226.96 + 0.64 x 1.48 = 2,227.9 m.
+To lower this false climb, the reader never uses a grid point alone. It uses the "mean" of
+a grid point: the mean of the 25 grid points in the square of 5 x 5 around it.
+
+Example: nine grid points of this lake bed follow each other to the east, from 19.40 N,
+99.02 W. They cover 233 m:
+
+| | Elevations in metres | Sum of the rises |
+|---|---|---|
+| Grid points | 2233, 2232, 2232, 2234, 2233, 2231, 2230, 2234, 2236 | 2 + 4 + 2 = 8 m |
+| Their means | 2232.9, 2233.2, 2233.2, 2233.1, 2233.2, 2233.5, 2233.9, 2234.5, 2235.2 | 2.4 m |
+
+The mean does not change a regular slope. On a slope of 10 m for each row, the rows of a
+square are at 10, 20, 30, 40 and 50 m. Their mean is 30 m, the elevation of the centre.
+
+The elevation of a point comes from the means of the four grid points around it, by
+bilinear interpolation: first along each of the two rows, then between the two rows.
+
+Example: the Zocalo, the central plaza of Mexico City, is at 19.4326 N, 99.1332 W, in the
+tile `N19W100`.
+
+1. Its row is (20 - 19.4326) x 3,600 = 2,042.64. So it lies between the rows 2,042 and
+   2,043, at 0.64 of the way down. In the same way, it lies between the columns 3,120
+   and 3,121, at 0.48 of the way across.
+2. The four grid points around it have these values. The means are higher, because
+   higher grid points are near, up to 2,247 m:
+
+   | | Column 3,120 | Column 3,121 |
+   |---|---|---|
+   | Row 2,042 | 2,226 m, mean 2,233.60 m | 2,228 m, mean 2,232.76 m |
+   | Row 2,043 | 2,227 m, mean 2,234.16 m | 2,230 m, mean 2,233.08 m |
+
+3. Along the upper row: 2,233.60 - 0.48 x 0.84 = 2,233.20 m. Along the lower row:
+   2,234.16 - 0.48 x 1.08 = 2,233.64 m.
+4. Between the two rows: 2,233.20 + 0.64 x 0.44 = 2,233.5 m, the elevation of the Zocalo.
+
+Three cases have their own rule:
+
+| Case | Rule |
+|---|---|
+| A void | It has no mean. A point with a void among its four grid points gets no elevation. The mean of another grid point leaves the void out |
+| A grid point below 0 m | It counts as 0 m. Under water, the tiles give the bed of the sea or of a fjord: in the tiles of the Sognefjord, two grid points 30 m apart hold 1 m and -679 m. A road beside the water must not dive to that bed. The few roads below sea level, such as at the Dead Sea, then read 0 m |
+| A grid point near an edge of the tile | The square must stay inside the tile, so that a mean reads one tile only. When it loses rows on one side, it also loses them on the other side. It has 3 rows when the grid point is 1 row from the edge, and 1 row on the edge. The columns follow the same rule |
+
+Example of the last case: a slope rises 10 m for each row, from 0 m at the edge of the
+tile. The next row is at 10 m. Its square has the rows at 0, 10 and 20 m, and their mean
+is 10 m. With a fourth row, at 30 m, the mean would be 15 m: 5 m too high.
+
+Two tiles share the grid points of their common edge. The rule gives the same mean in the
+two tiles, because the square there has one row (or one column), which both tiles hold.
 
 HOW A CALL RUNS
 
@@ -111,8 +152,9 @@ longitudes.
 
 MEMORY
 
-A call holds one decompressed tile (25.9 MB) and the groups: 4 bytes for each pair of
-an edge and a tile. The streets of Mexico City (the classes primary, secondary,
+A call holds one decompressed tile (25.9 MB), up to `MAX_COUNT_OF_KEPT_MEANS` means of
+its grid points (up to 26 MB), and the groups: 4 bytes for each pair of an edge and a
+tile. The streets of Mexico City (the classes primary, secondary,
 tertiary and residential of the BBBike extract `MexicoCity`) have 278,928 edges, so
 their groups take 1.1 MB. A call also holds the elevations of the border edges that
 wait for a tile, three float64 arrays of 8 bytes per edge, and 4 bytes of group and 8
@@ -189,6 +231,15 @@ DOWNLOAD_THREADS = 8
 HIGHEST_GROUND_M = 9000
 # In metres: the step of the grid of the tiles, 1 arc-second
 SAMPLE_SPACING_M = 30
+# The mean of a grid point reads the 2 grid points on each side of it, so a square of 5 x 5.
+# This value is a compromise. A wider square lowers the false climb of flat streets more,
+# but it also hides more of the short steep streets.
+GRID_POINTS_ON_EACH_SIDE_FOR_THE_MEAN = 2
+# The highest count of means that a call keeps in memory, to compute each mean once. The
+# same mean serves several samples: those that follow each other on a street, and those of
+# the two directions of this street. Without the kept means, the step takes about 3 times
+# longer on the streets of Mexico City. This count of means takes up to 26 MB.
+MAX_COUNT_OF_KEPT_MEANS = 100_000
 # The record of the tiles, in the form of a row of the `SOURCE_TABLE` of a pipeline.
 # `add_credit_of_elevation_tiles` puts it in the sources of a network with elevations.
 SOURCE = {
@@ -315,12 +366,13 @@ def compute_elevation_changes(
     kept_elevations = {}
     for tile in _wait_for_tiles(sorted(paths), paths, missing, keep_tiles):
         is_downloaded_now = tile in missing and not keep_tiles
-        tile_grid = _read_tile(paths[tile])
+        grid, side = _read_tile(paths[tile])
+        read_mean = _make_mean_reader(grid, side)
         if is_downloaded_now:
             paths[tile].unlink()
         for node_id in node_groups.get(tile, ()):
             point = get_node_point(node_id)
-            elevation = _get_elevation(tile_grid, tile, point)
+            elevation = _get_elevation(read_mean, side, tile, point)
             node_elevations[node_id] = (
                 math.nan if elevation is None else elevation
             )
@@ -331,7 +383,7 @@ def compute_elevation_changes(
             for sample_id, point in enumerate(samples):
                 if not is_border_edge or _find_tile(point) == tile:
                     elevations[sample_id] = _get_elevation(
-                        tile_grid, tile, point
+                        read_mean, side, tile, point
                     )
             if is_border_edge:
                 border_tiles_left[edge_id] -= 1
@@ -363,7 +415,7 @@ def compute_elevation_changes(
                 ]
             )
         # Release this tile before the next read, so that one tile is in memory
-        del tile_grid
+        del grid, read_mean
     return gains, losses, steepest_grades, node_elevations
 
 
@@ -642,20 +694,20 @@ def _sample_line(
     for start, end in zip(line, line[1:]):
         part_m = haversine(start, end, "m")
         parts = max(1, math.ceil(part_m / SAMPLE_SPACING_M))
-        # A part that crosses the meridian 180 goes the short way round, and its
-        # samples come back into the longitudes from -180 to 180. The points of
-        # the line keep their longitude: a line whose points are all in one tile
-        # is read in this tile only, and a point at 180 E moved to 180 W would
-        # read a wrong grid point there.
+        # The longitudes go from -180 to 180, and both ends are the same meridian.
+        # - A part can cross it. From 179.9 to -179.9, the short way goes 0.2 degree to
+        #   the east. A sample at 180.05 on this way gets its usual longitude, -179.95.
+        # - A part can follow it, at 180. Its samples keep the longitude 180. The tile
+        #   that holds them goes from 179 to 180, and -180 would be outside this tile.
         east = (end[1] - start[1] + 180) % 360 - 180
         samples.append(start)
-        samples += (
-            [
-                start[0] + (end[0] - start[0]) * part / parts,
-                (start[1] + east * part / parts + 180) % 360 - 180,
-            ]
-            for part in range(1, parts)
-        )
+        for part in range(1, parts):
+            longitude = start[1] + east * part / parts
+            if abs(longitude) > 180:
+                longitude -= math.copysign(360, longitude)
+            samples.append(
+                [start[0] + (end[0] - start[0]) * part / parts, longitude]
+            )
         distances_m.append(start_m)
         distances_m += (
             start_m + part_m * part / parts for part in range(1, parts)
@@ -755,12 +807,71 @@ def _read_tile(path: Path) -> tuple[array, int]:
     return grid, side
 
 
+def _make_mean_reader(
+    grid: array, side: int
+) -> Callable[[int, int], float | None]:
+    """Return a function that takes the row and the column of a grid point of a tile. It
+    returns the mean of the 5 x 5 grid points around it, in metres, or None when the
+    grid point is a void. HOW AN ELEVATION IS READ gives the reason and an example.
+
+    Args:
+        grid: The elevations of the tile, row after row.
+        side: The count of grid points in a row.
+    """
+
+    @functools.lru_cache(maxsize=MAX_COUNT_OF_KEPT_MEANS)
+    def read_mean(row, column):
+        if not VOID < grid[row * side + column] <= HIGHEST_GROUND_M:
+            return None
+        # Near an edge of the tile, the square loses as many rows or columns on one side
+        # of the grid point as on the other. Otherwise, a slope would get a wrong mean.
+        rows_on_each_side = min(
+            GRID_POINTS_ON_EACH_SIDE_FOR_THE_MEAN, row, side - 1 - row
+        )
+        columns_on_each_side = min(
+            GRID_POINTS_ON_EACH_SIDE_FOR_THE_MEAN, column, side - 1 - column
+        )
+        elevations_in_square = array("h")
+        # The index in `grid` of the first grid point of each row of the square
+        for first_index in range(
+            (row - rows_on_each_side) * side + column - columns_on_each_side,
+            (row + rows_on_each_side + 1) * side,
+            side,
+        ):
+            elevations_in_square += grid[
+                first_index : first_index + 2 * columns_on_each_side + 1
+            ]
+        if (
+            min(elevations_in_square) < 0
+            or max(elevations_in_square) > HIGHEST_GROUND_M
+        ):
+            # Leave out the voids. Count 0 m for a grid point under water, which holds
+            # the bed of the sea.
+            elevations_in_square = [
+                max(0, elevation)
+                for elevation in elevations_in_square
+                if VOID < elevation <= HIGHEST_GROUND_M
+            ]
+        return sum(elevations_in_square) / len(elevations_in_square)
+
+    return read_mean
+
+
 def _get_elevation(
-    tile_grid: tuple[array, int], tile: tuple[int, int], point: Sequence[float]
+    read_mean: Callable[[int, int], float | None],
+    side: int,
+    tile: tuple[int, int],
+    point: Sequence[float],
 ) -> float | None:
-    """Return the elevation of a point of a tile, in metres, or None next to a
-    void."""
-    grid, side = tile_grid
+    """Return the elevation of a point of a tile, in metres: the interpolation of the
+    means of the four grid points around it. Return None when one of them is a void.
+
+    Args:
+        read_mean: The function of `_make_mean_reader` for this tile.
+        side: The count of grid points in a row of the tile.
+        tile: The south-west corner of the tile, in degrees.
+        point: The (latitude, longitude) of the point.
+    """
     south, west = tile
     row = (south + 1 - point[0]) * (side - 1)
     column = (point[1] - west) * (side - 1)
@@ -768,15 +879,12 @@ def _get_elevation(
     # the last two columns
     upper_row, left_column = min(int(row), side - 2), min(int(column), side - 2)
     down, across = row - upper_row, column - left_column
-    first = upper_row * side + left_column
-    upper_left, upper_right = grid[first], grid[first + 1]
-    lower_left, lower_right = grid[first + side], grid[first + side + 1]
-    corners = (upper_left, upper_right, lower_left, lower_right)
-    if VOID in corners or max(corners) > HIGHEST_GROUND_M:
+    upper_left = read_mean(upper_row, left_column)
+    upper_right = read_mean(upper_row, left_column + 1)
+    lower_left = read_mean(upper_row + 1, left_column)
+    lower_right = read_mean(upper_row + 1, left_column + 1)
+    if None in (upper_left, upper_right, lower_left, lower_right):
         return None
-    # A grid point under water holds the bed of the sea: it reads sea level
-    upper_left, upper_right = max(0, upper_left), max(0, upper_right)
-    lower_left, lower_right = max(0, lower_left), max(0, lower_right)
     upper = upper_left + across * (upper_right - upper_left)
     lower = lower_left + across * (lower_right - lower_left)
     return upper + down * (lower - upper)
