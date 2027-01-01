@@ -649,6 +649,26 @@ def test_every_sea_lane_passes_when_no_lane_crosses_an_island(
     assert result.is_success, result.failures
 
 
+def test_a_failed_download_of_a_map_keeps_the_results_of_the_other_cases(
+    monkeypatch,
+):
+    def get(url, **_):
+        raise requests.ConnectionError("no network")
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.delenv("SCGRAPH_OFFLINE", raising=False)
+    lane = a_sea_lane((0, 0), end=(0, 1))
+    too_long = a_case("route_lengths", reference=500, network="sea")
+
+    result = validate_network(lane, [too_long, EVERY_SEA_LANE])
+
+    assert [failure["kind"] for failure in result.failures] == [
+        "route_lengths",
+        "every_sea_lane",
+    ]
+    assert "no network" in result.failures[1]["error"]
+
+
 def test_validate_network_without_cases_leaves_out_every_sea_lane_without_shapes(
     two_towns,
 ):

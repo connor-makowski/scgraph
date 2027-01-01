@@ -101,7 +101,7 @@ info["data_up_to"]   # the time of the newest source data
 europe = GeoGraph.load_geograph("europe", network_release=tag, content_sha256=digest)
 ```
 
-**Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The table `scgraph/pipelines/steps/sea_lane_corrections.csv` of the package also comes from Eurostat SeaRoute, under the EUPL 1.2. The flights table is under CC BY 4.0.
+**Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The table `scgraph/pipelines/steps/sea_lane_corrections.csv` of the package also comes from Eurostat SeaRoute, under the EUPL 1.2 (`sea_lane_corrections_license.txt`, beside it). The flights table is under CC BY 4.0.
 
 A result that uses a released network cites the credit line of the file, `info["attribution"]` above. The header of the file lists each source with its license (`info["sources"]`).
 
@@ -165,7 +165,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 
 | Pipeline | Network | Source |
 |---|---|---|
-| `eurostat_sea_lanes` | Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, Arctic passages removed (the older `marnet` has them) | Eurostat SeaRoute, GeoPackage at a fixed commit of its repository |
+| `eurostat_sea_lanes` | Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, lanes led around the land that they cross, Arctic passages removed (the older `marnet` has them) | Eurostat SeaRoute, GeoPackage at a fixed commit of its repository |
 | `osm_extract_ways` | The ways of some classes of one extract: roads with their ferries, or railway lines. Each edge has its class and every point of its way, and each edge keeps the travel profiles that may take it, with their turn restrictions. It is the network that `load_from_osm` loads from the same file with the same arguments | The OpenStreetMap extract at the address that you give, for example of [Geofabrik](https://download.geofabrik.de) or of [BBBike](https://download.bbbike.org/osm/bbbike/) |
 | `osm_region_multimodal` | Main and secondary roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from the hub tables of the scgraph repository, which a build downloads (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
 | `osm_world_multimodal` | `osm_region_multimodal` for the world, with the elevations (needs the C++ extension). This pipeline builds the released network `world_multimodal` | The sources of `osm_region_multimodal`, with the OpenStreetMap planet in place of the extracts, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the elevations. The planet is read by byte ranges and never stored |

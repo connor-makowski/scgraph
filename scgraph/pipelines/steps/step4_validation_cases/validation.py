@@ -19,6 +19,8 @@ from operator import and_, sub
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import requests
+
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
 from scgraph.infrastructure.files import resolve_offline
@@ -499,14 +501,17 @@ def _check_every_sea_lane(network, case) -> str | None:
         return "no sea lane"
     latitudes, longitudes = zip(*(end for ends in segments for end in ends))
     # One degree around the lanes. A lane outside the mask would be on land.
-    land_mask = download_land_mask(
-        (
-            max(-90, min(latitudes) - 1),
-            max(-180, min(longitudes) - 1),
-            min(90, max(latitudes) + 1),
-            min(180, max(longitudes) + 1),
-        )
+    bbox = (
+        max(-90, min(latitudes) - 1),
+        max(-180, min(longitudes) - 1),
+        min(90, max(latitudes) + 1),
+        min(180, max(longitudes) + 1),
     )
+    try:
+        land_mask = download_land_mask(bbox)
+    except requests.RequestException as error:
+        # The other cases keep their results
+        return f"the download of a map failed: {error}"
     segments_across_land = [
         segment
         for segment in sorted(segments - read_accepted_crossings())
@@ -905,7 +910,8 @@ def validate_network(
     of the edges. Without them, a lane is a straight line between two nodes, and this line
     can cross land. When the check is offline, or when `geograph` has no shapes, the
     function leaves out the built-in case of this kind, and warns. The result does not
-    count it. A case of `cases` stays: it fails when the check is offline.
+    count it. The function always checks a case of this kind that the caller gives in
+    `cases`. This case fails when the check is offline, or when a download fails.
 
     The points of a case snap to the nodes of the node modes of its kind. A road
     distance uses road nodes, and a hub uses any node. The default snapping rule
@@ -923,8 +929,8 @@ def validate_network(
             snapping index may grow.
         cases: The cases to check, or None to use the built-in cases of the
             pipeline recorded in `geograph.metadata`.
-        offline: Download nothing. None takes True from the environment variable
-            `SCGRAPH_OFFLINE`.
+        offline: True downloads nothing. False downloads, also when the environment
+            variable `SCGRAPH_OFFLINE` is set. None follows this variable.
 
     Returns:
         A `ValidationResult` with the counts, the checked `cases`, and one
@@ -939,7 +945,6 @@ def validate_network(
             have, or a field that the kind `every_hub` or `every_sea_lane` does not read.
         TypeError: `origin` or `destination` of a case has the wrong type, or
             `offline` is neither a bool nor None.
-        requests.RequestException: The download of a map fails.
     """
     if cases is None:
         metadata = getattr(geograph, "metadata", None) or {}
