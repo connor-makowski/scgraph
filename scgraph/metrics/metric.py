@@ -89,7 +89,7 @@ is the weighted sum `{"hours": 30, "length": 0.5}`:
 from array import array
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from itertools import compress, count
+from itertools import compress
 from math import inf, isfinite, nan
 import numbers
 from operator import truediv
@@ -99,6 +99,7 @@ from scgraph.network_model.edge_classes import FERRIES, find_edge_id
 from scgraph.network_model.network_file import NO_CLASS_ID
 from scgraph.network_model.node_modes import list_node_mode_names
 from scgraph.geometry.distances import check_units, distance_converter
+from scgraph.metrics.metric_weights import SPEED_LIMIT_COUNT
 
 try:
     from scgraph.cpp import (
@@ -588,7 +589,7 @@ def resolve_weights_per_km(
 def set_weights_of_contracted_edges(
     class_weights_per_km: array,
     class_table: list[dict],
-    definition: MetricDefinition,
+    hours_per_km_at_limits: array | None,
 ) -> None:
     """Write the weight per km of the contracted edges into `class_weights_per_km`.
 
@@ -621,7 +622,9 @@ def set_weights_of_contracted_edges(
             function changes only the values of the contracted edges.
         class_table: The row of each class. The row of a class of contracted edges has the
             key `classes_of_inner_edges`: the classes of the roads that they stand for.
-        definition: The arguments with which the user created the metric.
+        hours_per_km_at_limits: The hours of 1 km at each speed limit, as
+            `_list_hours_per_km_at_limits` returns them. None for a metric that does not read
+            the speed limits.
     """
     for class_id, class_row in enumerate(class_table):
         inner_classes = class_row.get("classes_of_inner_edges")
@@ -631,25 +634,22 @@ def set_weights_of_contracted_edges(
         weights_per_km = [
             class_weights_per_km[row["class_id"]] for row in inner_classes
         ]
-        if definition.share_of_speed_limit is not None:
-            _, hours_per_km_at_limits = _split_lengths_into_km_and_hours(
-                # One road of 1 km for each class: its hours are then the hours per km
-                [1.0] * len(inner_classes),
-                [
-                    row["highest_speed_limit_in_hundredths_of_km_per_hour"]
-                    for row in inner_classes
-                ],
-                definition,
-            )
+        if hours_per_km_at_limits is not None:
+            highest_limits = [
+                row["highest_speed_limit_in_hundredths_of_km_per_hour"]
+                for row in inner_classes
+            ]
             # A class can have roads with a limit and roads without one. The speed of the first
             # ones comes from the limit, and the speed of the others from the arguments of the
             # metric. Keep the higher speed, which gives the lower hours. A weight of infinity
             # says that the metric closes the class. A speed limit does not open it again
             weights_per_km = [
-                min(weight, hours_per_km or inf) if weight < inf else inf
-                for weight, hours_per_km in zip(
-                    weights_per_km, hours_per_km_at_limits
+                (
+                    min(weight, hours_per_km_at_limits[limit])
+                    if limit and weight < inf
+                    else weight
                 )
+                for weight, limit in zip(weights_per_km, highest_limits)
             ]
         class_weights_per_km[class_id] = min(weights_per_km, default=0.0)
 
@@ -714,8 +714,8 @@ def compute_weights_from_weights_per_km(
     )
     if definition.max_vehicle_speed_in_km_per_hour is not None:
         # A lower speed is a higher number of hours for 1 km, hence `max`. This loop treats
-        # the roads with no known speed limit. `_split_lengths_into_km_and_hours` applies
-        # the highest speed to the roads with a known speed limit
+        # the roads with no known speed limit. `_list_hours_per_km_at_limits` applies the
+        # highest speed to the roads with a known speed limit
         hours_per_km_at_max_speed = (
             1 / definition.max_vehicle_speed_in_km_per_hour
         )
@@ -727,19 +727,12 @@ def compute_weights_from_weights_per_km(
                 class_weights_per_km[class_id] = max(
                     class_weights_per_km[class_id], hours_per_km_at_max_speed
                 )
-    set_weights_of_contracted_edges(
-        class_weights_per_km, class_table, definition
-    )
-    hours_at_limits = None
+    hours_per_km_at_limits = None
     if definition.share_of_speed_limit is not None:
-        # From here, `lengths_km` is 0 for each road with a known speed limit: the kernel
-        # below gives it no hours, and `hours_at_limits` has them. The kernel still adds the
-        # hours of the hubs, and still closes the edges of a closed class
-        lengths_km, hours_at_limits = _split_lengths_into_km_and_hours(
-            lengths_km,
-            edge_speed_limits_in_hundredths_of_km_per_hour,
-            definition,
-        )
+        hours_per_km_at_limits = _list_hours_per_km_at_limits(definition)
+    set_weights_of_contracted_edges(
+        class_weights_per_km, class_table, hours_per_km_at_limits
+    )
     weights = compute_weights_from_km(
         node_first_edge_ids,
         edge_destination_node_ids,
@@ -748,68 +741,45 @@ def compute_weights_from_weights_per_km(
         node_mode_ids,
         class_weights_per_km,
         hub_weights,
+        (
+            None
+            if hours_per_km_at_limits is None
+            else edge_speed_limits_in_hundredths_of_km_per_hour
+        ),
+        hours_per_km_at_limits,
     )
-    if hours_at_limits is not None:
-        weights = compute_weighted_sum(
-            [weights, hours_at_limits], array("d", [1.0, 1.0])
-        )
     return weights, off_graph_weight_per_km
 
 
-def _split_lengths_into_km_and_hours(
-    lengths_km: array | memoryview,
-    edge_speed_limits_in_hundredths_of_km_per_hour: array | memoryview,
-    definition: MetricDefinition,
-) -> tuple[array, array]:
-    """Separate the edges with a known speed limit from the others. Return two arrays by
-    edge id: the km of each edge with no known speed limit, and the hours of each edge with
-    a known speed limit.
+def _list_hours_per_km_at_limits(definition: MetricDefinition) -> array:
+    """Return the hours of 1 km for each possible speed limit, by limit in hundredths of
+    km/h. The kernel `compute_weights_from_km` reads this table for each edge with a known
+    speed limit. The value at 0 has no meaning, because 0 is an edge with no known limit.
 
-    The speed of an edge with no known speed limit depends on its class, and the kernel
-    `compute_weights_from_km` knows the speed of each class. It needs the km of these edges
-    only. The speed of an edge with a known speed limit does not depend on its class, so
-    this function computes its hours. Each edge has 0 in one of the two arrays. The sum of
-    the hours of the kernel and of the second array then gives the hours of every edge.
-
-    Example, with a `share_of_speed_limit` of 0.8:
-
-    | Edge  | Known speed limit | First array: km | Second array: hours      |
-    |-------|-------------------|-----------------|--------------------------|
-    | 11 km | 110 km/h          | 0               | 11 / (0.8 x 110) = 0.125 |
-    | 5 km  | none              | 5               | 0                        |
-
-    With a `max_vehicle_speed_in_km_per_hour` of 80 too, the first edge has the speed 80
-    km/h in place of 88, and takes 11 / 80 = 0.1375 hours.
+    Example: with a `share_of_speed_limit` of 0.8, the limit 110 km/h gives the speed 88
+    km/h. The value at 11000 is 1 / 88. With a `max_vehicle_speed_in_km_per_hour` of 80 too,
+    it is 1 / 80.
 
     Args:
-        lengths_km: The length of each edge in km.
-        edge_speed_limits_in_hundredths_of_km_per_hour: The limit of each edge, such as
-            11000 for 110 km/h, or 0 for an edge with no known speed limit.
         definition: A definition with a `share_of_speed_limit`.
     """
-    limits = edge_speed_limits_in_hundredths_of_km_per_hour
     max_speed_in_km_per_hour = (
         definition.max_vehicle_speed_in_km_per_hour or inf
     )
-    # A network has few different limits, so this loop is short. 11000 / 100 is 110 km/h
-    hours_per_km_at_limit = {
-        limit: 1
-        / min(
-            definition.share_of_speed_limit * limit / 100,
-            max_speed_in_km_per_hour,
-        )
-        for limit in set(limits) - {0}
-    }
-    km_without_limit = array("d", lengths_km)
-    hours_at_limit = array("d", bytes(8 * len(km_without_limit)))
-    # Change only the edges with a known speed limit. Many networks have few of them: a
-    # network loaded by zones has millions of contracted edges, which have none
-    for edge_id in compress(count(), limits):
-        hours_at_limit[edge_id] = (
-            km_without_limit[edge_id] * hours_per_km_at_limit[limits[edge_id]]
-        )
-        km_without_limit[edge_id] = 0.0
-    return km_without_limit, hours_at_limit
+    return array(
+        "d",
+        [
+            0.0,
+            *(
+                1
+                / min(
+                    definition.share_of_speed_limit * limit / 100,
+                    max_speed_in_km_per_hour,
+                )
+                for limit in range(1, SPEED_LIMIT_COUNT)
+            ),
+        ],
+    )
 
 
 def resolve_weighted_sum_off_graph_weight(

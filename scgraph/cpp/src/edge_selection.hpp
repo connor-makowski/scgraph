@@ -156,3 +156,15 @@ std::vector<uint8_t> flag_edges_between_flagged_nodes(std::span<const int32_t> n
                                                       std::span<const int32_t> edge_destination_node_ids,
                                                       std::span<const uint8_t> is_node_flagged,
                                                       std::span<const int32_t> labels);
+
+// flag_nodes_with_an_open_edge finds the nodes that a vehicle can leave. `edge_is_open` holds one
+// byte for each edge: 1 when the vehicle may take the edge, and 0 otherwise. The function returns
+// one byte for each node: 1 when an open edge leaves it, and 0 otherwise. The start of a route can
+// then snap only to a node that the vehicle can leave.
+//   Example: in the network of select_edges above, a car may take the edges 0 -> 1 and 1 -> 0, and
+//   no edge of the port or of the sea: edge_is_open = [1, 1, 0, 0, 0, 0, 0]. The function returns
+//   [1, 1, 0, 0, 0].
+//
+// A damaged file throws std::invalid_argument for a wrong first edge id.
+std::vector<uint8_t> flag_nodes_with_an_open_edge(std::span<const int32_t> node_first_edge_ids,
+                                                  std::span<const uint8_t> edge_is_open);
