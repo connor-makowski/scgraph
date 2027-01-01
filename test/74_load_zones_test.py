@@ -564,15 +564,16 @@ def _write_zones_of_two_ways(folder, access_of_direct_road=1):
     two different ways. The longest way has the highest speed limit, so it can be the
     fastest one. The zones have 3 nodes at most:
 
-    - the nodes 0 to 2, on roads. The nodes 1 and 2 are at the same place: they are one
-      junction with a turn restriction;
+    - the nodes 0 to 2, on roads. The nodes 1 and 2 are at the same place. They stand for one
+      junction, because a junction where a turn is forbidden has several nodes;
     - the node 3, at sea. Its only way out is closed to bikes;
     - the nodes 4 to 6, and the nodes 7 and 8, on railways. These two zones form one group.
       The edges between them have a class of their own, `fast_rail`. In the second zone, the
       highest limit of the class `rail` is 10 km/h. In the first zone, it is 200 km/h.
 
-    The edge 0 -> 4 has the shape of the edge 4 -> 0, read backwards. This edge is in
-    another zone."""
+    The edges 0 -> 4 and 4 -> 0 are the two directions of one road. The file keeps the shape
+    of this road once, with the edge 4 -> 0. The edge 0 -> 4 reads it backwards, from another
+    zone."""
     points = [(0, 0), (0, 1), (0, 1), (1, 0.5)]
     points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8), (0, 0.9)]
     # The travel profiles that may take an edge: 1 for a car, 2 for a bike, 1 + 2 for both

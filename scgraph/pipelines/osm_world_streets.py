@@ -22,17 +22,18 @@ the straight line that a query adds between a point and its node.
 The travel profile `bike` of scgraph also takes a path without a tag. This network changes this
 rule (`TRAVEL_PROFILE_RULES`).
 
-The rest is as in `osm_world_multimodal`: the sources, the node modes, the hubs and their
-connectors, the speed limits, the elevations, the missing flights and the limits of use. A road
-is also cut every 10 km, and the network keeps each strongly connected component of at least
+The rest is as in `osm_world_multimodal`, whose docstring explains it: the sources, the node
+modes, the hubs and their connectors, the speed limits, the elevations, the flights and the
+limits of use. A long road has a node at least every 10 km, so a place beside it has a close
+node. The network leaves out a group of roads that is cut from the others, when it has fewer than
 1,000 nodes.
 
 THE WAYS TO THE FERRIES
 
-Some ferries land on a quay that only service ways join to the town. Example: the ferry from
-Geelong, near Melbourne, lands in Devonport, in Tasmania. Without the service ways of this quay,
-Tasmania has no route to the rest of Australia. So the network keeps the service ways around a
-ferry, up to the first streets. They have the class `service`.
+A quay is the place of a port where a ship stops. Only service ways join some quays to their
+town. Example: the ferry from Geelong, near Melbourne, lands in Devonport, in Tasmania. Without
+the service ways of this quay, Tasmania has no route to the rest of Australia. So the network
+keeps the service ways around a ferry, up to the first streets. They have the class `service`.
 
 Some quays still have no route to their town. The search of the service ways stops at the first
 street, and this street can itself be cut from the other streets.
@@ -99,7 +100,8 @@ from scgraph.sources.osm.way_filter import (
 PIPELINE_VERSION = 1
 
 SOURCE_TABLE = osm_world_multimodal.SOURCE_TABLE
-# The ways that the network can hold. The rules of the travel profiles then close some of them
+# The network can hold the ways of these classes. The rules of the travel profiles then close
+# some of them
 CLASSES = sorted(ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES)
 # A way of this class is in the network only when it leads to a ferry (module docstring)
 CLASS_OF_WAYS_TO_FERRIES = "service"
@@ -107,8 +109,9 @@ TRAVEL_PROFILES = (
     osm_world_multimodal.regional.TRAVEL_PROFILES_OF_RELEASED_NETWORKS
 )
 [_BIKE] = read_travel_profile_table(["bike"])
-# The rule that leaves out a path without a tag for bikes (module docstring). With these paths,
-# the roads of the network would be 16 % larger in Luxembourg, and 19 % in Saarland
+# This rule leaves out a path without a tag for bikes (module docstring). Two builds measured
+# the size of these paths: they would add 16 % to the roads of Luxembourg, and 19 % to those of
+# Saarland
 TRAVEL_PROFILE_RULES = {
     "bike": {
         "classes_closed_by_default": [
@@ -175,10 +178,11 @@ def build_region(folder: Path, region: str, regions: list[str]) -> None:
     boxes, polygon_files = read_box_of_each_region(), {}
     for name in regions:
         south, west, north, east = boxes[name]
-        # A point on the common side of two boxes must be in one box only. So a polygon does not
-        # contain the points on its west side and on its north side. But no other box holds
-        # the points at the longitude -180 or at the latitude 90. So move these two sides by
-        # one degree, out of the map: the polygon then contains these points
+        # Two boxes that touch have one side in common, and a point on this side must be in one
+        # box only. So a polygon does not contain the points on its west side or on its north
+        # side: they are in the next box. At the longitude -180 and at the latitude 90, there
+        # is no next box. So draw these two sides one degree further, out of the map. The
+        # polygon then contains the points at -180 and at 90
         west, north = west - (west == -180), north + (north == 90)
         corners = (
             f"{west} {south}\n{east} {south}\n{east} {north}\n{west} {north}"
