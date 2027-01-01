@@ -275,7 +275,7 @@ There are three ways to load a released network:
 | The routes of one area, such as a city or a country | `GeoGraph.load_geograph("europe", bbox=...)` |
 | A few routes, anywhere in the network | `GeoGraph.load_geograph("europe", load_zones_when_needed=True)` |
 
-The first and the last call give the same routes. With `bbox`, a route uses only the roads of the area. When the best route leaves the area and comes back, the route of the area is longer, and scgraph gives no warning.
+The first and the last call give the same routes. With `bbox`, a route stays inside the area. So it can be longer, and scgraph gives no warning.
 
 **An area of a released network.** You need the roads around Paris, and not the whole of Europe. Give the box of this area to `load_geograph`. The result is the same geograph as `load_geograph("europe").select(bbox=...)`, but the memory never holds a graph of the whole network:
 
@@ -294,7 +294,7 @@ paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 
 - The network releases up to `networks-2026.12.22` have no zones file.
 - For a small area of a large network, the call takes less time and less memory than a load and a `select`. For an area that holds most of the network, the difference is small.
-- A route stays inside the box. So it can be longer than in the whole network, where the best road may leave the box for a few kilometers.
+- A route stays inside the box. In the whole network, the best road may leave the box for a few kilometers, so the route can be shorter.
 - Add a margin of 20 km to your area. Without it, a port or an airport near the border of the box can lose its road, when this road is outside the box. This margin is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris.
 - `node_modes_cut_by_bbox` has the same meaning as in `select`.
 - To keep one travel profile, call `select` on the result: `paris_area.select(travel_profiles=["car"])`.
@@ -317,7 +317,7 @@ route = europe.get_route(  # Lyon to Berlin
 )
 ```
 
-- To find the way between two cities, the search must cross zones that are not loaded. For this, the first call of `create_metric` or of `get_route` downloads a small graph of all the zones. It gives the time or the length to cross a zone, but not the roads. This first call also downloads the ports, the airports and the rail terminals.
+- To find the way between two cities, the search must cross zones that are not loaded. For this, the first call of `create_metric` or of `get_route` downloads a small graph for each zone. It gives the length to cross the zone, but not the roads. This first call also downloads the zones of the ports, the airports and the rail terminals.
 - The cache keeps the downloaded zones. With `offline=True`, a route works when earlier calls downloaded what it needs.
 - The object has two methods, `create_metric` and `get_route`, with some limits. Each point snaps to its closest node (the snap type `closest`). A metric takes weights per km, weights at the hubs and sums of metrics, but not a function that gives the weight of an edge. For anything else, such as a weight matrix, load an area or the whole network.
 - A route that needs new zones is slower than a route on a loaded network, because the object builds its graph again. The object keeps every zone that it loaded, so its memory only grows. For many routes in one region, choose `bbox`.

@@ -1,12 +1,13 @@
 """Download zones from a network release, and keep them in the cache.
 
 This module is internal. The file of a large network is cut into small areas, the "zones"
-(`scgraph.network_model.network_zones`). A network release can publish such a zones file beside
-the files of each network: `europe.zones` beside `europe.scgraph.gz`. Two calls use it:
+(`scgraph.network_model.network_zones`). A network release can publish such a zones file
+beside the files of each network: `europe.zones` beside `europe.scgraph.gz`. Two calls use
+it:
 
 - `load_geograph("europe", bbox=...)` loads the roads around one city;
-- `load_geograph("europe", load_zones_when_needed=True)` loads the zones that each route needs
-  (`scgraph.geographs.geograph_by_zones`).
+- `load_geograph("europe", load_zones_when_needed=True)` loads the zones that each route
+  needs (`scgraph.geographs.geograph_by_zones`).
 
 `ReleasedZones` downloads two things from `europe.zones`:
 
@@ -25,26 +26,27 @@ Each block is one file in the cache, so a later call downloads only the blocks t
 | `12.graph`, `13.graph` | The nodes and the edges of each zone |
 | `12.shapes`, `13.shapes` | The shapes of the edges of each zone. A load without shapes does not download them |
 
-A call for a route also downloads `0.reduced`, `1.reduced` and so on: the reduced graph of each
-zone, a small graph that stands for the zone (`scgraph.network_model.zone_reduction`).
+A call for a route also downloads `0.reduced`, `1.reduced` and so on: the reduced graph of
+each zone, a small graph that stands for the zone (`scgraph.network_model.zone_reduction`).
 
-The code checks the digest of a block, then writes the file under another name, then gives it
-its name in one step. So each file of the folder is whole:
+The code checks the digest of a block, then writes the file under another name, then gives
+it its name in one step. So each file of the folder is whole:
 
 - When a download stops, the cache keeps the blocks received before. The next call downloads
   the missing ones only.
 - Two programs can fill the same folder at the same time.
 
-Each load checks the digests of the blocks that it reads, and downloads a damaged block again.
+Each load checks the digests of the blocks that it reads, and downloads a damaged block
+again.
 
 HOW MANY REQUESTS A LOAD MAKES
 
 A request asks the server for a range of bytes of the file. Two requests read the index: the
 first one reads its length, and the second one reads its text. Then the code groups the
 missing blocks that follow each other in the file, and makes one request for each group.
-Example: a load needs the graph blocks of the zones 12, 13 and 40. It makes two requests: one
-for 12 and 13, and one for 40. The zones of an area are often side by side in the file, so a
-few requests read many blocks.
+Example: a load needs the graph blocks of the zones 12, 13 and 40. It makes two requests:
+one for 12 and 13, and one for 40. The zones of an area are often side by side in the file,
+so a few requests read many blocks.
 """
 
 import hashlib
@@ -111,16 +113,17 @@ class ReleasedZones:
             ("graph", "shapes") if has_shapes else ("graph",)
         )
         is_pinned = tag in (None, pinned_network_release.TAG)
-        # The pinned network release is the one that this version of scgraph loads by default.
-        # Only for this one, scgraph knows the digest of the index before the download
+        # The pinned network release is the one that this version of scgraph loads by
+        # default. Only for this one, scgraph knows the digest of the index before the
+        # download
         recorded_index_sha256 = pinned_network_release.ZONES_INDEX_SHA256.get(
             name
         )
         tag = resolve_tag(tag)
         if is_pinned and recorded_index_sha256 is None:
             raise FileNotFoundError(f"{tag} has no zones file of {name!r}")
-        # The program can change its current folder between two routes. With an absolute path,
-        # the object still finds its folder in the cache
+        # The program can change its current folder between two routes. With an absolute
+        # path, the object still finds its folder in the cache
         self._folder = cache_path.absolute().joinpath(
             RELEASES_FOLDER, tag, get_zones_file_name(name)
         )
@@ -226,8 +229,8 @@ def _fetch_blocks(url, byte_count_before_the_blocks, blocks, offline):
     block from the end of the index, and a request counts from the start of the file. The
     difference is `byte_count_before_the_blocks`."""
     # A "run" is a list of missing blocks that follow each other in the file, so one request
-    # can read them all. Example: a block at the bytes 0 to 99 and a block at the bytes 100 to
-    # 250 are one run. A next block at the byte 900 starts another run
+    # can read them all. Example: a block at the bytes 0 to 99 and a block at the bytes 100
+    # to 250 are one run. A next block at the byte 900 starts another run
     runs, end_of_run = [], None
     for file, block in blocks:
         if file.is_file() and _has_digest(file.read_bytes(), block["sha256"]):
@@ -308,8 +311,8 @@ def _keep_in_cache(file, content):
         ) as download:
             download.write_bytes(content)
     except PermissionError:
-        # Two programs can load the same area. On Windows, this program cannot replace a file
-        # that the other one reads. When the file already has the right content, there is
-        # nothing to do. Otherwise, the folder can be read-only: the user gets the error
+        # Two programs can load the same area. On Windows, this program cannot replace a
+        # file that the other one reads. When the file already has the right content, there
+        # is nothing to do. Otherwise, the folder can be read-only: the user gets the error
         if not file.is_file() or file.read_bytes() != content:
             raise

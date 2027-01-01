@@ -2,10 +2,10 @@
 release with zones files.
 
 A zones file holds a network cut into small areas, the "zones"
-(`scgraph.network_model.network_zones`). A user who loads one area downloads only the zones of
-this area. With `load_zones_when_needed`, each route downloads the zones that it needs. The
-tests replace the download: the fixture `server` stands for a network release. It holds one
-small network, which this file builds, under the name `world_sea`.
+(`scgraph.network_model.network_zones`). A user who loads one area downloads only the zones
+of this area. With `load_zones_when_needed`, each route downloads the zones that it needs.
+The tests replace the download: the fixture `server` stands for a network release. It holds
+one small network, which this file builds, under the name `world_sea`.
 """
 
 import gzip
@@ -27,8 +27,8 @@ TAG = "networks-2000.01.01"
 RELEASE_URL = (
     f"https://github.com/connor-makowski/scgraph/releases/download/{TAG}/"
 )
-# The bboxes of three areas: (south, west, north, east). The first two areas need only some of
-# the zones. Some sea lanes leave these areas, to zones that the load does not download.
+# The bboxes of three areas: (south, west, north, east). The first two areas need only some
+# of the zones. Some sea lanes leave these areas, to zones that the load does not download.
 WESTERN_HEMISPHERE = (-90, -180, 90, -0.1)
 PACIFIC = (
     -40,
@@ -56,8 +56,8 @@ def _build_sea_and_ports():
         for row in range(20)
         for column in range(40)
     ]
-    # The neighbor to the east, then the neighbor to the north. The neighbor to the east of the
-    # last column, 39, is the column 0 of the same row
+    # The neighbor to the east, then the neighbor to the north. The neighbor to the east of
+    # the last column, 39, is the column 0 of the same row
     pairs = [
         (sea_id, sea_id + 1 if sea_id % 40 < 39 else sea_id - 39)
         for sea_id in range(800)
@@ -284,8 +284,8 @@ def test_a_load_after_a_stopped_download_downloads_the_missing_blocks_only(
     assert 0 < server.sent < bytes_of_the_area / 2
 
 
-# The test changes one byte of the zones file. The byte 100 is in the index, and the last byte
-# (-1) is in the last block.
+# The test changes one byte of the zones file. The byte 100 is in the index, and the last
+# byte (-1) is in the last block.
 @pytest.mark.parametrize("position_of_damaged_byte", [100, -1])
 def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
     server, load_area, position_of_damaged_byte
@@ -340,13 +340,15 @@ def test_the_cache_lists_and_clears_the_zones_of_a_network(
     assert GeoGraph.list_geograph_cache(tmp_path / "cache") == []
 
 
-# The closest node of this point is on the other side of longitude 180
+# The places between which the tests below find routes. The closest node of Suva is on the
+# other side of longitude 180
 SUVA = (-16.9, -179.9)
 SANTOS = (-24.0, -46.3)
 ROTTERDAM = (51.9, 4.5)
 MUMBAI = (18.9, 72.8)
 MADRID = (40.4, -3.7)
-# A metric whose weights depend on the class of the edge and on the hubs
+# The arguments of a metric in hours. A ship goes at 30 km/h, and at 10 km/h in a canal. It
+# cannot use the closed lanes, and it takes 12 hours to go from a port to the sea
 HOURS = {
     "weight_per_km": 1 / 30,
     "class_weight_per_km": {"closed_lane": None, "canal": 1 / 10},
@@ -356,7 +358,8 @@ HOURS = {
 
 @pytest.fixture
 def load_by_zones(tmp_path):
-    """Load the network, whose zones the routes load, into the cache of the test."""
+    """A function that loads the network with `load_zones_when_needed`. Each route then loads the
+    zones that it needs, and keeps them in the cache of the test."""
 
     def load_by_zones(**arguments):
         return GeoGraph.load_geograph(
@@ -376,7 +379,8 @@ def load_by_zones(tmp_path):
     [
         (SUVA, SANTOS, None),
         (ROTTERDAM, MUMBAI, None),
-        # No zone of the sea lanes is read when the search starts
+        # The points snap to ports, whose zones are always loaded. So no zone of the sea
+        # lanes is loaded when the search starts
         (SUVA, SANTOS, ["port"]),
     ],
 )
@@ -409,7 +413,7 @@ def test_a_route_by_zones_is_the_route_of_the_whole_network(
         for geograph in (by_zones, whole_network)
     )
 
-    # The two searches add the same weights in another order
+    # The two searches add the same weights in another order, so the last digits can differ
     weights = {
         "length": expected.pop("length"),
         **expected.pop("metric_weights"),
@@ -441,18 +445,29 @@ def test_a_network_by_zones_gives_the_sources_to_cite(server, load_by_zones):
 
 
 def _write_zones_of_two_ways(folder, access_of_direct_road=1):
-    """Return the zones file of a network with ways between two towns, the nodes 0 and 2.
+    """Return the bytes of the zones file of a small network. Two towns, the nodes 0 and 2, are
+    joined by three ways:
 
-    - The roads are in one zone: the nodes 0 to 2. The nodes 1 and 2 are one junction with
-      a turn restriction. The ways arrive at the node 2.
-    - The sea is in one zone: the node 3.
-    - The railways are in one zone: the nodes 4 to 7. The short way, through the node 6,
-      is open to cars only, and so is a road of 10 m more. The long way goes
-      through the node 5.
-    - The edge 0 -> 4 reads the shape of the edge 4 -> 0, which is in another zone.
-    """
+    | Way | Length | Open to |
+    |---|---|---|
+    | 0 -> 4 -> 6 -> 7 -> 2, by rail | 20 + 30 + 30 + 20 = 100 km | cars only |
+    | 0 -> 2, by road | 100.01 km | `access_of_direct_road`: cars only by default |
+    | 0 -> 4 -> 5 -> 7 -> 2, by rail | 20 + 60 + 60 + 20 = 160 km | cars and bikes |
+
+    So the shortest route of a car and the shortest route of a bike cross the zone of the
+    railways by two different ways. The zones are:
+
+    - the nodes 0 to 2, on roads. The nodes 1 and 2 are at the same place: they are one
+      junction with a turn restriction;
+    - the node 3, at sea;
+    - the nodes 4 to 7, on railways.
+
+    The edge 0 -> 4 has the shape of the edge 4 -> 0, read backwards. This edge is in
+    another
+    zone."""
     points = [(0, 0), (0, 1), (0, 1), (1, 0.5)]
     points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8)]
+    # The travel profiles that may take an edge: 1 for a car, 2 for a bike, 1 + 2 for both
     car, every_profile = 1, 3
     road, sea, rail = 0, 1, 2
     edges = [  # origin id, destination id, km, access, class id
@@ -527,9 +542,10 @@ def test_a_route_by_zones_is_open_to_its_travel_profile(
     )
 
     assert route["path"] == path
-    # The route takes the train at the node 4 and leaves it at the node 7
+    # The route changes from the road to the railway at the node 4, and back at the node 7
     assert [row["node_id"] for row in route["transfers"]] == [4, 7]
-    # The point (0, 0), its node, then the shape of the edge 0 -> 4
+    # The list starts with the point of the user and the node 0. The next point is the shape
+    # of the edge 0 -> 4
     assert route["coordinate_path"][2] == (0.1, 0.1)
 
 
@@ -540,7 +556,9 @@ def test_a_route_by_zones_takes_the_weights_of_its_travel_profile(
         tmp_path, access_of_direct_road=3
     )
     by_zones = load_by_zones()
-    # A bike by rail weighs 40 + 0.1 * 120 = 52, and by the direct road 100.01
+    # By rail, a bike has 40 km of road and 120 km of railway: 40 * 1 + 120 * 0.1 = 52. By
+    # the direct road, it has 100.01. With the weights of a car, the direct road would be
+    # the best way
     by_zones.create_metric(
         "cost",
         weight_per_km={"road": 1, "sea": 1, "rail": {"car": 2, "bike": 0.1}},
@@ -561,7 +579,10 @@ def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
 
     route = load_by_zones().get_route(
         (0, 0),
-        (1, 0.55),  # 6 km from the node 3
+        (
+            1,
+            0.55,
+        ),  # 6 km from the node 3, which is in a zone that is not loaded
         snap_to_node_modes=["road", "sea"],
         travel_profile="car",
         output_path=True,
@@ -570,7 +591,7 @@ def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
     assert route["path"] == [0, 4, 3]
 
 
-def test_a_metric_works_when_the_routes_have_read_every_zone(
+def test_a_metric_works_when_the_routes_have_loaded_every_zone(
     server, load_by_zones, tmp_path
 ):
     server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
@@ -598,7 +619,7 @@ def test_a_metric_keeps_its_weights_when_the_caller_changes_the_dictionary(
     hours = by_zones.get_route(SUVA, SANTOS, **trip)["metric_weights"]["hours"]
 
     hours_at_hub["port"]["sea"] = 0
-    by_zones.get_route(ROTTERDAM, MUMBAI)  # it reads new zones
+    by_zones.get_route(ROTTERDAM, MUMBAI)  # it loads new zones
 
     route = by_zones.get_route(SUVA, SANTOS, **trip)
     assert route["metric_weights"]["hours"] == pytest.approx(hours)
@@ -676,7 +697,7 @@ def test_a_route_by_zones_refuses_an_unknown_option(server, load_by_zones):
         ),
     ],
 )
-def test_a_call_that_needs_more_than_the_zones_of_a_route_names_the_way_out(
+def test_a_call_that_needs_more_than_the_zones_of_a_route_names_the_other_loads(
     server, load_by_zones, call
 ):
     with pytest.raises((AttributeError, ValueError), match="bbox="):
@@ -692,7 +713,7 @@ def test_a_call_that_needs_more_than_the_zones_of_a_route_names_the_way_out(
         ("marnet", {}),  # a network of scgraph 3.6.0 has no zones
     ],
 )
-def test_zones_when_needed_refuses_what_it_does_not_combine_with(
+def test_load_zones_when_needed_refuses_other_arguments_and_networks_without_zones(
     server, name, arguments
 ):
     with pytest.raises(ValueError, match="load_zones_when_needed"):

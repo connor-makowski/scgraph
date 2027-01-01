@@ -5,8 +5,9 @@ WHAT IT ANSWERS
 The file of a large network is cut into small areas, the "zones"
 (`scgraph.network_model.network_zones`). A user loads the roads around one city, and scgraph
 downloads only the zones that this area needs: the "loaded zones". `join_zones` makes one
-network from them, as if the rest of the world did not exist. `network_selection.select_part`
-then cuts this network at the sides of the area, as it cuts a whole network.
+network from them, as if the rest of the world did not exist.
+`network_selection.select_part` then cuts this network at the sides of the area, as it cuts
+a whole network.
 
 HOW A RUN GOES
 
@@ -17,8 +18,8 @@ HOW A RUN GOES
    points move in the same way.
 3. Drop the edges to a zone that is not loaded: their destination is not in the new network.
 
-Example: the network has 12 road nodes in three zones, and a port in a fourth zone. Each line
-is two edges, one in each direction.
+Example: the network has 12 road nodes in three zones, and a port in a fourth zone. Each
+line is two edges, one in each direction.
 
         zone 0              zone 1               zone 2           zone 3
     0 - 1 - 2 - 3  ----  4 -- 5 -- 7  ----  8 - 9 - 10 - 11  ----  12
@@ -36,20 +37,20 @@ WHY THE AREA IS THE SAME AS IN THE WHOLE NETWORK
 
 `find_zones_of_area` finds each zone that can hold a node of the area. So a zone that is not
 loaded has no node of the area, and `select_part` would drop all its nodes and their edges.
-The order of the other nodes does not change, and the edges of each node keep their order. So
-the result has exactly the same arrays as a selection in the whole network.
+The order of the other nodes does not change, and the edges of each node keep their order.
+So the result has exactly the same arrays as a selection in the whole network.
 
 THE NETWORK OF A ROUTE
 
 A search of a route needs more than the loaded zones: the route can cross a zone that is not
-loaded. The caller then also gives the reduced graph of each zone that is not loaded: a small
-graph that stands for the zone (`scgraph.network_model.zone_reduction`).
+loaded. The caller then also gives the reduced graph of each zone that is not loaded: a
+small graph that stands for the zone (`scgraph.network_model.zone_reduction`).
 `scgraph.geographs.geograph_by_zones` explains the search.
 
-Example: the zones 0, 2 and 3 are loaded. The reduced graph of the zone 1 has the nodes 4 and 7,
-and an edge 4 -> 7 in place of the route 4 -> 5 -> 7. Such an edge is a "contracted edge": it
-stands for a route through the zone. The new network has the nodes of the loaded zones first,
-then those of the reduced graph:
+Example: the zones 0, 2 and 3 are loaded. The reduced graph of the zone 1 has the nodes 4
+and 7, and an edge 4 -> 7 in place of the route 4 -> 5 -> 7. Such an edge is a "contracted
+edge": it stands for a route through the zone. The new network has the nodes of the loaded
+zones first, then those of the reduced graph:
 
 | Part | Ids in the whole network | New ids |
 |---|---|---|
@@ -62,11 +63,11 @@ Step 3 drops no edge here: the edge 3 -> 4 becomes the edge 3 -> 9.
 
 The header of the new network says which nodes and which edges come from a reduced graph:
 
-- The nodes have the node mode `reduced`. A reduced graph does not hold the points of its nodes,
-  so they all have the point (0, 0). So the caller must not let a point of a user snap to this
-  node mode.
-- The contracted edges have a class for each node mode, such as `contracted_road`. A metric can
-  then give them a weight (`scgraph.geographs.geograph_by_zones`).
+- The nodes have the node mode `reduced`. A reduced graph does not hold the points of its
+  nodes, so they all have the point (0, 0). So the caller must not let a point of a user
+  snap to this node mode.
+- The contracted edges have a class for each node mode, such as `contracted_road`. A metric
+  can then give them a weight (`scgraph.geographs.geograph_by_zones`).
 """
 
 from array import array
@@ -158,7 +159,8 @@ def join_zones(
             for graph in reduced_graphs or ()
         ),
     ):
-        # 2. The new ids of the edges and of the shape points. The zones before this one have
+        # 2. The new ids of the edges and of the shape points. The zones before this one
+        #    have
         # already `len(is_edge_kept)` edges, so the edges of this zone start there
         arrays["node_first_edge_ids"] = _move_ids(
             arrays["node_first_edge_ids"], len(is_edge_kept)
@@ -183,8 +185,8 @@ def join_zones(
             # The two directions of a road have the same shape. The file stores it once, for
             # the edge 4 -> 3 for example. The edge 3 -> 4 then has the flag 1, which means
             # "read the shape of the edge 4 -> 3 backwards". When the node 4 is in a reduced
-            # graph, its edges have no shapes. So the edge 3 -> 4 gets the flag 0, and has no
-            # shape either
+            # graph, its edges have no shapes. So the edge 3 -> 4 gets the flag 0, and has
+            # no shape either
             arrays["edge_has_reversed_shape"] = array(
                 "B",
                 (

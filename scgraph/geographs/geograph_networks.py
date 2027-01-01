@@ -109,6 +109,8 @@ def _load_network(
                 raise FileNotFoundError(
                     f"{error}. {describe_other_loads(name)}"
                 ) from error
+        # The arrays and the header of a network that holds the area, from the zones or from the
+        # whole file. `select_part` then cuts it at the sides of the bbox
         part = None
         source_file = get_released_file_name(name, load_shapes)
         whole_file = cache_path.joinpath(
@@ -292,7 +294,7 @@ class GeoGraphNetworks:
             - Default: None (the bbox cuts every node mode)
         - `load_zones_when_needed`
             - Type: bool
-            - What: Whether to download, for each route, only the zones of the network that this route needs. Choose it for some routes anywhere in a large network. For many routes in one region, `bbox` is faster
+            - What: Whether to download only the parts of the network that each route needs. The file of the network is cut into small areas, the zones, and each call of `get_route` downloads the zones of its route. Choose it for a few routes anywhere in a large network. For many routes in one region, `bbox` is faster
             - The call then returns a `GeoGraphByZones`, also when the cache holds the whole network file. It answers `get_route`, with the metrics of `create_metric`. For anything else, load an area with `bbox`, or the whole network
             - Default: False
         - `load_shapes`
