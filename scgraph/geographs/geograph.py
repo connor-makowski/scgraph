@@ -465,7 +465,7 @@ class GeoGraph(
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
         - The part keeps every metric, the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
         - The part is not the network file of this geograph: its `scgraph_file` is None
-        - With `classes` or `travel_profiles`, a crossing that lost its streets stays a node of the part. `scgraph.pipelines.derived_networks.derive_network_file` writes the part into a file without these crossings
+        - With `classes` or `travel_profiles`, a crossing that lost its streets stays a node of the part. `scgraph.pipelines.derived_networks.derive_network_file` writes the part into a file without most of these crossings
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
         - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
