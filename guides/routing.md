@@ -35,7 +35,7 @@ The result is a dictionary. It always has three keys:
 A query can add these keys:
 
 - `path`, with `output_path=True`: the node ids of the route.
-- `legs`, `edge_modes` and `transfers`, with `output_legs=True`. A **leg** is a part of a route by road, by rail, by sea or by air. `edge_modes` lists the mode of each leg on the network, such as `["road", "sea", "road"]`. A **transfer** is a node where the route goes from one of these four to another, such as a port.
+- `legs`, `transport_modes` and `transfers`, with `output_legs=True`. A **leg** is a part of a route by road, by rail, by sea or by air. `transport_modes` lists the kinds of transport in the order of travel, such as `["road", "sea", "road"]`. A **transfer** is a node where the route goes from one of these four to another, such as a port.
 
 The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md) shows metrics, legs and transfers. Pass `metric=name` with any option to route by a metric.
 
