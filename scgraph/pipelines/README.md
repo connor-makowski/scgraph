@@ -490,17 +490,21 @@ new version of scgraph. GitHub shows it as a pre-release. By convention, a versi
 on PyPI loads a network release without `-dev`.
 
 Push a tag only for networks that scgraph will pin. A tag stays in the repository when its
-draft is deleted. A tag whose run failed can be pushed again (*Troubleshooting* below). To check a change of a pipeline, build a small
-region before and after the change, and compare the `content_sha256` of the two files.
+draft is deleted. A tag whose run failed can be pushed again (*Troubleshooting* below). To
+check a change of a pipeline, build a small region before and after the change, and compare
+the `content_sha256` of the two files.
 
 ### Run Steps
 
-A **run** is one execution of a workflow. This run has three **jobs**, one after the other, and
-each job has a machine of its own. Job 2 gives the world file to job 3 as a file of the run.
+A **run** is one execution of a workflow. Each **job** of a run has a machine of its own.
 
-Beside job 2, the jobs `streets-*` build `world_streets`: one job copies its ways out of the
-planet, one job for each region builds this region, and one job merges the regions, writes the
-zones file and checks routes on it. Job 3 adds this zones file to the draft.
+- Job 1 checks the tag.
+- Job 2 builds `world_multimodal`, and gives its file to job 3 as a file of the run.
+- The jobs `streets-*` build `world_streets` beside job 2. One job copies its ways out of the
+  planet. One job for each region builds this region. One job merges the regions, writes the
+  zones file, and checks known routes on it.
+- Job 3 starts when job 2 and the jobs `streets-*` have passed. It derives the other networks,
+  adds the zones file of `world_streets`, and creates the draft.
 
 ```mermaid
 flowchart TD
@@ -510,10 +514,14 @@ flowchart TD
     C -- "yes" --> B["Job 2: build world_multimodal (Part 1)"]
     B --> V{"Does it pass its validation cases?"}
     V -- "no" --> X2["The run stops"]
+    C -- "yes" --> S["Jobs streets-*: build world_streets region by region,<br/>and write its zones file"]
+    S --> R{"Do its known routes pass?"}
+    R -- "no" --> X4["The run stops"]
+    R -- "yes" --> D
     V -- "yes" --> D["Job 3: derive the two files of each derived network (Part 2),<br/>with and without shapes,<br/>and the world file without shapes"]
     D --> W{"Does each derived network pass its validation?<br/>Does each source have a license?"}
     W -- "no" --> X3["The run stops"]
-    W -- "yes" --> F["Compress the 22 network files,<br/>write the 11 zones files,<br/>write networks.json and the notes,<br/>create the draft of the network release"]
+    W -- "yes" --> F["Compress the 22 network files,<br/>write the zones files of these 11 networks,<br/>add the one of world_streets,<br/>write networks.json and the notes,<br/>create the draft of the network release"]
 ```
 
 | Job | Time |
@@ -524,7 +532,7 @@ flowchart TD
 
 The times come from the run of the network release `networks-2026.12.22`.
 
-- **Job 2 reads the planet from another server.** The workflow first replaces the planet URL
+- **Job 2 and the job `streets-ways` read the planet from another server.** The workflow first replaces the planet URL
   of the code by a mirror that is faster from a machine of GitHub. The header of the world
   file records the URL that was read.
 - **Job 2 always builds the world.** A tag is the choice of a maintainer to build the
@@ -571,12 +579,16 @@ script stops when a class has no known tag.
 The run ends with a **draft**: a GitHub release before its publication, which only the
 maintainers see.
 
-1. **Read the draft.** The maintainer checks three things:
+1. **Read the draft.** The maintainer checks four things:
    - When job 2 built the world, its log has the line `Validation PASSED`, with the number of
      cases.
    - The log of job 3 has the line `0 failed in this file only` for each derived network.
-   - The table of the notes has 22 network files, with numbers of nodes close to those of the
-     last network release. The draft also holds 11 zones files, one for each network.
+   - The summary of the run has a table of the known routes of `world_streets`, and its column
+     *Fault* is empty.
+   - The table of the notes has 23 rows: 22 network files, and `world_streets.zones`. Their
+     numbers of nodes are close to those of the last network release. The draft also holds the
+     zones files of the 11 other networks, and the other parts of the one of `world_streets`
+     (`world_streets.zones.1` and so on).
 2. **Publish.** The maintainer publishes the draft on its GitHub page. The publication of a
    GitHub release also starts the workflow that publishes scgraph on PyPI. That workflow skips
    a tag that starts with `networks-`.
@@ -604,10 +616,14 @@ scgraph refuses a downloaded file whose `content_sha256` is not the one in
   stops, and no draft appears. The run keeps the work folder of the build as the artifact
   `world-work`, for 7 days. The maintainer corrects the code in a PR. Then the maintainer
   deletes the tag (`git push origin :refs/tags/TAG`) and pushes it again on the new commit of
-  `dev`. The new run starts from the work of the failed run, so it does not read the planet
-  again. A change of `PIPELINE_VERSION` or of the version of scgraph makes the build start
+  `dev`. Job 2 of the new run starts from the work of the failed run, so it does not read the
+  planet again. A change of `PIPELINE_VERSION` or of the version of scgraph makes the build start
   again from the planet. A correction that changes the built network raises
   `PIPELINE_VERSION`, because the work holds what the old code built.
+- **A job of `world_streets` fails.** The maintainer runs the failed jobs again. The run keeps
+  the copy of the ways and the finished regions for 7 days, so they are not built again. After a
+  correction of the code, the maintainer pushes the tag again, as above. The new run then builds
+  `world_streets` from the planet: it uses no work of the failed run.
 - **The draft is wrong.** The maintainer deletes it (`gh release delete TAG`), and nothing was
   published. A run that is started again also replaces its own draft.
 - **A published network release is wrong.** It stays as it is. The correction is a new network
@@ -621,7 +637,7 @@ Where to read more: the comment at the top of `build_networks.yml`, and the docs
 A **released network** is a network of a network release. `GeoGraph.load_geograph("oceania")`
 loads a released network. The guide
 [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#released-networks)
-lists the eleven networks, and gives the arguments of the call, the cache and the errors of a
+lists the released networks, and gives the arguments of the call, the cache and the errors of a
 load.
 
 With `offline=True`, or with `SCGRAPH_OFFLINE=1`, a load downloads nothing. It raises

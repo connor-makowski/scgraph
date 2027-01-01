@@ -164,6 +164,7 @@ The maintainers of scgraph build these networks from open data and publish them.
 | Name | What it holds |
 |---|---|
 | `world_multimodal` | The main and secondary roads, the railways, the sea lanes and the flights of the world, joined at the ports, the airports and the rail terminals |
+| `world_streets` | `world_multimodal` with the streets for a car, a truck and a bike. Load an area of it (`bbox`), or the zones of each route (`load_zones_when_needed=True`) |
 | `world_sea` | The sea lanes and the ports of the world |
 | `world_rail` | The railways and the rail terminals of the world |
 

@@ -149,11 +149,16 @@ def _load_network(
                     offline and not is_published_as_zones_only(name)
                 ):
                     raise
+                release = (
+                    f", network_release={network_release!r}"
+                    if network_release
+                    else ""
+                )
                 raise FileNotFoundError(
                     f"{error}. Load the zones that each route needs with "
-                    f"load_geograph({name!r}, load_zones_when_needed=True), or an "
-                    f"area with load_geograph({name!r}, bbox=(south, west, north, "
-                    "east))"
+                    f"load_geograph({name!r}, load_zones_when_needed=True{release}), "
+                    f"or an area with load_geograph({name!r}, bbox=(south, west, "
+                    f"north, east){release})"
                 ) from error
             if bbox is None:
                 return GeoGraph.load_from_scgraph(str(released_file))
@@ -405,10 +410,10 @@ class GeoGraphNetworks:
 
         - A list of dicts, one per available geograph, sorted by name:
             - `name`: str — the geograph name (without extension)
-            - `cached`: bool — whether the file is already in the local cache (for a released network: its file of that release, with or without shapes)
+            - `cached`: bool — whether the file is already in the local cache (for a released network: its file of that release, with or without shapes). It is always False for a network that is published as zones only, because the cache holds its zones one by one
             - `kind`: str — `"released"` for a network of the network release, `"built-in"` for a network of scgraph 3.6.0
             - `description`: str — what the network holds
-            - for `"released"`: `nodes`, `edges`, `download_mb` and `download_mb_without_shapes` (the size of the two downloads, or None for a network that is published as zones only), and `data_up_to` (the time of the newest source data, or None when no source gives a time)
+            - for `"released"`: `nodes`, `edges`, `download_mb` and `download_mb_without_shapes` (the size of the two downloads). A network that is published as zones only, such as `world_streets`, has no download of the whole network: both values are the size of all its zones. Also `data_up_to` (the time of the newest source data, or None when no source gives a time)
             - for `"built-in"`: `superseded_by`, the name of the released network that covers the same need with newer data; that network may hold more node modes (keep some with `select(node_modes=...)`), and its results differ
         """
         cache_path = resolve_cache_dir(cache_dir)

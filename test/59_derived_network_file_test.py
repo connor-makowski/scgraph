@@ -909,7 +909,11 @@ def test_a_network_release_publishes_the_streets_of_the_world_as_zones_only(
     assert {"europe", "world_streets"} <= digests.keys()
     assert module["ZONES_INDEX_SHA256"] == digests
     assert not any("streets" in name for name in module["CONTENT_SHA256"])
-    assert module["NETWORKS"]["world_streets"]["download_mb"] is None
+    # The size of all its zones
+    size_mb = (release / "world_streets.zones").stat().st_size / 1e6
+    assert module["NETWORKS"]["world_streets"]["download_mb"] == round(
+        size_mb, 1
+    )
 
 
 def _write_world_of_two_nodes(folder, class_table):

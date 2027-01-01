@@ -27,12 +27,14 @@ does not fit on the disk of the job that drafts the release. So another job runs
 on this file alone. FILES then holds the RELEASE folder of that job, under the name of the
 network: `FILES/world_streets/networks.json` and `FILES/world_streets/world_streets.zones`.
 
-The script stops in two cases:
+The script stops in three cases:
 
 - The license of a source is `NOASSERTION`: the license could not be established, so the
   network is not published.
 - The world network holds a class of roads or railways without a known tag
   (`get_openstreetmap_tag`): the notes would not say what this class is.
+- The parts of the zones file that another job drafted do not have the size that its
+  `networks.json` gives: a part is missing.
 """
 
 import gzip
@@ -210,9 +212,12 @@ def format_contents_of_networks(world_info: dict, commit: str) -> list[str]:
         "|---|---|---|",
         *rows,
         "",
-        "- `world_streets` also holds the other streets. The other networks hold no "
-        "other value of `highway`. They leave out "
+        "- The table gives the classes of every network except `world_streets`. These "
+        "networks hold no other value of `highway`. They leave out "
         f"{', '.join(values_left_out)}.",
+        "- `world_streets` also holds the smaller roads, the streets and the cycleways. "
+        "It leaves out the tracks, and the service ways that lead to no ferry. [Its "
+        f"full rules]({code}/pipelines/osm_world_streets.py).",
         "- The networks leave out the sidings, the spurs and the yard tracks of the "
         "railways.",
         "- An access tag, such as `hgv=no` or `bicycle=no`, closes a way to a travel "
@@ -256,8 +261,9 @@ def write_release_draft(
         commit: The commit of this run.
 
     Raises:
-        ValueError: The license of a source of a network is `NOASSERTION`, or a
-            class of roads or railways has no known OpenStreetMap tag.
+        ValueError: The license of a source of a network is `NOASSERTION`, a class of
+            roads or railways has no known OpenStreetMap tag, or a part of a zones file is
+            missing.
     """
     previous_commits = read_previous_commits(previous)
     Path(release).mkdir()

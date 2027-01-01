@@ -39,7 +39,7 @@ scgraph/               # One folder for each domain; the map of imports is in AR
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
 hub_tables/            # The hub tables that the multimodal pipelines download
 test/                  # Numbered pytest files NN_module_feature_test.py; conftest.py (fixtures), helpers.py
-utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, check_document_snippets.py, extract_readme_figures.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, build_sea_lane_corrections.py, docs.py (release only)
+utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, check_document_snippets.py, extract_readme_figures.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, build_sea_lane_corrections.py, check_world_streets.py, docs.py (release only)
 noxfile.py, pyproject.toml, CMakeLists.txt  # Test and lint sessions; package, build and lint config; C++20 build
 README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and developer docs
 ```

@@ -96,11 +96,7 @@ def format_module(tag: str, networks: list[dict]) -> str:
         for network in networks
     }
     download_mb = {
-        name: (
-            f"{file['compressed_bytes'] / 1e6:.1f}"
-            if file["file"].endswith(".scgraph.gz")
-            else "None"
-        )
+        name: f"{file['compressed_bytes'] / 1e6:.1f}"
         for name, file in files.items()
     }
     # `json.dumps` writes a text between double quotes, as black does
@@ -114,7 +110,7 @@ def format_module(tag: str, networks: list[dict]) -> str:
         f'        "edges": {files[name]["edges"]},\n'
         f'        "download_mb": {download_mb[name]},\n'
         f'        "download_mb_without_shapes": '
-        f'{download_mb.get(name + ".no_shapes")},\n'
+        f'{download_mb.get(name + ".no_shapes", download_mb[name])},\n'
         f'        "data_up_to": {data_up_to[name]},\n'
         f'        "description": '
         f'{json.dumps(files[name]["description"], ensure_ascii=False)},\n'

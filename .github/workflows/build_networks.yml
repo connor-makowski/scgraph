@@ -272,6 +272,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
+      - *free-disk
       - name: Install scgraph with the C++ extension
         run: uv sync
       - uses: actions/download-artifact@v4
