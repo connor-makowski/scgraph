@@ -831,7 +831,7 @@ class GeoGraphRouting:
                 - The edge mode of an edge is its kind of transport: `road`, `rail`, `sea` or `air`. A ferry that carries trucks has the edge mode `road`, because the truck stays the vehicle of the trip
                 - EG: `"air" not in route["edge_modes"]` is True for a route without a flight
                 - For the order of the whole trip, read the `edge_mode` of each leg in `legs`
-                - The off-graph legs have no edge, so `off_graph` is not in the list. The list is empty when the origin and the destination snap to the same node. Like `node_modes`, it is `[None]` when the geograph has no such names
+                - The off-graph legs have no edge, so `off_graph` is not in the list. The list is empty when the origin and the destination snap to the same node. None stands for the edges without an edge mode: the list is `[None]` when the geograph has no classes
             - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
                 - Each dictionary gives a node where the route goes from a leg of one edge mode to a leg of another
                 - It also gives the node mode of this node, such as road, sea or port (see `node_modes`)
