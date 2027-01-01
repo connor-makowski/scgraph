@@ -77,7 +77,7 @@
 //     2     the gap has a least first total of 1 hour, and no limit
 //     3     A has the smallest first total, and lowers the second limit to 9.09 euros. C has the
 //           smallest second total, and lowers the first limit to 9.09 hours
-//     4     C has the smallest weighted sum, 89. It is not in the gap
+//     4     A and C have the smallest weighted sum, 89. Neither is in the gap
 //     5     the label search stops at 6 hours. The middle is (6 + 9.09) / 2 = 7.55 hours. Both new
 //           gaps keep the edges 0 -> 2 and 2 -> 3. The edge 0 -> 1 is not kept: a path through it
 //           has at least 10 euros
@@ -110,16 +110,16 @@
 //   for each Pareto path whose first total is below the first key that it returns.
 //   A returned path is a path of the network. No path is better than it by more than the
 //   tolerance factor in both metrics, as in find_pareto_paths.
-//   The run ends. A new gap of step 4 leaves out a path that is not within the factor of the known
-//   paths, and a network has a finite count of such paths. Step 5 halves the first totals of a gap,
-//   until the gap is too narrow.
+//   The run ends. Each division of step 4 adds one path of the gap to the known paths, and no new
+//   gap holds this path. A network has a finite count of these paths. Each division of step 5 cuts
+//   the range of the first totals of the gap in two, until the gap is too narrow to divide.
 //
 // THE COST
 //   A query whose first label search ends costs the same as find_pareto_paths. Each other label
 //   search makes about max_search_labels labels at most, and frees them before the next one. So
-//   max_search_labels sets the memory of the run. The part of each waiting gap takes 28 bytes for
-//   each edge.
-//   The paths of step 4 cost six runs of Dijkstra's algorithm on a part. This is much less than a
+//   max_search_labels sets the memory of the run. The part of each waiting gap takes 24 bytes for
+//   each edge and 8 bytes for each node.
+//   The paths of steps 3 and 4 take six runs of Dijkstra's algorithm on a part. This is much less than a
 //   label search that stops. They make the gaps small before the first label search of a gap. The
 //   weighted sum also removes labels: a label with few hours and few euros so far can have no path
 //   that ends with both.

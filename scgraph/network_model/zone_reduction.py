@@ -24,8 +24,8 @@ through E, so the reduced graph does not hold E.
 
 HOW A RUN GOES
 
-1. Contract nodes. A node goes away when the contracted edges that replace it are not more
-   than its own edges. A border node stays.
+1. Contract nodes. The step removes a node when this adds no more edges than it removes. A
+   border node stays.
 2. Find the shortest route from each border node to each other one. Keep the edges of these
    routes, and drop the other ones.
 3. Contract nodes again: fewer edges are left, so more nodes can go away.

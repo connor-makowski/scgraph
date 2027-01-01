@@ -503,7 +503,7 @@ def test_the_share_of_a_speed_limit_needs_zones_with_speed_limits(
     assert not by_zones.has_speed_limits
 
 
-def _write_zones_of_two_ways(folder):
+def _write_zones_of_two_ways(folder, access_of_direct_road=1):
     """Return the zones file of a network with ways between two towns, the nodes 0 and 2.
 
     - The roads are in one zone: the nodes 0 to 2. The nodes 1 and 2 are one junction with
@@ -522,7 +522,7 @@ def _write_zones_of_two_ways(folder):
     road, sea, rail, fast_rail = 0, 1, 2, 3
     edges = [  # origin id, destination id, km, access, class id, speed limit
         (0, 4, 20, every_profile, road, 0),
-        (0, 2, 100.01, car, road, 44),
+        (0, 2, 100.01, access_of_direct_road, road, 44),
         (1, 7, 20, every_profile, road, 0),
         (2, 7, 20, every_profile, road, 0),
         (3, 4, 90, car, sea, 0),
@@ -694,6 +694,27 @@ def test_a_metric_by_zones_needs_a_weight_for_the_edges_not_loaded(
         )
 
 
+def test_a_route_by_zones_takes_the_weights_of_its_travel_profile(
+    server, load_by_zones, tmp_path
+):
+    server.files["world_sea.zones"] = _write_zones_of_two_ways(
+        tmp_path, access_of_direct_road=3
+    )
+    by_zones = load_by_zones()
+    # A bike by rail weighs 40 + 0.1 * 120 = 52, and by the direct road 100.01
+    by_zones.create_metric(
+        "cost",
+        weight_per_km={"road": 1, "sea": 1, "rail": {"car": 2, "bike": 0.1}},
+        off_graph_weight_per_km=1,
+    )
+
+    route = by_zones.get_route(
+        (0, 0), (0, 1), travel_profile="bike", metric="cost"
+    )
+
+    assert route["metric_weights"]["cost"] == pytest.approx(52)
+
+
 def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
     server, load_by_zones, tmp_path
 ):
@@ -809,6 +830,11 @@ def test_a_route_offline_reads_the_zones_of_the_cache_only(
         offline.get_route(ROTTERDAM, SUVA)
 
     assert offline.get_route(ROTTERDAM, MADRID)["length"] == length
+
+
+def test_a_route_by_zones_refuses_an_unknown_option(server, load_by_zones):
+    with pytest.raises(TypeError, match="'travel_profil'"):
+        load_by_zones().get_route(SUVA, SANTOS, travel_profil="bike")
 
 
 @pytest.mark.parametrize(

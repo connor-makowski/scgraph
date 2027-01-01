@@ -122,7 +122,7 @@ def find_pareto_paths_on_reduction(
         destination_node_ids: The nodes of the network where a path may end.
         max_paths: `find_pareto_paths` describes this argument.
         dominance_tolerance: `find_pareto_paths` describes this argument.
-        max_search_labels: `find_pareto_paths` describes this argument.
+        max_search_labels: `find_pareto_paths_gap_by_gap` describes this argument.
 
     Returns:
         The paths and `first_key_at_stop`, as `find_pareto_paths_gap_by_gap`

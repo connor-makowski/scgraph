@@ -138,6 +138,7 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths_gap_by_gap(
             }
         }
         const ReversedEdges reversed = reverse_edges(part.node_first_edge_ids, part.edge_destination_node_ids);
+        // The edges as they are, in the form that find_smallest_totals reads
         ReversedEdges forward{part.node_first_edge_ids, part.edge_destination_node_ids,
                               std::vector<int32_t>(part.network_edge_ids.size())};
         std::iota(forward.edge_ids.begin(), forward.edge_ids.end(), 0);

@@ -412,7 +412,7 @@ class GeoGraph(
         Optional Arguments:
 
         - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
-        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north raises a ValueError
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north, or with a longitude outside -180 to 180, raises a ValueError; an infinite value sets no limit on its side. On a network file, the bbox is rounded to 1e-7 degree, as the points of the file
 
         Returns:
 
@@ -477,7 +477,7 @@ class GeoGraph(
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
         - The part keeps every metric, except a metric for a travel profile that the part does not have (`travel_profile` of `create_metric`). A part without roads has no travel profiles. It keeps a metric for one travel profile, such as the hours of a truck, and leaves out a metric with one weight for each travel profile. The part keeps the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
         - The part is not the network file of this geograph: its `scgraph_file` is None
-        - With `classes` or `travel_profiles`, a crossing that lost its streets stays a node of the part. `scgraph.pipelines.derived_networks.derive_network_file` writes the part into a file without these crossings
+        - With `classes` or `travel_profiles`, a crossing that lost its streets stays a node of the part. `scgraph.pipelines.derived_networks.derive_network_file` writes the part into a file without most of these crossings
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
         - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", weight_per_km=1, class_weight_per_km={"rail_branch": None})`
@@ -499,7 +499,7 @@ class GeoGraph(
         - `bbox`
             - Type: Sequence[float] | None
             - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`: a west larger than the east crosses longitude 180. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
-            - Note: The box also cuts the roads that lead to a port or an airport near its border. Give a box with a margin of 20 km around your area, the longest straight line of a connector to a road
+            - Note: The box also cuts the roads that lead to a port or an airport near its border. A connector from a port to a road is at most 20 km long, in a straight line. So add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48
             - Default: None (no node is cut)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None
@@ -523,7 +523,7 @@ class GeoGraph(
 
         - `TypeError` if `node_modes`, `classes`, `node_modes_cut_by_bbox` or `travel_profiles` is a string (give a list of names)
         - `ValueError` if a name is not a node mode, a class or a travel profile of this geograph, or `travel_profiles` is empty
-        - `ValueError` if the south of the bbox is above its north
+        - `ValueError` if the south of the bbox is above its north, or if its west or its east is outside -180 to 180. An infinite value is accepted, and sets no limit on its side
         - `ValueError` if `node_modes_cut_by_bbox` is given without `bbox`
         - `ValueError` if the part holds no node
         """
@@ -708,7 +708,7 @@ class GeoGraph(
         - `travel_profile`
             - Type: str | None
             - What: The name of a travel profile of `travel_profiles`, as in `get_route`. On a geograph of two travel profiles or more, the node has an edge that leaves it and is open to the travel profile, as the node where a query of this travel profile starts
-            - Default: None (the `default_travel_profile` of the geograph)
+            - Default: None (the travel profile of the `default_metric`, else the `default_travel_profile` of the geograph)
 
         Returns:
 
