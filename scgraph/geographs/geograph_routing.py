@@ -100,6 +100,23 @@ def _add_path_weights(
     return reduce(add, map(weights.__getitem__, edge_ids), 0.0)
 
 
+def _remove_loops(
+    node_ids: list[int], edge_ids: list[int]
+) -> tuple[list[int], list[int]]:
+    """Return the path without the part between two visits of one node. Example: the
+    nodes 0, 1, 2, 1, 3 become 0, 1, 3."""
+    index_of_last_visit = {
+        node_id: index for index, node_id in enumerate(node_ids)
+    }
+    index = index_of_last_visit[node_ids[0]]
+    kept_node_ids, kept_edge_ids = [node_ids[index]], []
+    while index + 1 < len(node_ids):
+        kept_edge_ids.append(edge_ids[index])
+        index = index_of_last_visit[node_ids[index + 1]]
+        kept_node_ids.append(node_ids[index])
+    return kept_node_ids, kept_edge_ids
+
+
 def _cut_legs(edges: list[dict]) -> list[dict]:
     """Cut the edges of a path into legs, and give each leg its length and its
     weights. A "leg" is a part of a route on one edge mode: consecutive edges
@@ -1495,6 +1512,7 @@ class GeoGraphRouting:
               A loaded network is already reduced, because its loader reduces it.
               A network loaded without the node mode `road` makes fewer labels
             - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto routes, with fewer labels.
+              With a `dominance_tolerance` above 0, the reduced geograph and the network can return different routes. Both results keep the promise of `dominance_tolerance`.
               Of several routes with the same weights, it may return another one.
               The reduced geograph adds the weights of the edges of a route in another order than the network.
               So a weight can differ in its last digits, by the rounding of a sum.
@@ -1523,13 +1541,14 @@ class GeoGraphRouting:
 
         - `max_routes`
             - Type: int | None
-            - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them
+            - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them. With a `dominance_tolerance` above 0, it can hold fewer routes, within the tolerance of these ones
             - Default: None (every Pareto route)
         - `dominance_tolerance`
             - Type: float
             - What: Each Pareto route has a returned route whose weight, in every metric of `metrics`, is at most `1 + dominance_tolerance` times its own. With a larger value, the search makes fewer labels, so it ends on longer trips, and it returns fewer routes
             - Default: 0 (every Pareto route)
-            - Note: EG: With 0.01, each Pareto route has a returned route within 1 % of it in every metric. The first route can then have up to 1 % more hours than the fastest route
+            - Note: With a value above 0, a returned route is not always a Pareto route. Another returned route can be much better in one metric, and at most `1 + dominance_tolerance` times its weight in the others
+            - Note: EG: With 0.01, the first route can have up to 1 % more hours than the fastest route
         - `max_search_labels`
             - Type: int | None
             - What: The count of labels at which the search stops, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric
@@ -1776,6 +1795,10 @@ class GeoGraphRouting:
             reduction, kept_node_graph, weights, inverse_weights = (
                 reduction_with_weights
             )
+        metric_weights = [
+            self._read_metric_weights(metric, travel_profile_id)
+            for metric in metrics
+        ]
         if (
             reduction_with_weights is None
             or len(reduction.weights_of_metrics) == 1
@@ -1789,55 +1812,53 @@ class GeoGraphRouting:
             found_paths, first_key_at_stop = find_pareto_paths(
                 node_first_edge_ids,
                 edge_destination_node_ids,
-                [
-                    self._read_metric_weights(metric, travel_profile_id)
-                    for metric in metrics
-                ],
+                metric_weights,
                 origin_node_ids,
                 destination_node_ids,
                 max_paths=max_paths,
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels,
             )
-            return found_paths, first_key_at_stop
-        metric_weights = [
-            self._read_metric_weights(metric, travel_profile_id)
-            for metric in metrics
-        ]
-        found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
-            kept_node_graph,
-            reduction,
-            weights,
-            inverse_weights,
-            self._read_edge_arrays()[:2],
-            metric_weights,
-            origin_node_ids,
-            destination_node_ids,
-            max_paths=max_paths,
-            dominance_tolerance=dominance_tolerance,
-            max_search_labels=max_search_labels,
-        )
+            if dominance_tolerance == 0:
+                return found_paths, first_key_at_stop
+        else:
+            kept_paths, first_key_at_stop = find_pareto_paths_on_reduction(
+                kept_node_graph,
+                reduction,
+                weights,
+                inverse_weights,
+                self._read_edge_arrays()[:2],
+                metric_weights,
+                origin_node_ids,
+                destination_node_ids,
+                max_paths=max_paths,
+                dominance_tolerance=dominance_tolerance,
+                max_search_labels=max_search_labels,
+            )
+            found_paths = [
+                (path, self._find_edge_ids_of_path(path)) for path in kept_paths
+            ]
+        if dominance_tolerance > 0:
+            # The path of a merged label can come back to a node. Without this part, no
+            # weight of the path is larger
+            found_paths = [_remove_loops(*path) for path in found_paths]
         # The weights of each path along the edges of the network, as the
         # search on the network adds them. The weights of the reduction add the
         # weights of a route from its kept node, so they can differ in the last
         # bit, and two paths can then both stay. A path is dropped when another
         # path is not above it in any metric: of two paths with the same
         # weights, the first one stays.
-        edge_ids_of_paths = []
-        weights_of_paths = []
-        for path in found_paths:
-            edge_ids = self._find_edge_ids_of_path(path)
-            edge_ids_of_paths.append(edge_ids)
-            weights_of_paths.append(
-                tuple(
-                    _add_path_weights(weights, edge_ids)
-                    for weights in metric_weights
-                )
+        weights_of_paths = [
+            tuple(
+                _add_path_weights(weights, edge_ids)
+                for weights in metric_weights
             )
+            for _, edge_ids in found_paths
+        ]
         kept_paths = [
-            (path_weights, path, edge_ids)
-            for path_id, (path, edge_ids, path_weights) in enumerate(
-                zip(found_paths, edge_ids_of_paths, weights_of_paths)
+            (path_weights, path)
+            for path_id, (path, path_weights) in enumerate(
+                zip(found_paths, weights_of_paths)
             )
             if not any(
                 other_id != path_id
@@ -1847,9 +1868,7 @@ class GeoGraphRouting:
             )
         ]
         kept_paths.sort(key=itemgetter(0))
-        return [
-            (path, edge_ids) for _, path, edge_ids in kept_paths
-        ], first_key_at_stop
+        return [path for _, path in kept_paths], first_key_at_stop
 
     def _check_pareto_arguments(
         self,

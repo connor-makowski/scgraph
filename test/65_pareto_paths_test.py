@@ -273,6 +273,48 @@ def test_routes_with_dominance_tolerance_are_in_order_and_none_dominates_another
 
 
 @pytest.mark.filterwarnings("error")
+def test_no_route_with_dominance_tolerance_comes_back_to_a_node():
+    # The places 1 and 2 are close, so 1 % of tolerance takes one for the other. The
+    # search found the route 0, 1, 2, 1, 4, 5: to place 2 and back
+    hours_and_euros = {
+        (0, 1): (100, 100),
+        (0, 2): (100.5, 99.5),
+        (1, 2): (0.1, 0.1),
+        (2, 1): (0.1, 0.1),
+        (1, 3): (1, 50),
+        (1, 4): (50, 1),
+        (3, 5): (1, 1),
+        (4, 5): (1, 1),
+    }
+    geograph = GeoGraph(
+        nodes=[[0, node_id] for node_id in range(6)],
+        graph=[
+            {end: 1.0 for start, end in hours_and_euros if start == node_id}
+            for node_id in range(6)
+        ],
+    )
+    for metric_id, metric in enumerate(["hours", "euros"]):
+        geograph.create_metric(
+            metric,
+            weight_per_km=1,
+            edge_weights={
+                edge: weights[metric_id]
+                for edge, weights in hours_and_euros.items()
+            },
+        )
+    geograph.remove_reduction()
+
+    routes = geograph.get_pareto_routes(
+        [0, 0],
+        [0, 5],
+        ["hours", "euros"],
+        dominance_tolerance=0.01,
+        output_path=True,
+    )
+
+    assert [route["path"] for route in routes] == [[0, 1, 3, 5], [0, 1, 4, 5]]
+
+
 def test_a_search_with_dominance_tolerance_ends_with_fewer_labels():
     # The two branches of a stage differ by 1.8 %. The search makes 54 labels, or
     # 151 labels when the labels of a node do not merge. A search that stops at
