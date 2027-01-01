@@ -122,8 +122,11 @@ def write_atomically(
         if target.exists():
             shutil.copymode(target, temporary)
         os.replace(temporary, target)
-    except BaseException:
+    except BaseException as error:
         temporary.unlink(missing_ok=True)
+        if isinstance(error, OSError) and error.filename == str(temporary):
+            # The caller knows this name, and not the one of the temporary file
+            error.filename = os.fspath(filename)
         raise
 
 

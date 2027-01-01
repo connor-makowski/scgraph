@@ -187,7 +187,9 @@
 //     the reduction hold each such route that no other route dominates, in every metric of
 //     the reduction. So for each path of the network, the query has a path that is not above
 //     it in any metric. Each path of the query is a path of the network with the same totals,
-//     up to the rounding of the sums. So both have the same Pareto paths.
+//     up to the rounding of the sums. So both have the same Pareto paths. With a tolerance
+//     above 0, labels merge at other nodes, so the two searches can return different paths.
+//     Both keep the promise of THE TOLERANCE (pareto_paths.hpp).
 //   - A metric of the query is a metric of the reduction, or a plain sum of them. A route that
 //     is not above another one in every metric of the reduction is not above it in a plain sum
 //     either.

@@ -40,7 +40,7 @@ railway (1.2 times 0.76), 4.90 km to the road (1.2 times 4.08) and 0.99 km to th
 import math
 from array import array
 from bisect import bisect_left
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from itertools import repeat
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -129,7 +129,7 @@ def join_networks_at_hubs(
     class_table: Sequence[dict],
     travel_profile_count: int,
     flights: Iterable[tuple[int, int]] = (),
-    network_counts_elsewhere: Mapping[tuple[str, int], int] | None = None,
+    network_counts_elsewhere: Sequence[int] | None = None,
 ) -> tuple[dict, dict[str, int]]:
     """Join several networks at their hubs.
 
@@ -156,8 +156,8 @@ def join_networks_at_hubs(
         travel_profile_count: The count of the travel profiles of
             `edge_travel_profile_access`, for the layers that hold this array.
         flights: The two airport ids of each pair with regular flights.
-        network_counts_elsewhere: The count of the networks that a hub reaches outside
-            `layers`, by its node mode and its id. A build by regions joins the land
+        network_counts_elsewhere: For each hub, the count of the networks that it
+            reaches outside `layers`. A build by regions joins the land
             networks in the file of each region, and the sea lanes and the flights in the
             merge (`scgraph.pipelines.region_files`). None when `layers` holds every
             network.
@@ -206,36 +206,30 @@ def join_networks_at_hubs(
     }
     if "sea" in layers:
         connect["sea"] = _build_sea_connector(layers["sea"], land_mask)
-    # Each hub, with the connectors it finds: network -> [(junction, km, shape, access)]
+    # Each hub, with the count of the networks that it reaches, and the connectors that it
+    # finds: network -> [(junction, km, shape, access)]
     connectors = []
-    for hub in hubs:
+    for hub, count_elsewhere in zip(hubs, network_counts_elsewhere or repeat(0)):
         edges = {
             mode: connect[mode](hub)
             for mode in hub.joined_node_modes
             if mode in connect
         }
-        connectors.append(
-            (hub, {mode: edge for mode, edge in edges.items() if edge})
-        )
-    elsewhere = network_counts_elsewhere or {}
-    network_counts = {
-        (hub.node_mode, hub.id): len(edges)
-        + elsewhere.get((hub.node_mode, hub.id), 0)
-        for hub, edges in connectors
-    }
+        edges = {mode: edge for mode, edge in edges.items() if edge}
+        connectors.append((hub, count_elsewhere + len(edges), edges))
     # A flight is kept when both its airports have a road connector
     reached = {
-        hub_id
-        for (node_mode, hub_id), count in network_counts.items()
-        if node_mode == "airport" and count
+        hub.id
+        for hub, network_count, _ in connectors
+        if hub.node_mode == "airport" and network_count
     }
     flights = [flight for flight in flights if set(flight) <= reached]
     flying = {a for flight in flights for a in flight}
     kinds, ids, airport = [], array("q"), {}
-    for hub, edges in connectors:
+    for hub, network_count, edges in connectors:
         flies = hub.node_mode == "airport" and hub.id in flying
         if (
-            network_counts[hub.node_mode, hub.id] + flies < 2
+            network_count + flies < 2
         ):  # the flights count as a network of an airport
             continue
         h = n + len(points)
@@ -352,7 +346,8 @@ def _build_land_connector(
     """`connect(hub)` -> [(junction of `layer`, km, shape, travel profile access)], by
     the rule of the module docstring for road and rail."""
     edge_travel_profile_access = layer.network.get("edge_travel_profile_access")
-    # The nodes of a layer have one node mode, and the nodes of a junction one id
+    # All the nodes of a layer have one node mode. The nodes of a junction have the same
+    # external id (`layer.ids`).
     node_mode_table = [{"has_turn_restrictions": True}]
     node_mode_ids = bytes(len(layer))
     first_edge_ids = layer.node_first_edge_ids

@@ -112,7 +112,7 @@ module name gives the group of a step, not its number:
 flowchart TD
     A["Step 1: get the nine sources"]
     A --> B["Step 2: read and cut the ways<br/>26,457 pieces of road and of railway"]
-    A --> C["Step 3: read the sea lanes<br/>42,250 nodes"]
+    A --> C["Step 3: read the sea lanes"]
     B --> D["Step 4: tell land from water<br/>around the roads"]
     A --> D
     B --> E["Step 5: join the networks at the hubs<br/>66,146 nodes, 195,274 edges"]
@@ -189,12 +189,12 @@ Where to read more: the docstrings at the top of `scgraph/sources/osm/reader.py`
 
 #### 3. Reading the Sea Lanes
 
-The sea lanes are 72,444 lines. The pipeline makes a graph of 42,250 nodes from them. These are
+The sea lanes are 72,444 lines. The pipeline makes a graph from them. These are
 the sea lanes of the whole world, not only those around Denmark: a route by sea may leave the
 region and come back.
 
-Some lanes of the source cross an island or a peninsula. The pipeline leads 143 of them around
-the land, with the points of the table `steps/sea_lane_corrections.csv`.
+Some segments of the lanes cross an island or a peninsula. The pipeline leads each of them
+around the land, with the points of the table `steps/sea_lane_corrections.csv`.
 
 Where to read more: the docstring at the top of `steps/step2_sea_lane_corrections.py`.
 
@@ -267,7 +267,7 @@ orders the nodes.
   them all, and no chain is contracted through it. The table above comes from the extract of
   2026-11-18, built without the turn restrictions. The numbers of this item come from another
   build, on the extract of 2026-11-16. There, the turn restrictions forbid 1,091 turns and
-  add 1,028 nodes to the joined graph. The network file has 876
+  add 1,028 nodes to the graph of the roads, before the join of step 5. The network file has 876
   junctions with more than one node.
 - **Order the nodes.** The nodes are sorted by node mode, then along a Hilbert curve (a line that visits every cell of a square grid, so that close nodes get close ids). Nodes
   that are near on the map are then near in the file, so a search reads nearby memory.
@@ -322,8 +322,8 @@ The cases of Denmark check `car`. The cases of `world_multimodal` also check `tr
 | What the cases check | Travel profiles |
 |---|---|
 | The large cities of a landmass are joined by road | `car`, `truck` |
-| Each port, airport and rail terminal with a road connector has a round trip by road to the largest component of roads around it | `car`, `truck` |
-| Some known routes have the length of a published source | `car`, `truck`, `bike` |
+| Each port, airport and rail terminal with a road connector has a round trip by road to the largest component of roads that roads join to it | `car`, `truck` |
+| Some known routes have the length that a published source or another routing engine gives | `car`, `truck`, `bike` |
 
 The validation accepts some hubs with a known fault, so that a network release can go on. The guide
 [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles)
@@ -658,7 +658,7 @@ Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_
 
 - **A part of a released network.** `GeoGraph.select` takes any node modes, classes and bbox,
   and `derive_network_file` writes this part as a network file. With `classes` or
-  `travel_profiles`, the file does not hold the crossings that lost their streets. The guide
+  `travel_profiles`, the file does not hold most crossings that lost their streets. The guide
   [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#selecting-a-part-of-a-network) gives the call.
 - **Another pipeline.** Copy the pipeline that is closest to your need, and change its sources,
   its select functions or its constants. The docstring of `scgraph.pipelines` gives a short

@@ -1,5 +1,5 @@
-"""Write and read a zones file: a network cut into zones, so that a load of one area, or a
-route, downloads the zones that it needs only.
+"""Write and read a zones file: a network cut into zones. A load of one area, or a route,
+then downloads only the zones that it needs.
 
 WHAT IT ANSWERS
 
@@ -42,7 +42,7 @@ HOW THE FILE IS STORED
 
 An asset of a GitHub release holds less than 2 GiB. So the blocks of a large network are
 in several "parts". The first part is the file above. Each other part is a file of
-blocks only, with its number after its name, such as `world.zones.1`. A block is in one
+blocks only, with its number after its name, such as `world_streets.zones.1`. A block is in one
 part.
 
 A "block" is a part of the arrays of one zone or of one group, compressed with zlib. The
@@ -52,16 +52,24 @@ group, which lets a route cross it without the other blocks
 (`scgraph.network_model.zone_reduction`).
 One request can read the reduced blocks of all the groups, or those of all the zones of a
 group, because they are one after the other. A load without shapes reads no shapes block,
-and a load of an area reads no reduced block. Before the compression, a block is the
-values of its arrays, one array after the other, in little-endian order. The values are
-those of the network file: an edge keeps the id of its destination in the whole network.
+and a load of an area reads no reduced block.
+
+Before the compression, a block is the values of its arrays, one array after the other, in
+little-endian order. In a graph block and in a shapes block, the values are those of the
+network file: an edge keeps the id of its destination in the whole network.
+`node_first_edge_ids` has one value for each node, and `edge_first_shape_point_ids` one for
+each edge. The network file has one value more, which a block does not hold. In a reduced
+block, `node_first_edge_ids` starts at 0, and the lengths are rounded down to float32
+(`scgraph.network_model.zone_reduction`).
 
 The keys of the index:
 
-- `format_version`: the version of this format (`ARCHITECTURE.md`, section 7);
+- `format_version`: the version of this format (`ARCHITECTURE.md`, section 7). A later
+  version keeps the magic bytes, the digest, and an index in JSON with zlib. Without them, an
+  earlier scgraph says that the file is damaged;
 - `metadata`: the header of the network file;
-- `classes_of_contracted_edges`: for each node mode, one row for each class of the edges
-  that its contracted edges stand for. A row gives the `class_id`, and the
+- `classes_of_inner_edges`: for each node mode, one row for each class of the inner edges,
+  which the contracted edges stand for. A row gives the `class_id`, and the
   `highest_speed_limit_in_hundredths_of_kmh` of these edges, or 0 when none has a limit.
   The class id of a contracted edge itself is the count of the classes, plus the id of
   its node mode;
@@ -87,12 +95,13 @@ HOW THE ZONES OF AN AREA ARE FOUND
 hold a node of the bbox only if the positions from its first node to its last node meet
 one of these ranges. Example: the bbox needs the positions 500 to 700. The zones
 of the roads go from 0 to 450, from 460 to 620, and from 625 to 9000. The second and the
-third zone can hold a node of the bbox. The search of `select_part` uses the same ranges.
+third zone can hold a node of the bbox. `select_part` uses the same function, with larger squares.
 
 WHY A READER CAN TRUST A BLOCK
 
-scgraph records the digest of the index of each released network. The index holds the
-digest of each block, which the reader checks before it decompresses the block. The
+For the pinned network release, scgraph records the digest of the index of each network. For
+another release, the digest at the start of the file only finds a damaged download. The index
+holds the digest of each block, which the reader checks before it decompresses the block. The
 counts of the row also give the size of the decompressed block, so the
 decompression stops at this size.
 """
@@ -132,7 +141,7 @@ FORMAT_VERSION = 1
 PREAMBLE_BYTES = 48
 # Larger groups make the reduced graphs of the groups smaller. But a route reads the
 # reduced graphs of all the zones of each group that it enters, and that costs more.
-MAX_ZONE_COUNT_OF_A_GROUP = 64
+MAX_ZONE_COUNT_OF_GROUP = 64
 # The side, in cells of the Hilbert curve, of the smallest square that a search of zones
 # reads: about 5 km by 2.5 km at the equator. A zone of streets has a similar size.
 SIDE_OF_SMALLEST_SQUARE_FOR_ZONES = 8
@@ -190,7 +199,7 @@ def write_zones_file(
     zones = _cut_into_zones(
         arrays, metadata["node_modes"], max_node_count_of_zone
     )
-    reduced_graphs, rows_of_reduced_graphs, classes_of_contracted_edges = (
+    reduced_graphs, rows_of_reduced_graphs, classes_of_inner_edges = (
         _reduce_zones(arrays, zones, metadata)
     )
     dtype_of_each_typecode = {
@@ -199,7 +208,7 @@ def write_zones_file(
     index = {
         "format_version": FORMAT_VERSION,
         "metadata": metadata,
-        "classes_of_contracted_edges": classes_of_contracted_edges,
+        "classes_of_inner_edges": classes_of_inner_edges,
         "arrays": [
             {
                 "block": (
@@ -317,7 +326,7 @@ def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
 
 
 def _reduce_zones(arrays, zones, metadata):
-    """`(reduced_graphs, rows, classes_of_contracted_edges)`: the reduced graph of each
+    """`(reduced_graphs, rows, classes_of_inner_edges)`: the reduced graph of each
     zone, then of each group, their rows of the index without the blocks, and the list
     of the same name of the index."""
     first_node_ids = list_first_node_ids(zones)
@@ -325,7 +334,7 @@ def _reduce_zones(arrays, zones, metadata):
     for _, zone_ids in groupby(
         range(len(zones)), lambda zone_id: zones[zone_id]["node_mode_id"]
     ):
-        first_zone_ids_of_groups += list(zone_ids)[::MAX_ZONE_COUNT_OF_A_GROUP]
+        first_zone_ids_of_groups += list(zone_ids)[::MAX_ZONE_COUNT_OF_GROUP]
     reduced_graphs, rows = [], []
     # The highest speed limit of each class, by class id, for each node mode
     highest_limits_of_node_modes = [{} for _ in metadata["node_modes"]]
@@ -373,7 +382,7 @@ def _reduce_zones(arrays, zones, metadata):
                 highest_of_node_mode[class_id] = max(
                     limit, highest_of_node_mode.get(class_id, 0)
                 )
-    classes_of_contracted_edges = [
+    classes_of_inner_edges = [
         [
             {
                 "class_id": class_id,
@@ -383,7 +392,7 @@ def _reduce_zones(arrays, zones, metadata):
         ]
         for highest_limits in highest_limits_of_node_modes
     ]
-    return reduced_graphs, rows, classes_of_contracted_edges
+    return reduced_graphs, rows, classes_of_inner_edges
 
 
 def get_rows_with_block(index: dict, block_name: str) -> list[dict]:

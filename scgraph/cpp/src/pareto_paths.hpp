@@ -215,7 +215,7 @@ struct ReversedEdges;  // csr_graph.hpp
 //   not above the totals of a new label, the kernel does not add the new label.
 //
 //   Why the error does not add up from node to node. A merge compares a path with the
-//   merged totals, and never with the path of the other label. The merged totals remember
+//   merged totals, and never with the path of the other label. The merged totals hold
 //   the best total of every path that the label replaced.
 //     Example: the merged label above takes an edge of 50 hours and 40 euros. Its merged
 //     totals become (150, 243), and the totals of its path (151, 243). A label Z with 152.4
@@ -240,10 +240,16 @@ struct ReversedEdges;  // csr_graph.hpp
 //   - Merged labels leave the queue in the order of their first keys. So a search that stops
 //     at max_search_labels or at max_paths keeps this promise for each Pareto path whose
 //     first total is below the first key where it stops.
+//   The path of a merged label can come back to a node. The merged totals of the label are
+//   then below those of its first visit, so the test at the node keeps it.
+//   GeoGraph.get_pareto_routes removes the part between the two visits.
 //   The path of a merged label can be dominated. The kernel removes it from the result when
 //   a path found later dominates it. A path that is not returned can still dominate a
 //   returned path. No path is better than a returned path by more than the tolerance factor
 //   in every metric.
+//   So with a tolerance above 0, a permanent label at a destination node is not always a
+//   Pareto path. The queue returns merged labels in the order of their merged totals. The
+//   kernel sorts the paths found by their own totals at the end of the run.
 //
 // THE COST
 //   The search first runs Dijkstra's algorithm once for each metric, to find the lower
