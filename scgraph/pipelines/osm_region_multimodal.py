@@ -23,7 +23,7 @@ THE OPTIONS
   connected component. None by default: the network keeps its largest component.
 - `load_speed_limits`: whether each road edge keeps its speed limit, as the argument of
   `GeoGraph.load_from_osm`. `GeoGraph.create_hours_metric` can then compute the hours
-  from the limits. False by default. An edge has one limit, so with true the build keeps
+  from the limits. False by default. An edge holds one limit, so with true the build keeps
   a node where the limit of a road changes, and the network has more edges. The cuts of
   `max_km_between_nodes` start again at each of these nodes, so they can be at other
   places.
