@@ -100,10 +100,14 @@ The read takes the first of these steps that gives an answer:
    starts with `opposite`. This value is deprecated, and older data holds it.
 3. A profile without `follows_one_way` goes both ways.
 4. The tag `oneway` gives the direction, with the values of step 1. A motorway and
-   a roundabout are one way without this tag. The values `reversible` and
-   `alternating` exclude the way from the network, as in OSRM, because the
-   direction of the way changes with the time.
-5. The way goes both ways.
+   a roundabout are one way without this tag. A way with the value `reversible`
+   changes its direction with the time of day, such as into the city in the morning
+   and out of it in the evening. A route of scgraph has no time of day, so the read
+   leaves this way out of the network, as OSRM does.
+5. The way goes both ways. This is also the rule for `oneway=alternating`: a road with
+   one lane for the two directions, such as a narrow bridge with traffic lights. The
+   cars of each direction pass in turn, so a trip can always pass after a wait.
+   scgraph does not count this wait.
 
 Examples: a street with `oneway=yes` is one way for a car and for a bike, and
 two-way for a person on foot. A street with `oneway=yes, oneway:bicycle=no` is
@@ -260,8 +264,6 @@ TRAVEL_PROFILE_TABLE = [
 DEFAULT_TRAVEL_PROFILES = (DEFAULT_TRAVEL_PROFILE,)
 
 _ONE_WAY = {"yes": 1, "true": 1, "1": 1, "-1": -1, "reverse": -1}
-# The values of `oneway` for a way whose direction changes with the time
-_CHANGING_DIRECTION = ("reversible", "alternating")
 _NUMBER_AND_UNIT = re.compile(r"(\d+(?:,\d{3})*(?:[.,]\d+)?) ?([a-z]*)")
 _FEET_AND_INCHES = re.compile(r"(\d+)' ?(?:(\d+(?:\.\d+)?)\")?")
 # A number whose commas separate groups of three digits, such as `45,000`
@@ -450,7 +452,7 @@ def get_way_direction(
     oneway = tags.get("oneway")
     if oneway in _ONE_WAY:
         return _ONE_WAY[oneway]
-    if oneway in _CHANGING_DIRECTION:
+    if oneway == "reversible":  # the direction changes with the time of day
         return None
     if oneway is None and (
         tags.get("highway") == "motorway"
