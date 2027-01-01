@@ -914,6 +914,7 @@ def _speed_limits(network):
         ({"maxspeed": "FR:urban"}, None, None),
         # A network file holds limits up to 655.35 km/h
         ({"maxspeed": "700"}, None, None),
+        ({"maxspeed": "9" * 400}, None, None),
     ],
 )
 def test_an_edge_has_the_speed_limit_of_its_road_in_its_direction(
