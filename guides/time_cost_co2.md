@@ -280,7 +280,7 @@ After `add_elevations`, the dict of each edge has three more keys. `get_edges` g
 |---|---|
 | `elevation_gain` | The metres that the edge climbs along its line. The line of an edge goes from its origin node through its shape points to its destination node. The shape points are the points of the drawing of the road between its two nodes. The call reads the elevation every 30 m along the line |
 | `elevation_loss` | The metres that the edge descends along its line |
-| `steepest_grade_percent` | The steepest grade of the edge in its direction, in percent. This metric counts an edge steeper than 8 % as 3 times longer, so a route takes it only when the way around is much longer: `edge_weight_fn=lambda edge: edge["length"] * (3 if edge["steepest_grade_percent"] > 8 else 1)` |
+| `steepest_grade_percent` | The steepest grade of the edge in its direction, in percent. This metric counts an edge steeper than 8 % as 3 times longer. So a route takes a steep street of 200 m only when the way around has more than 600 m: `edge_weight_fn=lambda edge: edge["length"] * (3 if edge["steepest_grade_percent"] > 8 else 1)` |
 
 The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: `off_graph_weight_per_km` gives its litres. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Delivery rounds that save fuel on the slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/22_elevation_and_fuel_routing.ipynb) uses a published fuel model of a truck, with its load, to plan a delivery round.
 
@@ -293,7 +293,7 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 | A geograph loaded with `load_from_scgraph` from a file that `save_as_scgraph` wrote after `add_elevations` | The save writes them |
 | A part of one of these geographs, from `select` | `select` keeps them |
 
-A file that scgraph 4.0 saved keeps the elevations of 4.0, which climb more on flat streets. To get the new values, call `add_elevations` on the network without elevations, then save it again.
+A file that scgraph 4.0 saved with elevations keeps the values of 4.0. They have more false climbs on flat streets (see **The limits** below), and `add_elevations` does not replace them. To get the new values, load the network without elevations, call `add_elevations`, then save it again.
 
 **The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2367]`. With these values, you can close the roads above 2,000 m in winter, or find the depots below the level of a flood.
 
@@ -301,8 +301,8 @@ A file that scgraph 4.0 saved keeps the elevations of 4.0, which climb more on f
 
 **The limits.**
 
-- The tiles often give the top of the buildings and of the trees, on a grid of about 30 m, with an error of a few metres. `add_elevations` reads the mean of 5 x 5 grid points, which lowers the false climb of flat streets and does not remove it. In the five cities that were measured, the streets on flat ground still climb 5 to 10 m for each km.
-- The mean hides some short steep streets. In five hilly cities, `steepest_grade_percent` finds 64 to 79 % of the km that are steeper than 8 %. It also gives a value above 8 % to streets that are less steep. They are 3 to 8 % of all the km. So do not close a street with this value alone: a street that is closed by error can leave a place without a route. The metric of the table above makes it longer instead.
+- A flat street can have a false climb. The tiles give one elevation every 30 m or so. It is often the elevation of a roof or of a tree, with an error of a few metres. A flat street then seems to go up and down, and each false rise counts in its `elevation_gain`. To lower these false climbs, `add_elevations` reads each elevation of the grid as the mean of the 5 x 5 elevations around it. The mean does not remove them all: in the five cities that were measured, the streets on flat ground still climb 5 to 10 m for each km.
+- The mean hides some short steep streets. In five hilly cities, `steepest_grade_percent` finds 64 to 79 % of the km that are steeper than 8 %. It also gives a value above 8 % to some streets that are less steep: 3 to 8 % of all the km. So do not close a street with this value alone. A street that is closed by error can leave a place without a route. The metric of the table above counts the street as longer instead.
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
 - A bridge, a tunnel and an edge of the class `shuttle_train` climb in a straight line from one end to the other. A shuttle train carries cars through a long tunnel.
 - The tiles give the bed of the sea under water, so a value below sea level reads 0 m. A road beside a fjord does not dive to its bed, and the few roads below sea level, such as at the Dead Sea, read 0 m.
