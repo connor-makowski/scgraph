@@ -253,6 +253,139 @@ def test_a_derived_file_keeps_the_elevations_of_its_edges(
     assert list(arrays["edge_elevation_losses_dm"]) == [100 + g for g in gains]
 
 
+@pytest.fixture(scope="module")
+def file_with_a_street(tmp_path_factory):
+    """A primary road 0-1-2-3, and a residential street that leaves it at node 1:
+
+        0 --- 1 --- 2 --- 3
+              |
+              4
+
+    | Link | Class       | km   | hours | Open to           |
+    |------|-------------|------|-------|-------------------|
+    | 0-1  | primary     | 1.25 | 0.25  | cars and walkers  |
+    | 1-2  | primary     | 0.75 | 0.5   | cars and walkers  |
+    | 2-3  | primary     | 0.5  | 1     | cars and walkers  |
+    | 1-4  | residential | 12   | 2     | walkers           |
+
+    The link 0-1 has one bend. Without the street, a route can only go straight on at
+    node 1."""
+    path = str(tmp_path_factory.mktemp("street") / "street.scgraph")
+    # Each link gives two edges. In the order of the arrays: 0-1, 1-0, 1-2, 1-4, 2-1, 2-3,
+    # 3-2 and 4-1. In the access of an edge, 1 stands for the cars and 2 for the walkers,
+    # so 3 stands for both
+    arrays = {
+        "node_first_edge_ids": array("i", [0, 1, 4, 6, 7, 8]),
+        "edge_destination_node_ids": array("i", [1, 0, 2, 4, 1, 3, 2, 1]),
+        "metric_length": array("d", [1.25, 1.25, 0.75, 12, 0.75, 0.5, 0.5, 12]),
+        "metric_hours": array("d", [0.25, 0.25, 0.5, 2, 0.5, 1, 1, 2]),
+        "edge_class_ids": array("B", [0, 0, 0, 1, 0, 0, 0, 1]),
+        "edge_travel_profile_access": array("B", [3, 3, 3, 2, 3, 3, 3, 2]),
+        "node_points": array("d", [0, 0, 0, 0.01, 0, 0.02, 0, 0.03, 0.1, 0]),
+        "edge_first_shape_point_ids": array("i", [0, 1, 2, 2, 2, 2, 2, 2, 2]),
+        "shape_points": array("d", [0.001, 0.002, 0.001, 0.002]),
+    }
+    header = network_file.build_header_metadata(
+        pipelines.build_metadata("osm_world_multimodal", None, 1, []),
+        node_mode_table=[{"name": "road"}],
+        node_mode_ids=bytes(5),
+        metric_table=[
+            {"name": "length", "units": "km"},
+            {"name": "hours", "units": "h", "off_graph_weight_per_km": 1},
+        ],
+        class_table=[
+            {"name": name, "edge_mode": "road"}
+            for name in ("primary", "residential")
+        ],
+        travel_profile_table=[{"name": "car"}, {"name": "foot"}],
+    )
+    network_file.write(path, arrays, header)
+    return path
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"classes": ["primary"]},
+        {"classes": ["primary"], "save_shapes": False},
+        {"travel_profiles": ["car"]},
+    ],
+)
+def test_a_junction_that_lost_its_street_is_not_a_node_of_a_derived_file(
+    file_with_a_street, tmp_path, selection
+):
+    path = tmp_path / "road.scgraph"
+
+    derived_networks.derive_network_file(
+        file_with_a_street, path, **selection, min_node_count_of_component=1
+    )
+
+    # One edge 0-2 replaces 0-1 and 1-2: 1.25 + 0.75 = 2 km, and 0.25 + 0.5 = 0.75 h.
+    # Node 2 stays, because an edge ends where it reaches 2 km
+    arrays, _ = network_file.read(path)
+    assert _name_each_edge(arrays) == ["0-2", "2-0", "2-3", "3-2"]
+    assert list(arrays["metric_length"]) == [2, 2, 0.5, 0.5]
+    assert list(arrays["metric_hours"]) == [0.75, 0.75, 1, 1]
+
+
+def test_a_derived_file_keeps_the_max_km_between_nodes_of_its_parent(
+    file_with_a_street, tmp_path
+):
+    arrays, metadata = network_file.read(file_with_a_street)
+    metadata["pipeline"]["options"] = {"max_km_between_nodes": 1}
+    parent = tmp_path / "parent.scgraph"
+    network_file.write(parent, arrays, metadata)
+    path = tmp_path / "road.scgraph"
+
+    derived_networks.derive_network_file(
+        parent, path, classes=["primary"], min_node_count_of_component=1
+    )
+
+    # The limit is 1 km. The edge 0-1 has 1.25 km, so it ends at node 1, which stays. The
+    # edge 1-2 has 0.75 km only, so it goes on to node 3
+    arrays, _ = network_file.read(path)
+    assert _name_each_edge(arrays) == ["0-1", "1-0", "1-3", "3-1"]
+
+
+def test_an_airport_between_two_flights_stays_in_a_derived_file(
+    file_with_a_street, tmp_path
+):
+    # The same graph, where each node is an airport and each edge a flight. Node 1 has two
+    # flights. A traveller can stop there, so it must stay
+    arrays, metadata = network_file.read(file_with_a_street)
+    metadata["node_modes"][0]["name"] = "airport"
+    parent = tmp_path / "parent.scgraph"
+    network_file.write(parent, arrays, metadata)
+    path = tmp_path / "flights.scgraph"
+
+    derived_networks.derive_network_file(
+        parent, path, classes=["primary"], min_node_count_of_component=1
+    )
+
+    arrays, _ = network_file.read(path)
+    flights = ["0-1", "1-0", "1-2", "2-1", "2-3", "3-2"]
+    assert _name_each_edge(arrays) == flights
+
+
+def test_a_derived_road_passes_through_the_junction_that_lost_its_street(
+    file_with_a_street, tmp_path
+):
+    path = tmp_path / "road.scgraph"
+
+    derived_networks.derive_network_file(
+        file_with_a_street,
+        path,
+        classes=["primary"],
+        min_node_count_of_component=1,
+    )
+
+    # From node 0 to node 2: the bend at (0.001, 0.002), then the removed junction, node
+    # 1 at (0, 0.01). In the other direction, the same points in the reverse order
+    shapes = GeoGraph.load_from_scgraph(path).intermediate_nodes
+    assert shapes[0][1] == [(0.001, 0.002), (0, 0.01)]
+    assert shapes[1][0] == [(0, 0.01), (0.001, 0.002)]
+
+
 def test_a_query_point_snaps_to_its_closest_node_in_a_derived_file_without_roads(
     sea_file,
 ):

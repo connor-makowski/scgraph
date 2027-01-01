@@ -95,7 +95,7 @@ A kernel with a C++ version has its pure-Python version in the folder of its dom
 The package `scgraph.pipelines` builds networks from their online sources. A pipeline is one module of this package. It lists the sources of one network and has a `build` function. The docstring of `scgraph.pipelines` gives the contract of a pipeline, and lists the steps of a build with their modules.
 
 * `network_builder.build_network_file` downloads the sources and calls `build` in a work folder. It writes a `.scgraph` file with the metadata of the build in its header, then moves the file into the cache.
-* `scgraph.pipelines.derive_network_file` (in `derived_networks`) writes a part of a network file, the parent file, as a new network file. It downloads nothing. It takes the arguments of `GeoGraph.select`, and calls the same function, `network_selection.select_part` (section 2, *Selecting a Part and Joining Networks*).
+* `scgraph.pipelines.derive_network_file` (in `derived_networks`) writes a part of a network file, the parent file, as a new network file. It downloads nothing. It takes the arguments of `GeoGraph.select`, and calls the same function, `network_selection.select_part` (section 2, *Selecting a Part and Joining Networks*). The arguments `classes` and `travel_profiles` can remove the streets that cross a kept road. With one of them, the function then removes the junctions where a route can only go straight on. It calls `assembly.contract_chains_of_graph`, as a build does.
 * The costly functions of `step2_land_mask` and of `scgraph.network_assembly.assembly` have a C++ version in `scgraph/cpp/src/` (`network_assembly.hpp`) and in `scgraph/cpp/src/pipelines/` (`land_mask.hpp`). Their pure-Python version gives the same results.
 
 A build of roads runs these steps in this order. Each line says, on the right, what the step does for the turn restrictions.
@@ -520,7 +520,7 @@ When a metric is created, created again or removed, the reduction no longer fits
 * `node_mode_ids` is optional. A chain is never contracted across two node modes.
 * `edge_class_ids` is optional: the class of each edge. The header of `scgraph/network_assembly/assembly.py` gives its rule.
 * `max_km_between_nodes` cuts a chain into pieces of about that length (default: no cut).
-* `kept_node_flags` is optional: one byte for each node. A node with a byte other than 0 is never removed. `assemble_network` flags the nodes of each junction that has several nodes, so that no edge is merged through such a junction.
+* `kept_node_flags` is optional: one byte for each node. A node with a byte other than 0 is never removed. `contract_chains_of_graph` flags the nodes of each junction that has several nodes, so that no edge is merged through such a junction.
 * A piece that would create a self-loop or a duplicate edge is split at its midpoint. So the node that the build put in the middle of a split edge is kept (the guide [Network Pipelines](scgraph/pipelines/README.md#2-reading-and-cutting-the-ways), step 2).
 * `build_chain_shapes` gives each contracted edge the shape points of its members.
 
