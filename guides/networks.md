@@ -267,6 +267,14 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 
 The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
+Three calls load a released network. The first and the last give the same routes. With `bbox`, a route by road or by rail stays inside the area:
+
+| You need | Call |
+|---|---|
+| Many routes, anywhere in the network | `GeoGraph.load_geograph("europe")` |
+| The routes of one area, such as a city or a country | `GeoGraph.load_geograph("europe", bbox=...)` |
+| A few routes, anywhere in the network | `GeoGraph.load_geograph("europe", load_zones_when_needed=True)` |
+
 **An area of a released network.** `load_geograph` takes `bbox` and `node_modes_cut_by_bbox`, with the same meaning. It returns the same geograph as `load_geograph(name).select(...)` with these two arguments:
 
 ```py
