@@ -55,9 +55,9 @@ edge of the network. Step 4 then takes the part in one pass.
    each travel profile keeps the components of its own edges, in place of the
    components of all the edges (`assembly.keep_components_of_each_travel_profile`):
    a search of one travel profile must find a route between two nodes that this
-   profile can take. The chains are not contracted again:
-   a junction that lost a road in step 2 stays as a node. `derive_network_file`
-   contracts them after the selection.
+   profile can take. A junction that lost a road in step 2 stays as a node, even when
+   a route can only go straight on there. `derive_network_file` removes such nodes after
+   the selection (`scgraph.pipelines.derived_networks`).
 4. Select the part. `select_edges` keeps the flagged nodes, and each flagged edge
    between two of them in one component (`scgraph/cpp/src/edge_selection.hpp`). An
    array that keeps one range of positions of a mapped file stays a view of the file,
