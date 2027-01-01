@@ -1064,8 +1064,7 @@ def build_roads_with_ports(side):
     primary road, and the other lines are secondary roads. One road node in 400 has a port
     beside it. An edge of the class `road_connector` joins the port to this node, which is
     on secondary roads only. So a selection of the primary roads must also keep a path of
-    secondary roads to each port. The row *Select the Primary Roads* times this selection.
-    """
+    secondary roads to each port. The row *Select the Primary Roads* times this selection."""
     from scgraph import GeoGraph
 
     points = [[i * 0.01, j * 0.01] for i in range(side) for j in range(side)]

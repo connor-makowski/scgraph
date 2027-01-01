@@ -271,6 +271,7 @@ def _fetch_blocks(
             continue
         if offline:
             _refuse_download(file)
+        # A block that starts a new part is in another file, so it also starts a run
         if (
             block["offset"] != end_of_run
             or end_of_run in first_offsets_of_parts
@@ -340,11 +341,13 @@ def _refuse_download(file) -> NoReturn:
             f"The cache holds the whole network: load_geograph({name!r}, "
             "offline=True) loads it"
         )
-    else:  # some networks are published as zones only
+    else:
+        # Some networks are too large to publish as one file. They have only their zones, so
+        # do not advise to load the whole network
         advice = (
             f"With a connection, load_geograph({name!r}, load_zones_when_needed=True) "
             f"and load_geograph({name!r}, bbox=(south, west, north, east)) keep in the "
-            "cache the zones that they read"
+            "cache the zones that they load"
         )
     raise FileNotFoundError(
         f"The cache does not hold {file}, and offline=True (or SCGRAPH_OFFLINE=1) "

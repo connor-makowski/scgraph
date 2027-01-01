@@ -534,7 +534,8 @@ def resolve_weights_per_km(
         elif edge_mode in weight_per_km_of_edge_mode:
             weight = weight_per_km_of_edge_mode[edge_mode]
         elif "classes_of_inner_edges" in class_row:
-            # Not the final weight: `set_weights_of_contracted_edges` replaces it
+            # The class of the contracted edges has no edge mode, so the user gives no weight
+            # for it. `set_weights_of_contracted_edges` replaces this first value
             weight = inf
         elif count_edges_of_class_id(class_id):
             raise ValueError(
@@ -623,9 +624,8 @@ def set_weights_of_contracted_edges(
     """
     for class_id, class_row in enumerate(class_table):
         inner_classes = class_row.get("classes_of_inner_edges")
-        if (
-            inner_classes is None
-        ):  # a class of real roads, which already has its weight
+        if inner_classes is None:
+            # A class of real roads, which already has its weight
             continue
         weights_per_km = [
             class_weights_per_km[row["class_id"]] for row in inner_classes

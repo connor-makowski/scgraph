@@ -326,11 +326,19 @@ def write_zones_file(
         "first_offsets_of_parts": [0],
     }
     folder = os.path.dirname(os.path.abspath(zones_filename))
-    offset, first_offsets = 0, index["first_offsets_of_parts"]
+    # The count of the bytes of the blocks written so far, in all the parts
+    offset = 0
+    first_offsets_of_parts = index["first_offsets_of_parts"]
+    # The count of the parts is not known before the last block, so an `ExitStack` closes
+    # the files of all the parts at the end, as a `with` does for one file
     with contextlib.ExitStack() as open_files:
-        blocks = part = open_files.enter_context(
+        # The first part starts with the index, which gives the place of every block. So its
+        # blocks wait in a temporary file until the index is complete. The other parts hold
+        # only blocks, which go at once into their own file
+        blocks_of_first_part = open_files.enter_context(
             tempfile.TemporaryFile(dir=folder)
         )
+        file_of_current_part = blocks_of_first_part
         for block_name in ("reduced", "graph", "shapes"):
             # The ids of the first node, edge and shape point of the zone that the loop
             # writes. The next zone starts where this one ends. The reduced blocks do not
@@ -353,20 +361,27 @@ def write_zones_file(
                         values = arrays[row["name"]][start:end]
                     content += compressor.compress(values)
                 content += compressor.flush()
-                end = offset + len(content)
-                if end - first_offsets[-1] > max_bytes_of_blocks_in_part:
-                    name = get_name_of_part(zones_filename, len(first_offsets))
-                    first_offsets.append(offset)
-                    temporary = open_files.enter_context(
-                        files.write_atomically(name, "saving")
+                byte_count_with_this_block = (
+                    offset + len(content) - first_offsets_of_parts[-1]
+                )
+                if byte_count_with_this_block > max_bytes_of_blocks_in_part:
+                    # The block has no room in the current part, so it starts a new part
+                    name_of_part = get_name_of_part(
+                        zones_filename, len(first_offsets_of_parts)
                     )
-                    part = open_files.enter_context(open(temporary, "xb"))
+                    first_offsets_of_parts.append(offset)
+                    temporary = open_files.enter_context(
+                        files.write_atomically(name_of_part, "saving")
+                    )
+                    file_of_current_part = open_files.enter_context(
+                        open(temporary, "xb")
+                    )
                 zone_or_graph[block_name] = {
                     "offset": offset,
                     "bytes": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 }
-                part.write(content)
+                file_of_current_part.write(content)
                 offset += len(content)
                 for entity in first_ids_of_zone:
                     first_ids_of_zone[entity] += zone_or_graph.get(
@@ -380,19 +395,20 @@ def write_zones_file(
             len(length_and_index).to_bytes(8, "little") + length_and_index
         )
         digest = hashlib.sha256(length_and_index)
-        blocks.seek(0)
+        blocks_of_first_part.seek(0)
         with (
             files.write_atomically(zones_filename, "saving") as temporary,
             open(temporary, "xb") as file,
         ):
             file.write(MAGIC + digest.digest() + length_and_index)
-            shutil.copyfileobj(blocks, file)
+            shutil.copyfileobj(blocks_of_first_part, file)
     return digest.hexdigest()
 
 
 def get_name_of_part(zones_filename: str | os.PathLike, part_id: int) -> str:
-    """Return the name, or the URL, of a part of a zones file. The part 0 begins with the
-    index."""
+    """Return the name of a part of a zones file, or its URL when `zones_filename` is a URL.
+    Example: the part 0 of `europe.zones` is `europe.zones`, which starts with the index. The
+    part 1 is `europe.zones.1`."""
     return f"{zones_filename}.{part_id}" if part_id else str(zones_filename)
 
 
