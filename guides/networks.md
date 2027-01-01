@@ -500,7 +500,7 @@ michigan_waterways = GeoGraph.load_from_osm(
 
 A class that is not a `highway` value, a ferry or a railway class, such as `"river"`, has the edge mode None. A `way_filter_fn` that gives directions alone gives a geograph without classes.
 
-A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above. `load_speed_limits=True` also gives each road its speed limit, and a metric makes hours from it ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)).
+A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above. `load_speed_limits=True` also keeps the speed limit of each road, and a metric can compute the hours of a route from it ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)).
 
 Ways meet only where they share an OSM node, so roads that cross on a bridge or in a tunnel are not connected. Each edge has the length of its piece of way, in kilometers. `max_km_between_nodes` cuts a long way into several edges, so that the nodes are closer together.
 
