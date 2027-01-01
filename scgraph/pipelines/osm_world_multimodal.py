@@ -3,10 +3,12 @@ rail terminals: `osm_region_multimodal` for the OpenStreetMap planet.
 
 - Distances, node modes, classes, travel profiles, hubs and connectors are
   as in `osm_region_multimodal`.
-- The options are those of `osm_region_multimodal`, without `load_speed_limits` and
-  `add_elevations`: the network always has the speed limits of its roads, and the
-  elevations of its nodes and of its edges. The defaults differ for two
-  options: `max_km_between_nodes` is 10, and `min_node_count_of_component` is 1,000.
+- The options are those of `osm_region_multimodal`, except two. `load_speed_limits` and
+  `add_elevations` are no options here, because the network always has the speed limits
+  of its roads, and the elevations of its nodes and of its edges. A road whose limit is
+  not in OpenStreetMap stays in the network, with no known speed limit.
+- The defaults differ for two options: `max_km_between_nodes` is 10, and
+  `min_node_count_of_component` is 1,000.
 - A shortest route in km takes any edge mode. Between two distant places it takes a
   flight, because a flight is a straight line. To compare the edge modes, derive a
   cost per edge mode from the km, or select the nodes of some node modes only
@@ -72,10 +74,10 @@ def build(
     offline: bool | None = None,
 ) -> tuple[dict, list[dict], list[dict], list[dict]]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
-    the defaults of this module, and the options `load_speed_limits` and
-    `add_elevations`: every released network then has the speed limits of its roads and
-    the elevations of its nodes and edges. The disk holds one elevation tile
-    at a time. Raise a RuntimeError without the C++ extension.
+    the defaults of this module, and with `load_speed_limits` and `add_elevations` always
+    true. The other released networks, such as `europe`, are parts of this one. So all of
+    them have the speed limits of the roads and the elevations. The disk holds one
+    elevation tile at a time. Raise a RuntimeError without the C++ extension.
     """
     if not has_cpp():
         raise RuntimeError(

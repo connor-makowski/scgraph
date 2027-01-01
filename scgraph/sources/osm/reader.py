@@ -228,7 +228,8 @@ OPENSTREETMAP_CREDIT = {
     "license": "ODbL-1.0",
     "license_url": "https://www.openstreetmap.org/copyright",
 }
-# The km/h in each unit of a speed limit. OpenStreetMap writes no unit for km/h.
+# The km/h in each unit that the tag `maxspeed` can have. A number alone is in km/h:
+# `maxspeed=50` is 50 km/h, and `maxspeed=30 mph` is 48.28 km/h.
 _KMH_IN_UNIT = {"": 1, "mph": 1.609344}
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
@@ -308,16 +309,24 @@ def _is_bridge_or_tunnel(tags):
 
 
 def _read_speed_limits(tags):
-    """Return the speed limits of a way forward, then backward, in hundredths of
-    km/h, as a network file holds them. 0 says that the direction has no known limit.
+    """Return the speed limit of a way in each of its two directions: forward, which is
+    the order of its nodes in OpenStreetMap, then backward.
 
-    `maxspeed:forward` and `maxspeed:backward` replace `maxspeed` in their direction.
-    A value that is not a number, such as `none`, `signals` or `FR:urban`, gives no
-    limit. Neither does a number above 655.35 km/h, the largest that two bytes hold.
-    A railway line has no limit, also on a street: its `maxspeed` can be a limit for
-    trains. Neither has another way without the tag `highway`.
+    The two limits are in hundredths of km/h, as a network file holds them: 5000 is
+    50 km/h. 0 is a road with no known speed limit: the user then gives the speed.
 
-    Example: `maxspeed=30 mph` and `maxspeed:backward=50` give `(4828, 5000)`.
+    | Tags of the road                          | Result       | Reason                   |
+    |-------------------------------------------|--------------|--------------------------|
+    | `maxspeed=50`                             | (5000, 5000) | One tag, two directions  |
+    | `maxspeed=30 mph`, `maxspeed:backward=50` | (4828, 5000) | The tag of a direction   |
+    |                                           |              | replaces `maxspeed`      |
+    | `maxspeed=none`, `signals` or `FR:urban`  | (0, 0)       | The value has no number  |
+    | `maxspeed=700`                            | (0, 0)       | Two bytes hold 655.35 at |
+    |                                           |              | most                     |
+
+    A way without the tag `highway`, such as a ferry, is not a road, so the result is
+    (0, 0). A railway line in a street has the tag `highway` too. Its `maxspeed` can be the
+    limit of the trains, so the result is (0, 0) too.
     """
     if "highway" not in tags or tags.get("railway") == "rail":
         return 0, 0
@@ -326,7 +335,9 @@ def _read_speed_limits(tags):
         kmh = read_number_with_unit(
             tags.get(key, tags.get("maxspeed")), _KMH_IN_UNIT
         )
-        # `min` first: a number too long for a float is infinity
+        # A limit of two bytes is below 1 << 16, which is 65536. A wrong tag can hold a
+        # number of 400 digits, which Python reads as infinity. `round` refuses infinity,
+        # so `min` comes first
         limit = round(min(100 * (kmh or 0), 1 << 16))
         limits.append(limit if limit < 1 << 16 else 0)
     return limits[0], limits[1]
@@ -390,7 +401,8 @@ def locate_ways(
             of a way. A pipeline gives the names of
             `scgraph.network_model.edge_classes.CLASS_TABLE`. Empty
             by default: a select function then gives the direction alone.
-        load_speed_limits: Whether to read the speed limits of each way.
+        load_speed_limits: Whether to read the speed limits of each way, from its tag
+            `maxspeed`.
 
     Returns:
         `(junctions, polylines)`. `junctions[mode]` holds the OSM ids of the nodes
@@ -553,8 +565,9 @@ def build_way_pieces(
     a select function may give, as `{name: id}`. None takes the ids of
     `scgraph.network_model.edge_classes.CLASS_TABLE`. A piece keeps the access of its way forward
     and backward, if the select function gave it. With `load_speed_limits`, a piece
-    also keeps the speed limits of its way (`_read_speed_limits`), and a ferry has
-    none. The shape of a piece is
+    also keeps the speed limits of its way forward and backward (`_read_speed_limits`).
+    The pieces of a ferry have the value 0: a vehicle does not drive there. The shape of a
+    piece is
     simplified to within `shape_tolerance_meters`, and None keeps every shape
     point. With `region_cut`, the function keeps the parts of the ways that are in one
     region (`scgraph.sources.osm.region_cut`). A ferry that crosses the border of the

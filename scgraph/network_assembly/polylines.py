@@ -125,9 +125,10 @@ class PieceArrays:
       (`scgraph.network_model.travel_profile_access`).
       The array is empty when the pieces have no access;
     - `speed_limits` (uint16, two values per piece): the speed limit of the piece from
-      its origin to its destination, then back, in hundredths of km/h, or 0 for a
-      direction without a limit. The array is empty when the read does not load the
-      speed limits.
+      its origin to its destination, then back, in hundredths of km/h. 0 is a direction
+      with no known speed limit. For example, a road has a limit of 50 km/h there, and no
+      known speed limit back: its two values are 5000 and 0. The array is empty when the
+      read does not load the speed limits.
 
     `flush` simplifies the shapes of the new pieces to within `tolerance_meters`
     (`simplify_shapes`) and stores them. `append` calls it every BATCH pieces.
@@ -207,8 +208,8 @@ class PieceArrays:
         of the piece in each metric of `metrics`, in the same order.
         `travel_profile_access` gives the access of the piece from its origin to its
         destination, then back, or None for pieces without access. `speed_limits`
-        gives the speed limits in the same order, or None when the read does not load
-        them.
+        gives the two speed limits of the piece in the same order, in hundredths of km/h,
+        or None when the read does not load the speed limits.
         """
         new = self._new
         new["origins"].append(origin_id)

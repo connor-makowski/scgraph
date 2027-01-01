@@ -122,11 +122,12 @@ class GeoGraphArrays:
             )
             if name in arrays
         }
-        # The geograph passes these arrays on to a save, `select` and `join`, until
-        # an edit. `EdgeClasses` holds the classes. It also holds the travel
-        # profile access and the speed limits, which an edit keeps. The shapes hold
-        # the flags of the reversed shapes, so a geograph without shapes saves no
-        # such flag.
+        # The file can hold other values of the edges, such as
+        # `edge_is_bridge_or_tunnel`. A save, `select` and `join` write them again. An
+        # edit drops them, because they no longer fit the edges. Two cases are left out:
+        # - the arrays of `values_of_edges`: `EdgeClasses` keeps them across an edit;
+        # - the flags of the reversed shapes: they belong to the shapes, and a geograph
+        #   loaded without its shapes must not save them.
         arrays_of_loaded_edges = {
             name: arrays[name]
             for name in network_file.list_arrays_of_entity(arrays, "edge")
@@ -296,10 +297,10 @@ class GeoGraphArrays:
     def _get_arrays_by_node_id(
         self, *, save_shapes: bool
     ) -> dict[str, array | memoryview]:
-        """Return the arrays of the edges, the points of the nodes, the class of
-        each edge, the arrays of the loaded edges (`_set_edge_arrays`), the travel
-        profile access and the speed limit of each edge, and the shapes, by the node
-        ids and the edge ids of the geograph.
+        """Return the arrays that a network file holds, by the node ids and the edge ids
+        of the geograph: the edges with their lengths, the points of the nodes, the
+        class, the travel profile access and the speed limit of each edge, the other
+        arrays of the loaded edges (`_set_edge_arrays`), and the shapes.
 
         The arrays have the names of a network file. The arrays that the geograph
         holds come without a copy. The points of the nodes are those of the file,

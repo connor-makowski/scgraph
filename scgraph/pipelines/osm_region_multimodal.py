@@ -22,9 +22,11 @@ THE OPTIONS
 - `min_node_count_of_component`: the smallest number of nodes of a kept strongly
   connected component. None by default: the network keeps its largest component.
 - `load_speed_limits`: whether each road edge keeps its speed limit, as the argument of
-  `GeoGraph.load_from_osm`. False by default. With true, an edge ends where the speed
-  limit changes, so the network has more edges. The cuts of `max_km_between_nodes` can
-  then be at other nodes.
+  `GeoGraph.load_from_osm`. `GeoGraph.create_hours_metric` can then compute the hours
+  from the limits. False by default. An edge holds one limit, so with true the build keeps
+  a node where the limit of a road changes, and the network has more edges. The cuts of
+  `max_km_between_nodes` start again at each of these nodes, so they can be at other
+  places.
 - `add_elevations`: whether the build adds the elevation of each node, and the gain,
   the loss and the steepest grade of each edge. False by default. With true, the
   build reads the elevation tiles of the area, and warns before it downloads more
@@ -115,8 +117,8 @@ NODES AND SHAPES
 - The network of a region keeps its strongly connected components of at least
   `min_node_count_of_component` nodes, or its largest one by default.
 - A chain is a run of nodes without a junction. The build contracts a chain into one
-  edge. A chain is never contracted across two node modes, two classes, or two
-  speed limits with `load_speed_limits`.
+  edge. The chain ends where the node mode or the class changes. With
+  `load_speed_limits`, it also ends where the speed limit changes.
 - A road or a railway is cut every `max_km_between_nodes`, and a contracted edge
   ends at the first node where it reaches this length. Two nodes along a road or a
   railway are then at most about twice this length apart. A sea lane is not cut,
@@ -247,9 +249,9 @@ def resolve_options(options: dict) -> dict:
         ValueError: A travel profile or a rule is unknown, or a travel profile is
             named twice. A class is not a class of roads or of ferries.
     """
-    for flag in ("load_speed_limits", "add_elevations"):
-        if flag in options:
-            check_is_bool(options[flag], flag)
+    for option_name in ("load_speed_limits", "add_elevations"):
+        if option_name in options:
+            check_is_bool(options[option_name], option_name)
     travel_profile_table = read_travel_profile_table(
         options.get("travel_profiles", TRAVEL_PROFILES_OF_RELEASED_NETWORKS),
         options.get("travel_profile_rules"),
@@ -335,7 +337,8 @@ def build(
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
         cache_dir: The cache directory, which keeps the elevation tiles.
-        load_speed_limits: Whether each road edge keeps its speed limit.
+        load_speed_limits: Whether each road edge keeps its speed limit. An edge then ends
+            where the limit changes.
         add_elevations: Whether the build adds the elevations of the nodes and of
             the edges.
         keep_tiles: False deletes each elevation tile that the build downloaded, after
