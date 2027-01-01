@@ -41,12 +41,15 @@ edge of the network. Step 4 then takes the part in one pass.
 
 1. Keep the node modes. A node of a kept node mode is flagged.
 2. Cut by the bbox, by the classes and by the travel profiles. A node of a node mode
-   that the bbox cuts stays flagged when it is inside the bbox. The search
-   does not read every point, because the nodes of a node mode follow the Hilbert curve.
-   `find_curve_ranges_that_cover` gives the ranges of the curve that hold the bbox. A
-   binary search turns each one into a range of node ids. `find_nodes_inside_bbox`
-   compares only the points of these nodes with the bbox. `GeoGraph.get_nodes` calls it
-   too.
+   that the bbox cuts stays flagged when it is inside the bbox. To read the point of
+   every node would take seconds on a world network. The order of the nodes avoids it:
+   inside one node mode, the nodes are sorted along the Hilbert curve, so the nodes of
+   a small area have close ids (`scgraph.geometry.hilbert`). `find_nodes_inside_bbox`
+   uses this order, and `GeoGraph.get_nodes` calls it too:
+   - `find_curve_ranges_that_cover` gives the ranges of the curve that hold the bbox.
+   - A binary search gives the range of node ids of each of these ranges.
+   - These nodes are inside the bbox, or just outside it. So the point of each of them
+     is compared with the bbox.
    An edge is flagged when its class is one of `classes`, and a travel profile of
    `travel_profiles` may take it. The access of each edge then names the kept travel
    profiles only. When the classes drop roads, `keep_paths_to_hubs_and_ferries` also
@@ -147,7 +150,7 @@ from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
 from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.paths_to_hubs_and_ferries import (
-    flag_all,
+    intersect_flags,
     keep_paths_to_hubs_and_ferries,
 )
 from scgraph.network_model import network_file
@@ -174,18 +177,21 @@ MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART = 10
 
 def check_bbox(bbox: Sequence[float]) -> None:
     """Refuse a bbox that is not four numbers, whose south is above its north, or with a
-    longitude outside -180 to 180. Some web maps give such a longitude, and the part
-    beyond 180 would be lost without an error.
+    longitude outside -180 to 180.
 
-    A bbox whose west is larger than its east crosses longitude 180 (RFC 7946,
-    section 5.2). Example: Fiji is `(-20, 177, -16, -178)`.
+    Why the longitudes have limits: Fiji is on both sides of longitude 180. A web map can
+    give a box from 177 to 182 for it. But the nodes at 182 have the longitude -178 in a
+    network. So this box would lose the islands on the other side of 180, without an error.
+    The right box is `(-20, 177, -16, -178)`. Its west is larger than its east, which means
+    that it crosses longitude 180 (RFC 7946, section 5.2).
 
     Args:
         bbox: `(south, west, north, east)`, in degrees.
 
     Raises:
-        ValueError: The bbox has not four values, its south is above its north, or a
-            value is not a number (NaN). Or its west or its east is not a longitude.
+        ValueError: The bbox has not four values, or a value is not a number (NaN). Or
+            its south is above its north. Or its west or its east is outside -180 to
+            180. An infinite value is accepted: it sets no limit on its side.
     """
     # A NaN west or east would make every longitude fall outside the bbox
     if len(bbox) != 4 or any(map(isnan, bbox)) or bbox[0] > bbox[2]:
@@ -205,7 +211,8 @@ def check_bbox(bbox: Sequence[float]) -> None:
 def check_bbox_and_node_modes_cut_by_bbox(
     bbox: Sequence[float] | None, node_modes_cut_by_bbox: list[str] | None
 ) -> None:
-    """Refuse the errors of these two arguments that no network is needed to find.
+    """Check these two arguments before the load of a network. So a user who makes a
+    mistake gets the error at once, and not after the download of a large file.
 
     Args:
         bbox: `(south, west, north, east)`, in degrees, or None.
@@ -281,8 +288,9 @@ def select_part(
             node and every edge.
         travel_profiles: The names of the travel profiles to keep. None keeps every
             travel profile.
-        parent_file: The network file that the arrays come from. The header of the
-            part records its name. None for a network that no file holds.
+        parent_file: The path of the network file that the arrays come from, or None
+            when they come from no file. The header of the part records the name of this
+            file, so that a reader of the part knows which network it was cut from.
 
     Returns:
         `(arrays, metadata)` of the part, as `network_file.write` and
@@ -365,7 +373,7 @@ def select_part(
             is_edge_kept = (
                 is_open
                 if is_edge_kept is None
-                else flag_all(is_edge_kept, is_open)
+                else intersect_flags(is_edge_kept, is_open)
             )
         travel_profile_count = len(travel_profile_table or ())
         if is_class_kept is not None:
@@ -373,7 +381,10 @@ def select_part(
             _warn_when_classes_drop_the_road_connectors(
                 metadata["classes"],
                 classes,
-                [node_mode_names[i] for i in sorted(kept_node_mode_ids)],
+                [
+                    node_mode_names[node_mode_id]
+                    for node_mode_id in sorted(kept_node_mode_ids)
+                ],
             )
             is_edge_kept = keep_paths_to_hubs_and_ferries(
                 part,
@@ -479,13 +490,16 @@ def _flag_nodes_by_node_mode_and_bbox(
     that the bbox keeps, 0 for another node. The bbox keeps each node of a node mode
     that it does not cut, and each node inside it."""
     node_mode_ids = bytes(part["node_mode_ids"])
-    is_node_mode_whole = [
+    is_node_mode_kept_whole = [
         is_kept and (bbox is None or not is_cut)
         for is_kept, is_cut in zip(is_node_mode_kept, is_node_mode_cut)
     ]
-    # `bytes.translate` gives each node the byte of its node mode, in C
+    # First flag the nodes that the bbox does not cut. `bytes.translate` gives each node the
+    # byte of its node mode, in C. The search below then adds the nodes inside the bbox
     is_node_kept = bytearray(
-        node_mode_ids.translate(bytes(is_node_mode_whole).ljust(256, b"\0"))
+        node_mode_ids.translate(
+            bytes(is_node_mode_kept_whole).ljust(256, b"\0")
+        )
     )
     if bbox is None:
         return is_node_kept
@@ -503,29 +517,33 @@ def find_nodes_inside_bbox(
     is_node_mode_searched: Sequence[bool],
     bbox: Sequence[float],
 ) -> Iterator[int]:
-    """Yield the ids of the nodes of some node modes that are inside a bbox, from the
-    lowest to the highest. Step 2 of the module docstring explains the search.
+    """Yield the ids of the nodes that are inside a bbox, from the lowest to the highest.
+    The search reads only the nodes near the bbox. Step 2 of the module docstring
+    explains how.
 
     Args:
         node_points: The latitude, then the longitude, of each node, as a network file
             stores them. The nodes must be in the order of a network file.
         node_mode_ids: The node mode id of each node.
-        is_node_mode_searched: For each node mode, whether to search its nodes.
+        is_node_mode_searched: One value for each node mode. With False, the function
+            yields no node of this node mode. Example: `[True, False]` searches the
+            roads, and not the ports, when the node modes are `road` and `port`.
         bbox: `(south, west, north, east)`, in degrees, as in `is_inside_bbox`.
     """
     node_points = memoryview(node_points)
     latitudes, longitudes = node_points[0::2], node_points[1::2]
     units_per_degree = get_units_per_degree(node_points)
-    # The bbox takes the precision of the points
+    # Points in int32 are rounded to 1e-7 degree. The sides of the bbox are rounded in the
+    # same way, so that a node on a side is inside
     if units_per_degree != 1:
         bbox = list(map(round_to_stored_degrees, bbox))
     curve_ranges = find_curve_ranges_that_cover(bbox)
-    first_id = 0
+    first_node_id = 0
     for node_mode_id, is_searched in enumerate(is_node_mode_searched):
-        end_id = first_id + node_mode_ids.count(node_mode_id)
+        end_node_id = first_node_id + node_mode_ids.count(node_mode_id)
         if is_searched:
-            for node_ids in _find_node_ranges(
-                node_points, range(first_id, end_id), curve_ranges
+            for node_ids in _find_ranges_of_node_ids(
+                node_points, range(first_node_id, end_node_id), curve_ranges
             ):
                 for node_id in node_ids:
                     if is_inside_bbox(
@@ -534,22 +552,29 @@ def find_nodes_inside_bbox(
                         bbox,
                     ):
                         yield node_id
-        first_id = end_id
+        first_node_id = end_node_id
 
 
-def _find_node_ranges(node_points, node_ids, curve_ranges):
-    """The ranges of the nodes of `node_ids` whose points can be in one of
-    `curve_ranges`. `node_ids` is the range of the ids of one node mode, whose nodes
-    are in the order of the Hilbert curve."""
-    # The two binary searches of a range compute about 30 positions on the curve. This
-    # takes as long as the test of about 500 nodes against the bbox
+def _find_ranges_of_node_ids(node_points, node_ids, curve_ranges):
+    """Yield the ranges of node ids that `curve_ranges` can hold. `node_ids` is the range
+    of the ids of one node mode, whose nodes are sorted along the Hilbert curve.
+
+    Example: the nodes 0 to 5 have the positions 0, 1, 5, 13, 13 and 15 on the curve. The
+    curve ranges (1, 3) and (13, 15) hold the positions 1 to 2 and 13 to 14. They give the
+    node ids `range(1, 2)` and `range(3, 5)`."""
+    # A binary search has a cost too: for one curve range, the two searches compute about
+    # 30 positions on the curve. In this time, the caller can compare about 500 nodes with
+    # the bbox. So with few nodes, the caller compares all of them
     if len(node_ids) < 500 * len(curve_ranges):
         yield node_ids
         return
-    find_position = partial(get_key_of_node, node_points)
+    find_position_of_node = partial(get_key_of_node, node_points)
     for first_position, end_position in curve_ranges:
-        first = bisect_left(node_ids, first_position, key=find_position)
-        end = bisect_left(node_ids, end_position, first, key=find_position)
+        # Two indexes in `node_ids`
+        first = bisect_left(node_ids, first_position, key=find_position_of_node)
+        end = bisect_left(
+            node_ids, end_position, first, key=find_position_of_node
+        )
         yield node_ids[first:end]
 
 
@@ -655,25 +680,42 @@ def _flag_kept_classes(metadata, classes):
 
 
 def _warn_when_classes_drop_the_road_connectors(
-    class_table, classes, node_modes
+    class_table, classes, node_mode_names_of_part
 ):
-    """Warn when the part has roads and hubs, but `classes` drops the connectors between
-    them. `node_modes` names the node modes of the part."""
-    hub_node_modes = [name for name in node_modes if name in HUB_NODE_MODES]
-    edge_modes = {row["name"]: row["edge_mode"] for row in class_table}
+    """Warn a user who lists the classes of roads to keep, and forgets the class
+    `road_connector`.
+
+    A "hub" is a port, an airport or a rail terminal. The edges between the hubs and the
+    roads have the class `road_connector`. With `classes=["motorway", "primary"]`, the part
+    has its roads and its ports, but no edge between them. A route from a road to a port
+    would then fail, far from the mistake.
+
+    Args:
+        class_table: The row of each class of the network.
+        classes: The names of the classes to keep, from the call of the user.
+        node_mode_names_of_part: The names of the node modes that the part has. Without a
+            hub among them, the part needs no connector, and there is no warning.
+    """
+    hub_node_modes = [
+        name for name in node_mode_names_of_part if name in HUB_NODE_MODES
+    ]
+    edge_mode_of_each_class = {
+        row["name"]: row["edge_mode"] for row in class_table
+    }
     if (
         hub_node_modes
-        and "road_connector" in edge_modes
+        and "road_connector" in edge_mode_of_each_class
         and "road_connector" not in classes
-        and any(edge_modes[name] == "road" for name in classes)
+        and any(edge_mode_of_each_class[name] == "road" for name in classes)
     ):
         warnings.warn(
-            "`classes` has no 'road_connector', so no road joins the hubs "
-            f"({', '.join(hub_node_modes)}). Start from all the classes, and leave "
+            "`classes` has no 'road_connector', the class of the edges between the "
+            f"roads and the hubs ({', '.join(hub_node_modes)}). So no route can go from "
+            "a road to a hub. Start from all the classes, and leave "
             "out the roads that you do not want: classes=[name for name in "
             "network.classes if name not in (...)]. For a part without hubs, give "
             "`node_modes` without them, such as node_modes=['road'].",
-            stacklevel=4,
+            stacklevel=4,  # the line where the user calls `select`
         )
 
 
@@ -705,19 +747,22 @@ def select_nodes_and_edges(
     is_edge_kept: bytes | bytearray | None,
     labels: array | None = None,
 ) -> dict[str, array | memoryview]:
-    """Return the arrays of the flagged nodes, and of the kept edges between them.
+    """Return the arrays of a part of a network: the kept nodes, and the kept edges
+    between two kept nodes.
 
-    `select_edges` computes the arrays whose values change. For the other arrays, it
-    gives runs: the ranges of positions of the network that the part keeps
+    `select_edges` computes the arrays whose values change, such as the destination of
+    each edge, because the nodes get new ids. For the other arrays, it gives "runs": the
+    ranges of positions of the network that the part keeps
     (`scgraph/cpp/src/edge_selection.hpp` explains them). An array that keeps one run
     is a slice of the array of the network.
 
     Args:
         arrays: The arrays of the network, by name.
         is_node_kept: One byte for each node: 1 for a kept node, else 0.
-        is_edge_kept: The same for each edge. None keeps every edge.
-        labels: The number of the component of each node. An edge between two
-            components is dropped. None drops no edge for this reason.
+        is_edge_kept: One byte for each edge: 1 for a kept edge, else 0. None keeps
+            every edge between two kept nodes.
+        labels: The number of the strongly connected component of each node, to drop
+            the edges between two components. None keeps these edges.
     """
     (
         node_first_edge_ids,

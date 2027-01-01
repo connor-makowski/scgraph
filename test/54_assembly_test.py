@@ -244,12 +244,14 @@ def test_strongly_connected_components_groups_nodes_that_reach_each_other(
     assert sizes == [labels.count(label) for label in range(len(sizes))]
 
 
-# The nodes 0, 1 and 2 of a street, and its edges 0 -> 1, 1 -> 0, 1 -> 2 and 2 -> 1
+# A street of three nodes: 0 - 1 - 2. Its four edges, by origin, are 0 -> 1, 1 -> 0, 1 -> 2
+# and 2 -> 1. The first array gives the id of the first edge of each node, then the count of
+# the edges. The second array gives the destination of each edge.
 STREET = array("i", [0, 1, 3, 4]), array("i", [1, 0, 2, 1])
 
 
 @both_backends
-def test_the_components_of_flagged_edges_do_not_follow_the_other_edges(backend):
+def test_the_search_of_components_follows_the_flagged_edges_only(backend):
     without_the_edge_2_to_1 = bytes([1, 1, 1, 0])
 
     labels, sizes = backend.find_strongly_connected_components(
