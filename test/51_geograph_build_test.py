@@ -2182,6 +2182,20 @@ _FILES["/t-junction.osm"] = b"""<osm version="0.6">
 </osm>"""
 
 
+def test_a_route_to_a_port_goes_by_the_junction_of_a_forbidden_turn(tmp_path):
+    network = _build_coast_network(tmp_path, "t-junction")
+
+    route = network.get_route(
+        (-0.01, 0), (0, 0.02), snap_to_node_modes=["road", "port"]
+    )
+
+    # From node 2 to node 1, then the connector to the port "Near"
+    assert route["length"] == pytest.approx(
+        great_circle_km([-0.01, 0], [0, 0])
+        + 1.2 * great_circle_km([0, 0], [0, 0.02])
+    )
+
+
 def test_a_route_makes_no_turn_that_a_turn_restriction_forbids(tmp_path):
     network = _build_coast_network(tmp_path, "t-junction")
 
