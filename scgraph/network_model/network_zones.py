@@ -275,8 +275,8 @@ def write_zones_file(
     folder = os.path.dirname(os.path.abspath(zones_filename))
     with tempfile.TemporaryFile(dir=folder) as blocks:
         for block_name in ("reduced", "graph", "shapes"):
-            # The ids of the first node, edge and shape point of the present zone. The next
-            # zone starts where this one ends
+            # The ids of the first node, edge and shape point of the zone that the loop
+            # writes. The next zone starts where this one ends
             first_ids_of_zone = {"node": 0, "edge": 0, "shape_point": 0}
             for zone, reduced_graph in zip(zones, reduced_graphs):
                 compressor = zlib.compressobj()
