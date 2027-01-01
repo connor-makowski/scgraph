@@ -100,7 +100,7 @@ def fetch_released_file(
     if not file.is_file():
         if offline:
             raise FileNotFoundError(
-                f"The network '{stem}' of the network release '{tag}' is not in the "
+                f"The whole network '{stem}' of the network release '{tag}' is not in the "
                 f"cache ({cache_path}) and offline=True (or "
                 "SCGRAPH_OFFLINE=1) forbids downloading it"
             )

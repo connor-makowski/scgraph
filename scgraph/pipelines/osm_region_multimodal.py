@@ -23,9 +23,8 @@ THE OPTIONS
   connected component. None by default: the network keeps its largest component.
 - `load_speed_limits`: whether each road edge keeps its speed limit, as the argument of
   `GeoGraph.load_from_osm`. False by default. With true, an edge ends where the speed
-  limit changes, so the network has more edges: about 7 % more road edges in Delaware,
-  16 % in Corsica and 30 % in Saarland, with the default classes and lengths. The cuts
-  of `max_km_between_nodes` can then be at other nodes.
+  limit changes, so the network has more edges. The cuts of `max_km_between_nodes` can
+  then be at other nodes.
 - `add_elevations`: whether the build adds the elevation of each node, and the gain,
   the loss and the steepest grade of each edge. False by default. With true, the
   build reads the elevation tiles of the area, and warns before it downloads more
@@ -168,7 +167,6 @@ SOURCES AND LIMITS
 """
 
 from bisect import bisect_left
-from collections import Counter
 from collections.abc import Iterable, Sequence
 import logging
 import os
@@ -428,9 +426,7 @@ def build(
         # A region keeps each hub that joins its roads: the merge adds the sea lanes, the
         # flights and the roads of the other regions
         flights = ()
-        network_counts_elsewhere = Counter(
-            (hub.node_mode, hub.id) for hub in region_hubs
-        )
+        network_counts_elsewhere = [1] * len(region_hubs)
         min_node_count_of_component = 0
     # 6. Join the networks at the hubs, and the airports by their flights
     with log_step(
@@ -493,9 +489,12 @@ def _forbid_turns_back_at_borders(
     external_node_ids = roads["external_node_ids"]
     node_first_edge_ids = roads["node_first_edge_ids"]
     # The ids are sorted, and those of the border nodes are the largest
-    first_border_node = bisect_left(external_node_ids, FIRST_BORDER_NODE_ID)
-    turns = {}
-    for node_id in range(first_border_node, len(external_node_ids)):
+    border_node_ids = range(
+        bisect_left(external_node_ids, FIRST_BORDER_NODE_ID),
+        len(external_node_ids),
+    )
+    turns = dict(forbidden_turns)
+    for node_id in border_node_ids:
         first, last = node_first_edge_ids[node_id : node_id + 2]
         for neighbor_id in roads["edge_destination_node_ids"][first:last]:
             turns[neighbor_id, node_id, neighbor_id] = 255
@@ -505,9 +504,8 @@ def _forbid_turns_back_at_borders(
             roads["edge_destination_node_ids"],
             turns,
             roads["edge_travel_profile_access"],
+            border_node_ids,
         )
-    for turn, closed_access in forbidden_turns.items():
-        turns[turn] = turns.get(turn, 0) | closed_access
     return turns
 
 

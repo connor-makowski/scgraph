@@ -381,7 +381,7 @@ Example: the metric `hours` gives 1 / 30 hour to 1 km of an off-graph leg. The w
 ### 3. Shortest Path Search
 `scgraph` returns the straight line from origin to destination in two cases:
 * **The network is far.** The straight line is not longer than the shortest connection of either point to the network. Both lengths include `snap_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
-* **The path has one node.** The way through this node is two off-graph legs. By the triangle inequality, they are never shorter than the straight line. When each point has one candidate node, `scgraph` can compare the two nodes and run no search. When a point has several, the search chooses the nodes, and `scgraph` reads the path that it returns.
+* **The path has one node.** The way through this node is two off-graph legs. By the triangle inequality, they are never shorter than the straight line. With the snap type `"closest"`, on a network without turn restrictions, `scgraph` compares the two nodes and runs no search. In the other cases, the search chooses the nodes, and `scgraph` reads the path that it returns.
 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
 * The search runs on the graph of the metric and of the travel profile of the query: `get_graph_object(metric, travel_profile)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
@@ -395,7 +395,7 @@ The selected algorithm (default: `bidirectional_buckets`) runs from the origin c
   * The search stops when, for the node taken from the queue, the distance from the origin plus the lower bound reaches the length of the best route found. With more than 4 destination candidates, it computes no lower bound and works as Dijkstra does.
 * A search counts its node scans. A node scan is one pass over the edges of one node. When the search ends, it stores the count for its thread (`guides/routing.md`, *Logging*; `_last_search_in_thread` in Python, `tl_node_scans` in C++). `GeoGraph.get_route` reads it for its DEBUG record.
 
-**Pareto routes.** `GeoGraph.get_pareto_routes` runs the steps 1, 2 and 5 with the closest node of each point. Its step 3 is one search for every Pareto route, in the kernel `find_pareto_paths`. [`scgraph/cpp/src/pareto_paths.hpp`](scgraph/cpp/src/pareto_paths.hpp) explains it, and `scgraph/search/pareto_paths.py` is its pure-Python version. With two metrics and a `dominance_tolerance`, a search that reaches `max_search_labels` goes on with one search for each gap between the routes found (`find_pareto_paths_gap_by_gap`, explained in [`scgraph/cpp/src/pareto_gaps.hpp`](scgraph/cpp/src/pareto_gaps.hpp)). On a geograph that is not reduced, the kernel reads the arrays of the edges of the geograph and the weights of the metrics. On a reduced geograph, the search runs on the graph of the kept nodes of the reduction (`find_pareto_paths_on_reduction`, explained in [`scgraph/cpp/src/kept_node_graph.hpp`](scgraph/cpp/src/kept_node_graph.hpp)). It returns the same Pareto routes, with fewer labels. When an origin node and a destination node are in one chain, or when the reduction holds the lengths alone (no metric other than `length` and its plain sums), the search runs on the edges of the geograph.
+**Pareto routes.** `GeoGraph.get_pareto_routes` runs the steps 1, 2 and 5 with the closest node of each point. Its step 3 is one search for every Pareto route, in the kernel `find_pareto_paths`. [`scgraph/cpp/src/pareto_paths.hpp`](scgraph/cpp/src/pareto_paths.hpp) explains it, and `scgraph/search/pareto_paths.py` is its pure-Python version. With two metrics, a `dominance_tolerance` above 0 and no `max_routes`, a search that reaches `max_search_labels` goes on. It divides the front at the routes found, and searches each gap between them (`find_pareto_paths_gap_by_gap`, explained in [`scgraph/cpp/src/pareto_gaps.hpp`](scgraph/cpp/src/pareto_gaps.hpp)). On a geograph that is not reduced, the kernel reads the arrays of the edges of the geograph and the weights of the metrics. On a reduced geograph, the search runs on the graph of the kept nodes of the reduction (`find_pareto_paths_on_reduction`, explained in [`scgraph/cpp/src/kept_node_graph.hpp`](scgraph/cpp/src/kept_node_graph.hpp)). It returns the same Pareto routes, with fewer labels. When an origin node and a destination node are in one chain, or when the reduction holds the lengths alone (no metric other than `length` and its plain sums), the search runs on the edges of the geograph.
 
 ### 4. Path Expansion
 If the search ran on a reduced graph, `run_with_reduced` replaces each contracted edge of the path by the nodes of its chain.
@@ -406,6 +406,7 @@ If the search ran on a reduced graph, `run_with_reduced` replaces each contracte
 * **Points**: The `coordinate_path` is built from `nodes` and `intermediate_nodes`. The points of a route are the points of its legs, one leg after the other. A point is a tuple, which no one can change, so the route holds the tuples of its legs. The routes of `get_pareto_routes` hold one tuple for each point, also when many routes take the same road. Another format of `output_coordinate_path` makes new points for each list.
 * **Legs**: With `output_legs=True`, the geograph cuts the edges of the path where the edge mode of their class changes. Each part is a leg, with its length, its weights and its length on each class. Its `edge_mode` is the edge mode of its edges.
   * One off-graph leg comes before the first leg, and one after the last leg: their `edge_mode` is `off_graph`. The sum of the lengths of the legs is `length`, and the sum of their weights is `metric_weights`.
+  * `edge_modes` lists the edge mode of each leg, without the off-graph legs.
   * `transfers` lists the transfers of the route, each with its node id and its node mode. The two nodes where an off-graph leg meets the network are not transfers.
 
 ---
@@ -763,7 +764,7 @@ The row of a metric by travel profile has a `definition` in place of `off_graph_
     "off_graph_weight_per_km": {"car": 0.0333, "bike": 0.0667}}}
 ```
 
-**The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve. scgraph writes this order and does not check it when it reads a file. `GeoGraph.select` and `GeoGraph.get_nodes` rely on it to find the nodes of a bounding box. `read` refuses a header with another `node_order`. So only a file whose header does not tell its true order gives a result that lacks some nodes.
+**The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve. `GeoGraph.select` and `GeoGraph.get_nodes` use this order to find the nodes of a bounding box. `read` checks the `node_order` of the header. It does not compare the points with this order. If the points have another order, the result can lack some nodes.
 
 **One node mode.** The file has no `node_modes` only if its one node mode is the row with `name: None` and no other key.
 
@@ -862,14 +863,14 @@ A network release may publish a second file for each network, such as `europe.zo
 
 A load of an area has four steps:
 
-1. `released_zones.ReleasedZones` reads the index, and checks its digest against `network_release.ZONES_INDEX_SHA256`.
+1. `released_zones.ReleasedZones` reads the index and checks its digest. For the pinned network release, this digest must be the one of `network_release.ZONES_INDEX_SHA256`.
 2. `network_zones.find_zones_of_area` gives the zones that can hold a node of the area. One request downloads each run of consecutive blocks that the cache does not hold. The digest of each block is checked before its decompression.
 3. `zone_joining.join_zones` puts the zones one after the other, gives new ids to their nodes, and drops the edges to the other zones.
 4. `network_selection.select_part` takes the area, as from a whole network. The result has the same arrays and the same header.
 
-The `format_version` of a zones file is `1`, and it is not the one of the network file. It changes when an earlier version of scgraph would refuse a zones file or read it incorrectly. A new optional array with a dtype of the table above does not change it: an earlier version leaves this array out.
+The `format_version` of a zones file is `1`, and it is not the one of the network file. It changes when an earlier version of scgraph would refuse a zones file or read it incorrectly. A later version can add a key to the index, or an optional array with a dtype of `network_file.DTYPES`, and keep this version: an earlier version ignores them.
 
-**A route by zones.** `GeoGraphByZones` keeps one `GeoGraph`, made of the zones that it read and of small **reduced graphs** for the other zones: one for each **group** of consecutive zones without a read zone, else one for each zone. `get_route` searches this geograph, reads the zones of the route that are not read, and searches again. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method, and why the route is exact.
+**A route by zones.** `GeoGraphByZones` keeps one `GeoGraph`. It holds the zones that the object read. A **group** of consecutive zones without a read zone is there as one small **reduced graph**. In a group with a read zone, each other zone has its own reduced graph. `get_route` searches this geograph, reads the zones of the route that are not read, and searches again. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method, and why the route is exact.
 
 ### Node Mode Counts and Edge Class Ids
 

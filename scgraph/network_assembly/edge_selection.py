@@ -2,7 +2,8 @@
 Pure-Python version of the C++ `select_edges` and `flag_edges_between_flagged_nodes`, with
 the same results. `scgraph/cpp/src/edge_selection.hpp` describes them. Read it first.
 
-Same as in C++: the two steps, the checks and the messages of the errors.
+`select_edges` has the same steps, checks and messages as in C++.
+`flag_edges_between_flagged_nodes` has fewer checks of a damaged file.
 
 Different: step 1 lists the kept nodes with `compress`, in C, not in a Python loop.
 `flag_edges_between_flagged_nodes` visits the edges with `map`, also in C.

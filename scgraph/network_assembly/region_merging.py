@@ -4,7 +4,8 @@ WHAT IT ANSWERS
 
 `merge_networks` takes the network of each region and one more network, with the sea lanes and
 the hubs. It returns the arrays of the network of all the regions. A route of this network has
-the length that it has in a network built at once.
+the length that it has in a network built at once, except in the cases that
+`scgraph.pipelines.region_files` lists (*What differs from one build*).
 
 WHAT IT READS
 
@@ -18,7 +19,7 @@ of nodes:
 - A "hub" is a port, an airport or a rail terminal. A region holds each hub near its roads,
   with the connectors from the hub to its roads and to its railways.
 
-Any other node is an "inner node" of one region.
+These nodes are the "connecting nodes". Any other node is an "inner node" of one region.
 
 HOW THE DATA IS STORED
 
@@ -29,8 +30,9 @@ The merge makes one "part" for each region, and one more part.
   edges that leave them.
 
 Example: the way 7 joins the node 2 of the region A to the node 3 of the region B, and the
-border node b is in its middle. The part A holds the edge 2 -> b, the part B holds the edge
-3 -> b, and the connecting part holds the edges b -> 2 and b -> 3.
+border node b is in its middle. The part A holds the edge from 2 to the border node, the part B
+holds the edge from 3 to the border node, and the connecting part holds the edges b -> 2 and
+b -> 3.
 
 An edge of a part may go to a node of another part. So each part numbers its own nodes and the
 "outside nodes" where its edges go. The outside nodes have no edge in this part.
@@ -65,6 +67,21 @@ HOW A MERGE RUNS
    7, and the part B has the keys 4 and 5. The runs are 1 2 of A, 4 5 of B, and 7 of A.
 7. Array after array, write the runs in their order, with the new ids (`_join_parts`).
 
+WHY THE RESULT IS RIGHT
+
+Each edge leaves one node, and this node is in one part. So the merged network holds each edge
+once.
+
+The two halves of a road that crosses a border have the length of the whole road. Example: the
+way 7 is 2 km long between the nodes 2 and 3, and each region holds 1 km of it. The route
+2 -> b_A -> 3 is 2 km long, as the edge 2 -> 3 of one build.
+
+A route that arrives at a border node from A can only go on in B. So the merge adds no route,
+and it loses none.
+
+The components are those of the large graph. So the merge keeps a road of A that only a road of
+B joins to the rest.
+
 WHY THE RESULT DOES NOT DEPEND ON THE ORDER OF THE BUILDS
 
 The caller gives the regions in the order of their names. Two nodes with the same key are in
@@ -88,6 +105,7 @@ from scgraph.network_assembly.assembly import (
 )
 from scgraph.network_model import network_file
 from scgraph.network_model.array_views import EdgeShapes
+from scgraph.network_model.elevations import VOID
 from scgraph.network_model.reversed_shapes import remove_reversed_shapes
 
 _ARRAYS_OF_FIRST_IDS = ("node_first_edge_ids", "edge_first_shape_point_ids")
@@ -114,13 +132,14 @@ def merge_networks(
         travel_profile_count: The count of the rows of the travel profile table.
         min_node_count_of_component: The smallest number of nodes of a kept component. None
             keeps only the largest component.
-        folder: An empty folder for the arrays of the merge. They take about 2.4 times
+        folder: An empty folder for the arrays of the merge. They take about 2.5 times
             the space of the networks.
 
     Returns:
         The arrays of the merged network, as views of files in `folder`.
     """
     merge = _Merge([*networks, sea_network], folder)
+    merge._number_added_nodes()
     merge._list_connecting_nodes(set(hub_node_mode_ids))
     merge._choose_connectors(set(hub_node_mode_ids), travel_profile_count)
     merge._build_connecting_graph()
@@ -155,6 +174,22 @@ class _Merge:
         # The global id of each node of each graph, and the arrays of each part
         self.global_ids, self.parts = [], []
 
+    def _number_added_nodes(self):
+        # A build gives the ids -1, -2... to the nodes that it adds. So two regions use the
+        # same ones, for two places
+        lowest_id = 0
+        for network_id, network in enumerate(self.networks):
+            ids = array(
+                "q",
+                (
+                    external_id + lowest_id if external_id < 0 else external_id
+                    for external_id in network["external_node_ids"]
+                ),
+            )
+            lowest_id = min(lowest_id, min(ids, default=0))
+            ids = self._write_array(f"external_ids_{network_id}", ids)
+            self.networks[network_id] = {**network, "external_node_ids": ids}
+
     def _list_edges(self, network_id, node_id):
         first_edge_ids = self.networks[network_id]["node_first_edge_ids"]
         return range(first_edge_ids[node_id], first_edge_ids[node_id + 1])
@@ -184,14 +219,12 @@ class _Merge:
                     node = _get_key(network, node_id), external_id
                     copies_of_node[node][network_id].append(node_id)
         for (_, external_id), copies in sorted(copies_of_node.items()):
-            # A region comes before the sea network, and a region without an edge that leaves
-            # the node comes first: a one-way road arrives from there
-            nodes = [
-                (network_id, node_ids[0])
-                for network_id, node_ids in copies.items()
-            ]
-            nodes.sort(
-                key=lambda n: (n[0] == self.sea_id, bool(self._list_edges(*n)))
+            nodes = sorted(
+                (
+                    (network_id, node_ids[0])
+                    for network_id, node_ids in copies.items()
+                ),
+                key=self._get_rank_of_copy,
             )
             if self.sea_id not in copies and external_id < FIRST_BORDER_NODE_ID:
                 # A hub that joins one network only
@@ -210,6 +243,25 @@ class _Merge:
                     self.connecting_id_of[network_id][node_id] = connecting_id
                     origin = network_id, node_id
                     self.connecting_nodes.append([origin, *others])
+
+    def _get_rank_of_copy(self, node):
+        """The rank of a region among those that hold a connecting node. The first one gives
+        the point and the elevation of the node."""
+        network_id, node_id = node
+        network = self.networks[network_id]
+        edge_ids = self._list_edges(*node)
+        if network_id == self.sea_id:
+            return 2, 0, 0
+        # A one-way road arrives from a region without an edge that leaves the border node
+        if not edge_ids:
+            return 0, 0, 0
+        # A port has the elevation of its closest road, or else of its closest railway
+        # (`scgraph.pipelines.steps.step3_elevation`). The roads are the first node mode
+        ends = network["edge_destination_node_ids"]
+        return 1, *min(
+            (network["node_mode_ids"][ends[e]], network["metric_length"][e])
+            for e in edge_ids
+        )
 
     def _choose_connectors(self, hub_node_mode_ids, travel_profile_count):
         # The connectors of each region, by hub, node mode and travel profile
@@ -309,10 +361,6 @@ class _Merge:
         )
         self.nodes_of_graph = nodes
 
-    def _get_elevation(self, node):
-        network_id, node_id = node
-        return self.networks[network_id]["node_elevations_m"][node_id]
-
     def _add_climb(self, edge, connecting_node, origin, destination):
         """Add to an edge the climb that no region knows.
 
@@ -321,14 +369,18 @@ class _Merge:
         region A gives 10 m to its border node, and the region B gives 14 m. A route that
         arrives from A is at 10 m, so its edge in B climbs 4 m more.
         """
-        climb = self._get_elevation(origin)
-        climb -= self._get_elevation(connecting_node)
+        nodes = [origin, connecting_node]
         network_id, node_id = destination
         connecting_id = self.connecting_id_of[network_id].get(node_id)
         if connecting_id is not None:
-            first_node = self.connecting_nodes[connecting_id][0]
-            climb += self._get_elevation(first_node)
-            climb -= self._get_elevation(destination)
+            nodes += [self.connecting_nodes[connecting_id][0], destination]
+        elevations = [
+            self.networks[network_id]["node_elevations_m"][node_id]
+            for network_id, node_id in nodes
+        ]
+        if VOID in elevations:  # an edge next to a void climbs nothing
+            return
+        climb = sum(elevations[::2]) - sum(elevations[1::2])
         change = "gains" if climb > 0 else "losses"
         edge[f"edge_elevation_{change}_dm"] += 10 * abs(climb)
         # 1 permille is 1 m in 1 km
