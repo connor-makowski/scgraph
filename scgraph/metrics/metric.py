@@ -454,7 +454,14 @@ def resolve_weights_per_km(
     edge_modes = sorted(
         {class_row["edge_mode"] for class_row in class_table} - {None}
     )
-    class_names = [class_row["name"] for class_row in class_table]
+    # A network loaded by zones has one more class, for its contracted edges. A contracted edge
+    # stands for a route through a zone that is not loaded. The user does not know this class,
+    # so an error message must not name it. `set_weights_of_contracted_edges` gives its weight
+    class_names = [
+        class_row["name"]
+        for class_row in class_table
+        if "classes_of_inner_edges" not in class_row
+    ]
     for class_name in class_weight_per_km:
         if class_name not in class_names:
             raise ValueError(
@@ -499,8 +506,15 @@ def resolve_weights_per_km(
         _check_weight_per_km_value(
             f"{name_of_class_weight_per_km}[{class_name!r}]", weight
         )
+    # A contracted edge stands for a route through a zone that is not loaded. This route can
+    # take classes of roads that no loaded edge has. These classes need a weight too
+    contracted_class_ids = bytes(
+        row["class_id"]
+        for class_row in class_table
+        for row in class_row.get("classes_of_inner_edges", ())
+    )
     count_edges_of_class_id = (
-        bytes(edge_class_ids).count
+        (bytes(edge_class_ids) + contracted_class_ids).count
         if edge_class_ids is not None
         else (lambda _class_id: 0)
     )
@@ -520,6 +534,10 @@ def resolve_weights_per_km(
             weight = class_weight_per_km[class_name]
         elif edge_mode in weight_per_km_of_edge_mode:
             weight = weight_per_km_of_edge_mode[edge_mode]
+        elif "classes_of_inner_edges" in class_row:
+            # The user gives no weight for the class of the contracted edges. Infinity holds its
+            # place, until `set_weights_of_contracted_edges` computes its weight
+            weight = inf
         elif count_edges_of_class_id(class_id):
             raise ValueError(
                 f"{name_of_weight_per_km} gives no {get_argument_name('weight')} for the edge "
@@ -565,6 +583,75 @@ def resolve_weights_per_km(
                         weight
                     )
     return class_weights_per_km, hub_weights, off_graph_weight_per_km
+
+
+def set_weights_of_contracted_edges(
+    class_weights_per_km: array,
+    class_table: list[dict],
+    definition: MetricDefinition,
+) -> None:
+    """Write the weight per km of the contracted edges into `class_weights_per_km`.
+
+    The file of a large network is cut into small pieces, the "zones". With
+    `load_zones_when_needed=True`, scgraph loads only the zones that a route needs. A zone
+    that is not loaded has no roads in memory. It has "contracted edges" in their place. A
+    contracted edge stands for a route through the zone.
+
+    This route can take roads of several classes, and a contracted edge does not say which
+    ones. So it gets the smallest weight per km of these classes. Its weight is then never
+    above the weight of the route. This is why the search does not miss a good route through
+    the zone.
+
+    Example. The metric gives the hours of a truck. The zone has motorways and streets:
+
+    | class     | speed in the metric | hours per km   |
+    |-----------|---------------------|----------------|
+    | motorway  | 80 km/h             | 1/80 = 0.0125  |
+    | street    | 20 km/h             | 1/20 = 0.05    |
+
+    The contracted edges get 0.0125, as if the truck took a motorway all the way.
+
+    Now the metric also reads the speed limit of each road, with
+    `share_of_speed_limit=0.9`. It supposes that a truck drives at 90 % of the limit. The
+    highest limit on a motorway of the network is 100 km/h. So the truck can reach 90 km/h,
+    which is faster than the 80 km/h of the table. The contracted edges get 1/90 = 0.0111.
+
+    Args:
+        class_weights_per_km: The weight per km of each class of edges, by class id. The
+            function changes only the values of the contracted edges.
+        class_table: The row of each class. The row of a class of contracted edges has the
+            key `classes_of_inner_edges`: the classes of the roads that they stand for.
+        definition: The arguments with which the user created the metric.
+    """
+    for class_id, class_row in enumerate(class_table):
+        inner_classes = class_row.get("classes_of_inner_edges")
+        if inner_classes is None:
+            # A class of real roads, which already has its weight
+            continue
+        weights_per_km = [
+            class_weights_per_km[row["class_id"]] for row in inner_classes
+        ]
+        if definition.share_of_speed_limit is not None:
+            _, hours_per_km_at_limits = _split_lengths_into_km_and_hours(
+                # One road of 1 km for each class: its hours are then the hours per km
+                [1.0] * len(inner_classes),
+                [
+                    row["highest_speed_limit_in_hundredths_of_km_per_hour"]
+                    for row in inner_classes
+                ],
+                definition,
+            )
+            # A class can have roads with a limit and roads without one. The speed of the first
+            # ones comes from the limit, and the speed of the others from the arguments of the
+            # metric. Keep the higher speed, which gives the lower hours. A weight of infinity
+            # says that the metric closes the class. A speed limit does not open it again
+            weights_per_km = [
+                min(weight, hours_per_km or inf) if weight < inf else inf
+                for weight, hours_per_km in zip(
+                    weights_per_km, hours_per_km_at_limits
+                )
+            ]
+        class_weights_per_km[class_id] = min(weights_per_km, default=0.0)
 
 
 def compute_weights_from_weights_per_km(
@@ -640,6 +727,9 @@ def compute_weights_from_weights_per_km(
                 class_weights_per_km[class_id] = max(
                     class_weights_per_km[class_id], hours_per_km_at_max_speed
                 )
+    set_weights_of_contracted_edges(
+        class_weights_per_km, class_table, definition
+    )
     hours_at_limits = None
     if definition.share_of_speed_limit is not None:
         # From here, `lengths_km` is 0 for each road with a known speed limit: the kernel

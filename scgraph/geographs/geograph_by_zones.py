@@ -65,7 +65,8 @@ The contracted edges of one node mode have one class, such as `contracted_road`.
 for roads of several classes, such as motorways and streets. In each metric, they get the
 smallest weight per km of these classes. Example: in the hours of a truck, a motorway takes
 1/80 = 0.0125 hour per km and a street 1/20 = 0.05. The contracted edges get 0.0125.
-`_add_weights_of_contracted_edges` computes this weight.
+`scgraph.metrics.metric.set_weights_of_contracted_edges` computes this weight. It explains
+what changes when the metric reads the speed limits of the roads.
 
 HOW THE CLOSEST NODE IS FOUND
 
@@ -120,16 +121,8 @@ from scgraph.geometry.distances import MAX_KM_ON_THE_EARTH, haversine
 from scgraph.infrastructure.build_lock import BuildLock, run_under_build_lock
 from scgraph.infrastructure.read_only_values import ReadOnlyDict, ReadOnlyList
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.metrics.metric import (
-    MetricDefinition,
-    resolve_definition_for_travel_profile,
-    resolve_weights_per_km,
-)
 from scgraph.network_assembly.network_joining import HUB_NODE_MODES
-from scgraph.network_assembly.zone_joining import (
-    get_name_of_contracted_edges,
-    join_zones,
-)
+from scgraph.network_assembly.zone_joining import join_zones
 from scgraph.network_model.network_file import RESERVED_METADATA_KEYS
 from scgraph.network_model.network_zones import (
     find_zones_near_bbox,
@@ -153,8 +146,8 @@ _FIRST_KM_AROUND_A_POINT = 0.1
 # degrees. The exact value in `haversine` is 111.19 km. With a smaller value, the box is a
 # little too large, and not too small: it cannot miss a node
 _KM_PER_DEGREE = 111
-# A user creates a metric with `create_metric`. These are the arguments of
-# `GeoGraph.create_metric` that a network loaded by zones also accepts.
+# A user creates a metric with `create_metric` or with `create_hours_metric`. This table
+# gives the arguments that a network loaded by zones accepts in each of these methods.
 #
 # The other arguments are refused, because they could make the object miss the best route.
 # A zone that is not loaded has no roads in memory, only "contracted edges". Each one
@@ -165,30 +158,46 @@ _KM_PER_DEGREE = 111
 #   Then a route of 10 km weighs 20 or more, and the contracted edge gets the weight 20.
 # - `edge_weight_fn` is refused. It is a function that gives the weight of one road, so it
 #   needs the roads of the zone.
-_ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION = (
-    "weight_per_km",
-    "class_weight_per_km",
-    "weight_at_hub",
-    "off_graph_weight_per_km",
-    "weighted_sum_of",
-    "units",
-    "description",
-    "lazy",
-)
+_ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION = {
+    "create_metric": (
+        "weight_per_km",
+        "class_weight_per_km",
+        "weight_at_hub",
+        "off_graph_weight_per_km",
+        "weighted_sum_of",
+        "travel_profile",
+        "units",
+        "description",
+        "lazy",
+    ),
+    "create_hours_metric": (
+        "speed_in_km_per_hour",
+        "class_speed_in_km_per_hour",
+        "hours_at_hub",
+        "off_graph_speed_in_km_per_hour",
+        "share_of_speed_limit",
+        "max_vehicle_speed_in_km_per_hour",
+        "travel_profile",
+        "description",
+        "lazy",
+    ),
+}
 
 
 class GeoGraphByZones:
     """
     A released network that loads its pieces, the "zones", when a route needs them.
 
-    It answers `get_route`, with the metrics of `create_metric`. For anything else, load an
-    area with `load_geograph(name, bbox=...)`, or the whole network with
-    `load_geograph(name)`: these calls return a `GeoGraph`.
+    It answers `get_route`, with the metrics of `create_metric` and of
+    `create_hours_metric`. For anything else, load an area with
+    `load_geograph(name, bbox=...)`, or the whole network with `load_geograph(name)`:
+    these calls return a `GeoGraph`.
 
     The attributes `classes`, `node_modes` and `travel_profiles` list the names that you can
-    give to these two methods, as in a `GeoGraph`. `metadata` has the same content as in
-    the `GeoGraph` of the whole network, and is read-only. When you publish a route, cite
-    the credits that its `sources` give.
+    give to these methods, as in a `GeoGraph`. `has_speed_limits` says whether the network
+    has the speed limits of its roads. `metadata` has the same content as in the `GeoGraph`
+    of the whole network, and is read-only. Its `sources` name the open data of the network, and
+    how to cite them. When you publish a route, cite them.
 
     Give `metric` and `travel_profile` to each call of `get_route` that needs them. The
     object has no `default_metric` and no `default_travel_profile` to set.
@@ -201,7 +210,7 @@ class GeoGraphByZones:
     # line would have no effect. With `__slots__`, Python refuses each attribute that is not
     # in this list, so the user gets an error
     __slots__ = (
-        "_arguments_that_create_the_metrics",
+        "_calls_that_create_the_metrics",
         "_build_lock",
         "_first_node_ids",
         "_geograph",
@@ -210,6 +219,7 @@ class GeoGraphByZones:
         "_loaded_zone_ids",
         "_zones",
         "classes",
+        "has_speed_limits",
         "metadata",
         "node_modes",
         "travel_profiles",
@@ -238,11 +248,16 @@ class GeoGraphByZones:
             ReadOnlyList(row["name"] for row in header.get(key, ()))
             for key in ("node_modes", "classes", "travel_profiles")
         )
+        self.has_speed_limits = any(
+            row["block"] == "graph"
+            and row["name"] == "edge_speed_limits_in_hundredths_of_km_per_hour"
+            for row in index["arrays"]
+        )
         self._first_node_ids = list_first_node_ids(index["zones"])
         # Each new zone needs a new `GeoGraph`, and the metrics must be created again on it.
-        # So the object keeps, for each metric name, the arguments of `create_metric`:
-        # {"hours": {"weight_per_km": 0.02}}
-        self._arguments_that_create_the_metrics = {}
+        # So this dictionary keeps, for each metric name, the method to call and its arguments:
+        # {"hours": ("create_hours_metric", {"speed_in_km_per_hour": 80, "lazy": True})}
+        self._calls_that_create_the_metrics = {}
         # The zones of the hubs are always loaded (module docstring). In a network without
         # hubs, the object loads the first zone, because `join_zones` needs at least one
         self._loaded_zone_ids = {
@@ -269,7 +284,8 @@ class GeoGraphByZones:
         raise AttributeError(
             f"{name!r} needs more than the zones of a route. A network loaded with "
             "load_zones_when_needed=True answers get_route, with the metrics of "
-            f"create_metric. {describe_other_loads(self._name)}"
+            "create_metric and of create_hours_metric. "
+            f"{describe_other_loads(self._name)}"
         )
 
     @run_under_build_lock
@@ -286,7 +302,7 @@ class GeoGraphByZones:
 
         Optional Arguments:
 
-        - `**arguments`: These arguments of `GeoGraph.create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub`, `off_graph_weight_per_km`, `weighted_sum_of`, `units`, `description` and `lazy`. The others are refused. Example: `edge_weight_fn` is a function that gives the weight of each edge, so it needs the edges of the zones that are not loaded
+        - `**arguments`: These arguments of `GeoGraph.create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub`, `off_graph_weight_per_km`, `weighted_sum_of`, `travel_profile`, `units`, `description` and `lazy`. The others are refused. Example: `edge_weight_fn` is a function that gives the weight of each edge, so it needs the edges of the zones that are not loaded
 
         Raises:
 
@@ -294,38 +310,80 @@ class GeoGraphByZones:
         - `TypeError`: An argument has a type that `GeoGraph.create_metric` refuses
         - `FileNotFoundError`, `ConnectionError`, `requests.RequestException`: As in `get_route`. The first call of `create_metric` or of `get_route` downloads the zones of the ports, the airports and the rail terminals, and small graphs that stand for the other zones
         """
+        self._create_metric("create_metric", name, arguments)
+
+    @run_under_build_lock
+    def create_hours_metric(self, name: str, **arguments) -> None:
+        """
+        Function:
+
+        - Create a metric of the hours of one vehicle, as `GeoGraph.create_hours_metric` does. `get_route(metric=name)` then finds its fastest route
+        - A metric of the same name is replaced
+
+        Required Arguments:
+
+        - `name`: The name of the metric
+
+        Optional Arguments:
+
+        - `**arguments`: The arguments of `GeoGraph.create_hours_metric`. This method requires `speed_in_km_per_hour` too. `share_of_speed_limit` needs a network with speed limits (`has_speed_limits`)
+
+        Raises:
+
+        - `ValueError`: A metric of this name exists, and another metric sums it (`weighted_sum_of`). Or the call gives an argument that `GeoGraph.create_hours_metric` does not have, or a value that it refuses
+        - `TypeError`: An argument has a type that `GeoGraph.create_hours_metric` refuses
+        """
+        self._create_metric("create_hours_metric", name, arguments)
+
+    def _create_metric(self, method_name, name, arguments):
+        """Create a metric on the `GeoGraph` of the loaded zones, and remember the call. When a
+        route needs a new zone, `get_route` builds another `GeoGraph`. It then makes the same
+        call again, because the new `GeoGraph` has no metric.
+
+        `method_name` is the method of `GeoGraph` to call: "create_metric" or
+        "create_hours_metric"."""
         for argument, value in arguments.items():
             if (
-                argument not in _ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION
+                argument
+                not in _ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION[method_name]
                 and value is not None
             ):
                 raise ValueError(
-                    "A network loaded with load_zones_when_needed=True takes the "
-                    f"arguments {', '.join(_ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION)}: got "
+                    f"For a network loaded with load_zones_when_needed=True, {method_name} "
+                    "takes the arguments "
+                    f"{', '.join(_ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION[method_name])}: got "
                     f"{argument}. {describe_other_loads(self._name)}"
                 )
         # A metric can be a sum of other metrics, by their names. The new metric must not
         # change the value of a sum that exists, and must not sum itself
-        for other_name, other_arguments in (
-            *self._arguments_that_create_the_metrics.items(),
-            (name, arguments),
+        for other_name, (_, other_arguments) in (
+            *self._calls_that_create_the_metrics.items(),
+            (name, (method_name, arguments)),
         ):
             if name in (other_arguments.get("weighted_sum_of") or {}):
                 raise ValueError(
                     f"The metric {other_name!r} sums {name!r}: create the new "
                     "metric under another name"
                 )
-        arguments = self._add_weights_of_contracted_edges(name, arguments)
-        # `GeoGraph.create_metric` checks the arguments first. When one is wrong, it raises
-        # an error here, and the object keeps its metrics as they were
-        self._get_or_build_geograph().create_metric(name, **arguments)
-        self._arguments_that_create_the_metrics.pop(name, None)
+        # The `GeoGraph` has one more node mode, `reduced`, for the nodes of the reduced
+        # graphs. A user does not know it, so refuse it as any unknown name
+        for argument in ("weight_at_hub", "hours_at_hub"):
+            if isinstance(arguments.get(argument), dict):
+                list_node_mode_names(
+                    self._zones.index["metadata"]["node_modes"],
+                    arguments[argument],
+                    argument,
+                )
+        # The method of `GeoGraph` checks the arguments first. When one is wrong, it raises an
+        # error here, and the object keeps its metrics as they were
+        getattr(self._get_or_build_geograph(), method_name)(name, **arguments)
+        self._calls_that_create_the_metrics.pop(name, None)
         # A copy, because the caller can change its dictionary before the next `GeoGraph` is
         # built
-        self._arguments_that_create_the_metrics[name] = {
-            **deepcopy(arguments),
-            "lazy": True,
-        }
+        self._calls_that_create_the_metrics[name] = (
+            method_name,
+            {**deepcopy(arguments), "lazy": True},
+        )
 
     @run_under_build_lock
     def get_route(
@@ -389,13 +447,21 @@ class GeoGraphByZones:
             # nodes of the reduced graphs have a node mode too, but they have no point on
             # the map. So give the names of the node modes of the network
             options["snap_to_node_modes"] = self.node_modes
+        geograph = self._get_or_build_geograph()
+        travel_profile_id = geograph._find_travel_profile_id_of_query(
+            options.get("travel_profile"), options.get("metric")
+        )
         self._load_zones_near(
             (
                 read_query_point(origin, "origin"),
                 read_query_point(destination, "destination"),
             ),
             options.get("snap_to_node_modes") or [ROAD_NODE_MODE],
-            options.get("travel_profile"),
+            (
+                None
+                if travel_profile_id is None
+                else self.travel_profiles[travel_profile_id]
+            ),
         )
         options_with_path = {
             **options,
@@ -468,11 +534,11 @@ class GeoGraphByZones:
                     reduced_graphs,
                 )
             )
-            for (
-                name,
+            for name, (
+                method_name,
                 arguments,
-            ) in self._arguments_that_create_the_metrics.items():
-                geograph.create_metric(name, **arguments)
+            ) in self._calls_that_create_the_metrics.items():
+                getattr(geograph, method_name)(name, **arguments)
             # A `GeoGraph` builds a reduction at its first search, to make the next ones
             # faster. This build is useful only for many searches. Here, the next route that
             # needs a new zone replaces the `GeoGraph`, and the build would take more time
@@ -566,12 +632,8 @@ class GeoGraphByZones:
 
     def _measure_km_to_closest_node(self, point, node_modes, travel_profile):
         """Return the distance from a point to its closest node in the loaded zones, or
-        infinity when they have no node that the point can snap to. An unknown travel
-        profile raises a ValueError."""
+        infinity when they have no node that the point can snap to."""
         geograph = self._get_or_build_geograph()
-        # This call raises the error of an unknown travel profile. It is before the `try`,
-        # which would hide the error
-        geograph._find_travel_profile_id_of_query(travel_profile)
         try:
             node_id = geograph.get_closest_node_id(
                 point, node_modes, travel_profile
@@ -579,72 +641,6 @@ class GeoGraphByZones:
         except ValueError:
             return inf
         return haversine(point, geograph.nodes[node_id])
-
-    def _add_weights_of_contracted_edges(self, name, arguments):
-        """Return the arguments of `create_metric`, with one more weight per km for each
-        node mode: the weight of its contracted edges. It is the smallest weight per km of
-        the classes of edges that they stand for.
-
-        Example: the zones of roads have motorways and streets. The user calls
-        `create_metric("hours", weight_per_km=0.05, class_weight_per_km={"motorway":
-        0.0125})`. The function adds "contracted_road": 0.0125 to `class_weight_per_km`.
-
-        A weight can depend on the travel profile. The function then adds the smallest
-        weight of each one, such as {"car": 0.0125, "bike": 0.05}."""
-        if arguments.get("weight_per_km") is None:
-            # The metric is a sum of other metrics (`weighted_sum_of`). Each of them already
-            # has the weight of its contracted edges, so the sum has it too
-            return arguments
-        index = self._zones.index
-        metadata = index["metadata"]
-        definition = MetricDefinition(
-            **{
-                argument: value
-                for argument, value in arguments.items()
-                if argument not in ("units", "description", "lazy")
-            }
-        )
-        weights_per_km = {
-            get_name_of_contracted_edges(node_mode): {}
-            for node_mode in self.node_modes
-        }
-        for travel_profile in self.travel_profiles or [None]:
-            definition_of_travel_profile = (
-                resolve_definition_for_travel_profile(
-                    name, definition, travel_profile
-                )
-            )
-            for class_name, class_ids in zip(
-                weights_per_km, index["class_ids_of_node_modes"]
-            ):
-                weights_of_classes, _, _ = resolve_weights_per_km(
-                    definition_of_travel_profile.weight_per_km,
-                    definition_of_travel_profile.class_weight_per_km,
-                    definition_of_travel_profile.weight_at_hub,
-                    definition_of_travel_profile.off_graph_weight_per_km,
-                    metadata["classes"],
-                    metadata["node_modes"],
-                    bytes(class_ids),
-                )
-                weights_per_km[class_name][travel_profile] = min(
-                    (weights_of_classes[class_id] for class_id in class_ids),
-                    default=0,
-                )
-        for class_name, weight_of_each_travel_profile in weights_per_km.items():
-            # When every travel profile has the same weight, give one number. With a
-            # dictionary, `create_metric` would take the metric for one that depends on the
-            # travel profile
-            if len(set(weight_of_each_travel_profile.values())) == 1:
-                [weights_per_km[class_name]] = set(
-                    weight_of_each_travel_profile.values()
-                )
-        return {
-            **arguments,
-            "class_weight_per_km": {
-                **(arguments.get("class_weight_per_km") or {}),
-                **weights_per_km,
-            },
-        }
 
 
 def describe_other_loads(name: str) -> str:

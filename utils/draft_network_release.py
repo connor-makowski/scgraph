@@ -10,7 +10,9 @@ previous network release, or nothing. The script writes the draft into RELEASE:
 - each network file, compressed with gzip. A user decompresses a file before loading
   it;
 - the zones file of each network, such as `europe.zones`. It holds the network cut into small
-  pieces, the "zones". A user who needs one area downloads only some of them
+  pieces, the "zones". A user who needs one area downloads only some of them. GitHub accepts a
+  file of less than 2 GiB in a release, so a large zones file has several parts, such as
+  `world_streets.zones` and `world_streets.zones.1`
   (`scgraph.network_model.network_zones`);
 - `networks.json`, the index of the release: its tag, and one entry per file. An entry
   gives the `content_sha256` of the file once decompressed, and the commit of the run
@@ -351,7 +353,8 @@ def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
             "`.zones` file holds a network cut into small pieces, the zones. scgraph "
             "downloads from it the zones of one area (`bbox=...`), or those that "
             "each route needs "
-            "(`load_zones_when_needed=True`). It is not a file to load by hand.",
+            "(`load_zones_when_needed=True`). It is not a file to load by hand. "
+            "A name that ends with `.zones.1` is its next part.",
             "",
             f"A new file comes from commit {commit}. The world network passed the "
             "validation cases of its pipeline when it was built. A derived file "

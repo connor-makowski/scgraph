@@ -53,6 +53,7 @@ so a few requests read many blocks.
 import hashlib
 import logging
 from array import array
+from bisect import bisect_right
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import NoReturn
@@ -170,6 +171,7 @@ class ReleasedZones:
         """
         _fetch_blocks(
             self._url,
+            self.index,
             self._byte_count_before_the_blocks,
             # Each block: its file in the cache, and its row in the index
             [
@@ -240,28 +242,51 @@ def _fetch_index(url, folder, recorded_index_sha256, offline):
     return fetched
 
 
-def _fetch_blocks(url, byte_count_before_the_blocks, blocks, offline):
+def _fetch_blocks(
+    zones_url, index, byte_count_before_the_blocks, blocks, offline
+):
     """Put in the cache each block that it does not hold.
 
     `blocks` lists `(file, block)`: the file of the block in the cache, and its row in the
-    index. The list is in the order of the zones file. The index counts the `offset` of a
-    block from the end of the index, and a request counts from the start of the file. The
-    difference is `byte_count_before_the_blocks`."""
-    # A "run" is a list of missing blocks that follow each other in the file, so one request
-    # can read them all. Example: a block at the bytes 0 to 99 and a block at the bytes 100
-    # to 250 are one run. A next block at the byte 900 starts another run
+    index. The list is in the order of the zones file.
+
+    A large zones file has several parts, each at its own URL. The index counts the `offset`
+    of a block as if all the blocks were in one file. A request counts from the start of one
+    part. The first part starts with the index, and `byte_count_before_the_blocks` is the size
+    of this index. Example: the index takes the first 300 bytes of `x.zones`, and the blocks
+    from the offset 2000 are in `x.zones.1`.
+
+    | Offset of the block | First byte to ask for |
+    |---|---|
+    | 50 | the byte 300 + 50 = 350 of `x.zones` |
+    | 2100 | the byte 2100 - 2000 = 100 of `x.zones.1` |
+    """
+    # A "run" is a list of missing blocks that follow each other in one part, so one request
+    # can read them all. Example: a block of 100 bytes at the offset 0, and a block at the
+    # offset 100, are one run. A block at the offset 900 starts another run
     runs, end_of_run = [], None
+    first_offsets_of_parts = index["first_offsets_of_parts"]
     for file, block in blocks:
         if file.is_file() and _has_digest(file.read_bytes(), block["sha256"]):
             continue
         if offline:
             _refuse_download(file)
-        if block["offset"] != end_of_run:
+        # A block that starts a new part is in another file, so it also starts a run
+        if (
+            block["offset"] != end_of_run
+            or end_of_run in first_offsets_of_parts
+        ):
             runs.append([])
         runs[-1].append((file, block))
         end_of_run = block["offset"] + block["bytes"]
     for run in runs:
-        start = byte_count_before_the_blocks + run[0][1]["offset"]
+        offset = run[0][1]["offset"]
+        # The last part that starts at this offset or before
+        part_id = bisect_right(first_offsets_of_parts, offset) - 1
+        url = network_zones.get_name_of_part(zones_url, part_id)
+        start = offset - first_offsets_of_parts[part_id]
+        if part_id == 0:
+            start += byte_count_before_the_blocks
         sizes = [block["bytes"] for _, block in run]
         counts = {"url": url, "blocks": len(run), "bytes": sum(sizes)}
         with log_step(logger, "download the zones", counts, logging.INFO):
@@ -310,10 +335,23 @@ def _download_pieces(url, start, sizes) -> Iterator[bytes]:
 
 def _refuse_download(file) -> NoReturn:
     """Raise the error of a block, or of the index, that an offline call needs."""
+    name = file.parent.stem
+    if file.parent.with_suffix(".scgraph").is_file():
+        advice = (
+            f"The cache holds the whole network: load_geograph({name!r}, "
+            "offline=True) loads it"
+        )
+    else:
+        # Some networks are too large to publish as one file. They have only their zones, so
+        # do not advise to load the whole network
+        advice = (
+            f"With a connection, load_geograph({name!r}, load_zones_when_needed=True) "
+            f"and load_geograph({name!r}, bbox=(south, west, north, east)) keep in the "
+            "cache the zones that they load"
+        )
     raise FileNotFoundError(
         f"The cache does not hold {file}, and offline=True (or SCGRAPH_OFFLINE=1) "
-        "forbids downloading it. When the cache holds the whole network, "
-        f"load_geograph({file.parent.stem!r}, offline=True) loads it"
+        f"forbids downloading it. {advice}"
     ) from None
 
 

@@ -351,6 +351,25 @@ def test_a_route_by_zones_refuses_a_later_format_version(server, load_by_zones):
         load_by_zones()
 
 
+def test_a_zones_file_in_several_parts_gives_the_whole_network(
+    server, load_area, tmp_path
+):
+    whole_network = _load_whole_network(server, tmp_path)
+    write_zones_file(
+        tmp_path / "world_sea.scgraph",
+        tmp_path / "world_sea.zones",
+        max_bytes_of_blocks_in_part=20_000,
+    )
+    parts = {file.name: file for file in tmp_path.glob("world_sea.zones*")}
+    server.files |= {name: file.read_bytes() for name, file in parts.items()}
+
+    area = load_area(WORLD)
+
+    part = whole_network.select(bbox=WORLD)
+    assert _read_digest(area, tmp_path) == _read_digest(part, tmp_path)
+    assert set(server.requested) == set(parts) > {"world_sea.zones"}
+
+
 def test_a_damaged_file_of_the_cache_is_downloaded_again(
     server, load_area, tmp_path
 ):
@@ -493,60 +512,84 @@ def test_a_network_by_zones_gives_the_sources_to_cite(server, load_by_zones):
     assert load_by_zones().metadata == {"sources": [SOURCE]}
 
 
+def test_the_share_of_a_speed_limit_needs_zones_with_speed_limits(
+    server, load_by_zones
+):
+    by_zones = load_by_zones()
+
+    with pytest.raises(ValueError, match="a network with speed limits"):
+        by_zones.create_hours_metric(
+            "hours", speed_in_km_per_hour=50, share_of_speed_limit=0.9
+        )
+
+    assert not by_zones.has_speed_limits
+
+
 def _write_zones_of_two_ways(folder, access_of_direct_road=1):
     """Return the bytes of the zones file of a small network. Two towns, the nodes 0 and 2,
     are joined by three ways:
 
-    | Way | Length | Open to |
-    |---|---|---|
-    | 0 -> 4 -> 6 -> 7 -> 2, by rail | 20 + 30 + 30 + 20 = 100 km | cars only |
-    | 0 -> 2, by road | 100.01 km | `access_of_direct_road`: cars only by default |
-    | 0 -> 4 -> 5 -> 7 -> 2, by rail | 20 + 60 + 60 + 20 = 160 km | cars and bikes |
+    | Way | Length | Open to | Speed limits |
+    |---|---|---|---|
+    | 0 -> 4 -> 6 -> 7 -> 2, by rail | 20 + 30 + 30 + 20 = 100 km | cars only | 10 km/h by rail |
+    | 0 -> 2, by road | 100.01 km | `access_of_direct_road`: cars only by default | 44 km/h |
+    | 0 -> 4 -> 5 -> 7 -> 2, by rail | 20 + 115 + 5 + 20 = 160 km | cars and bikes | 200 km/h from 4 to 5 |
 
     So the shortest route of a car and the shortest route of a bike cross the railways by
-    two different ways. The zones have 3 nodes at most:
+    two different ways. The longest way has the highest speed limit, so it can be the
+    fastest one. The zones have 3 nodes at most:
 
-    - the nodes 0 to 2, on roads. The nodes 1 and 2 are at the same place: they are one
-      junction with a turn restriction;
-    - the node 3, at sea;
-    - the nodes 4 to 6, and the node 7, on railways. These two zones form one group. The
-      edges between them have a class of their own, `fast_rail`.
+    - the nodes 0 to 2, on roads. The nodes 1 and 2 are at the same place. They stand for one
+      junction, because a junction where a turn is forbidden has several nodes;
+    - the node 3, at sea. Its only way out is closed to bikes;
+    - the nodes 4 to 6, and the nodes 7 and 8, on railways. These two zones form one group.
+      The edges between them have a class of their own, `fast_rail`. In the second zone, the
+      highest limit of the class `rail` is 10 km/h. In the first zone, it is 200 km/h.
 
-    The edge 0 -> 4 has the shape of the edge 4 -> 0, read backwards. This edge is in
-    another zone."""
+    The edges 0 -> 4 and 4 -> 0 are the two directions of one road. The file keeps the shape
+    of this road once, with the edge 4 -> 0. The edge 0 -> 4 reads it backwards, from another
+    zone."""
     points = [(0, 0), (0, 1), (0, 1), (1, 0.5)]
-    points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8)]
+    points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8), (0, 0.9)]
     # The travel profiles that may take an edge: 1 for a car, 2 for a bike, 1 + 2 for both
     car, every_profile = 1, 3
     road, sea, rail, fast_rail = 0, 1, 2, 3
-    edges = [  # origin id, destination id, km, access, class id
-        (0, 4, 20, every_profile, road),
-        (0, 2, 100.01, access_of_direct_road, road),
-        (1, 7, 20, every_profile, road),
-        (2, 7, 20, every_profile, road),
-        (3, 4, 90, every_profile, sea),
-        (4, 0, 20, every_profile, road),
-        (4, 3, 90, every_profile, sea),
-        (4, 5, 60, every_profile, rail),
-        (4, 6, 30, car, rail),
-        (5, 7, 60, every_profile, fast_rail),
-        (6, 7, 30, car, fast_rail),
-        (7, 2, 20, every_profile, road),
+    # Each edge: origin id, destination id, km, access, class id, speed limit in km/h. The
+    # limit 0 means that the network has no known limit for this edge
+    edges = [
+        (0, 4, 20, every_profile, road, 0),
+        (0, 2, 100.01, access_of_direct_road, road, 44),
+        (1, 7, 20, every_profile, road, 0),
+        (2, 7, 20, every_profile, road, 0),
+        (3, 4, 90, car, sea, 0),
+        (4, 0, 20, every_profile, road, 0),
+        (4, 3, 90, every_profile, sea, 0),
+        (4, 5, 115, every_profile, rail, 200),
+        (4, 6, 30, car, rail, 10),
+        (5, 7, 5, every_profile, fast_rail, 0),
+        (6, 7, 30, car, fast_rail, 10),
+        (7, 2, 20, every_profile, road, 100),
+        (7, 8, 10, every_profile, rail, 10),
     ]
-    _, destination_ids, lengths, accesses, class_ids = zip(*edges)
+    _, destination_ids, lengths, accesses, class_ids, limits = zip(*edges)
     network_file.write(
         str(folder / "network.scgraph"),
         {
-            "node_first_edge_ids": array("i", [0, 2, 3, 4, 5, 9, 10, 11, 12]),
+            "node_first_edge_ids": array(
+                "i", [0, 2, 3, 4, 5, 9, 10, 11, 13, 13]
+            ),
             "edge_destination_node_ids": array("i", destination_ids),
             "metric_length": array("d", lengths),
             "node_points": array("d", [x for point in points for x in point]),
-            "external_node_ids": array("q", [0, 1, 1, 3, 4, 5, 6, 7]),
+            "external_node_ids": array("q", [0, 1, 1, 3, 4, 5, 6, 7, 8]),
             "edge_class_ids": array("B", class_ids),
-            "edge_first_shape_point_ids": array("i", [0] * 6 + [1] * 7),
+            "edge_first_shape_point_ids": array("i", [0] * 6 + [1] * 8),
             "shape_points": array("d", [0.1, 0.1]),
-            "edge_has_reversed_shape": array("B", [1] + [0] * 11),
+            "edge_has_reversed_shape": array("B", [1] + [0] * 12),
             "edge_travel_profile_access": array("B", accesses),
+            "edge_speed_limits_in_hundredths_of_km_per_hour": array(
+                "H", [100 * limit for limit in limits]
+            ),
         },
         {
             "crs": "EPSG:4326",
@@ -559,7 +602,7 @@ def _write_zones_of_two_ways(folder, access_of_direct_road=1):
                     "has_turn_restrictions": True,
                 },
                 {"name": "sea", "node_count": 1},
-                {"name": "rail", "node_count": 4},
+                {"name": "rail", "node_count": 5},
             ],
             "classes": [
                 {"name": "road", "edge_mode": "road"},
@@ -619,6 +662,96 @@ def test_a_route_by_zones_is_open_to_its_travel_profile(
     assert route["coordinate_path"][2] == (0.1, 0.1)
 
 
+@pytest.mark.parametrize(
+    "travel_profile, origin, destination, snap_to_node_modes, path",
+    [
+        # An edge without a known limit has 20 km/h, and the vehicle has 150 km/h at most.
+        # By the longest way: 20/20 + 115/150 + 5/20 + 20/100 = 2.22 hours. By the direct
+        # road: 100.01/44 = 2.27 hours
+        ("car", (0, 0), (0, 1), ["road"], [0, 4, 5, 7, 2]),
+        # The closest node, 3, is closed to bikes. The next one, 5, is in another zone
+        ("bike", (1, 0.5), (0, 0.8), ["sea", "rail"], [5, 7]),
+    ],
+)
+def test_the_hours_of_a_vehicle_by_zones_are_those_of_the_whole_network(
+    server,
+    load_by_zones,
+    tmp_path,
+    travel_profile,
+    origin,
+    destination,
+    snap_to_node_modes,
+    path,
+):
+    server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+    by_zones = load_by_zones()
+    whole_network = GeoGraph.load_from_scgraph(tmp_path / "network.scgraph")
+    for geograph in (by_zones, whole_network):
+        geograph.create_hours_metric(
+            "hours",
+            travel_profile=travel_profile,
+            speed_in_km_per_hour=20,
+            share_of_speed_limit=1,
+            max_vehicle_speed_in_km_per_hour=150,
+        )
+
+    # The metric is for one travel profile, so the query does not need to name it
+    route, expected = (
+        geograph.get_route(
+            origin,
+            destination,
+            metric="hours",
+            snap_to_node_modes=snap_to_node_modes,
+            output_path=True,
+            output_legs=True,
+        )
+        for geograph in (by_zones, whole_network)
+    )
+
+    assert route["path"] == expected["path"] == path
+    # A leg also gives its `length_with_known_speed_limit`
+    assert route["legs"] == expected["legs"]
+
+
+def test_a_metric_by_zones_refuses_a_query_for_another_travel_profile(
+    server, load_by_zones, tmp_path
+):
+    server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+    by_zones = load_by_zones()
+    by_zones.create_metric("co2", weight_per_km=0.8, travel_profile="bike")
+
+    with pytest.raises(ValueError, match="'bike', not for 'car'"):
+        by_zones.get_route((0, 0), (0, 1), metric="co2", travel_profile="car")
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"class_speed_in_km_per_hour": {"contracted_road": 5}},
+        {"hours_at_hub": {"reduced": {"road": 1}}},
+    ],
+)
+def test_a_metric_by_zones_refuses_the_names_that_only_the_reduced_graphs_have(
+    server, load_by_zones, arguments
+):
+    with pytest.raises(ValueError, match="contracted_road|reduced"):
+        load_by_zones().create_hours_metric(
+            "hours", speed_in_km_per_hour=50, **arguments
+        )
+
+
+def test_a_metric_by_zones_needs_a_weight_for_the_edges_not_loaded(
+    server, load_by_zones, tmp_path
+):
+    server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+    weight_per_km = {"road": 1, "sea": 1}  # the railways have none
+
+    with pytest.raises(ValueError, match="rail"):
+        load_by_zones().create_metric(
+            "co2", weight_per_km=weight_per_km, off_graph_weight_per_km=1
+        )
+
+
 def test_a_route_by_zones_takes_the_weights_of_its_travel_profile(
     server, load_by_zones, tmp_path
 ):
@@ -649,10 +782,7 @@ def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
 
     route = load_by_zones().get_route(
         (0, 0),
-        (
-            1,
-            0.55,
-        ),  # 6 km from the node 3, which is in a zone that is not loaded
+        (1, 0.55),  # 6 km from the node 3, in a zone that is not loaded
         snap_to_node_modes=["road", "sea"],
         travel_profile="car",
         output_path=True,
@@ -755,7 +885,8 @@ def test_a_route_offline_reads_the_zones_of_the_cache_only(
     length = load_by_zones().get_route(ROTTERDAM, MADRID)["length"]
     offline = load_by_zones(offline=True)
 
-    with pytest.raises(FileNotFoundError, match="offline"):
+    # The cache does not hold the whole network, so the error does not advise its load
+    with pytest.raises(FileNotFoundError, match="load_zones_when_needed=True"):
         offline.get_route(ROTTERDAM, SUVA)
 
     assert offline.get_route(ROTTERDAM, MADRID)["length"] == length

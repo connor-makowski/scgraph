@@ -70,6 +70,11 @@ HOW THE FILE IS STORED
 | next | The reduced block of each zone, then of each group |
 | next | The graph block of each zone, then the shapes block of each zone |
 
+GitHub accepts a file of less than 2 GiB in a release. So the blocks of a large network are in
+several files, the "parts". The first part is the file above, such as `world_streets.zones`.
+Each other part holds only blocks, and has its number after its name: `world_streets.zones.1`,
+then `world_streets.zones.2`. Each block is whole in one part.
+
 A "block" holds some arrays of one zone, compressed with zlib. Each zone has two blocks:
 
 - the graph block: the arrays of the nodes and of the edges;
@@ -111,11 +116,16 @@ The keys of the index:
   zlib. Otherwise, an old version of scgraph cannot read the index, and says that the file
   is damaged;
 - `metadata`: the header of the network file;
-- `class_ids_of_node_modes`: the classes that a route through a zone can take. An edge of a
+- `classes_of_inner_edges`: the classes that a route through a zone can take. An edge of a
   reduced graph can stand for such a route: it is then a "contracted edge". A metric needs
-  these classes to give it a weight. The list has one row for each node mode, with the ids
-  of the classes of the edges inside its zones. In the example, the roads have the class 0
-  and the edge to the port has the class 1, so the list is [[0], []];
+  these classes to give it a weight (`scgraph.metrics.metric.set_weights_of_contracted_edges`).
+  The list has one item for each node mode. The item lists the classes of the edges inside
+  the zones of this node mode, with one row for each class. A row gives the `class_id`, and
+  the `highest_speed_limit_in_hundredths_of_km_per_hour` of the edges of this class: 9000 is
+  90 km/h, and 0 says that no edge has a known speed limit. In the example, the roads have
+  the class 0, and the edges between the road and the port have the class 1. These edges
+  join two zones, so they are inside none of them. The item of the node mode `road` then has
+  one row, with the `class_id` 0, and the item of the node mode `port` has none;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph", "shapes"
   or "reduced"), its `name`, the `dtype` of its values (a key of `network_file.DTYPES`),
   the `entity` that the array describes ("node", "edge", "shape_point", and for a reduced
@@ -124,8 +134,11 @@ The keys of the index:
 - `zones`: one row for each zone, in the order of the nodes. A row gives the `node_mode_id`,
   the `node_count`, the `edge_count`, the `shape_point_count`, the positions on the Hilbert
   curve of its first and of its last node (`first_position`, `last_position`), and the
-  blocks `graph` and `shapes`. A block has its `offset` (the count of the bytes between the
-  end of the index and the block), its size in `bytes`, and its `sha256`;
+  blocks `graph` and `shapes`. A block has its `offset`, its size in `bytes`, and its
+  `sha256`. The `offset` is the count of the bytes of all the blocks before this one, in all
+  the parts;
+- `first_offsets_of_parts`: the `offset` of the first block of each part. A file of one part
+  has [0]. With [0, 2000], the block at the offset 2100 is at the byte 100 of the part 1;
 - `reduced_graphs`: one row for the reduced graph of each zone, in the order of `zones`,
   then one row for the reduced graph of each group. The id of a reduced graph is the place
   of its row. A row gives the zones that the reduced graph stands for (`first_zone_id`,
@@ -173,6 +186,7 @@ reader computes the digest again, and compares it with the recorded one:
   small wrong block could fill the memory.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -229,6 +243,7 @@ def write_zones_file(
     zones_filename: str | os.PathLike,
     *,
     max_node_count_of_zone: int = 12_000,
+    max_bytes_of_blocks_in_part: int = 2_000_000_000,
 ) -> str:
     """Write the zones file of a network. The module docstring gives its format.
 
@@ -246,6 +261,9 @@ def write_zones_file(
             a node mode, which can be smaller. With the default, the arrays of a zone
             take about 1 MiB. With smaller zones, a reader makes more requests for the
             same area. With larger zones, it downloads more nodes outside its area.
+        max_bytes_of_blocks_in_part: The largest count of the bytes of the blocks in one
+            part. The limit of GitHub is 2 GiB, about 2,147,000,000 bytes. The default is
+            lower, because the first part also holds the index.
 
     Returns:
         The SHA-256 digest of the index, in hexadecimal.
@@ -272,7 +290,7 @@ def write_zones_file(
     zones = _cut_into_zones(
         arrays, metadata["node_modes"], max_node_count_of_zone
     )
-    reduced_graphs, rows_of_reduced_graphs, class_ids_of_node_modes = (
+    reduced_graphs, rows_of_reduced_graphs, classes_of_inner_edges = (
         _reduce_zones(arrays, zones, metadata)
     )
     dtype_of_each_typecode = {
@@ -281,7 +299,7 @@ def write_zones_file(
     index = {
         "format_version": FORMAT_VERSION,
         "metadata": metadata,
-        "class_ids_of_node_modes": class_ids_of_node_modes,
+        "classes_of_inner_edges": classes_of_inner_edges,
         "arrays": [
             {
                 "block": (
@@ -306,9 +324,22 @@ def write_zones_file(
         ],
         "zones": zones,
         "reduced_graphs": rows_of_reduced_graphs,
+        "first_offsets_of_parts": [0],
     }
     folder = os.path.dirname(os.path.abspath(zones_filename))
-    with tempfile.TemporaryFile(dir=folder) as blocks:
+    # The count of the bytes of the blocks written so far, in all the parts
+    offset = 0
+    first_offsets_of_parts = index["first_offsets_of_parts"]
+    # The count of the parts is not known before the last block, so an `ExitStack` closes
+    # the files of all the parts at the end, as a `with` does for one file
+    with contextlib.ExitStack() as open_files:
+        # The first part starts with the index, which gives the place of every block. So its
+        # blocks wait in a temporary file until the index is complete. The other parts hold
+        # only blocks, which go at once into their own file
+        blocks_of_first_part = open_files.enter_context(
+            tempfile.TemporaryFile(dir=folder)
+        )
+        file_of_current_part = blocks_of_first_part
         for block_name in ("reduced", "graph", "shapes"):
             # The ids of the first node, edge and shape point of the zone that the loop
             # writes. The next zone starts where this one ends. The reduced blocks do not
@@ -331,12 +362,28 @@ def write_zones_file(
                         values = arrays[row["name"]][start:end]
                     content += compressor.compress(values)
                 content += compressor.flush()
+                byte_count_with_this_block = (
+                    offset + len(content) - first_offsets_of_parts[-1]
+                )
+                if byte_count_with_this_block > max_bytes_of_blocks_in_part:
+                    # The block has no room in the current part, so it starts a new part
+                    name_of_part = get_name_of_part(
+                        zones_filename, len(first_offsets_of_parts)
+                    )
+                    first_offsets_of_parts.append(offset)
+                    temporary = open_files.enter_context(
+                        files.write_atomically(name_of_part, "saving")
+                    )
+                    file_of_current_part = open_files.enter_context(
+                        open(temporary, "xb")
+                    )
                 zone_or_graph[block_name] = {
-                    "offset": blocks.tell(),
+                    "offset": offset,
                     "bytes": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 }
-                blocks.write(content)
+                file_of_current_part.write(content)
+                offset += len(content)
                 for entity in first_ids_of_zone:
                     first_ids_of_zone[entity] += zone_or_graph.get(
                         f"{entity}_count", 0
@@ -349,14 +396,21 @@ def write_zones_file(
             len(length_and_index).to_bytes(8, "little") + length_and_index
         )
         digest = hashlib.sha256(length_and_index)
-        blocks.seek(0)
+        blocks_of_first_part.seek(0)
         with (
             files.write_atomically(zones_filename, "saving") as temporary,
             open(temporary, "xb") as file,
         ):
             file.write(MAGIC + digest.digest() + length_and_index)
-            shutil.copyfileobj(blocks, file)
+            shutil.copyfileobj(blocks_of_first_part, file)
     return digest.hexdigest()
+
+
+def get_name_of_part(zones_filename: str | os.PathLike, part_id: int) -> str:
+    """Return the name of a part of a zones file, or its URL when `zones_filename` is a URL.
+    Example: the part 0 of `europe.zones` is `europe.zones`, which starts with the index. The
+    part 1 is `europe.zones.1`."""
+    return f"{zones_filename}.{part_id}" if part_id else str(zones_filename)
 
 
 def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
@@ -404,7 +458,7 @@ def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
 def _reduce_zones(arrays, zones, metadata):
     """Build the reduced graph of each zone, then of each group. Return
     three values: the list of these graphs, the row of each one in the index, without its
-    block, and the key `class_ids_of_node_modes` of the index (module docstring).
+    block, and the key `classes_of_inner_edges` of the index (module docstring).
     """
     first_node_ids = list_first_node_ids(zones)
     # Cut the zones of each node mode into groups of 64 zones. Example: the zones 0 to 199
@@ -416,7 +470,8 @@ def _reduce_zones(arrays, zones, metadata):
     ):
         first_zone_ids_of_groups += list(zone_ids)[::MAX_ZONE_COUNT_OF_GROUP]
     reduced_graphs, rows_of_reduced_graphs = [], []
-    class_ids_of_node_modes = [set() for _ in metadata["node_modes"]]
+    # For each node mode, {class id: highest speed limit of the edges of this class}
+    highest_limits_of_node_modes = [{} for _ in metadata["node_modes"]]
     # The first turn builds the reduced graphs of the zones. The second turn builds
     # those of the groups, and reads the graphs of the first turn. `first_zone_ids`
     # gives the first zone of each part, then the count of the zones
@@ -448,7 +503,7 @@ def _reduce_zones(arrays, zones, metadata):
                 }
                 node_ids = range(first_node_id, end_node_id)
             node_mode_id = zones[first_zone_id]["node_mode_id"]
-            reduced_graph, class_ids = build_reduced_graph(
+            reduced_graph, highest_limits = build_reduced_graph(
                 graph,
                 node_ids,
                 has_edge_to_other_zone,
@@ -464,12 +519,22 @@ def _reduce_zones(arrays, zones, metadata):
                     "kept_edge_count": len(reduced_graph["metric_length"]),
                 }
             )
-            class_ids_of_node_modes[node_mode_id] |= class_ids
-    return (
-        reduced_graphs,
-        rows_of_reduced_graphs,
-        list(map(sorted, class_ids_of_node_modes)),
-    )
+            highest_of_node_mode = highest_limits_of_node_modes[node_mode_id]
+            for class_id, limit in highest_limits.items():
+                highest_of_node_mode[class_id] = max(
+                    limit, highest_of_node_mode.get(class_id, 0)
+                )
+    classes_of_inner_edges = [
+        [
+            {
+                "class_id": class_id,
+                "highest_speed_limit_in_hundredths_of_km_per_hour": limit,
+            }
+            for class_id, limit in sorted(highest_limits.items())
+        ]
+        for highest_limits in highest_limits_of_node_modes
+    ]
+    return reduced_graphs, rows_of_reduced_graphs, classes_of_inner_edges
 
 
 def get_rows_with_block(index: dict, block_name: str) -> list[dict]:

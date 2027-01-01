@@ -67,8 +67,10 @@ The header of the new network says which nodes and which edges come from a reduc
 - The nodes have the node mode `reduced`. A reduced graph does not hold the points of its
   nodes, so they all have the point (0, 0). So the caller must not let a point of a user
   snap to this node mode.
-- The contracted edges have a class for each node mode, such as `contracted_road`. A metric
-  can then give them a weight (`scgraph.geographs.geograph_by_zones`).
+- The contracted edges have a class for each node mode, such as `contracted_road`. The row
+  of this class in `class_table` has the key `classes_of_inner_edges`: the classes of the
+  roads that these edges stand for. A metric needs them to give a weight to these edges
+  (`scgraph.metrics.metric.set_weights_of_contracted_edges`).
 """
 
 from array import array
@@ -148,10 +150,13 @@ def join_zones(
             *metadata["classes"],
             *(
                 {
-                    "name": get_name_of_contracted_edges(row["name"]),
+                    "name": f"contracted_{row['name']}",
                     "edge_mode": None,
+                    "classes_of_inner_edges": classes,
                 }
-                for row in metadata["node_modes"]
+                for row, classes in zip(
+                    metadata["node_modes"], index["classes_of_inner_edges"]
+                )
             ),
         ]
         metadata["node_modes"].append(
@@ -231,12 +236,6 @@ def join_zones(
             joined_arrays, b"\1" * node_count, is_edge_kept
         )
     return joined_arrays, metadata
-
-
-def get_name_of_contracted_edges(node_mode: str) -> str:
-    """Return the name of the class of the contracted edges in the zones of a node mode.
-    Example: `contracted_road` for the node mode `road`."""
-    return f"contracted_{node_mode}"
 
 
 def _add_missing_arrays(reduced_graph, joined_arrays):

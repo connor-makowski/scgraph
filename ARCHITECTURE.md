@@ -863,7 +863,7 @@ A mapped read does not check the values; the C++ graph checks node_first_edge_id
 
 A user needs the roads around Paris. Without a zones file, `load_geograph("europe", bbox=...)` downloads the whole network of Europe, then keeps a small part of it. So a network release may publish a second file for each network, such as `europe.zones`. It holds the values of the network file, cut into small pieces, the **zones**. The call then downloads only the zones of its area. With `load_geograph("europe", load_zones_when_needed=True)`, each route downloads only the zones that it needs.
 
-A zone is a range of consecutive nodes of one node mode, with the edges that leave them and the shape points of these edges. The nodes of a network file follow a Hilbert curve, so the nodes of a zone are near each other on the map. The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file, with a small example.
+A zone is a range of consecutive nodes of one node mode, with the edges that leave them and the shape points of these edges. The nodes of a network file follow a Hilbert curve, so the nodes of a zone are near each other on the map. The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file, with a small example. GitHub accepts a file of less than 2 GiB in a release, so a larger zones file has several parts, such as `world_streets.zones` and `world_streets.zones.1`.
 
 A load of an area has four steps:
 
