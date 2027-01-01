@@ -596,17 +596,17 @@ def compute_weights_from_weights_per_km(
     `share_of_speed_limit` of 0.8, and a `max_vehicle_speed_kmh` of 85. Each edge is 10 km
     long:
 
-    | Edge         | Limit    | Speed of the truck               | Hours           |
-    |--------------|----------|----------------------------------|-----------------|
-    | Primary road | 50 km/h  | 0.8 x 50 = 40 km/h               | 10 / 40 = 0.25  |
-    | Motorway     | 130 km/h | 0.8 x 130 = 104, so 85 km/h      | 10 / 85 = 0.118 |
-    | Primary road | unknown  | 50 km/h, the speed of the roads  | 10 / 50 = 0.2   |
-    | Ferry        | unknown  | 30 km/h, the speed of the ferry  | 10 / 30 = 0.333 |
+    | Edge         | Known speed limit | Speed of the truck          | Hours           |
+    |--------------|-------------------|-----------------------------|-----------------|
+    | Primary road | 50 km/h           | 0.8 x 50 = 40 km/h          | 10 / 40 = 0.25  |
+    | Motorway     | 130 km/h          | 0.8 x 130 = 104, so 85 km/h | 10 / 85 = 0.118 |
+    | Primary road | none              | 50 km/h, that of the roads  | 10 / 50 = 0.2   |
+    | Ferry        | none              | 30 km/h, that of the ferry  | 10 / 30 = 0.333 |
 
     Args:
         node_mode_ids: The id of the node mode of each node, or None.
-        edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge, 0 when it
-            is unknown. None is accepted when the definition has no
+        edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge, 0 for an
+            edge with no known speed limit. None is accepted when the definition has no
             `share_of_speed_limit`.
 
     Raises:
@@ -626,8 +626,8 @@ def compute_weights_from_weights_per_km(
     )
     if definition.max_vehicle_speed_kmh is not None:
         # A lower speed is a higher number of hours for 1 km, hence `max`. This loop treats
-        # the roads without a known limit. `_split_lengths_into_km_and_hours` applies the
-        # highest speed to the roads with a limit
+        # the roads with no known speed limit. `_split_lengths_into_km_and_hours` applies
+        # the highest speed to the roads with a known speed limit
         hours_per_km_at_max_speed = 1 / definition.max_vehicle_speed_kmh
         for class_id, class_row in enumerate(class_table):
             if (
@@ -639,9 +639,9 @@ def compute_weights_from_weights_per_km(
                 )
     hours_at_limits = None
     if definition.share_of_speed_limit is not None:
-        # From here, `lengths_km` is 0 for each road with a known limit: the kernel below
-        # gives it no hours, and `hours_at_limits` has them. The kernel still adds the hours
-        # of the hubs, and still closes the edges of a closed class
+        # From here, `lengths_km` is 0 for each road with a known speed limit: the kernel
+        # below gives it no hours, and `hours_at_limits` has them. The kernel still adds the
+        # hours of the hubs, and still closes the edges of a closed class
         lengths_km, hours_at_limits = _split_lengths_into_km_and_hours(
             lengths_km, edge_speed_limits_in_hundredths_of_kmh, definition
         )
@@ -667,20 +667,21 @@ def _split_lengths_into_km_and_hours(
     definition: MetricDefinition,
 ) -> tuple[array, array]:
     """Separate the edges with a known speed limit from the others. Return two arrays by
-    edge id: the km of each edge without a known limit, and the hours of each edge with one.
+    edge id: the km of each edge with no known speed limit, and the hours of each edge with
+    a known speed limit.
 
-    The speed of an edge without a limit depends on its class, and the kernel
+    The speed of an edge with no known speed limit depends on its class, and the kernel
     `compute_weights_from_km` knows the speed of each class. It needs the km of these edges
-    only. The speed of an edge with a limit does not depend on its class, so this function
-    computes its hours. Each edge has 0 in one of the two arrays. The sum of the hours of
-    the kernel and of the second array then gives the hours of every edge.
+    only. The speed of an edge with a known speed limit does not depend on its class, so
+    this function computes its hours. Each edge has 0 in one of the two arrays. The sum of
+    the hours of the kernel and of the second array then gives the hours of every edge.
 
     Example, with a `share_of_speed_limit` of 0.8:
 
-    | Edge  | Limit    | First array: km | Second array: hours         |
-    |-------|----------|-----------------|-----------------------------|
-    | 11 km | 110 km/h | 0               | 11 / (0.8 x 110) = 0.125    |
-    | 5 km  | unknown  | 5               | 0                           |
+    | Edge  | Known speed limit | First array: km | Second array: hours      |
+    |-------|-------------------|-----------------|--------------------------|
+    | 11 km | 110 km/h          | 0               | 11 / (0.8 x 110) = 0.125 |
+    | 5 km  | none              | 5               | 0                        |
 
     With a `max_vehicle_speed_kmh` of 80 too, the first edge has the speed 80 km/h in place
     of 88, and takes 11 / 80 = 0.1375 hours.
@@ -688,7 +689,7 @@ def _split_lengths_into_km_and_hours(
     Args:
         lengths_km: The length of each edge in km.
         edge_speed_limits_in_hundredths_of_kmh: The limit of each edge, such as 11000 for
-            110 km/h, or 0 when it is unknown.
+            110 km/h, or 0 for an edge with no known speed limit.
         definition: A definition with a `share_of_speed_limit`.
     """
     limits = edge_speed_limits_in_hundredths_of_kmh
