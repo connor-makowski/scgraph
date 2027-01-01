@@ -928,10 +928,11 @@ def test_an_edge_has_the_speed_limit_of_its_road_in_its_direction(
 
 
 # The limit of a railway line holds for trains, not for the vehicles of a road
-def test_a_railway_line_has_no_speed_limit(tmp_path):
+@pytest.mark.parametrize("street", [{}, {"highway": "service"}])
+def test_a_railway_line_has_no_speed_limit(tmp_path, street):
     line = _load_with_speed_limits(
         tmp_path,
-        [(1, [1, 2], {"railway": "rail", "maxspeed": "160"})],
+        [(1, [1, 2], {"railway": "rail", "maxspeed": "160", **street})],
         classes=RAILWAY_LINES,
     )
 
