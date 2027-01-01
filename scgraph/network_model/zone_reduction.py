@@ -58,6 +58,12 @@ two edges join the same two nodes, only the shortest one stays.
 3. Contract nodes again. Step 2 left fewer edges, so more nodes can go away.
 4. Add the edges that go to another zone.
 
+Steps 1 and 3 use the test of the star-mesh rule (`star_mesh` in
+`scgraph/search/reduction_rules.py`), which also reduces a whole network. But they do not
+call `Graph.create_reduction`, for two reasons. That method chooses alone the nodes that
+stay, and here each node with an edge to another zone must stay. And step 2 must run between
+the two contractions: it removes edges that the star-mesh rule keeps.
+
 Step 1 does not change the shortest lengths, because a contracted edge has the length of the
 route that it replaces. Step 1 makes step 2 faster, because the searches visit fewer nodes.
 
