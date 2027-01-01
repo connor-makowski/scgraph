@@ -197,6 +197,32 @@ def test_a_case_of_a_truck_fails_when_the_road_is_closed_to_trucks(
     assert [failure["id"] for failure in result.failures] == ["truck"]
 
 
+@pytest.mark.parametrize("kind", ["crossings", "coverage"])
+def test_a_town_fails_for_a_truck_when_the_roads_around_it_are_closed_to_trucks(
+    tmp_path, kind
+):
+    # The road goes from longitude 0 to 2. Trucks may drive to longitude 1 only, 111 km
+    # from the town.
+    network = GeoGraph.load_from_scgraph(
+        write_network_of_points_and_edges(
+            tmp_path / "town.scgraph",
+            [{"name": "car"}, {"name": "truck"}],
+            [(0, 0), (0, 1), (0, 2)],
+            [(0, 1, 0b11), (1, 0, 0b11), (1, 2, 0b01), (2, 1, 0b01)],
+            lengths=[ROAD_KM] * 4,
+        )
+    )
+    town = a_case(kind, origin=(0, 2), destination=(0, 0), reference="road")
+    cases = [
+        {**town, "id": name, "travel_profile": name}
+        for name in ("car", "truck")
+    ]
+
+    result = validate_network(network, cases)
+
+    assert [failure["id"] for failure in result.failures] == ["truck"]
+
+
 def test_every_hub_fails_for_a_truck_when_a_connector_is_closed_to_trucks(
     tmp_path,
 ):

@@ -234,7 +234,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 - `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads. A reduction hides the nodes that a search can skip. The guide [Routing on a Network](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction) defines it.
 - `osm_region_multimodal` and `osm_world_multimodal` simplify the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape. `osm_extract_ways` keeps every point.
 - `select` gives a part of a built network, as of a released network.
-- `validate_network` (`from scgraph.pipelines import validate_network`) checks a network against built-in cases or cases of your own. For example, `validate_network(geograph, [{"id": "hubs", "kind": "every_hub", "travel_profile": "truck"}])` checks that a truck has a round trip by road from each hub.
+- `validate_network` (`from scgraph.pipelines import validate_network`) checks a network against built-in cases or cases of your own. For example, `validate_network(geograph, [{"id": "hubs", "kind": "every_hub", "travel_profile": "truck"}])` checks that a truck has a round trip by road between each hub that has a road connector and the largest component of roads around it.
 
 **A pipeline of your own.** `build_geograph(pipeline=my_module)` builds the network of your own pipeline module, for example an adapted copy of a pipeline of scgraph. The cache keeps it in `networks/<last part of the module name>/`. A module with the name of a pipeline of scgraph raises a `ValueError`.
 
