@@ -789,6 +789,31 @@ def test_a_part_leaves_out_the_metrics_for_a_travel_profile_that_it_does_not_hav
     assert part.metrics == ["length", "car_hours"]
 
 
+def test_a_part_without_roads_leaves_out_a_metric_with_a_weight_for_each_travel_profile(
+    tmp_path,
+):
+    # Every edge is a railway, so the part has no travel profiles
+    railways = GeoGraph.load_from_scgraph(
+        write_network_of_points_and_edges(
+            tmp_path / "railways.scgraph",
+            CAR_AND_FOOT_TABLE,
+            _CORNERS,
+            _STREETS,
+            header={"classes": [{"name": "rail_main", "edge_mode": "rail"}]},
+        )
+    )
+    railways.create_metric("euros", weight_per_km=2)
+    railways.create_metric(
+        "hours",
+        weight_per_km={"rail": {"car": 1 / 60, "foot": 1 / 5}},
+        off_graph_weight_per_km=1 / 5,
+    )
+
+    part = railways.select(min_node_count_of_component=0)
+
+    assert part.metrics == ["length", "euros"]
+
+
 def test_a_metric_for_an_unknown_travel_profile_is_refused(square):
     with pytest.raises(ValueError, match="Unknown travel profile 'truck'"):
         square.create_metric(
