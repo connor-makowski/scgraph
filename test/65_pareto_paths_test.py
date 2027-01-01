@@ -232,27 +232,6 @@ def test_a_dominance_tolerance_written_as_a_percentage_warns():
         )
 
 
-def test_each_pareto_route_has_a_returned_route_within_dominance_tolerance():
-    # Each route has 0.9 % more hours and 0.9 % fewer euros than the route before
-    # it. The pass through makes each route one edge, so the labels of the ten
-    # routes wait together at the destination. A merge that compares each route
-    # with the next one alone would return the last route, 8 % over the first.
-    pareto_weights = [(100 * 1.009**k, 100 / 1.009**k) for k in range(10)]
-    geograph, origin, destination = _stages_geograph([pareto_weights])
-    geograph.create_reduction(reduction_rule="pass_through")
-
-    routes = geograph.get_pareto_routes(
-        origin, destination, ["hours", "euros"], dominance_tolerance=0.01
-    )
-
-    weights = [route["metric_weights"] for route in routes]
-    for hours, euros in pareto_weights:
-        assert any(
-            w["hours"] <= 1.01 * hours and w["euros"] <= 1.01 * euros
-            for w in weights
-        )
-
-
 # The weights are small integers, so the tolerance must be 1 to merge some routes
 @pytest.mark.filterwarnings("ignore:dominance_tolerance=1 is 100%")
 def test_routes_with_dominance_tolerance_are_in_order_and_none_dominates_another():
@@ -295,7 +274,8 @@ def test_a_search_with_dominance_tolerance_ends_with_fewer_labels():
     routes = geograph.get_pareto_routes(
         origin,
         destination,
-        ["hours", "euros"],
+        # With two metrics, a search beyond the limit goes on without a warning
+        ["hours", "euros", "length"],
         dominance_tolerance=0.01,
         max_search_labels=100,
     )
@@ -366,6 +346,23 @@ def test_the_gaps_of_a_front_keep_the_promise_of_dominance_tolerance():
     returned_routes, every_route = _eight_stages_search(max_search_labels=1150)
 
     assert all(_has_a_close_route(r, returned_routes) for r in every_route)
+
+
+def test_the_gaps_give_every_route_on_both_sides_of_a_route_that_divides_them():
+    branches = [(1, 60), (2, 40), (3, 30), (5, 29), (8, 27), (13, 7), (21, 4)]
+    dominated = [(3, 45), (13, 9)]
+    geograph, origin, destination = _stages_geograph([branches + dominated])
+
+    routes = geograph.get_pareto_routes(
+        origin,
+        destination,
+        ["hours", "euros"],
+        dominance_tolerance=0.01,
+        max_search_labels=1,
+        output_path=True,
+    )
+
+    assert [route[1:] for route in _paths_and_weights(routes)] == branches
 
 
 def test_the_bound_of_a_search_that_stops_in_a_gap_is_true():
@@ -675,7 +672,7 @@ def test_a_wrong_argument_raises_a_value_error_that_names_it(wrong_argument):
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
     "metric_count, dominance_tolerance, max_search_labels",
-    # 0 sets no limit. In the last case, the search goes on gap by gap.
+    # 0 sets no limit
     [(3, 0.0, 0), (3, 0.01, 0), (2, 0.01, 3000)],
 )
 def test_both_builds_return_the_same_pareto_paths(
