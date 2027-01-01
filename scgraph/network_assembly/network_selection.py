@@ -131,7 +131,7 @@ from bisect import bisect_left
 from collections.abc import Iterable, Iterator, Sequence
 from functools import partial
 from itertools import compress, repeat
-from math import isnan
+from math import inf, isnan
 from operator import add, and_
 
 from scgraph.geometry.coordinates import (
@@ -173,7 +173,9 @@ MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART = 10
 
 
 def check_bbox(bbox: Sequence[float]) -> None:
-    """Refuse a bbox whose south is above its north, or whose west or east is NaN.
+    """Refuse a bbox that is not four numbers, whose south is above its north, or with a
+    longitude outside -180 to 180. Some web maps give such a longitude, and the part
+    beyond 180 would be lost without an error.
 
     A bbox whose west is larger than its east crosses longitude 180 (RFC 7946,
     section 5.2). Example: Fiji is `(-20, 177, -16, -178)`.
@@ -182,15 +184,21 @@ def check_bbox(bbox: Sequence[float]) -> None:
         bbox: `(south, west, north, east)`, in degrees.
 
     Raises:
-        ValueError: The south is above the north, or a value is not a number (NaN).
+        ValueError: The bbox has not four values, its south is above its north, or a
+            value is not a number (NaN). Or its west or its east is not a longitude.
     """
-    south, west, north, east = bbox
-    # A NaN south fails the comparison. A NaN west or east would make every
-    # longitude fall outside the bbox, so the test names them.
-    if not south <= north or isnan(west) or isnan(east):
+    # A NaN west or east would make every longitude fall outside the bbox
+    if len(bbox) != 4 or any(map(isnan, bbox)) or bbox[0] > bbox[2]:
         raise ValueError(
-            f"bbox {bbox} has its south above its north, or a value that is not "
-            "a number: a bbox is (south, west, north, east)"
+            f"bbox {bbox} is not four numbers, or has its south above its north: "
+            "a bbox is (south, west, north, east)"
+        )
+    # An infinite west or east sets no limit
+    if any(180 < abs(longitude) < inf for longitude in (bbox[1], bbox[3])):
+        raise ValueError(
+            f"bbox {bbox} has a west or an east outside -180 to 180. A bbox is (south, "
+            "west, north, east). Its west is larger than its east when it crosses "
+            "longitude 180, such as (-20, 177, -16, -178) for Fiji"
         )
 
 
@@ -401,7 +409,9 @@ def select_part(
         raise ValueError(
             f"The part holds no node: no component of "
             f"{min_node_count_of_component} nodes or more has these node modes "
-            "and classes inside the bbox"
+            "and classes"
+            + (f" inside the bbox {bbox}" if bbox is not None else "")
+            + ". A bbox is (south, west, north, east)"
         )
     # 5. Build the header
     if travel_profile_table and _has_no_road(
