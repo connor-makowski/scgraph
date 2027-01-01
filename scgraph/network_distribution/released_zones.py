@@ -251,10 +251,10 @@ def _fetch_blocks(
     index. The list is in the order of the zones file.
 
     A large zones file has several parts, each at its own URL. The index counts the `offset`
-    of a block over the blocks of all the parts. A request counts from the start of one part,
-    and the first part starts with the index (`byte_count_before_the_blocks`). Example: the
-    index takes the first 300 bytes of `x.zones`, and the blocks from the offset 2000 are in
-    `x.zones.1`.
+    of a block as if all the blocks were in one file. A request counts from the start of one
+    part. The first part starts with the index, and `byte_count_before_the_blocks` is the size
+    of this index. Example: the index takes the first 300 bytes of `x.zones`, and the blocks
+    from the offset 2000 are in `x.zones.1`.
 
     | Offset of the block | First byte to ask for |
     |---|---|
@@ -262,8 +262,8 @@ def _fetch_blocks(
     | 2100 | the byte 2100 - 2000 = 100 of `x.zones.1` |
     """
     # A "run" is a list of missing blocks that follow each other in one part, so one request
-    # can read them all. Example: a block at the bytes 0 to 99 and a block at the bytes 100
-    # to 250 are one run. A next block at the byte 900 starts another run
+    # can read them all. Example: a block of 100 bytes at the offset 0, and a block at the
+    # offset 100, are one run. A block at the offset 900 starts another run
     runs, end_of_run = [], None
     first_offsets_of_parts = index["first_offsets_of_parts"]
     for file, block in blocks:

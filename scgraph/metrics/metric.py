@@ -454,8 +454,9 @@ def resolve_weights_per_km(
     edge_modes = sorted(
         {class_row["edge_mode"] for class_row in class_table} - {None}
     )
-    # A class of contracted edges is not a class that the user knows
-    # (`set_weights_of_contracted_edges`), so the user cannot give it a weight
+    # A network loaded by zones has one more class, for its contracted edges. A contracted edge
+    # stands for a route through a zone that is not loaded. The user does not know this class,
+    # so an error message must not name it. `set_weights_of_contracted_edges` gives its weight
     class_names = [
         class_row["name"]
         for class_row in class_table
@@ -534,8 +535,8 @@ def resolve_weights_per_km(
         elif edge_mode in weight_per_km_of_edge_mode:
             weight = weight_per_km_of_edge_mode[edge_mode]
         elif "classes_of_inner_edges" in class_row:
-            # The class of the contracted edges has no edge mode, so the user gives no weight
-            # for it. `set_weights_of_contracted_edges` replaces this first value
+            # The user gives no weight for the class of the contracted edges. Infinity holds its
+            # place, until `set_weights_of_contracted_edges` computes its weight
             weight = inf
         elif count_edges_of_class_id(class_id):
             raise ValueError(
@@ -632,16 +633,18 @@ def set_weights_of_contracted_edges(
         ]
         if definition.share_of_speed_limit is not None:
             _, hours_per_km_at_limits = _split_lengths_into_km_and_hours(
-                [1.0] * len(inner_classes),  # the hours of 1 km
+                # One road of 1 km for each class: its hours are then the hours per km
+                [1.0] * len(inner_classes),
                 [
                     row["highest_speed_limit_in_hundredths_of_kmh"]
                     for row in inner_classes
                 ],
                 definition,
             )
-            # A class can have roads with a limit and roads without one. The fastest of the
-            # two speeds counts. A weight of infinity says that the metric closes the class:
-            # a speed limit does not open it again
+            # A class can have roads with a limit and roads without one. The speed of the first
+            # ones comes from the limit, and the speed of the others from the arguments of the
+            # metric. Keep the higher speed, which gives the lower hours. A weight of infinity
+            # says that the metric closes the class. A speed limit does not open it again
             weights_per_km = [
                 min(weight, hours_per_km or inf) if weight < inf else inf
                 for weight, hours_per_km in zip(

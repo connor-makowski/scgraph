@@ -196,8 +196,8 @@ class GeoGraphByZones:
     The attributes `classes`, `node_modes` and `travel_profiles` list the names that you can
     give to these methods, as in a `GeoGraph`. `has_speed_limits` says whether the network
     has the speed limits of its roads. `metadata` has the same content as in the `GeoGraph`
-    of the whole network, and is read-only. When you publish a route, cite the credits that
-    its `sources` give.
+    of the whole network, and is read-only. Its `sources` name the open data of the network, and
+    how to cite them. When you publish a route, cite them.
 
     Give `metric` and `travel_profile` to each call of `get_route` that needs them. The
     object has no `default_metric` and no `default_travel_profile` to set.
@@ -255,8 +255,8 @@ class GeoGraphByZones:
         )
         self._first_node_ids = list_first_node_ids(index["zones"])
         # Each new zone needs a new `GeoGraph`, and the metrics must be created again on it.
-        # So the object keeps, for each metric name, the method to call and its arguments:
-        # {"hours": ("create_hours_metric", {"speed_kmh": 80})}
+        # So this dictionary keeps, for each metric name, the method to call and its arguments:
+        # {"hours": ("create_hours_metric", {"speed_kmh": 80, "lazy": True})}
         self._calls_that_create_the_metrics = {}
         # The zones of the hubs are always loaded (module docstring). In a network without
         # hubs, the object loads the first zone, because `join_zones` needs at least one
@@ -326,18 +326,19 @@ class GeoGraphByZones:
 
         Optional Arguments:
 
-        - `**arguments`: The arguments of `GeoGraph.create_hours_metric`. `speed_kmh` is required. `share_of_speed_limit` needs a network with speed limits (`has_speed_limits`)
+        - `**arguments`: The arguments of `GeoGraph.create_hours_metric`. This method requires `speed_kmh` too. `share_of_speed_limit` needs a network with speed limits (`has_speed_limits`)
 
         Raises:
 
-        - `ValueError`: The metric to replace is in the sum of another metric. Or an argument breaks a rule of `GeoGraph.create_hours_metric`, or is not one of its arguments
+        - `ValueError`: A metric of this name exists, and another metric sums it (`weighted_sum_of`). Or the call gives an argument that `GeoGraph.create_hours_metric` does not have, or a value that it refuses
         - `TypeError`: An argument has a type that `GeoGraph.create_hours_metric` refuses
         """
         self._create_metric("create_hours_metric", name, arguments)
 
     def _create_metric(self, method_name, name, arguments):
-        """Create a metric on the present `GeoGraph`, and keep the call. When a route needs
-        a new zone, the object builds another `GeoGraph` and makes the same call on it.
+        """Create a metric on the `GeoGraph` of the loaded zones, and remember the call. When a
+        route needs a new zone, `get_route` builds another `GeoGraph`. It then makes the same
+        call again, because the new `GeoGraph` has no metric.
 
         `method_name` is the method of `GeoGraph` to call: "create_metric" or
         "create_hours_metric"."""

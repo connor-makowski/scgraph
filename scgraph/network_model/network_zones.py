@@ -123,8 +123,9 @@ The keys of the index:
   the zones of this node mode, with one row for each class. A row gives the `class_id`, and
   the `highest_speed_limit_in_hundredths_of_kmh` of the edges of this class: 9000 is 90 km/h,
   and 0 says that no edge has a known speed limit. In the example, the roads have the class
-  0, and the edge to the port has the class 1. So the list has one row for the node mode
-  `road`, with the `class_id` 0, and no row for the node mode `port`;
+  0, and the edges between the road and the port have the class 1. These edges join two
+  zones, so they are inside none of them. The item of the node mode `road` then has one row,
+  with the `class_id` 0, and the item of the node mode `port` has none;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph", "shapes"
   or "reduced"), its `name`, the `dtype` of its values (a key of `network_file.DTYPES`),
   the `entity` that the array describes ("node", "edge", "shape_point", and for a reduced
