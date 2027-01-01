@@ -86,7 +86,7 @@ from scgraph.metrics.reference_tables import KG_CO2E_PER_TONNE_KM_DESNZ_2026 as 
 
 def get_co2(edge):
     if edge["edge_mode"] == "air" and edge["length"] < 1000:
-        return edge["length"] * 0.96  # a short flight, from the same source as the table
+        return edge["length"] * 0.96  # a short flight, from the same source as the table. The limit of 1,000 km is an example
     # None is the edge mode of an edge without a class, such as an edge that you add
     return edge["length"] * KG_PER_KM[edge["edge_mode"] or "road"]
 
@@ -225,7 +225,7 @@ from scgraph.metrics.reference_tables import KG_CO2E_PER_TONNE_KM_DESNZ_2026
 europe.create_metric(
     "kg_co2e_per_tonne",
     weight_per_km=KG_CO2E_PER_TONNE_KM_DESNZ_2026,
-    class_weight_per_km={"ferry": 0.063},  # a ferry for trucks, from the same source as the table
+    class_weight_per_km={"ferry": 0.063},  # a ferry for trucks only. With passengers, the same source gives 0.46
     off_graph_weight_per_km=KG_CO2E_PER_TONNE_KM_DESNZ_2026["road"],
     travel_profile="truck",
     units="kg CO2e/t",
@@ -236,14 +236,17 @@ europe.create_metric(
 |---|---|---|---|
 | `KM_PER_HOUR_OF_FREIGHT_2026` | `speed_kmh` | A train 38 km/h, a ship 30, a plane 750 | [Surface Transportation Board](https://www.stb.gov/reports-data/rail-service-data/) of the United States for the train. [Verschuur, Koks and Hall (2022)](https://doi.org/10.1038/s41467-022-32070-0) for the ship and the plane |
 | `HOURS_PER_HUB_OF_FREIGHT_2022` | `hours_at_hub` | Between a truck or a train and a ship 50 hours, between a truck and a train 32, between a truck and a plane 40, between two planes 18 | [Verschuur, Koks and Hall (2022)](https://doi.org/10.1038/s41467-022-32070-0), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| `KG_CO2E_PER_TONNE_KM_DESNZ_2026` | `weight_per_km` | For 1 tonne over 1 km: a truck 0.096 kg, a train 0.033, a ship 0.020, a plane 0.666 | [Conversion factors 2026](https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2026) of the British government. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) |
+| `KG_CO2E_PER_TONNE_KM_DESNZ_2026` | `weight_per_km` | For 1 tonne over 1 km: a truck 0.096 kg, a train 0.033, a ship 0.020, a plane on a long flight 0.666 | [Conversion factors 2026](https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2026) of the British government. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) |
 
 - **The year.** A name ends with the year of the newest source of the table. The values of a table never change, so your results stay the same after an upgrade.
-- **No speed on a road.** Each published speed that we read is for one country, or is a convention. Give the speed of your trucks. On a trip of more than one day, count the rests of the driver. One driver may drive 9 hours a day in the European Union, so 60 km/h of driving is 22.5 km/h over the day: `{"road": 22.5, **KM_PER_HOUR_OF_FREIGHT_2026}`. This number can decide between a truck and a plane. A ferry has the edge mode `road`, so give its speed too: `class_speed_kmh={"ferry": 30}`.
+- **No speed on a road.** The speed on a road depends on the country, on the vehicle and on the rests of the driver. Give the speed of your trucks. On a trip of more than one day, count the rests of the driver. One driver may drive 9 hours a day in the European Union, so 60 km/h of driving is 22.5 km/h over the day: `{"road": 22.5, **KM_PER_HOUR_OF_FREIGHT_2026}`. This number can decide between a truck and a plane. A ferry has the edge mode `road`, so give its speed too: `class_speed_kmh={"ferry": 30}`.
+- **The speeds are not measures of your network.** The ship and the plane are settings of the model of the article. The train is the median of the six large railroads of the United States. Many international freight trains of the European Union have about 18 km/h ([European Court of Auditors](https://www.eca.europa.eu/Lists/ECADocuments/INSR16_08/INSR_RAIL_FREIGHT_EN.pdf)).
 - **Trains are slow in these tables.** A train has 38 km/h and waits 32 hours at each end. So the fastest route takes a train only on a very long trip. A train emits less CO2 than a truck: [compare the hours and the CO2](#every-best-trade-off-pareto-routes) to see the routes by train.
-- **The hours at a hub are long.** They come from a study of international trade, so they can be too long for a trip inside one country. They hold the time that the goods wait, and not only the loading. Each value has two parts, one for each of the two legs: at an airport, 31 hours are in the leg by road and 9 in the leg by air. The table omits the stay that the article adds: 3 to 6 days for a container at a port, and 4 to 48 hours for goods at an airport. For a shorter wait, give your own hours, such as `{"port": {"sea": 12, "rail": 4}}`. A port needs hours for `rail` too, because goods can change there from a truck to a train.
+- **The hours at a hub are settings of a model.** The article took them from earlier studies, for its model of world trade. It did not measure them. They can be too long for a trip inside one country. For a shorter wait, give your own hours, such as `{"port": {"sea": 12, "rail": 4}}`. A port needs hours for `rail` too, because goods can change there from a truck to a train.
+- **Each value of a hub has two parts**, one for each of the two legs. scgraph chose the parts, so that their sums are the values of the article. At an airport, 31 hours are in the leg by road and 9 in the leg by air.
+- **The stay at a hub is not in the table.** The article adds it apart. In Europe, the United States, Canada, Japan and Australia, it is 3 days for a container at a port and 4 hours at an airport. In the other countries, it is 6 days and 48 hours.
 - **A trip from port to port** has no change of mode, so no published value fits it. Leave out `hours_at_hub`: the table would add 34 hours at each port.
-- **The CO2 is British.** British trains are almost all diesel, so an electric train emits less. The value of a plane omits its other effects on the climate. With them, the same source gives 1.03 kg.
+- **The CO2 is British.** British trains are almost all diesel, so an electric train emits less. The value of a plane is that of a long flight. It omits the other effects of a plane on the climate, such as its condensation trails. The source advises to count them, and says that their size is uncertain. To count them, write `{**KG_CO2E_PER_TONNE_KM_DESNZ_2026, "air": 1.03}`.
 - **A network without one of the hubs or of the edge modes**, such as a part without a port, refuses the whole table. The error names what is missing. Take the values that you need: `{"rail_terminal": HOURS_PER_HUB_OF_FREIGHT_2022["rail_terminal"]}`.
 
 ## Routes on Slopes
