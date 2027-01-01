@@ -306,6 +306,8 @@ def copy_ways_with_their_nodes(
     source: "str | os.PathLike | object",
     filename: str | os.PathLike,
     selects: Sequence[Callable],
+    select_ferries: Callable,
+    select_ways_to_ferries: Callable,
     tag_keys: tuple[str, ...],
 ) -> None:
     """Write an OpenStreetMap file that holds only the ways that a build may read, the nodes
@@ -318,34 +320,65 @@ def copy_ways_with_their_nodes(
 
     Python tests the tags of the ways that have one of `tag_keys`. osmium copies the other
     objects without a step in Python, because the planet has more than ten billion nodes.
-    The memory follows the largest id of a node: about 2 GB, whatever the count of the ways.
+    The memory follows the largest id of a node: about 4 GB, whatever the count of the ways.
+
+    Some ferries land on a quay that none of these ways joins to the town. So the copy also
+    holds the ways of `select_ways_to_ferries` that lead from a ferry to the others
+    (`_find_ways_to_ferries`). Example: only service ways join the quay of Devonport, in
+    Tasmania, to the town. The copy has no other service way, because the world has too many
+    of them.
 
     Args:
         source: The path of a sorted OSM file, or a source object, as `locate_ways` takes.
         filename: The path of the copy, which ends with `.osm.pbf`. The function writes the
             ways in a file beside it first, because the nodes come before them.
-        selects: The way filters of the builds that read the copy. A way stays when one of
+        selects: The way filters of the roads and of the railways. A way stays when one of
             them keeps it.
-        tag_keys: The tag keys of these ways, as `locate_ways` takes.
+        select_ferries: The way filter of the ferries, which all stay.
+        select_ways_to_ferries: The way filter of the ways that stay only when they lead to a
+            ferry.
+        tag_keys: The tag keys of all these ways, as `locate_ways` takes.
     """
     osmium = require_osmium()
     kinds = osmium.osm
     ways_file = f"{filename}.ways.osm.pbf"
-    node_ids = osmium.IdTracker()
-    with osmium.SimpleWriter(ways_file, overwrite=True) as writer:
+    other_ways_file = f"{filename}.other_ways.osm.pbf"
+    # The ways and the nodes of the copy, and the nodes where a way to a ferry can start
+    copied, reached = osmium.IdTracker(), osmium.IdTracker()
+    with (
+        osmium.SimpleWriter(ways_file, overwrite=True) as writer,
+        osmium.SimpleWriter(other_ways_file, overwrite=True) as other_writer,
+    ):
         with _open_source(source, kinds.WAY) as file:
             for way in osmium.FileProcessor(file, kinds.WAY).with_filter(
                 osmium.filter.KeyFilter(*tag_keys)
             ):
-                if any(select(way.tags) is not None for select in selects):
-                    writer.add(way)
-                    node_ids.add_references(way)
+                is_ferry = select_ferries(way.tags) is not None
+                if is_ferry:
+                    for node_id in _get_end_ids(way):
+                        reached.add_node(node_id)
+                if is_ferry or any(
+                    select(way.tags) is not None for select in selects
+                ):
+                    copied.add_way(way.id)
+                    copied.add_references(way)
+                elif select_ways_to_ferries(way.tags) is not None:
+                    other_writer.add(way)
+                else:
+                    continue
+                writer.add(way)  # in the order of the ids, as the copy needs
         with _open_source(source, kinds.RELATION) as file:
             osmium.apply(
                 osmium.io.Reader(file, kinds.RELATION),
                 osmium.filter.TagFilter(("type", "restriction")),
                 writer,
             )
+    for way_id, node_ids in _find_ways_to_ferries(
+        osmium, ways_file, other_ways_file, copied, reached
+    ).items():
+        copied.add_way(way_id)
+        for node_id in node_ids:
+            copied.add_node(node_id)
     header = osmium.io.Header()
     header.set("sorting", "Type_then_ID")
     with osmium.SimpleWriter(
@@ -353,10 +386,67 @@ def copy_ways_with_their_nodes(
     ) as writer:
         with _open_source(source, kinds.NODE) as file:
             osmium.apply(
-                osmium.io.Reader(file, kinds.NODE), node_ids.id_filter(), writer
+                osmium.io.Reader(file, kinds.NODE), copied.id_filter(), writer
             )
-        osmium.apply(osmium.io.Reader(ways_file), writer)
+        osmium.apply(
+            osmium.io.Reader(ways_file),
+            copied.id_filter().enable_for(kinds.WAY),
+            writer,
+        )
     os.remove(ways_file)
+    os.remove(other_ways_file)
+
+
+def _get_end_ids(way):
+    """Return the ids of the first and of the last node of a way."""
+    return way.nodes[0].ref, way.nodes[-1].ref
+
+
+def _find_ways_to_ferries(osmium, ways_file, other_ways_file, copied, reached):
+    """Return the ways of `other_ways_file` that lead from a ferry to a copied way, as
+    `{way id: node ids}`.
+
+    The search starts at the nodes of `reached`, which holds the ends of each ferry. It follows
+    the ways of `other_ways_file` from one shared node to the next, and stops at each node of a
+    copied way. So it follows the ways of OpenStreetMap only, and never joins a quay to a road
+    across the water.
+
+    A boarding bridge is often a street in OpenStreetMap, so the copy holds it. The search
+    also starts at the ends of the copied ways that touch a ferry, and so passes this bridge.
+
+    Example: a ferry ends at node 1. The street 1-2 is the boarding bridge. The service ways
+    2-3 and 3-4 join it to the street 4-5. The search starts at the nodes 1 and 2, and finds
+    the two service ways. It stops at node 4.
+    """
+    way_kind = osmium.osm.WAY
+    copied_way_ids, copied_node_ids = copied.way_ids(), copied.node_ids()
+    # A list first: a filter sees at once each node that `reached` gets, and would then follow
+    # the streets one after the other
+    bridge_end_ids = [
+        node_id
+        for way in osmium.FileProcessor(ways_file, way_kind).with_filter(
+            reached.contains_filter()
+        )
+        if copied_way_ids.get(way.id)
+        for node_id in _get_end_ids(way)
+    ]
+    for node_id in bridge_end_ids:
+        reached.add_node(node_id)
+    found, is_done = {}, False
+    while not is_done:
+        # One read is not enough: a way can have a lower id than the way that leads to it
+        is_done = True
+        for way in osmium.FileProcessor(other_ways_file, way_kind).with_filter(
+            reached.contains_filter()
+        ):
+            if way.id in found:
+                continue
+            found[way.id] = [node.ref for node in way.nodes]
+            for node_id in found[way.id]:
+                if not copied_node_ids.get(node_id):
+                    reached.add_node(node_id)
+            is_done = False
+    return found
 
 
 def _is_bridge_or_tunnel(tags):
