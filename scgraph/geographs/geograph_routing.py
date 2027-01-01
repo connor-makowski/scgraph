@@ -27,7 +27,7 @@ import warnings
 import types
 from array import array
 from functools import partial, reduce
-from operator import add, itemgetter, le
+from operator import add, le
 from decimal import ROUND_FLOOR, Context
 from math import cos, inf, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
@@ -1543,6 +1543,7 @@ class GeoGraphRouting:
             - Note: With None, the search does not stop, so it does not divide the front
             - Note: A search that stops returns the Pareto routes that it found, and warns. These routes are the part of the front below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a route raises a MemoryError
             - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
+            - Note: With three metrics or more, the limit bounds the memory and not the time: the time grows with the square of the count of labels. Give a `dominance_tolerance`, such as 0.01, or a limit of about one million labels
         - `output_length_units`
             - Type: str
             - What: The units of `length`, as in `get_route`
@@ -1857,21 +1858,25 @@ class GeoGraphRouting:
                     for weights in metric_weights
                 )
             )
-        kept_paths = [
-            (path_weights, path, edge_ids)
-            for path_id, (path, edge_ids, path_weights) in enumerate(
-                zip(found_paths, edge_ids_of_paths, weights_of_paths)
+        # In the order of the weights, a path comes after every path that is not above
+        # it. With two metrics, the last kept path has the smallest second weight, so
+        # it is enough to read this one.
+        kept_path_ids = []
+        for path_id in sorted(
+            range(len(found_paths)), key=weights_of_paths.__getitem__
+        ):
+            path_weights = weights_of_paths[path_id]
+            compared_ids = (
+                kept_path_ids[-1:] if len(metrics) == 2 else kept_path_ids
             )
             if not any(
-                other_id != path_id
-                and all(map(le, other_path_weights, path_weights))
-                and (other_path_weights != path_weights or other_id < path_id)
-                for other_id, other_path_weights in enumerate(weights_of_paths)
-            )
-        ]
-        kept_paths.sort(key=itemgetter(0))
+                all(map(le, weights_of_paths[kept_id], path_weights))
+                for kept_id in compared_ids
+            ):
+                kept_path_ids.append(path_id)
         return [
-            (path, edge_ids) for _, path, edge_ids in kept_paths
+            (found_paths[path_id], edge_ids_of_paths[path_id])
+            for path_id in kept_path_ids
         ], first_key_at_stop
 
     def _check_pareto_arguments(
