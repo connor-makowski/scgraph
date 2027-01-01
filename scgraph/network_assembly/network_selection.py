@@ -6,8 +6,8 @@ WHAT IT ANSWERS
 A network can hold more than a use needs. An example is the roads, the railways and
 the sea lanes of a continent, when a study needs the roads of one country.
 `select_part` takes the network arrays and the header of a network. It returns the
-arrays and the header of a part of the network, in the same form. `GeoGraph.select`
-and `derive_network_file` call it. A part keeps:
+arrays and the header of a part of the network, in the same form. `GeoGraph.select`,
+`GeoGraph.load_geograph` and `derive_network_file` call it. A part keeps:
 
 - the nodes of the node modes of `node_modes`. The node mode of a node is the kind
   of place where the node is, such as `road` or `port`;

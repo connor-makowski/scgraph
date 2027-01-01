@@ -412,7 +412,7 @@ class GeoGraph(
         Optional Arguments:
 
         - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
-        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north raises a ValueError. On a network file, the bbox is rounded to 1e-7 degree, as the points of the file
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north, or with a longitude outside -180 to 180, raises a ValueError; an infinite value sets no limit on its side. On a network file, the bbox is rounded to 1e-7 degree, as the points of the file
 
         Returns:
 
@@ -522,7 +522,7 @@ class GeoGraph(
 
         - `TypeError` if `node_modes`, `classes`, `node_modes_cut_by_bbox` or `travel_profiles` is a string (give a list of names)
         - `ValueError` if a name is not a node mode, a class or a travel profile of this geograph, or `travel_profiles` is empty
-        - `ValueError` if the south of the bbox is above its north
+        - `ValueError` if the south of the bbox is above its north, or if its west or its east is outside -180 to 180. An infinite value is accepted, and sets no limit on its side
         - `ValueError` if `node_modes_cut_by_bbox` is given without `bbox`
         - `ValueError` if the part holds no node
         """

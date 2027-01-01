@@ -167,10 +167,9 @@ def derive_network_file(
         TypeError: `node_modes`, `classes`, `node_modes_cut_by_bbox` or
             `travel_profiles` is a string.
         ValueError: The parent file has no `pipeline` in its header, so no
-            validation case applies to the derived file. Or the bbox has its south
-            above its north. Or a name of the
-            arguments is not in the parent file, or the derived file would hold no
-            node.
+            validation case applies to the derived file. Or the bbox is not valid,
+            as in `GeoGraph.select`. Or a name of the arguments is not in the
+            parent file, or the derived file would hold no node.
     """
     parent_arrays, parent_metadata = network_file.read(parent_file, mapped=True)
     if parent_metadata.get("pipeline") is None:

@@ -94,14 +94,17 @@ def _load_network(
             return GeoGraph.load_from_scgraph(str(released_file))
         # The arrays are views of the file, so the call builds no graph of the whole
         # network. The download checked the content of the file
-        return GeoGraph._from_network_arrays(
-            *network_selection.select_part(
-                *network_file.read(released_file, mapped=True),
-                bbox=bbox,
-                node_modes_cut_by_bbox=node_modes_cut_by_bbox,
-                parent_file=released_file,
+        try:
+            return GeoGraph._from_network_arrays(
+                *network_selection.select_part(
+                    *network_file.read(released_file, mapped=True),
+                    bbox=bbox,
+                    node_modes_cut_by_bbox=node_modes_cut_by_bbox,
+                    parent_file=released_file,
+                )
             )
-        )
+        except ValueError as error:
+            raise ValueError(f"{released_file}: {error}") from error
     if (network_release, content_sha256, load_shapes) != (None, None, True):
         raise ValueError(
             f"'{name}' is not loaded from a network release: its name is not in "
@@ -216,9 +219,10 @@ class GeoGraphNetworks:
         - `bbox`
             - Type: Sequence[float] | None
             - What: The bounding box of the area to load, `(south, west, north, east)` in degrees, as in `select`: a west larger than the east crosses longitude 180
-            - Note: The box also cuts the roads that lead to a port or an airport near its border. Give a box with a margin of 20 km around your area
+            - Note: The area keeps the nodes inside the box, and the edges between two kept nodes. So a route can be longer than in the whole network, where it may leave the box
+            - Note: The box also cuts the roads that lead to a port or an airport near its border. Add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48
             - Note: As `select` does by default, the load drops each strongly connected component of fewer than 10 nodes. To keep them, load the whole network and call `select` with `min_node_count_of_component`
-            - Note: For some classes or some travel profiles of the area, call `select` on the result: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8)).select(travel_profiles=["car"])`. The two calls keep the same nodes and edges as one `select` with all these arguments. `metadata["selection"]` then records the arguments of the last call only
+            - Note: For some classes or some travel profiles of the area, call `select` on the result: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8)).select(travel_profiles=["car"])`. With `travel_profiles`, the two calls keep the same nodes and edges as one `select` with all these arguments. With `classes`, they can keep fewer roads near a port or a ferry: for the same part, load the whole network and call `select` once. `metadata["selection"]` then records the arguments of the last call only
             - Default: None (the whole network)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None
@@ -249,7 +253,8 @@ class GeoGraphNetworks:
 
         - `TypeError` if `load_shapes`, `offline` or `lazy` is not a bool (`offline` may also be None)
         - `TypeError` if `node_modes_cut_by_bbox` is a string (give a list of names)
-        - `ValueError` before any download if the south of the bbox is above its north, or if `node_modes_cut_by_bbox` is given without `bbox`
+        - `ValueError` before any download if the bbox is not four numbers, if its south is above its north, or if its west or its east is outside -180 to 180
+        - `ValueError` before any download if `node_modes_cut_by_bbox` is given without `bbox`
         - `ValueError` after the download if the area holds no node, or if a name of `node_modes_cut_by_bbox` is not a node mode of the network
         - `ValueError` if `name` is not the name of a network that `list_geographs()` lists, also with `lazy=True`
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
