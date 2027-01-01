@@ -281,7 +281,9 @@ paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 - The travel profiles apply to the result: `paris_area.select(travel_profiles=["car"])`. To keep some classes only, load the whole network, and give `bbox` and `classes` in one `select`: the two calls can keep fewer roads near a port or a ferry.
 - For several areas of one network, load the network once, then call `select` for each area.
 
-**The hubs of a part of some classes.** A port, an airport or a rail terminal often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport. The connectors, the sea lanes, the flights and the railways have classes too. So start from `network.classes`, and leave out the roads that you do not want, as in the example below. A list of road classes alone cuts the hubs from the roads, and `select` gives a warning when `road_connector` is missing. To keep the roads without the hubs, add `node_modes=["road"]`.
+**The hubs of a part of some classes.** A "hub" is a port, an airport or a rail terminal. It often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport.
+
+The edge between a hub and a road also has a class: `road_connector`. With `classes=["motorway", "primary"]`, the part has no such edge, so no route can go from a road to a port. `select` then gives a warning. The sea lanes, the flights and the railways have classes too. So start from the list of all the classes, `network.classes`, and leave out the roads that you do not want, as in the example below. If you want the roads only, without the hubs, add `node_modes=["road"]`.
 
 ```py
 # The motorways, the trunk roads and the primary roads of Europe, with its ports,
@@ -323,7 +325,7 @@ if not Path("france.scgraph").exists():
 france = GeoGraph.load_from_scgraph("france.scgraph")
 ```
 
-The file holds the data of one network release. After an upgrade of scgraph, delete it to get a part of the new release.
+The file keeps the data of the day when you saved it. A new version of scgraph can use newer network data. So delete the file after an upgrade of scgraph, and the next start creates it again with the new data.
 
 **A part of a file on disk.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
