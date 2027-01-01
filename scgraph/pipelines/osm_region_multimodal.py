@@ -397,8 +397,9 @@ def build(
     if len(pieces["rail"].km):
         layers["rail"] = assembly.build_graph_from_pieces(pieces["rail"])
     del pieces  # the graphs hold their own arrays
-    # 2. Forbid the turns of the roads. It comes before the hubs: the connector of a hub
-    # then goes to a junction that the turn restrictions do not cut from the roads.
+    # 2. Forbid the turns of the roads. A forbidden turn can leave a junction without a way
+    # out. A hub that joins such a junction can be reached by road, and not left. So this
+    # step comes before the join of the hubs (6), which then takes another junction.
     with log_step(logger, "read the turn restrictions", {}) as counts:
         restrictions = read_turn_restrictions(
             step1_osm_sources.get_source(files["osm"]), travel_profile_table

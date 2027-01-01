@@ -11,10 +11,13 @@ road_distances_osrm_raw.jsonl, which it refuses to overwrite. Queried 2026-11-06
 
 `cases` writes `road_distances.csv` in `scgraph/pipelines/steps/step4_validation_cases/cases` from the raw answers (no query), and refuses to
 overwrite it: a per-case `tolerance` and its `tolerance_reason` are set by hand afterwards,
-in a commit that gives the reason. The rows whose id ends with `_truck` or `_bike` do not
-come from this script: their distances come from queries sent by hand to the Valhalla demo
-server that their `source` names, and the answers were not kept. To write the file again, keep these rows and add them. City-centre coordinates: Natural Earth 1:10m populated
+in a commit that gives the reason. City-centre coordinates: Natural Earth 1:10m populated
 places v5.1.2 (public domain), by NE_ID.
+
+The rows whose id ends with `_truck` or `_bike` do not come from this script. A person sent
+their queries by hand to the demo server of Valhalla, another routing engine. The column
+`source` gives this server, and the answers were not kept. So before you write the file
+again, copy these rows. Then add them to the new file.
 """
 
 import csv

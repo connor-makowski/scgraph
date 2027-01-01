@@ -6,9 +6,10 @@ Eurostat stores the ends of a lane cut at the antimeridian twice, at -180 and at
 Route, Northwest Passage) are dropped: no query can avoid a passage yet, and these are
 open only part of the year.
 
-Some lanes of Eurostat cross an island or a peninsula. The pipeline leads them around the
-land, with the points of a table. The docstring of `steps/step2_sea_lane_corrections.py`
-gives the rule, the source of the table and its limits.
+Some lanes of Eurostat go straight across an island or a peninsula, so their distance is
+too short. The pipeline leads them around the land, with the points of a table. The
+docstring of `steps/step2_sea_lane_corrections.py` gives the rule, the source of the
+table and its limits.
 
 The class of an edge is the `pass` of its lane, for example `suez`. It is `open_sea`
 for a lane outside a passage.
@@ -44,8 +45,8 @@ PIPELINE_VERSION = 2
 SOURCE_TABLE = [
     {
         "name": "sea_lanes",
-        # A change of this address needs a new run of
-        # utils/build_sea_lane_corrections.py
+        # The table of the corrections fits the lanes of this file only. After a change
+        # of this address, run utils/build_sea_lane_corrections.py again.
         "url": "https://raw.githubusercontent.com/eurostat/searoute/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901/modules/core/src/main/resources/marnet/marnet_plus_5km.gpkg",
         "credit": "Eurostat, SeaRoute maritime network (from the Oak Ridge National Laboratory Global Shipping Lane Network, 2000, enriched with AIS-based lines around European coasts)",
         "license": "EUPL-1.2",
@@ -71,7 +72,8 @@ def read_lines(
     Returns:
         A list of pairs `(points, passage)`, one for each row of the source file: a
         part of a lane. `points` holds its `[latitude, longitude]` points, in
-        degrees, and `passage` is its `pass`, or None.
+        degrees. `passage` is the strait or the canal of this row, such as `suez`, or
+        None for the open sea.
     """
     import sqlite3  # optional in a Python build: only the networks of Eurostat lanes need it
 
@@ -100,8 +102,9 @@ def _read_lane_edges(files, class_ids):
     """Return the edges of the lines, with the nodes in the order of their first
     point in the lines.
 
-    A line that crosses land is first corrected (`step2_sea_lane_corrections`). The
-    points with the same rounded value are one node. Two consecutive points that
+    A line that crosses an island or a peninsula first gets points that lead it around
+    the land (`step2_sea_lane_corrections`). The points with the same rounded value are
+    one node. Two consecutive points that
     differ give one edge each way, with their great-circle distance in km, rounded to
     3 decimals. The edge has the class of its line.
 

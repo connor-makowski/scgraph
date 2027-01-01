@@ -91,8 +91,8 @@ def validate_built_network(
         name: The name of a pipeline of scgraph. Give `name` or `pipeline`.
         regions: The regions of the build, as `build_network_file` takes them.
         pipeline: A pipeline module of the caller, in place of `name`.
-        offline: True leaves out a case that needs a download, and warns. None takes
-            True from the environment variable `SCGRAPH_OFFLINE`.
+        offline: True leaves out a case that needs a download, and warns. None follows
+            the environment variable `SCGRAPH_OFFLINE`.
 
     Raises:
         ValueError: As `build_network_file`, for `name`, `pipeline` and `regions`.
