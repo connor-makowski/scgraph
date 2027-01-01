@@ -124,7 +124,7 @@ You create a metric with the hours of a truck. Some roads are closed to trucks. 
 
 ```py
 roads = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "truck"])
-roads.create_hours_metric("truck_hours", travel_profile="truck", speed_kmh=50)
+roads.create_hours_metric("truck_hours", travel_profile="truck", speed_in_km_per_hour=50)
 by_truck = roads.get_route(origin=origin, destination=destination, metric="truck_hours")
 ```
 

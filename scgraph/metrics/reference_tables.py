@@ -4,11 +4,11 @@ To compare a truck, a train, a ship and a plane, a metric needs the speed of eac
 the hours of each change at a hub, and the CO2 of each km. This module gives these
 values with their sources. A hub is a port, an airport or a rail terminal.
 
-| Table                             | The argument that takes it                    |
-|-----------------------------------|-----------------------------------------------|
-| `KM_PER_HOUR_OF_FREIGHT_2026`     | `speed_kmh` of `create_hours_metric`          |
-| `HOURS_PER_HUB_OF_FREIGHT_2022`   | `hours_at_hub` of `create_hours_metric`       |
-| `KG_CO2E_PER_TONNE_KM_DESNZ_2026` | `weight_per_km` of `create_metric`            |
+| Table                             | The argument that takes it                      |
+|-----------------------------------|-------------------------------------------------|
+| `KM_PER_HOUR_OF_FREIGHT_2026`     | `speed_in_km_per_hour` of `create_hours_metric` |
+| `HOURS_PER_HUB_OF_FREIGHT_2022`   | `hours_at_hub` of `create_hours_metric`         |
+| `KG_CO2E_PER_TONNE_KM_DESNZ_2026` | `weight_per_km` of `create_metric`              |
 
 No metric uses a table on its own: the caller gives it to the call. The name of a table
 has its unit and the year of its newest source. The values of a table never change, so a
@@ -27,8 +27,8 @@ __all__ = [
     "KM_PER_HOUR_OF_FREIGHT_2026",
 ]
 
-# The speed of freight in km/h, by edge mode, for `speed_kmh`. Add the speed of your
-# trucks: `{"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026}`.
+# The speed of freight in km/h, by edge mode, for `speed_in_km_per_hour`. Add the speed of
+# your trucks: `{"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026}`.
 KM_PER_HOUR_OF_FREIGHT_2026 = ReadOnlyDict(
     {
         # A freight train of the United States, without its stops in terminals: 38.4 km/h.
