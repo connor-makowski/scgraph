@@ -9,16 +9,16 @@ Each notebook shows one problem, the same example on scgraph 4.0.0 and on the br
 | [pr_588_hours_from_speed_limits.ipynb](pr_588_hours_from_speed_limits.ipynb) | A lesson on the hours of a truck, a car and a bike. A query takes the roads of its vehicle (#625), and the speeds come from the limits, the classes and the vehicle (#588). A route tells its km with a known limit (#626). The built and the released networks get the limits (#591, #619) |
 | [pr_589_sea_lanes_around_the_land.ipynb](pr_589_sea_lanes_around_the_land.ipynb) | The sea lanes go around the land, and the build stops when the source of the lanes changes |
 | [pr_594_faster_select.ipynb](pr_594_faster_select.ipynb) | `select` and `get_nodes` give the same result sooner (#594, #595), and `select` warns when the classes cut the ports from the roads (#596) |
-| [pr_601_contract_after_derivation.ipynb](pr_601_contract_after_derivation.ipynb) | A derived file that lost its streets keeps no useless crossing, and a query point can start at another node |
+| [pr_601_contract_after_derivation.ipynb](pr_601_contract_after_derivation.ipynb) | A derived file that lost its streets keeps no useless junction, and a query point can start at another node |
 | [pr_605_front_between_continents.ipynb](pr_605_front_between_continents.ipynb) | `get_pareto_routes` gives every trade-off between hours and CO2 from Chicago to Lyon, by plane and by ship (#605, #611) |
 | [pr_607_zones_when_needed.ipynb](pr_607_zones_when_needed.ipynb) | A route of a truck through Europe reads 26 of the 230 zones of the network, and an area loads alone (#603, #607, #609, #617, #632). It reads local files until a published network has zones |
-| [pr_613_edge_modes.ipynb](pr_613_edge_modes.ipynb) | The key `edge_modes` tells which modes a route uses, and filters the routes without a plane |
+| [pr_613_edge_modes.ipynb](pr_613_edge_modes.ipynb) | The key `edge_modes` tells which kinds of transport a route uses, such as the road and the air, and filters the routes without a plane |
 | [pr_615_network_region_by_region.ipynb](pr_615_network_region_by_region.ipynb) | A network built in two regions, then merged, gives the routes of one build (#615). The network of every street of the world keeps the service roads that lead to a ferry (#630) |
 | [pr_620_failed_save.ipynb](pr_620_failed_save.ipynb) | A save that fails no longer destroys the previous file |
 | [pr_621_two_points_on_one_node.ipynb](pr_621_two_points_on_one_node.ipynb) | The route between two points of one node is the straight line |
 | [pr_622_climb_on_flat_ground.ipynb](pr_622_climb_on_flat_ground.ipynb) | A street on flat ground climbs less, and some short steep streets are missed |
 | [pr_623_hubs_without_a_round_trip.ipynb](pr_623_hubs_without_a_round_trip.ipynb) | Of the 13 ports, airports and stations without a round trip by road, ten should get one at the next build (#623, #599), and three keep a known fault |
-| [pr_628_reference_tables.ipynb](pr_628_reference_tables.ipynb) | The hours and the CO2 of goods come from published tables, and no longer from numbers typed by hand |
+| [pr_628_reference_tables.ipynb](pr_628_reference_tables.ipynb) | The hours and the CO2 of freight come from published tables, and no longer from numbers typed by hand |
 
 On 31 December 2026, four pull requests were opened again under a new number: #581 is now #620, #582 is #621, #587 is #622 and #598 is #623.
 
