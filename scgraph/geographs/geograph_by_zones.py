@@ -122,7 +122,10 @@ from scgraph.infrastructure.build_lock import BuildLock, run_under_build_lock
 from scgraph.infrastructure.read_only_values import ReadOnlyDict, ReadOnlyList
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly.network_joining import HUB_NODE_MODES
-from scgraph.network_assembly.zone_joining import join_zones
+from scgraph.network_assembly.zone_joining import (
+    index_destinations,
+    join_zones,
+)
 from scgraph.network_distribution.released_files import (
     is_published_as_zones_only,
 )
@@ -216,6 +219,7 @@ class GeoGraphByZones:
         "_calls_that_create_the_metrics",
         "_build_lock",
         "_first_node_ids",
+        "_reduced_graphs",
         "_geograph",
         "_name",
         "_ids_in_the_whole_network",
@@ -268,6 +272,9 @@ class GeoGraphByZones:
             for zone_id, zone in enumerate(index["zones"])
             if self.node_modes[zone["node_mode_id"]] in HUB_NODE_MODES
         } or {0}
+        # The reduced graphs of the last `GeoGraph`, by id. The next one needs most of them
+        # again, so the object does not read them from the disk each time
+        self._reduced_graphs = {}
         # The `GeoGraph` of the loaded zones and of the reduced graphs. It is None before
         # the first route, and each time that a new zone is loaded
         self._geograph = None
@@ -450,21 +457,14 @@ class GeoGraphByZones:
             # nodes of the reduced graphs have a node mode too, but they have no point on
             # the map. So give the names of the node modes of the network
             options["snap_to_node_modes"] = self.node_modes
-        geograph = self._get_or_build_geograph()
-        travel_profile_id = geograph._find_travel_profile_id_of_query(
-            options.get("travel_profile"), options.get("metric")
-        )
         self._load_zones_near(
             (
                 read_query_point(origin, "origin"),
                 read_query_point(destination, "destination"),
             ),
             options.get("snap_to_node_modes") or [ROAD_NODE_MODE],
-            (
-                None
-                if travel_profile_id is None
-                else self.travel_profiles[travel_profile_id]
-            ),
+            options.get("travel_profile"),
+            options.get("metric"),
         )
         options_with_path = {
             **options,
@@ -528,7 +528,26 @@ class GeoGraphByZones:
             {"name": self._name, "zones": len(loaded_zone_ids)},
             logging.INFO,
         ):
-            reduced_graphs = list(zones.read(reduced_graph_ids, reduced=True))
+            missing_ids = [
+                graph_id
+                for graph_id in reduced_graph_ids
+                if graph_id not in self._reduced_graphs
+            ]
+            read_graphs = self._reduced_graphs | dict(
+                zip(
+                    missing_ids,
+                    map(
+                        index_destinations,
+                        zones.read(missing_ids, reduced=True),
+                    ),
+                )
+            )
+            # Forget the reduced graphs of the zones and of the groups that are now loaded
+            self._reduced_graphs = {
+                graph_id: read_graphs[graph_id]
+                for graph_id in reduced_graph_ids
+            }
+            reduced_graphs = list(self._reduced_graphs.values())
             geograph = GeoGraph._from_network_arrays(
                 *join_zones(
                     zones.index,
@@ -592,6 +611,7 @@ class GeoGraphByZones:
         points: Sequence[tuple[float, float]],
         node_modes: list[str],
         travel_profile: str | None,
+        metric: str | None,
     ) -> None:
         """Load zones around each point, until the closest node of the point is in a loaded
         zone. The module docstring gives the steps (*How the closest node is found*). Only the
@@ -613,9 +633,21 @@ class GeoGraphByZones:
                     in node_modes
                 }
             )
+            # The first `GeoGraph` of a route is built here, when the zones near the two
+            # points are loaded. It finds the travel profile of the query, which can be the
+            # one of the metric
+            geograph = self._get_or_build_geograph()
+            travel_profile_id = geograph._find_travel_profile_id_of_query(
+                travel_profile, metric
+            )
+            name_of_travel_profile = (
+                None
+                if travel_profile_id is None
+                else self.travel_profiles[travel_profile_id]
+            )
             km_to_closest_nodes = [
                 self._measure_km_to_closest_node(
-                    point, node_modes, travel_profile
+                    point, node_modes, name_of_travel_profile
                 )
                 for point in points
             ]
@@ -624,7 +656,7 @@ class GeoGraphByZones:
             if max(km_around_points) > MAX_KM_ON_THE_EARTH:
                 raise ValueError(
                     f"No node of the node modes {node_modes} is open to the travel "
-                    f"profile {travel_profile!r}"
+                    f"profile {name_of_travel_profile!r}"
                 )
             # The factor 1.001 covers the rounding errors: with D a little above d, the next
             # turn finds that d is D or less
