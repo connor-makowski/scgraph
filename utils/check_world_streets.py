@@ -35,6 +35,10 @@ RULES = {
     "sea_distances": ("sea", ["port", "sea"], 30, -0.1, 0.1),
 }
 
+# The data card of `osm_world_streets` gives the reason: a quay that only service ways join to
+# the town
+CASES_WITHOUT_ROUTE = {"hobart_melbourne"}
+
 
 def read_pieces(url, start, sizes):
     """Yield consecutive pieces of a file of RELEASE, in place of a download."""
@@ -90,7 +94,7 @@ def main():
     faults = []
     print("| Case | km | Reference | Seconds | Fault |\n|---|---|---|---|---|")
     for case in load_validation_cases({"cases": list(RULES)}):
-        if not all(
+        if case["id"] in CASES_WITHOUT_ROUTE or not all(
             south <= latitude <= north and west <= longitude <= east
             for latitude, longitude in (case["origin"], case["destination"])
         ):
