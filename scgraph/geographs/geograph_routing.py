@@ -833,7 +833,7 @@ class GeoGraphRouting:
         - Find the shortest route between two points. A route is the way through the network from the origin to the destination, with its length and its weights. `path` lists the node ids of the route
         - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping. The parameters `origin_snap_type`, `destination_snap_type`, `snap_circuity`, `snap_lat_lon_bound`, `max_auto_snap_lat_lon_bound` and `snap_to_node_modes` set it
         - On a geograph of two travel profiles or more, a route takes only the edges that its travel profile may take (`travel_profile`)
-        - The route is the straight line between the two points, without a node of the network, in two cases:
+        - The route is the straight line between the two points, without a node of the network, in two cases. `path` is then empty:
             - The straight line is not longer than the line from one of the points to its closest node
             - The path would have one node only, because the two points snap to the same node
 
@@ -1313,6 +1313,7 @@ class GeoGraphRouting:
                 origin_coordinates,
                 destination_coordinates,
                 travel_profile_id,
+                snap_index.closest_idx,
             )
         return self._build_route_result(
             output,
@@ -1335,6 +1336,7 @@ class GeoGraphRouting:
         origin: Sequence[float],
         destination: Sequence[float],
         travel_profile_id: int | None,
+        get_closest_node_id: Callable,
     ) -> None:
         """Warn when a hub is closer to a point than the end of its off-graph leg, by
         more than the longest connector between a hub and a road. The leg ends at the
@@ -1366,7 +1368,12 @@ class GeoGraphRouting:
                 return
             hub_id = hub_index.closest_idx(point)
             hub_km = haversine(point, self.nodes[hub_id])
-            if leg_km > hub_km + max_connector_km:
+            km_to_road = leg_km
+            if not path:
+                # The straight line can be longer than the way to the closest road
+                closest_node = self.nodes[get_closest_node_id(point)]
+                km_to_road = min(leg_km, haversine(point, closest_node))
+            if km_to_road > hub_km + max_connector_km:
                 hub_mode = names[self.node_mode_ids[hub_id]]
                 hub_modes.add(hub_mode)
                 lines.append(
@@ -1529,7 +1536,7 @@ class GeoGraphRouting:
             - Of several routes with the same weights in the metrics of `metrics`, one is returned
             - Each query point snaps to its closest node.
               Sometimes the straight line between the two points is not longer than the line from one of the points to its closest node.
-              Or the two points snap to the same node.
+              It is the same when the two points snap to the same node.
               The result is then this straight line alone, as in `get_route`
             - The search keeps several routes at each node, so it takes longer than `get_route` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. `max_routes` and `dominance_tolerance` bound a large front. A call without `max_routes` that returns more than 1,000 routes warns. `max_search_labels` bounds the memory of the search
             - On a network of roads and of other edge modes, each road node keeps the routes of many combinations of edge modes.

@@ -476,6 +476,17 @@ def test_a_route_to_a_place_without_roads_warns_and_names_the_node_modes():
         )
 
 
+def test_two_points_of_one_road_node_near_a_port_give_no_warning():
+    # Each point is 55.6 km from the same road node and from the port beside it. The
+    # straight line between the two points has 111 km.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _region_with_a_port_abroad().get_route(
+            {"latitude": 0.5, "longitude": 1.0},
+            {"latitude": -0.5, "longitude": 1.0},
+        )
+
+
 def test_a_route_to_a_point_near_a_port_that_a_road_joins_gives_no_warning():
     # The destination is 27.8 km from a road and 26.7 km from the port of the region
     with warnings.catch_warnings():
