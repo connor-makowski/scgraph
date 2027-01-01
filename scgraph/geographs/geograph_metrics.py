@@ -741,8 +741,8 @@ class GeoGraphMetrics:
         Optional Arguments:
 
         - `class_speed_kmh`: `{name of a class: speed}`, such as `{"motorway": 90, "ferry": 30}`: the speed on the edges of this class, in place of the speed of their edge mode. None in place of a speed closes the class, also on a road with a known speed limit. A ferry that carries vehicles has the edge mode `road`. So give a speed to the class `ferry`: without it, a ferry is as fast as a road
-        - `hours_at_hub`: The hours that freight waits at a port, an airport or a rail terminal, such as `{"port": {"sea": 12}}`: 12 hours at each port, when the route takes or leaves a ship. The form is that of `weight_at_hub` in `create_metric`
-        - `share_of_speed_limit`: The speed of the vehicle on a road with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. A share below 1 counts the time that the vehicle loses at the crossings and the lights. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`
+        - `hours_at_hub`: The hours that freight waits at a port, an airport or a rail terminal, such as `{"port": {"sea": 12}}`. The route then waits 12 hours at a port when it takes a ship there, and 12 hours when it leaves a ship there. So a change from one ship to another at a port takes 24 hours. The form is that of `weight_at_hub` in `create_metric`
+        - `share_of_speed_limit`: The speed of the vehicle on a road with a known speed limit, as a share of this limit, above 0 and at most 1: `0.8` is 80 %. A share below 1 counts the time that the vehicle loses at the junctions and the traffic lights. None ignores the speed limits. The geograph needs speed limits: `load_from_osm` reads them with `load_speed_limits=True`, and so does the option `load_speed_limits` of `build_geograph`
         - `max_vehicle_speed_kmh`: The highest speed of the vehicle, on the edges of the edge mode `road` and between a point of a query and its node. It does not apply to the classes `ferry` and `shuttle_train`, which carry the vehicle. On an edge without a class, it applies only when the edge has a known speed limit
         - `off_graph_speed_kmh`: The speed between a point of a query and its node, where the network has no road. None takes the speed of the roads in `speed_kmh`
         - `travel_profile`: The travel profile that the metric is for, as in `create_metric`. A geograph of two travel profiles or more needs it: create one metric for each vehicle
@@ -754,7 +754,7 @@ class GeoGraphMetrics:
         """
         if travel_profile is None and len(self.travel_profiles) > 1:
             raise ValueError(
-                f"Give the vehicle of the metric, one of {self.travel_profiles}: "
+                f"Give the travel profile of the metric, one of {self.travel_profiles}: "
                 f"create_hours_metric({name!r}, "
                 f"travel_profile={self.travel_profiles[0]!r}, speed_kmh=...)"
             )
