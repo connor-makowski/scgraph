@@ -29,6 +29,7 @@ from helpers import write_elevation_tile
 from scgraph import GeoGraph, PathNotFoundError
 from scgraph.pipelines import osm_region_multimodal
 from scgraph.pipelines.network_builder import write_network
+from scgraph.pipelines.osm_world_streets import read_box_of_each_region
 from scgraph.pipelines.region_files import build_region_file, merge_region_files
 from scgraph.sources.osm.region_cut import RegionCut, RegionPolygon
 
@@ -430,6 +431,24 @@ def test_a_merge_refuses_regions_built_with_different_options(
         _merge(
             source_folder,
             [region_files[0], east_with_another_option, region_files[2]],
+        )
+
+
+def test_the_regions_of_world_streets_cover_the_world_without_an_overlap():
+    boxes = read_box_of_each_region().values()
+
+    areas = [
+        (north - south) * (east - west) for south, west, north, east in boxes
+    ]
+    assert sum(areas) == 180 * 360
+    for first_box, second_box in itertools.combinations(boxes, 2):
+        first_south, first_west, first_north, first_east = first_box
+        second_south, second_west, second_north, second_east = second_box
+        assert (
+            first_north <= second_south
+            or second_north <= first_south
+            or first_east <= second_west
+            or second_east <= first_west
         )
 
 

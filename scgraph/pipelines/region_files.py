@@ -5,8 +5,8 @@ WHICH PROBLEM IT SOLVES
 `osm_region_multimodal` builds a network in one build, with its whole graph in memory. The
 streets of the world need more memory than one computer of a public runner has. (A public runner
 is a computer that GitHub lends to run the workflows of a project.) This module builds one
-smaller network for each region, then merges them. So each step fits in a small computer. No
-pipeline uses this module yet: its functions are internal.
+smaller network for each region, then merges them. So each step fits in a small computer.
+`scgraph.pipelines.osm_world_streets` runs these steps for the streets of the world.
 
 WHAT A REGION IS
 
@@ -109,6 +109,10 @@ The nodes:
   straight on.
 - `min_node_count_of_component` counts the nodes of the merged network. One build counts them
   before it removes the nodes in the middle of the roads.
+- One build removes the small groups of roads that no route can enter or leave. Then it removes
+  the nodes in the middle of the roads. Here, each region removes these nodes, and only the
+  merge removes the small groups. So the node where such a group met a road stays in the middle
+  of this road. A place can have this node as its closest node.
 
 The hubs and the ferries near a border:
 

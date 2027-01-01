@@ -408,7 +408,7 @@ def _should_build(
     return rebuild or not cached or stale
 
 
-def _download_sources(
+def download_sources(
     pipeline: types.ModuleType,
     regions: list[str] | None,
     options: dict,
@@ -804,7 +804,7 @@ def _build_into_cache(
     stamp.write_text(json.dumps(built_by))
     building = work.joinpath(f"{name}.scgraph")
     try:
-        files, sources = _download_sources(
+        files, sources = download_sources(
             pipeline, regions, options, work.joinpath("sources")
         )
         logger.info("Building %s", name)

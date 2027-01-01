@@ -387,6 +387,12 @@ network `world_multimodal`. The pipeline differs from `osm_region_multimodal` in
   elevation tile just before its read and deletes it just after, so the disk holds one tile
   at a time.
 
+The pipeline `osm_world_streets` builds `world_streets`: the same network with every street
+that a car, a truck or a bike may take. This network does not fit in the memory of one computer
+that GitHub lends for a workflow. So the pipeline cuts the world into regions, builds one region
+at a time, and merges them. The docstring of `scgraph/pipelines/osm_world_streets.py` gives the
+commands, and says what the network leaves out.
+
 A shortest route counts km only, on every network. A long route therefore often takes a
 flight. The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md)
 gives each edge mode a speed or a cost, and finds the fastest or the cheapest route.

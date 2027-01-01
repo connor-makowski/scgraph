@@ -303,6 +303,179 @@ def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
                     break
 
 
+def copy_ways_with_their_nodes(
+    source: "str | os.PathLike | object",
+    filename: str | os.PathLike,
+    selects: Sequence[Callable],
+    select_ferries: Callable,
+    select_ways_to_ferries: Callable,
+    tag_keys: tuple[str, ...],
+) -> None:
+    """Write an OpenStreetMap file that holds only some ways of `source`, with the nodes of these
+    ways and the turn restrictions.
+
+    The build of a network of all the streets reads each region of the world in turn
+    (`scgraph.pipelines.osm_world_streets`). The file of the planet is too large to read once for
+    each region. So this function reads it once, and writes the streets, the railways and the
+    ferries into a file about five times smaller. A build of these ways gives the same network
+    from the copy as from `source`.
+
+    The planet has very many service ways, such as private drives and the lanes of car parks. The
+    copy leaves them out, with one exception. A quay is the place of a port where a ship stops.
+    Only service ways join some quays to their town, as in Devonport, in Tasmania. So the copy
+    keeps the service ways that lead from a ferry to a street. `_find_ways_to_ferries` finds them
+    among the ways of `select_ways_to_ferries`.
+
+    The planet has more than ten billion nodes, so Python must not look at each of them. Python tests only the ways that have one of `tag_keys`. osmium, a library in C++,
+    copies the nodes and the turn restrictions. The function keeps one bit for each possible node
+    id, so its memory depends on the largest id, not on the count of the ways. For the planet, it
+    takes about 4 GB.
+
+    Args:
+        source: The path of a sorted OSM file, or a source object, as `locate_ways` takes.
+        filename: The path of the copy, which ends with `.osm.pbf`. The function also writes two
+            temporary files beside it, because the nodes come before the ways in such a file.
+        selects: The way filters of the roads and of the railways. The copy holds each way that
+            one of them keeps.
+        select_ferries: The way filter of the ferries. The copy holds all of them.
+        select_ways_to_ferries: The way filter of the service ways. The copy holds only those
+            that lead to a ferry.
+        tag_keys: The tag keys of all these ways, as `locate_ways` takes.
+    """
+    osmium = require_osmium()
+    # The names of the three kinds of objects of a file: NODE, WAY and RELATION
+    kinds = osmium.osm
+    ways_file = f"{filename}.ways.osm.pbf"
+    service_ways_file = f"{filename}.service_ways.osm.pbf"
+    # An `IdTracker` of osmium is a set of ids of nodes, of ways and of relations.
+    # `ids_of_the_copy` holds the ids to write to the copy. `start_nodes` holds the nodes where a
+    # way to a ferry can start
+    ids_of_the_copy, start_nodes = osmium.IdTracker(), osmium.IdTracker()
+    with (
+        osmium.SimpleWriter(ways_file, overwrite=True) as writer,
+        osmium.SimpleWriter(
+            service_ways_file, overwrite=True
+        ) as writer_of_service_ways,
+    ):
+        with _open_source(source, kinds.WAY) as file:
+            for way in osmium.FileProcessor(file, kinds.WAY).with_filter(
+                osmium.filter.KeyFilter(*tag_keys)
+            ):
+                is_ferry = select_ferries(way.tags) is not None
+                if is_ferry:
+                    start_nodes.add_references(way)
+                if is_ferry or any(
+                    select(way.tags) is not None for select in selects
+                ):
+                    ids_of_the_copy.add_way(way.id)
+                    ids_of_the_copy.add_references(way)
+                elif select_ways_to_ferries(way.tags) is not None:
+                    writer_of_service_ways.add(way)
+                else:
+                    continue
+                # The file `source` gives its ways in the order of their ids, and the copy must
+                # keep this order. A service way cannot be added at its place later. So
+                # `ways_file` gets all of them now. At the end, the filter `id_filter` leaves
+                # out those that lead to no ferry
+                writer.add(way)
+        with _open_source(source, kinds.RELATION) as file:
+            osmium.apply(
+                osmium.io.Reader(file, kinds.RELATION),
+                osmium.filter.TagFilter(("type", "restriction")),
+                writer,
+            )
+    with log_step(logger, "find the ways to the ferries", {}) as counts:
+        node_ids_of_ways_to_ferries = _find_ways_to_ferries(
+            osmium, ways_file, service_ways_file, ids_of_the_copy, start_nodes
+        )
+        counts["ways"] = len(node_ids_of_ways_to_ferries)
+    for way_id, node_ids in node_ids_of_ways_to_ferries.items():
+        ids_of_the_copy.add_way(way_id)
+        for node_id in node_ids:
+            ids_of_the_copy.add_node(node_id)
+    # Write the nodes, then the ways and the turn restrictions
+    header = osmium.io.Header()
+    header.set("sorting", "Type_then_ID")
+    with osmium.SimpleWriter(
+        str(filename), header=header, overwrite=True
+    ) as writer:
+        with _open_source(source, kinds.NODE) as file:
+            osmium.apply(
+                osmium.io.Reader(file, kinds.NODE),
+                ids_of_the_copy.id_filter(),
+                writer,
+            )
+        osmium.apply(
+            osmium.io.Reader(ways_file),
+            ids_of_the_copy.id_filter().enable_for(kinds.WAY),
+            writer,
+        )
+    os.remove(ways_file)
+    os.remove(service_ways_file)
+
+
+def _find_ways_to_ferries(
+    osmium, ways_file, service_ways_file, ids_of_the_copy, start_nodes
+):
+    """Return the service ways that lead from a ferry to a road, as `{way id: node ids}`.
+
+    The caller puts the nodes of each ferry in `start_nodes`, and the search adds other nodes.
+    All the nodes of a ferry count, and not only its two ends, because one ferry of OpenStreetMap
+    can stop at several quays. `ids_of_the_copy` holds the ferries, the roads and the railways.
+    They are in `ways_file`, with all the service ways. The file `service_ways_file` holds the
+    service ways only, so it is faster to read.
+
+    The search goes from one service way to the next by the nodes that they share. It never uses
+    a distance. So it cannot join a quay to a road on the other side of the water.
+
+    Example: a ferry ends at the node 1. The cars leave it by the ramp 1-2, which is a street in
+    OpenStreetMap. The service ways 2-3 and 3-4 join this ramp to the street 4-5.
+
+    | Step | What happens | Start nodes |
+    |---|---|---|
+    | | The caller gives the node of the ferry | 1 |
+    | 1 | The street 1-2 touches the ferry. Add its nodes, to go on after the ramp | 1, 2 |
+    | 2 | The service way 2-3 has the start node 2. Keep it, and add the node 3 | 1, 2, 3 |
+    | 2 | The service way 3-4 has the start node 3. Keep it. The node 4 is on a street, so the search stops there | 1, 2, 3 |
+
+    The result has the ways 2-3 and 3-4."""
+    way_kind = osmium.osm.WAY
+    way_ids_of_the_copy = ids_of_the_copy.way_ids()
+    node_ids_of_the_copy = ids_of_the_copy.node_ids()
+    # 1. Find each street that touches a ferry, such as the ramp of the example, and list its
+    # nodes. Add them to `start_nodes` only after this loop. The filter of the loop reads
+    # `start_nodes` again for each way. So a node added now would also bring the next street,
+    # then the one after it, and so on through the town
+    ramp_node_ids = [
+        node.ref
+        for way in osmium.FileProcessor(ways_file, way_kind).with_filter(
+            start_nodes.contains_filter()
+        )
+        if way_ids_of_the_copy.get(way.id)
+        for node in way.nodes
+    ]
+    for node_id in ramp_node_ids:
+        start_nodes.add_node(node_id)
+    # 2. Read the service ways again and again, until a read finds no new way. One read is not
+    # enough. Example: the way 20 starts where the way 21 ends. The file gives the way 20 first,
+    # before the way 21 has added its nodes
+    node_ids_of_ways_to_ferries, has_new_way = {}, True
+    while has_new_way:
+        has_new_way = False
+        for way in osmium.FileProcessor(
+            service_ways_file, way_kind
+        ).with_filter(start_nodes.contains_filter()):
+            if way.id in node_ids_of_ways_to_ferries:
+                continue
+            has_new_way = True
+            node_ids = [node.ref for node in way.nodes]
+            node_ids_of_ways_to_ferries[way.id] = node_ids
+            for node_id in node_ids:
+                if not node_ids_of_the_copy.get(node_id):
+                    start_nodes.add_node(node_id)
+    return node_ids_of_ways_to_ferries
+
+
 def _is_bridge_or_tunnel(tags):
     """Return True when the tag `bridge` or `tunnel` has a value other than `no`."""
     return tags.get("bridge", "no") != "no" or tags.get("tunnel", "no") != "no"
