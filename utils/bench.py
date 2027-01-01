@@ -258,7 +258,8 @@ REDUCTION_STATES = [
     ("Star-Mesh, Automatic Levels (Full)", -1, "star_mesh", "auto"),
 ]
 
-# The road nodes on each side of the grid of `build_roads_with_ports`
+# The synthetic network of `build_roads_with_ports` is a square grid of road nodes. This is
+# the count of the nodes along one side: 200 x 200 = 40,000 road nodes
 ROAD_NODES_PER_SIDE = 200
 
 # The state that a comparison reads in its first version, for a state that this
@@ -422,7 +423,9 @@ def get_reduction_method(graph_object):
     """The method that reduces a graph or a geograph in the version: create_reduction(),
     or reduce() in a version without create_reduction(), such as 3.6.0. Both take
     `iterations` first."""
-    return getattr(graph_object, "create_reduction", None) or graph_object.reduce
+    return (
+        getattr(graph_object, "create_reduction", None) or graph_object.reduce
+    )
 
 
 def get_route_method(geo):
@@ -588,7 +591,11 @@ def bench_reduction_state(
     # take more time for a while, and each row measures its algorithm alone.
     algorithms = (
         ALGORITHMS
-        + [hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies]
+        + [
+            hierarchy[:2]
+            for hierarchy in HIERARCHIES
+            if should_build_hierarchies
+        ]
         + [("bmssp", "BMSSP")]
     )
     for section, weight_only, suffix in (
@@ -703,7 +710,8 @@ def bench_western_europe(results):
 def load_network(net, reduce_iterations):
     """The geograph of a built-in network, loaded with `reduce_iterations` of 0 (no
     reduction) or -1 (the default reduction). A version without `reduce_iterations`
-    records the default reduction in each load: for 0, the function then drops it."""
+    records the default reduction in each load: for 0, the function then drops it.
+    """
     from scgraph import GeoGraph
 
     try:
@@ -1032,12 +1040,14 @@ def bench_misc(results):
         ms,
     )
 
-    # A version without `select`, or without its argument `classes`, gets no row
+    # `compare_versions.py` also runs this file with an older scgraph. A version without
+    # `select(classes=...)` gets no row
     select = getattr(type(uf_geo), "select", None)
     if not select or "classes" not in inspect.signature(select).parameters:
         return
-    # A part has its nodes in the order of a network file, as a released network has.
-    # So the row does not time this sort, which a geograph built in memory needs.
+    # `select` sorts the nodes of a geograph built in memory into the order of a network
+    # file. A released network already has this order. This first `select` keeps the whole
+    # network and sorts it, so that the row below does not time the sort.
     geograph = build_roads_with_ports(ROAD_NODES_PER_SIDE).select(
         min_node_count_of_component=0
     )
@@ -1048,18 +1058,24 @@ def bench_misc(results):
 
 
 def build_roads_with_ports(side):
-    """A geograph of `side` x `side` road nodes in a square grid. Every tenth line of
-    the grid is a primary road, and the other lines are secondary roads. A port joins a
-    secondary road at one node in 400. The built-in networks have no classes."""
+    """Build a geograph with classes of roads, which the built-in networks do not have.
+
+    It is a square grid of `side` x `side` road nodes. Every tenth line of the grid is a
+    primary road, and the other lines are secondary roads. One road node in 400 has a port
+    beside it. An edge of the class `road_connector` joins the port to this node, which is
+    on secondary roads only. So a selection of the primary roads must also keep a path of
+    secondary roads to each port."""
     from scgraph import GeoGraph
 
     points = [[i * 0.01, j * 0.01] for i in range(side) for j in range(side)]
     graph = [{} for _ in points]
     edge_classes = [{} for _ in points]
 
-    def add_two_way_edge(u, v, edge_class):
-        graph[u][v] = graph[v][u] = 1.0
-        edge_classes[u][v] = edge_classes[v][u] = edge_class
+    def add_two_way_edge(node_id, other_node_id, edge_class):
+        graph[node_id][other_node_id] = graph[other_node_id][node_id] = 1.0
+        edge_classes[node_id][other_node_id] = edge_classes[other_node_id][
+            node_id
+        ] = edge_class
 
     for i in range(side):
         for j in range(side - 1):
@@ -1076,7 +1092,9 @@ def build_roads_with_ports(side):
     return GeoGraph(
         graph=graph,
         nodes=points,
-        node_mode_ids=[int(u >= road_node_count) for u in range(len(points))],
+        node_mode_ids=[
+            int(node_id >= road_node_count) for node_id in range(len(points))
+        ],
         node_mode_table=[{"name": "road"}, {"name": "port"}],
         class_table=[
             {"name": name, "edge_mode": "road"}
@@ -1204,7 +1222,10 @@ def bench_misc_with_automatic_levels(results):
 
     else:
         get_weight_matrix = get_weight_matrix_method(geo)
-        if "output_metric" not in inspect.signature(get_weight_matrix).parameters:
+        if (
+            "output_metric"
+            not in inspect.signature(get_weight_matrix).parameters
+        ):
             return
 
         def get_hours_of_shortest(pts):
@@ -1659,9 +1680,7 @@ def markdown_tables(cells, geokdtree_version):
                 sorted(
                     columns.items(),
                     key=lambda item: (
-                        order.index(item[0])
-                        if item[0] in order
-                        else len(order)
+                        order.index(item[0]) if item[0] in order else len(order)
                     ),
                 )
             )
