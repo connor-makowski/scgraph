@@ -149,11 +149,11 @@ def fetch_zones_of_area(
 
 
 def _fetch_index(url, folder, recorded_index_sha256, offline):
-    """Return the index of a zones file, from the cache or from the server.
+    """Return the index of a zones file, from the cache or from the server, and the count
+    of the bytes before the blocks. The first block starts right after the index.
 
-    Returns `(index, byte_count_before_the_blocks)`. `byte_count_before_the_blocks` is the count of the bytes of the file up
-    to the end of the index: the first block starts there. `recorded_index_sha256` is the
-    digest that the index must have, or None when scgraph does not know it."""
+    `recorded_index_sha256` is the digest that the index must have, or None when scgraph
+    does not know it."""
 
     def read(content):
         index, index_sha256 = network_zones.read_zones_index(content)
@@ -184,8 +184,9 @@ def _fetch_blocks(url, byte_count_before_the_blocks, blocks, offline):
     """Put in the cache each block that it does not hold.
 
     `blocks` lists `(file, block)`: the file of the block in the cache, and its row in the
-    index. The list is in the order of the zones file. `byte_count_before_the_blocks` is the count of the
-    bytes before the first block."""
+    index. The list is in the order of the zones file. The index counts the `offset` of a
+    block from the end of the index, and a request counts from the start of the file. The
+    difference is `byte_count_before_the_blocks`."""
     # A "run" is a list of missing blocks that follow each other in the file, so one request
     # can read them all. Example: a block at the bytes 0 to 99 and a block at the bytes 100 to
     # 250 are one run. A next block at the byte 900 starts another run
