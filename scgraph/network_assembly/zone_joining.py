@@ -74,15 +74,29 @@ The header of the new network says which nodes and which edges come from a reduc
 """
 
 from array import array
-from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from itertools import chain, count, repeat
-from operator import add, ne
+from itertools import chain, repeat
+from operator import ne
 
 from scgraph.network_assembly.network_selection import select_nodes_and_edges
 from scgraph.network_model import network_file
 from scgraph.network_model.network_zones import list_first_node_ids
+
+try:
+    from scgraph.cpp import (
+        find_indexes_of_ids,
+        flag_edges_between_flagged_nodes,
+        join_first_ids,
+    )
+except ImportError:
+    from scgraph.network_assembly.edge_selection import (
+        flag_edges_between_flagged_nodes,
+    )
+    from scgraph.network_assembly.id_renumbering import (
+        find_indexes_of_ids,
+        join_first_ids,
+    )
 
 # The new id that `join_zones` gives to a node of a zone that is not loaded. No node has
 # this id
@@ -105,8 +119,7 @@ def join_zones(
             `network_zones.read_block` returns them. The function takes one zone at a
             time. So the caller can give an iterator that reads each zone only when the
             function needs it.
-        reduced_graphs: The reduced graphs that stand for all the zones that are not loaded,
-            as `index_destinations` returns them.
+        reduced_graphs: The reduced graphs that stand for all the zones that are not loaded.
             With None, the function drops the edges to these zones. With reduced graphs,
             `zone_ids` has at least one zone.
 
@@ -114,38 +127,21 @@ def join_zones(
         `(arrays, metadata)`, as `network_selection.select_part` takes them.
     """
     zones = index["zones"]
-    first_node_ids = list_first_node_ids(zones)
-    # The number to add to the node ids of each zone, or None for a zone that is not loaded.
-    # Example: the zones 1 and 2 are loaded, and each zone has 4 nodes. The zone 1 starts at
-    # the node 4 and becomes the first one: 0 - 4 = -4. For the zone 2, 4 - 8 = -4
-    shift_of_each_zone = [None] * len(zones)
-    node_count, node_count_of_each_mode = 0, Counter()
+    node_count_of_each_mode = Counter()
     for zone_id in zone_ids:
         zone = zones[zone_id]
-        shift_of_each_zone[zone_id] = node_count - first_node_ids[zone_id]
-        node_count += zone["node_count"]
         node_count_of_each_mode[zone["node_mode_id"]] += zone["node_count"]
     metadata = dict(index["metadata"])
     metadata["node_modes"] = [
         {**row, "node_count": node_count_of_each_mode[node_mode_id]}
         for node_mode_id, row in enumerate(metadata["node_modes"])
     ]
-    first_kept_node_id = node_count
+    ids_in_the_whole_network = list_ids_in_the_whole_network(
+        index, zone_ids, reduced_graphs or ()
+    )
+    node_count = len(ids_in_the_whole_network)
+    first_kept_node_id = sum(node_count_of_each_mode.values())
     if reduced_graphs is not None:
-        # A dictionary gives the new id of each node of the new network, by its id in the
-        # whole network. Example of the module docstring: {0: 0, ..., 12: 8, 4: 9, 7: 10}. A
-        # route loads few zones, so the dictionary is small, and it is faster than the search
-        # of the zone below
-        kept_node_ids = [graph["kept_node_ids"] for graph in reduced_graphs]
-        node_ids = chain(
-            *(
-                range(*first_node_ids[zone_id : zone_id + 2])
-                for zone_id in zone_ids
-            ),
-            *kept_node_ids,
-        )
-        find_new_id = dict(zip(node_ids, count())).__getitem__
-        node_count += sum(map(len, kept_node_ids))
         metadata["classes"] = [
             *metadata["classes"],
             *(
@@ -165,59 +161,71 @@ def join_zones(
                 "node_count": node_count - first_kept_node_id,
             }
         )
-    else:
 
-        def find_new_id(node_id):
-            # Find the zone of the node, then add the number of this zone
-            shift = shift_of_each_zone[
-                bisect_right(first_node_ids, node_id) - 1
-            ]
-            return _NOT_LOADED if shift is None else node_id + shift
-
-    joined_arrays = {"edge_destination_node_ids": array("i")}
-    new_destinations = joined_arrays["edge_destination_node_ids"]
+    # 1. The arrays, one zone after the other, then the reduced graphs. The arrays of ids of
+    # edges and of shape points stay apart: step 2 joins them
+    joined_arrays, first_edge_ids, first_shape_point_ids = {}, [], []
+    edge_counts, shape_point_counts = [], []
     for arrays in arrays_of_zones:
-        # 2. The new ids of the edges and of the shape points. The zones before this one
-        # have already `len(new_destinations)` edges, so the edges of this zone start there
-        arrays["node_first_edge_ids"] = _move_ids(
-            arrays["node_first_edge_ids"], len(new_destinations)
-        )
+        first_edge_ids.append(arrays.pop("node_first_edge_ids"))
+        edge_counts.append(len(arrays["edge_destination_node_ids"]))
         if "shape_points" in arrays:
-            arrays["edge_first_shape_point_ids"] = _move_ids(
-                arrays["edge_first_shape_point_ids"],
-                len(joined_arrays.get("shape_points", ())) // 2,
+            first_shape_point_ids.append(
+                arrays.pop("edge_first_shape_point_ids")
             )
-        destinations = array(
-            "i", map(find_new_id, arrays["edge_destination_node_ids"])
-        )
-        arrays["edge_destination_node_ids"] = destinations
-        if reduced_graphs and 1 in arrays.get("edge_has_reversed_shape", ()):
-            # The two directions of a road have the same shape. The file stores it once, for
-            # the edge 4 -> 3 for example. The edge 3 -> 4 then has the flag 1, which means
-            # "read the shape of the edge 4 -> 3 backwards". When the node 4 is in a reduced
-            # graph, its edges have no shapes. So the edge 3 -> 4 gets the flag 0, and has
-            # no shape either
-            arrays["edge_has_reversed_shape"] = array(
-                "B",
-                (
-                    is_reversed and node_id < first_kept_node_id
-                    for is_reversed, node_id in zip(
-                        arrays["edge_has_reversed_shape"], destinations
-                    )
-                ),
-            )
-        # 1. The arrays, one zone after the other
+            shape_point_counts.append(len(arrays["shape_points"]) // 2)
         for name, values in arrays.items():
             joined_arrays.setdefault(name, array(values.typecode)).extend(
                 values
             )
+    loaded_edge_count = sum(edge_counts)
     if reduced_graphs:
-        _add_reduced_graphs(joined_arrays, reduced_graphs, find_new_id)
-    joined_arrays["node_first_edge_ids"].append(len(new_destinations))
-    if "shape_points" in joined_arrays:
-        joined_arrays["edge_first_shape_point_ids"].append(
-            len(joined_arrays["shape_points"]) // 2
+        first_edge_ids += [
+            graph["node_first_edge_ids"] for graph in reduced_graphs
+        ]
+        edge_counts += [
+            len(graph["edge_destination_node_ids"]) for graph in reduced_graphs
+        ]
+        _add_reduced_graphs(
+            joined_arrays, reduced_graphs, node_count, sum(edge_counts)
         )
+        if first_shape_point_ids:
+            # An edge of a reduced graph has no shape. So each one starts at the same shape
+            # point, right after the last one
+            first_shape_point_ids.append(
+                array("i", [0]) * (sum(edge_counts) - loaded_edge_count)
+            )
+            shape_point_counts.append(0)
+
+    # 2. The new ids
+    joined_arrays["node_first_edge_ids"] = join_first_ids(
+        first_edge_ids, edge_counts
+    )
+    if first_shape_point_ids:
+        joined_arrays["edge_first_shape_point_ids"] = join_first_ids(
+            first_shape_point_ids, shape_point_counts
+        )
+    joined_arrays["edge_destination_node_ids"] = new_destinations = (
+        find_indexes_of_ids(
+            ids_in_the_whole_network, joined_arrays["edge_destination_node_ids"]
+        )
+    )
+    if reduced_graphs and "edge_has_reversed_shape" in joined_arrays:
+        # The two directions of a road have the same shape. The file stores it once, for
+        # the edge 4 -> 3 for example. The edge 3 -> 4 then has the flag 1, which means
+        # "read the shape of the edge 4 -> 3 backwards". When the node 4 is in a reduced
+        # graph, its edges have no shapes. So the edge 3 -> 4 gets the flag 0, and has
+        # no shape either
+        is_between_loaded_nodes = flag_edges_between_flagged_nodes(
+            joined_arrays["node_first_edge_ids"],
+            new_destinations,
+            b"\1" * first_kept_node_id + bytes(node_count - first_kept_node_id),
+        )
+        # The AND of two long integers is the AND of each pair of bytes, in one pass in C
+        joined_arrays["edge_has_reversed_shape"] = (
+            int.from_bytes(joined_arrays["edge_has_reversed_shape"])
+            & int.from_bytes(is_between_loaded_nodes)
+        ).to_bytes(len(new_destinations))
     # 3. Drop the edges to a zone that is not loaded
     if reduced_graphs is None and _NOT_LOADED in new_destinations:
         is_edge_kept = bytes(map(ne, new_destinations, repeat(_NOT_LOADED)))
@@ -232,83 +240,40 @@ def join_zones(
     return joined_arrays, metadata
 
 
-def index_destinations(reduced_graph: dict[str, array]) -> dict[str, array]:
-    """Prepare a reduced graph for `join_zones`, which can then join it many times.
+def list_ids_in_the_whole_network(
+    index: dict,
+    zone_ids: Sequence[int],
+    reduced_graphs: Sequence[dict[str, array]],
+) -> array:
+    """Return the id that each node of the new network has in the whole network, by its new
+    id. Example of the module docstring: [0, 1, 2, 3, 8, 9, 10, 11, 12, 4, 7].
 
-    Each new network gives other ids to the same nodes. A reduced graph has many edges, but
-    few nodes at their ends. So this function lists these nodes once, and each edge gives the
-    index of its destination in this list. `join_zones` then finds a new id for each node of
-    the list, and not for each edge.
+    The arguments are those of `join_zones`."""
+    first_node_ids = list_first_node_ids(index["zones"])
+    ids = array("i")
+    for node_ids in chain(
+        (range(*first_node_ids[z : z + 2]) for z in zone_ids),
+        (graph["kept_node_ids"] for graph in reduced_graphs),
+    ):
+        ids.extend(node_ids)
+    return ids
 
-    Example: the reduced graph of the zone 1 has the edges 4 -> 7, 4 -> 3, 7 -> 4 and 7 -> 8.
-    `node_ids` is [4, 7, 3, 8]: the nodes of the reduced graph, then the nodes of other zones.
-    `edge_destination_indexes` is [1, 2, 0, 3].
 
-    Args:
-        reduced_graph: The arrays by name, as `network_zones.read_block` returns them.
-
-    Returns:
-        The same arrays, with `node_ids` and `edge_destination_indexes` in place of
-        `edge_destination_node_ids`, and the lengths in float64.
+def _add_reduced_graphs(joined_arrays, reduced_graphs, node_count, edge_count):
+    """Put the arrays of the reduced graphs after those of the loaded zones. A reduced graph
+    has no points and no external ids, for example. The function then adds zeros, until the
+    array has a value for each of the nodes, or of the edges, of the new network.
     """
-    arrays = dict(reduced_graph)
-    destination_node_ids = arrays.pop("edge_destination_node_ids")
-    # The file has these lengths in float32, and those of the zones in float64
-    arrays["metric_length"] = array("d", arrays["metric_length"])
-    # A dictionary keeps the order, and holds each node once
-    node_ids = dict.fromkeys(
-        chain(arrays["kept_node_ids"], destination_node_ids)
-    )
-    index_of_each_node = dict(zip(node_ids, count()))
-    arrays["node_ids"] = array("i", node_ids)
-    arrays["edge_destination_indexes"] = array(
-        "i", map(index_of_each_node.__getitem__, destination_node_ids)
-    )
-    return arrays
-
-
-def _add_reduced_graphs(joined_arrays, reduced_graphs, find_new_id):
-    """Put the arrays of the reduced graphs after those of the loaded zones, which
-    `joined_arrays` holds already."""
-    new_destinations = joined_arrays["edge_destination_node_ids"]
-    for graph in reduced_graphs:
-        joined_arrays["node_first_edge_ids"].extend(
-            _move_ids(graph["node_first_edge_ids"], len(new_destinations))
-        )
-        new_ids = list(map(find_new_id, graph["node_ids"]))
-        new_destinations.extend(
-            array(
-                "i",
-                map(new_ids.__getitem__, graph["edge_destination_indexes"]),
-            )
-        )
-        for name in graph.keys() & joined_arrays.keys():
-            if name != "node_first_edge_ids":
-                joined_arrays[name].extend(graph[name])
-    # A reduced graph has no points, no shapes and no external ids, for example. Fill the end
-    # of each of these arrays with zeros
-    entity_counts = {
-        "node": len(joined_arrays["node_first_edge_ids"]),
-        "edge": len(new_destinations),
-    }
+    entity_counts = {"node": node_count, "edge": edge_count}
     for name, values in joined_arrays.items():
         array_format = network_file.get_array_format(name)
-        if array_format.entity in entity_counts:
-            missing_value_count = array_format.value_count * entity_counts[
-                array_format.entity
-            ] - len(values)
-            if name == "edge_first_shape_point_ids":
-                # An edge without a shape starts and ends at the same shape point
-                end = len(joined_arrays["shape_points"]) // 2
-                values.extend(array("i", [end]) * missing_value_count)
-            else:
-                values.frombytes(bytes(values.itemsize * missing_value_count))
-
-
-def _move_ids(ids, new_first_id):
-    """Add the same number to all the ids, so that the first one becomes `new_first_id`.
-    Example: [7, 10, 12, 14] with the new first id 0 becomes [0, 3, 5, 7].
-
-    The ids are in increasing order."""
-    shift = new_first_id - ids[0] if ids else 0
-    return array("i", map(add, ids, repeat(shift)))
+        if name in reduced_graphs[0]:
+            # One call with all the bytes is faster than one call for each graph
+            values.frombytes(b"".join(graph[name] for graph in reduced_graphs))
+        elif array_format.entity in entity_counts:
+            value_count = (
+                array_format.value_count * entity_counts[array_format.entity]
+            )
+            values.frombytes(
+                bytes(values.itemsize * (value_count - len(values)))
+            )

@@ -733,6 +733,10 @@ def read_block(
         values.frombytes(memoryview(values_of_block)[start:end])
         network_file.to_little_endian(values)
         start = end
+    if block_name == "reduced":
+        # The file holds these lengths in float32, to be smaller. A network has its lengths
+        # in float64, so that the two kinds can go into one array
+        arrays["metric_length"] = array("d", arrays["metric_length"])
     return {
         name: values
         for name, values in arrays.items()

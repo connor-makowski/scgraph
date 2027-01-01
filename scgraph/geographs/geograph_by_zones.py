@@ -111,7 +111,6 @@ from bisect import bisect_right
 from collections.abc import Sequence
 from copy import deepcopy
 from inspect import signature
-from itertools import chain
 from math import cos, inf, radians
 from operator import le
 from typing import TYPE_CHECKING
@@ -123,8 +122,8 @@ from scgraph.infrastructure.read_only_values import ReadOnlyDict, ReadOnlyList
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.zone_joining import (
-    index_destinations,
     join_zones,
+    list_ids_in_the_whole_network,
 )
 from scgraph.network_distribution.released_files import (
     is_published_as_zones_only,
@@ -534,13 +533,7 @@ class GeoGraphByZones:
                 if graph_id not in self._reduced_graphs
             ]
             read_graphs = self._reduced_graphs | dict(
-                zip(
-                    missing_ids,
-                    map(
-                        index_destinations,
-                        zones.read(missing_ids, reduced=True),
-                    ),
-                )
+                zip(missing_ids, zones.read(missing_ids, reduced=True))
             )
             # Forget the reduced graphs of the zones and of the groups that are now loaded
             self._reduced_graphs = {
@@ -566,15 +559,8 @@ class GeoGraphByZones:
             # needs a new zone replaces the `GeoGraph`, and the build would take more time
             # than it saves
             geograph.remove_reduction()
-        self._ids_in_the_whole_network = array(
-            "i",
-            chain(
-                *(
-                    range(*self._first_node_ids[zone_id : zone_id + 2])
-                    for zone_id in loaded_zone_ids
-                ),
-                *(graph["kept_node_ids"] for graph in reduced_graphs),
-            ),
+        self._ids_in_the_whole_network = list_ids_in_the_whole_network(
+            zones.index, loaded_zone_ids, reduced_graphs
         )
         # This line is the last one. When the user stops the program before it, `_geograph`
         # is still None, and never has the ids of another `GeoGraph`

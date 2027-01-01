@@ -53,6 +53,14 @@ void bind_pipelines(nb::module_& m) {
     m.def("build_csr_from_edges", bind_csr, nb::arg("origins"), nb::arg("destinations"), nb::arg("weights"),
           nb::arg("edge_class_ids") = nb::none(), nb::arg("edge_travel_profile_access") = nb::none(),
           nb::arg("edge_speed_limits_in_hundredths_of_km_per_hour") = nb::none());
+    m.def("find_indexes_of_ids", [](Int32Array ids, Int32Array searched_ids) {
+        return owned_view(assembly::find_indexes_of_ids({ids.data(), ids.shape(0)}, {searched_ids.data(), searched_ids.shape(0)}));
+    }, nb::arg("ids"), nb::arg("searched_ids"));
+    m.def("join_first_ids", [](std::vector<Int32Array> first_ids_of_parts, std::vector<int64_t> counts_of_parts) {
+        std::vector<std::span<const int32_t>> parts;
+        for (const auto& first_ids : first_ids_of_parts) parts.emplace_back(first_ids.data(), first_ids.shape(0));
+        return owned_view(assembly::join_first_ids(parts, counts_of_parts));
+    }, nb::arg("first_ids_of_parts"), nb::arg("counts_of_parts"));
     m.def("flag_nodes_where_values_change", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                                 Uint8Array values) {
         if (values.shape(0) != edge_destination_node_ids.shape(0))
