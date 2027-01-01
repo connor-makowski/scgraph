@@ -13,7 +13,7 @@ Each notebook shows one problem, the same example on scgraph 4.0.0 and on the br
 | [pr_605_front_between_continents.ipynb](pr_605_front_between_continents.ipynb) | `get_pareto_routes` gives every trade-off between hours and CO2 from Chicago to Lyon, by plane and by ship (#605, #611) |
 | [pr_607_zones_when_needed.ipynb](pr_607_zones_when_needed.ipynb) | A route of a truck through Europe reads 26 of the 230 zones of the network, and an area loads alone (#603, #607, #609, #617, #632). It reads local files until a published network has zones |
 | [pr_613_edge_modes.ipynb](pr_613_edge_modes.ipynb) | The key `edge_modes` tells which modes a route uses, and filters the routes without a plane |
-| [pr_615_network_region_by_region.ipynb](pr_615_network_region_by_region.ipynb) | A network built in two regions, then merged, gives the routes of one build (#615, #630). For each vehicle that cannot leave the quay of a ferry, the ferry also joins the town (branch `fix/ferries-on-isolated-roads`) |
+| [pr_615_network_region_by_region.ipynb](pr_615_network_region_by_region.ipynb) | A network built in two regions, then merged, gives the routes of one build (#615, #630). Some ferries of `world_streets` still stop at the quay |
 | [pr_620_failed_save.ipynb](pr_620_failed_save.ipynb) | A save that fails no longer destroys the previous file |
 | [pr_621_two_points_on_one_node.ipynb](pr_621_two_points_on_one_node.ipynb) | The route between two points of one node is the straight line |
 | [pr_622_climb_on_flat_ground.ipynb](pr_622_climb_on_flat_ground.ipynb) | A street on flat ground climbs less, and some short steep streets are missed |
@@ -28,7 +28,7 @@ One pull request has no notebook: [#634](https://github.com/connor-makowski/scgr
 
 Most pull requests are built on another one. In each line below, merge from left to right. The lines are independent, so their order does not matter, except for the lines 6 and 7.
 
-1. Alone, in any order: [#613](https://github.com/connor-makowski/scgraph/pull/613), [#620](https://github.com/connor-makowski/scgraph/pull/620), [#621](https://github.com/connor-makowski/scgraph/pull/621), [#622](https://github.com/connor-makowski/scgraph/pull/622), [#623](https://github.com/connor-makowski/scgraph/pull/623), [#634](https://github.com/connor-makowski/scgraph/pull/634) and the branch `fix/ferries-on-isolated-roads`, whose pull request is not open yet
+1. Alone, in any order: [#613](https://github.com/connor-makowski/scgraph/pull/613), [#620](https://github.com/connor-makowski/scgraph/pull/620), [#621](https://github.com/connor-makowski/scgraph/pull/621), [#622](https://github.com/connor-makowski/scgraph/pull/622), [#623](https://github.com/connor-makowski/scgraph/pull/623) and [#634](https://github.com/connor-makowski/scgraph/pull/634)
 2. The checks and the hubs: [#584](https://github.com/connor-makowski/scgraph/pull/584), [#589](https://github.com/connor-makowski/scgraph/pull/589), [#599](https://github.com/connor-makowski/scgraph/pull/599)
 3. The approximate front: [#605](https://github.com/connor-makowski/scgraph/pull/605), [#611](https://github.com/connor-makowski/scgraph/pull/611)
 4. The speed limits and the hours: [#586](https://github.com/connor-makowski/scgraph/pull/586), [#625](https://github.com/connor-makowski/scgraph/pull/625), [#588](https://github.com/connor-makowski/scgraph/pull/588), [#591](https://github.com/connor-makowski/scgraph/pull/591), [#619](https://github.com/connor-makowski/scgraph/pull/619), [#626](https://github.com/connor-makowski/scgraph/pull/626), [#628](https://github.com/connor-makowski/scgraph/pull/628)
@@ -36,6 +36,6 @@ Most pull requests are built on another one. In each line below, merge from left
 6. The build by regions: [#601](https://github.com/connor-makowski/scgraph/pull/601), [#615](https://github.com/connor-makowski/scgraph/pull/615)
 7. After all the others: [#632](https://github.com/connor-makowski/scgraph/pull/632), [#630](https://github.com/connor-makowski/scgraph/pull/630). #632 needs the lines 4 and 5, and #630 also needs the line 6. The base of #632 is `integration/all-of-4-1`, so change it to `dev` first
 
-**The conflicts.** I merged the last branches of the lines 1 to 6 two by two with `git merge-tree`, on 1 January 2027. The lines 4 and 5 both change a row of `guides/public_api.md`. #615 has conflicts with #586, #591, #594, #599, #607 and the branch of the ferries, in five files, so merge it after them. #601 has no conflict.
+**The conflicts.** I merged the last branches of the lines 1 to 6 two by two with `git merge-tree`, on 1 January 2027. The lines 4 and 5 both change a row of `guides/public_api.md`. #615 has conflicts with #586, #591, #594, #599 and #607, in five files, so merge it after them. #601 has no conflict.
 
-**The version of the pipelines.** #589, #619, #622, #623 and the branch of the ferries each set `PIPELINE_VERSION` to 9 for one pipeline or more. One new version is enough for release 4.1. A developer who builds a network between these merges must build it again after the last one.
+**The version of the pipelines.** #589, #619, #622 and #623 each set `PIPELINE_VERSION` to 9 for one pipeline or more. One new version is enough for release 4.1. A developer who builds a network between these merges must build it again after the last one.
