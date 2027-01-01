@@ -312,12 +312,12 @@ def _read_speed_limits(tags):
     `maxspeed:forward` and `maxspeed:backward` replace `maxspeed` in their direction.
     A value that is not a number, such as `none`, `signals` or `FR:urban`, gives no
     limit. Neither does a number above 655.35 km/h, the largest that two bytes hold.
-    A way without the tag `highway` has no limit: the `maxspeed` of a railway line
-    is a limit for trains.
+    A railway line has no limit, also on a street: its `maxspeed` can be a limit for
+    trains. Neither has another way without the tag `highway`.
 
     Example: `maxspeed=30 mph` and `maxspeed:backward=50` give `(4828, 5000)`.
     """
-    if "highway" not in tags:
+    if "highway" not in tags or tags.get("railway") == "rail":
         return 0, 0
     limits = []
     for key in ("maxspeed:forward", "maxspeed:backward"):

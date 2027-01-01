@@ -23,9 +23,8 @@ THE OPTIONS
   connected component. None by default: the network keeps its largest component.
 - `load_speed_limits`: whether each road edge keeps its speed limit, as the argument of
   `GeoGraph.load_from_osm`. False by default. With true, an edge ends where the speed
-  limit changes, so the network has more edges: about 7 % more road edges in Delaware,
-  16 % in Corsica and 30 % in Saarland, with the default classes and lengths. The cuts
-  of `max_km_between_nodes` can then be at other nodes.
+  limit changes, so the network has more edges. The cuts of `max_km_between_nodes` can
+  then be at other nodes.
 - `add_elevations`: whether the build adds the elevation of each node, and the gain,
   the loss and the steepest grade of each edge. False by default. With true, the
   build reads the elevation tiles of the area, and warns before it downloads more
