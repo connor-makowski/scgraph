@@ -284,6 +284,20 @@ def test_a_road_to_the_meridian_180_climbs_what_its_reverse_descends(tmp_path):
     }
 
 
+def test_a_road_along_the_meridian_180_has_the_elevations_of_its_tile(tmp_path):
+    # Every point of the road is at 180 E, the east side of the tile N00E179. The
+    # ground rises 10 m for each grid point to the north.
+    write_elevation_tile(
+        tmp_path, "N00E179", [[100 - 10 * row] * 11 for row in range(11)]
+    )
+    road = _two_way_road([0.3, 180.0], [0.5, 180.0])
+    road.add_elevations(cache_dir=tmp_path)
+    assert _elevation_changes(road) == {
+        (0, 1): (pytest.approx(20), pytest.approx(0)),
+        (1, 0): (pytest.approx(0), pytest.approx(20)),
+    }
+
+
 def test_add_elevations_offline_without_the_tile_raises(tmp_path):
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
     with pytest.raises(FileNotFoundError, match="N00E000"):

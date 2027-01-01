@@ -38,16 +38,22 @@ regions find the same cuts. A border node is on one line of one way, so it is ne
 junction. A junction in a polygon is in one region, whose extract holds all its ways. So this
 region alone applies its turn restrictions.
 
-A junction that no polygon contains is the exception. Two of its ways can give it two regions,
-and the merged network does not join these two ways there. The polygons of neighbouring regions
-leave few such places between them.
+There are three exceptions:
+- A junction that no polygon contains. Two of its ways can give it two regions, and the merged
+  network does not join these two ways there. The polygons of neighbouring regions leave few
+  such places between them.
+- A turn restriction between two ways that a third way joins, when this third way crosses a
+  border. No region holds the whole restriction, so the merged network allows the turn.
+- An extract without some nodes of its ways. The reader splits a way at a missing node, and the
+  two parts can then give one id to two cuts. An extract made with the strategy
+  `complete_ways` of osmium holds every node.
 """
 
 import math
 import os
 from collections.abc import Iterable, Iterator, Sequence
 
-from scgraph.geometry.coordinates import UNITS_PER_DEGREE
+from scgraph.geometry.coordinates import decode_coordinate, encode_coordinate
 from scgraph.network_assembly.assembly import FIRST_BORDER_NODE_ID
 
 # A way of OpenStreetMap has 2,000 nodes at most, so each way has 4,096 ids for its cuts
@@ -176,9 +182,11 @@ def _find_middle(point, other_point):
     for 64 km between two nodes of a ferry (Frederikshavn to Goteborg), and by 21 m for 288 km
     (Copenhagen to Oslo)."""
     (y1, x1), (y2, x2) = (map(math.radians, p) for p in (point, other_point))
+    # The short way round: from 179.9 to -179.9, the difference is 0.2 degree
+    x2 = x1 + math.remainder(x2 - x1, math.tau)
     y = math.atan((math.tan(y1) + math.tan(y2)) / 2 / math.cos((x2 - x1) / 2))
     # Rounded as a network file stores a point, so that both regions store the same one
     return [
-        round(math.degrees(x) * UNITS_PER_DEGREE) / UNITS_PER_DEGREE
-        for x in (y, (x1 + x2) / 2)
+        decode_coordinate(encode_coordinate(math.degrees(x)))
+        for x in (y, math.remainder((x1 + x2) / 2, math.tau))
     ]

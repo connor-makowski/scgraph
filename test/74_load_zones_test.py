@@ -697,6 +697,51 @@ def test_a_metric_works_when_the_routes_have_read_every_zone(
     )
 
 
+def test_a_metric_keeps_its_weights_when_the_caller_changes_the_dictionary(
+    server, load_by_zones
+):
+    by_zones = load_by_zones()
+    hours_at_hub = {"port": {"sea": 12}}
+    by_zones.create_metric(
+        "hours", weight_per_km=1 / 30, weight_at_hub=hours_at_hub
+    )
+    trip = {"metric": "hours", "snap_to_node_modes": ["port"]}
+    hours = by_zones.get_route(SUVA, SANTOS, **trip)["metric_weights"]["hours"]
+
+    hours_at_hub["port"]["sea"] = 0
+    by_zones.get_route(ROTTERDAM, MUMBAI)  # it reads new zones
+
+    route = by_zones.get_route(SUVA, SANTOS, **trip)
+    assert route["metric_weights"]["hours"] == pytest.approx(hours)
+
+
+def test_a_metric_that_sums_itself_is_refused(server, load_by_zones):
+    by_zones = load_by_zones()
+    by_zones.create_metric("hours", weight_per_km=1 / 30)
+
+    with pytest.raises(ValueError, match="'hours' sums 'hours'"):
+        by_zones.create_metric("hours", weighted_sum_of={"hours": 2})
+
+
+def test_a_network_keeps_its_cache_after_a_change_of_the_current_folder(
+    server, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    by_zones = GeoGraph.load_geograph(
+        "world_sea",
+        load_zones_when_needed=True,
+        network_release=TAG,
+        cache_dir="cache",
+    )
+    other_folder = tmp_path / "other"
+    other_folder.mkdir()
+
+    monkeypatch.chdir(other_folder)
+    by_zones.get_route(ROTTERDAM, MADRID)
+
+    assert list(other_folder.iterdir()) == []
+
+
 def test_a_route_downloads_the_zones_that_it_needs_and_only_once(
     server, load_by_zones
 ):
