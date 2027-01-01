@@ -17,11 +17,10 @@ their nodes and edges. The ports, the airports and the rail terminals are always
 zones. A group without a read zone is in the geograph as one reduced graph. In a group with
 a read zone, each other zone is there as its own reduced graph.
 
-The contracted edges of one node mode have one class, such as `contracted_road`. In each
-metric, the weight per km of this class is the smallest one among the classes that these
-edges stand for, in the whole network.
-With `share_of_speed_limit`, it also counts the highest speed limit of each of these
-classes (`scgraph.metrics.metric.set_weights_of_contracted_edges`).
+The contracted edges of one node mode have one class, such as `contracted_road`. They stand
+for roads of several classes, such as motorways and streets. In each metric, they get the
+smallest weight per km of these classes. `scgraph.metrics.metric.set_weights_of_contracted_edges`
+computes it, with an example.
 
 1. Read the zones near the origin and near the destination, until the closest node of each
    point is known.
@@ -96,11 +95,22 @@ logger = logging.getLogger(__name__)
 
 # The first search of the closest node of a point reads the zones within this distance
 _FIRST_KM_AROUND_A_POINT = 0.1
-_KM_PER_DEGREE = 111  # a little less than a degree of latitude in `haversine`, 111.19 km
-# The arguments of two methods of `GeoGraph` that give a lower bound of the weight of a
-# contracted edge. With any other argument, a contracted edge could weigh more than its
-# route, and the best route could be missed.
-_ARGUMENTS_WITH_LOWER_BOUND = {
+_KM_PER_DEGREE = (
+    111  # a little less than a degree of latitude in `haversine`, 111.19 km
+)
+# A user creates a metric with `create_metric` or with `create_hours_metric`. This table
+# gives the arguments that a network loaded by zones accepts in each of these methods.
+#
+# The other arguments are refused, because they could make the object miss the best route.
+# A zone that is not loaded has no roads in memory, only "contracted edges". Each one
+# stands for a route through the zone. Its weight must never be above the weight of this
+# route. Otherwise, the search could avoid a zone that the best route crosses.
+#
+# - `weight_per_km` is accepted. Example: every road of the zone weighs 2 per km or more.
+#   Then a route of 10 km weighs 20 or more, and the contracted edge gets the weight 20.
+# - `edge_weight_fn` is refused. It is a function that gives the weight of one road, so it
+#   needs the roads of the zone.
+_ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION = {
     "create_metric": (
         "weight_per_km",
         "class_weight_per_km",
@@ -150,7 +160,7 @@ class GeoGraphByZones:
     # An attribute that a user sets, such as `default_travel_profile`, would have no
     # effect. With `__slots__`, Python refuses it.
     __slots__ = (
-        "_calls_of_metrics",
+        "_calls_that_create_the_metrics",
         "_build_lock",
         "_first_node_ids",
         "_geograph",
@@ -182,8 +192,10 @@ class GeoGraphByZones:
             for row in index["arrays"]
         )
         self._first_node_ids = list_first_node_ids(index["zones"])
-        # The method of `GeoGraph` that creates each metric, and its arguments, by name
-        self._calls_of_metrics = {}
+        # Each new zone needs a new `GeoGraph`, and the metrics must be created again on it.
+        # So the object keeps, for each metric name, the method to call and its arguments:
+        # {"hours": ("create_hours_metric", {"speed_kmh": 80})}
+        self._calls_that_create_the_metrics = {}
         # The object always reads the hubs. They take few zones, and a metric may add a
         # weight at a hub, which a contracted edge does not have. In a network without
         # hubs, it reads the first zone, because `join_zones` needs one.
@@ -261,21 +273,25 @@ class GeoGraphByZones:
         self._create_metric("create_hours_metric", name, arguments)
 
     def _create_metric(self, method_name, name, arguments):
-        """Create a metric with a method of `GeoGraph`, and keep the call for the next
-        geographs."""
+        """Create a metric on the present `GeoGraph`, and keep the call. When a route needs
+        a new zone, the object builds another `GeoGraph` and makes the same call on it.
+
+        `method_name` is the method of `GeoGraph` to call: "create_metric" or
+        "create_hours_metric"."""
         for argument, value in arguments.items():
             if (
-                argument not in _ARGUMENTS_WITH_LOWER_BOUND[method_name]
+                argument
+                not in _ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION[method_name]
                 and value is not None
             ):
                 raise ValueError(
                     f"For a network loaded with load_zones_when_needed=True, {method_name} "
                     "takes the arguments "
-                    f"{', '.join(_ARGUMENTS_WITH_LOWER_BOUND[method_name])}: got "
+                    f"{', '.join(_ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION[method_name])}: got "
                     f"{argument}. {describe_other_loads(self._name)}"
                 )
         for other_name, (_, other) in (
-            *self._calls_of_metrics.items(),
+            *self._calls_that_create_the_metrics.items(),
             (name, (method_name, arguments)),
         ):
             if name in (other.get("weighted_sum_of") or {}):
@@ -285,9 +301,9 @@ class GeoGraphByZones:
                 )
         # The geograph checks the arguments. It does so before it changes a metric
         getattr(self._get_or_build_geograph(), method_name)(name, **arguments)
-        self._calls_of_metrics.pop(name, None)
+        self._calls_that_create_the_metrics.pop(name, None)
         # A copy: the caller may change a dictionary before the next geograph
-        self._calls_of_metrics[name] = (
+        self._calls_that_create_the_metrics[name] = (
             method_name,
             {**deepcopy(arguments), "lazy": True},
         )
@@ -431,7 +447,7 @@ class GeoGraphByZones:
             for name, (
                 method_name,
                 arguments,
-            ) in self._calls_of_metrics.items():
+            ) in self._calls_that_create_the_metrics.items():
                 getattr(geograph, method_name)(name, **arguments)
             # A route that needs a zone replaces the geograph. The build of the default
             # reduction takes more time than the few searches before that
