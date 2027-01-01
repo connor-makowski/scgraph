@@ -358,8 +358,8 @@ HOURS = {
 
 @pytest.fixture
 def load_by_zones(tmp_path):
-    """A function that loads the network with `load_zones_when_needed`. Each route then loads the
-    zones that it needs, and keeps them in the cache of the test."""
+    """A function that loads the network with `load_zones_when_needed`. Each route then
+    loads the zones that it needs, and keeps them in the cache of the test."""
 
     def load_by_zones(**arguments):
         return GeoGraph.load_geograph(
@@ -445,8 +445,8 @@ def test_a_network_by_zones_gives_the_sources_to_cite(server, load_by_zones):
 
 
 def _write_zones_of_two_ways(folder, access_of_direct_road=1):
-    """Return the bytes of the zones file of a small network. Two towns, the nodes 0 and 2, are
-    joined by three ways:
+    """Return the bytes of the zones file of a small network. Two towns, the nodes 0 and 2,
+    are joined by three ways:
 
     | Way | Length | Open to |
     |---|---|---|
@@ -463,8 +463,7 @@ def _write_zones_of_two_ways(folder, access_of_direct_road=1):
     - the nodes 4 to 7, on railways.
 
     The edge 0 -> 4 has the shape of the edge 4 -> 0, read backwards. This edge is in
-    another
-    zone."""
+    another zone."""
     points = [(0, 0), (0, 1), (0, 1), (1, 0.5)]
     points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8)]
     # The travel profiles that may take an edge: 1 for a car, 2 for a bike, 1 + 2 for both

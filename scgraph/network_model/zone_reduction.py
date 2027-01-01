@@ -194,8 +194,7 @@ def build_reduced_graph(
         edges_by_origin.append(edges_of_node)
         edge_ids_to_other_zones.append(edge_ids_of_node_to_other_zones)
     # 2. Reduce the edges inside the zone. Then write, for each kept node, its edges inside
-    #    the
-    # zone, and its edges to other zones as the network has them
+    # the zone, and its edges to other zones as the network has them
     reduced_graph = {
         name: array(typecode)
         for name, (typecode, _) in ARRAYS_OF_REDUCED_GRAPH.items()
@@ -233,8 +232,8 @@ def build_reduced_graph(
 
 
 def _reduce_edges(edges_by_origin, has_edge_to_other_zone):
-    """Run the steps 1 to 3 of the module docstring on the edges inside a zone. Return the kept
-    nodes, as `(index of the node, {index of the destination: length})`.
+    """Run the steps 1 to 3 of the module docstring on the edges inside a zone. Return the
+    kept nodes, as `(index of the node, {index of the destination: length})`.
 
     `edges_by_origin` gives the edges of each node in the same form. The function changes
     it. `has_edge_to_other_zone` is 1 for each node with an edge to or from another zone, by

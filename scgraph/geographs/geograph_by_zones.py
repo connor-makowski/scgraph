@@ -415,8 +415,8 @@ class GeoGraphByZones:
         return route
 
     def _load_zones(self, zone_ids: set[int]) -> None:
-        """Load zones, and keep those that are loaded already. When a download fails, nothing
-        changes."""
+        """Load zones, and keep those that are loaded already. When a download fails,
+        nothing changes."""
         if zone_ids <= self._loaded_zone_ids:
             return
         self._zones.fetch(sorted(zone_ids - self._loaded_zone_ids))
@@ -528,10 +528,9 @@ class GeoGraphByZones:
             ]
 
     def _measure_km_to_closest_node(self, point, node_modes, travel_profile):
-        """Return the distance from a point to its closest node in the loaded zones, or infinity
-        when they have no node that the point can snap to. An unknown travel profile raises
-        a
-        ValueError."""
+        """Return the distance from a point to its closest node in the loaded zones, or
+        infinity when they have no node that the point can snap to. An unknown travel
+        profile raises a ValueError."""
         geograph = self._get_or_build_geograph()
         # This call raises the error of an unknown travel profile. It is before the `try`,
         # which would hide the error
@@ -545,9 +544,9 @@ class GeoGraphByZones:
         return haversine(point, geograph.nodes[node_id])
 
     def _add_weights_of_contracted_edges(self, name, arguments):
-        """Return the arguments of `create_metric`, with one more weight per km for each node
-        mode: the weight of its contracted edges. It is the smallest weight per km of the
-        classes of edges that they stand for.
+        """Return the arguments of `create_metric`, with one more weight per km for each
+        node mode: the weight of its contracted edges. It is the smallest weight per km of
+        the classes of edges that they stand for.
 
         Example: the zones of roads have motorways and streets. The user calls
         `create_metric("hours", weight_per_km=0.05, class_weight_per_km={"motorway":
@@ -613,8 +612,8 @@ class GeoGraphByZones:
 
 
 def describe_other_loads(name: str) -> str:
-    """Return the end of an error message: the two other ways to load the network `name`. They
-    return a `GeoGraph`, which has all the methods."""
+    """Return the end of an error message: the two other ways to load the network `name`.
+    They return a `GeoGraph`, which has all the methods."""
     return (
         f"Load an area with load_geograph({name!r}, bbox=...), or the whole network "
         f"with load_geograph({name!r})"

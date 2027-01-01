@@ -1,5 +1,5 @@
-"""Write and read a zones file: the file of a network, cut into small areas called "zones". A
-user who needs one city, or one route, then downloads a few zones, and not the whole
+"""Write and read a zones file: the file of a network, cut into small areas called "zones".
+A user who needs one city, or one route, then downloads a few zones, and not the whole
 network.
 
 WHAT IT ANSWERS
@@ -398,14 +398,13 @@ def list_first_node_ids(zones: list[dict]) -> list[int]:
     """Return the id of the first node of each zone, then the count of the nodes of the
     network. So the nodes of the zone 1 are between the values 1 and 2 of the list. Example,
     for the network of the module docstring: [0, 4, 8, 12, 13]. `zones` is the key `zones`
-    of the
-    index."""
+    of the index."""
     return list(accumulate((zone["node_count"] for zone in zones), initial=0))
 
 
 def _list_arrays_of_block(index, block_name):
-    """Return the rows of `index["arrays"]` that describe the arrays of a block, in the order
-    of the arrays in this block."""
+    """Return the rows of `index["arrays"]` that describe the arrays of a block, in the
+    order of the arrays in this block."""
     return [row for row in index["arrays"] if row["block"] == block_name]
 
 
@@ -417,8 +416,8 @@ def _count_values_of_array(row, zone):
 
 
 def read_index_length(preamble: bytes) -> int:
-    """Return the length of the index of a zones file, in bytes. A reader downloads the first
-    bytes of the file, then knows how many bytes to ask for the index.
+    """Return the length of the index of a zones file, in bytes. A reader downloads the
+    first bytes of the file, then knows how many bytes to ask for the index.
 
     Args:
         preamble: The first `PREAMBLE_BYTES` bytes of the file.
@@ -507,8 +506,8 @@ def find_zones_of_area(
 
 
 def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
-    """Return the ids of the zones that can hold a node inside a bbox, of every node mode. The
-    module docstring explains this search (*How the zones of an area are found*).
+    """Return the ids of the zones that can hold a node inside a bbox, of every node mode.
+    The module docstring explains this search (*How the zones of an area are found*).
 
     Args:
         index: The index of a zones file.

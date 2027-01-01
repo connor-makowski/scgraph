@@ -160,8 +160,7 @@ def join_zones(
         ),
     ):
         # 2. The new ids of the edges and of the shape points. The zones before this one
-        #    have
-        # already `len(is_edge_kept)` edges, so the edges of this zone start there
+        # have already `len(is_edge_kept)` edges, so the edges of this zone start there
         arrays["node_first_edge_ids"] = _move_ids(
             arrays["node_first_edge_ids"], len(is_edge_kept)
         )

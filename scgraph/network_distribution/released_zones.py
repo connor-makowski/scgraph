@@ -16,9 +16,9 @@ it:
 
 HOW THE CACHE KEEPS THE ZONES
 
-Each block is one file in the cache, so a later call downloads only the blocks that are missing. Example: after a load of Paris in the network release
-`networks-2026.11.20`, which needs the zones 12 and 13, the folder
-`releases/networks-2026.11.20/europe.zones/` holds:
+Each block is one file in the cache, so a later call downloads only the blocks that are
+missing. Example: after a load of Paris in the network release `networks-2026.11.20`, which
+needs the zones 12 and 13, the folder `releases/networks-2026.11.20/europe.zones/` holds:
 
 | File | Content |
 |---|---|
