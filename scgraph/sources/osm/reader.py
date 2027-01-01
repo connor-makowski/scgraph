@@ -323,15 +323,14 @@ def copy_ways_with_their_nodes(
     The memory follows the largest id of a node: about 4 GB, whatever the count of the ways.
 
     Some ferries land on a quay that none of these ways joins to the town. So the copy also
-    holds the ways of `select_ways_to_ferries` that lead from a ferry to the others
-    (`_find_ways_to_ferries`). Example: only service ways join the quay of Devonport, in
-    Tasmania, to the town. The copy has no other service way, because the world has too many
-    of them.
+    holds the ways of `select_ways_to_ferries` that `_find_ways_to_ferries` reaches from a
+    ferry. Example: only service ways join the quay of Devonport, in Tasmania, to the town.
+    The copy omits the other service ways, because the world has too many of them.
 
     Args:
         source: The path of a sorted OSM file, or a source object, as `locate_ways` takes.
         filename: The path of the copy, which ends with `.osm.pbf`. The function writes the
-            ways in a file beside it first, because the nodes come before them.
+            ways in two files beside it first, because the nodes come before them.
         selects: The way filters of the roads and of the railways. A way stays when one of
             them keeps it.
         select_ferries: The way filter of the ferries, which all stay.
@@ -355,8 +354,7 @@ def copy_ways_with_their_nodes(
             ):
                 is_ferry = select_ferries(way.tags) is not None
                 if is_ferry:
-                    for node_id in _get_end_ids(way):
-                        reached.add_node(node_id)
+                    reached.add_references(way)
                 if is_ferry or any(
                     select(way.tags) is not None for select in selects
                 ):
@@ -373,9 +371,12 @@ def copy_ways_with_their_nodes(
                 osmium.filter.TagFilter(("type", "restriction")),
                 writer,
             )
-    for way_id, node_ids in _find_ways_to_ferries(
-        osmium, ways_file, other_ways_file, copied, reached
-    ).items():
+    with log_step(logger, "find the ways to the ferries", {}) as counts:
+        ways_to_ferries = _find_ways_to_ferries(
+            osmium, ways_file, other_ways_file, copied, reached
+        )
+        counts["ways"] = len(ways_to_ferries)
+    for way_id, node_ids in ways_to_ferries.items():
         copied.add_way(way_id)
         for node_id in node_ids:
             copied.add_node(node_id)
@@ -397,22 +398,17 @@ def copy_ways_with_their_nodes(
     os.remove(other_ways_file)
 
 
-def _get_end_ids(way):
-    """Return the ids of the first and of the last node of a way."""
-    return way.nodes[0].ref, way.nodes[-1].ref
-
-
 def _find_ways_to_ferries(osmium, ways_file, other_ways_file, copied, reached):
-    """Return the ways of `other_ways_file` that lead from a ferry to a copied way, as
-    `{way id: node ids}`.
+    """Return the ways of `other_ways_file` that one reaches from a ferry without crossing a
+    copied way, as `{way id: node ids}`.
 
-    The search starts at the nodes of `reached`, which holds the ends of each ferry. It follows
-    the ways of `other_ways_file` from one shared node to the next, and stops at each node of a
-    copied way. So it follows the ways of OpenStreetMap only, and never joins a quay to a road
-    across the water.
+    The search starts at the nodes of `reached`, which holds the nodes of each ferry: one way
+    of OpenStreetMap can pass through several ports. It follows the ways of `other_ways_file`
+    from one shared node to the next, and stops at each node of a copied way. So it follows
+    the ways of OpenStreetMap only, and never joins a quay to a road across the water.
 
     A boarding bridge is often a street in OpenStreetMap, so the copy holds it. The search
-    also starts at the ends of the copied ways that touch a ferry, and so passes this bridge.
+    also starts at the nodes of the copied ways that touch a ferry, and so passes this bridge.
 
     Example: a ferry ends at node 1. The street 1-2 is the boarding bridge. The service ways
     2-3 and 3-4 join it to the street 4-5. The search starts at the nodes 1 and 2, and finds
@@ -422,15 +418,15 @@ def _find_ways_to_ferries(osmium, ways_file, other_ways_file, copied, reached):
     copied_way_ids, copied_node_ids = copied.way_ids(), copied.node_ids()
     # A list first: a filter sees at once each node that `reached` gets, and would then follow
     # the streets one after the other
-    bridge_end_ids = [
-        node_id
+    bridge_node_ids = [
+        node.ref
         for way in osmium.FileProcessor(ways_file, way_kind).with_filter(
             reached.contains_filter()
         )
         if copied_way_ids.get(way.id)
-        for node_id in _get_end_ids(way)
+        for node in way.nodes
     ]
-    for node_id in bridge_end_ids:
+    for node_id in bridge_node_ids:
         reached.add_node(node_id)
     found, is_done = {}, False
     while not is_done:

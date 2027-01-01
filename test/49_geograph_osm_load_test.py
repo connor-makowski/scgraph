@@ -1896,12 +1896,17 @@ def test_the_copy_of_some_ways_holds_no_other_way_and_no_other_node(
 def test_the_copy_of_some_ways_holds_the_service_ways_from_a_ferry_to_a_road(
     tmp_path,
 ):
-    # The ferry lands at node 2, on a boarding bridge. Two service ways join the bridge to
-    # the road 5-6 of the town
-    nodes = {node_id: (0.0, node_id / 1000) for node_id in range(1, 9)}
-    ferry, bridge, road = (10, [1, 2]), (11, [2, 3]), (12, [5, 6])
-    ways_to_the_ferry = [(21, [3, 4]), (20, [4, 5])]
-    service_ways_of_the_town = [(22, [5, 7]), (23, [6, 8])]
+    # The ferry 1-2-3 calls at the quay 2. It lands at node 3 on a boarding bridge, and the
+    # service ways leave this bridge at node 4. The road of the town is 6-7
+    nodes = {node_id: (0.0, node_id / 1000) for node_id in range(1, 11)}
+    ferry, bridge, road = (10, [1, 2, 3]), (11, [3, 4, 5]), (12, [6, 7])
+    ways_to_the_ferry = [
+        (21, [4, 8, 9]),
+        (20, [8, 6]),
+        (23, [2, 7]),
+        (24, [1, 6]),
+    ]
+    service_ways_of_the_town = [(22, [6, 10])]
     tags_of_ways = [
         ([ferry], {"route": "ferry"}),
         ([bridge, road], {"highway": "primary"}),
@@ -1922,8 +1927,8 @@ def test_the_copy_of_some_ways_holds_the_service_ways_from_a_ferry_to_a_road(
 
     way_ids = [way.id for way in osmium.FileProcessor(copy, osmium.osm.WAY)]
     node_ids = [node.id for node in osmium.FileProcessor(copy, osmium.osm.NODE)]
-    assert way_ids == [10, 11, 12, 20, 21]
-    assert node_ids == [1, 2, 3, 4, 5, 6]
+    assert way_ids == [10, 11, 12, 20, 21, 23, 24]
+    assert node_ids == [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 
 # Each case writes a file of the mirror: a new ETag makes the PBF a new file,

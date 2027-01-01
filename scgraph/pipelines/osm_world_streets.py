@@ -1,5 +1,5 @@
-"""Every street of the world for a car, a truck or a bike: `osm_world_multimodal`, with the
-streets, and built box by box.
+"""Roads, streets, railways, sea lanes and flights of the world, joined at ports, airports and
+rail terminals. It is `world_multimodal` with the streets for a car, a truck and a bike.
 
 - Sources, node modes, hubs, connectors, speed limits, elevations, missing flights and limits
   of use are as in `osm_world_multimodal`. A road is also cut every 10 km, and the network
@@ -10,28 +10,27 @@ streets, and built box by box.
 - Service ways and tracks (`service`, `track`) are left out, except the ways to the ferries. An
   address on a private drive or in a car park joins the closest street: the last metres of a
   delivery are the straight line that a query adds between a point and its node.
-- Ways to the ferries. Some ferries land on a quay that only service ways join to the town.
-  The network keeps the service ways that lead from a ferry to the first street. Example: the
-  ferry from Geelong lands in Devonport on such a quay. Without these ways, Tasmania has no
-  route to the rest of Australia.
-- A quay stays cut from the town when this first street is itself cut from the others. In the
-  areas around 4,337 quays, service ways could join 187 quays for a car or a truck, and the
-  network joins 133 of them.
-- Paths. A bike takes a path (`path`) only when a tag such as `bicycle=yes` opens it. The
-  bike rules of the other networks also open a path without such a tag. This network leaves
-  out these paths: 62 % of their km in Luxembourg and 59 % in Saarland.
-- `scgraph.pipelines.region_files` says what differs from one build. Near the border of a box,
-  a port, an airport or a rail terminal can join another road or railway, and a dead end that
-  crosses the border can disappear. In two windows of Europe, 67 hubs of 67 had the
-  connectors of one build, and 23 of them were within 20 km of the border of a box. On two
-  regions cut like a checkerboard, 68 of 1,280 trips to a rail terminal differed, by 38.6 km
-  at most.
+- Ways to the ferries. Some ferries land on a quay that only service ways join to the town. So
+  the network keeps the service ways around a ferry, up to the first streets. Their class is
+  `service`. Example: the ferry from Geelong lands in Devonport on such a quay. Without these
+  ways, Tasmania has no route to the rest of Australia.
+- Some quays have no route to their town. The search of the service ways stops at the first
+  street, and this street can be cut from the other streets.
+- Paths. A bike takes a path (`path`) only when a tag such as `bicycle=yes` opens it. By
+  default, the travel profile `bike` of scgraph also takes a path without such a tag. This
+  network leaves it out, because most paths have no tag that says whether a bike may take
+  them.
+- `scgraph.pipelines.region_files` says what differs from a build of the whole network at
+  once. Near the border of a box, a port, an airport or a rail terminal can join another road
+  or railway, and a dead end that crosses the border can disappear. In two windows of Europe,
+  67 hubs of 67 had the connectors of such a build, and 23 of them were within 20 km of the
+  border of a box.
 
 HOW IT IS BUILT
 
 The whole network does not fit in the memory of one machine of GitHub. So each command below
 is one job, and `GeoGraph.build_geograph` does not build this network. The jobs use the same
-folder:
+folder. They need `pip install "scgraph[osm]"`, and `build-region` also needs osmium-tool:
 
     python -m scgraph.pipelines.osm_world_streets copy-ways FOLDER
     python -m scgraph.pipelines.osm_world_streets build-region FOLDER 18
@@ -44,6 +43,9 @@ folder:
    `steps/regions_of_world_streets.csv`. They cover the world, each holds about the same count
    of road nodes, and their sides cross few roads.
 3. `merge` writes `FOLDER/world_streets.scgraph`.
+
+On a machine of GitHub, one box takes up to 2 hours and 5 GB of memory. The merge takes about
+30 minutes, 7 GB of memory and 52 GB of disk.
 
 With `--regions 18,19,20`, the last two commands build the network of these boxes only.
 """
