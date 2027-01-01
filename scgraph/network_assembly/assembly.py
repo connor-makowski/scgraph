@@ -32,12 +32,13 @@ HOW A RUN GOES
 1. `build_graph_from_pieces` makes one edge from a one-way piece and two edges from a
    two-way piece. An edge has the class of its piece. `build_csr_from_edges` stores the
    edges by origin. It drops an edge from a node to itself. Of several edges between the
-   same two nodes, it keeps the shortest. In a graph with classes or with the travel
-   profile access of each edge (`edge_travel_profile_access`), the shortest edge of
-   each other pair (class, access) is a "parallel edge". `build_graph_from_pieces`
+   same two nodes, it keeps the shortest. The class, the travel profile access
+   (`edge_travel_profile_access`) and the speed limit of an edge make its "kind". The
+   shortest edge of each other kind is a "parallel edge": a longer road can be the
+   fastest one. `build_graph_from_pieces`
    splits the piece of each parallel edge in two halves, with a new node between them
    (*How a piece is split*). It then stores the edges again. So one edge at most goes
-   from a node to another, and the shortest edge of each pair (class, access) stays
+   from a node to another, and the shortest edge of each kind stays
    in the graph. A caller that
    applies turn restrictions then calls `forbid_turns`, before stage 2. This function
    gives some junctions several nodes. `scgraph.network_model.turn_restrictions` gives the reason.
@@ -183,6 +184,7 @@ def build_csr_from_edges_python(
     weights: Sequence[int | float],
     edge_class_ids: Sequence[int] | None = None,
     edge_travel_profile_access: Sequence[int] | None = None,
+    edge_speed_limits_in_hundredths_of_kmh: Sequence[int] | None = None,
 ) -> tuple[array, array, array, array, array, array]:
     """Store edges by origin, in CSR arrays.
 
@@ -194,6 +196,8 @@ def build_csr_from_edges_python(
             without classes.
         edge_travel_profile_access: The travel profile access of each edge (uint8),
             or None for edges without access.
+        edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge
+            (uint16), or None for edges without speed limits.
 
     Returns:
         `(external_node_ids, node_first_edge_ids, edge_destination_node_ids, weights, kept, parallel_edges)`.
@@ -206,18 +210,23 @@ def build_csr_from_edges_python(
         Of several edges between the same two nodes, the function keeps the shortest,
         and the first of the input when two are as short. `parallel_edges` (int32)
         lists the input indices of the parallel edges, in rising order. A parallel edge
-        is the shortest edge of its pair (class, access) between its two nodes, by the
-        same rule, and it is not the kept edge. A missing array counts as one class or
-        one access for every edge. Without `edge_class_ids` and
-        `edge_travel_profile_access`, `parallel_edges` is empty.
+        is the shortest edge of its kind between its two nodes, by the same rule, and it
+        is not the kept edge. The kind is the class, the access and the speed limit. A
+        missing array counts as one value for every edge. Without these three arrays,
+        `parallel_edges` is empty.
     """
+    columns_of_kind = (
+        edge_class_ids,
+        edge_travel_profile_access,
+        edge_speed_limits_in_hundredths_of_kmh,
+    )
     if not len(origins) == len(destinations) == len(weights) or any(
         values is not None and len(values) != len(origins)
-        for values in (edge_class_ids, edge_travel_profile_access)
+        for values in columns_of_kind
     ):
         raise ValueError(
-            "expected one destination, one weight, one class and one access "
-            "for each edge"
+            "expected one destination, one weight, one class, one access and one "
+            "speed limit for each edge"
         )
     best = (
         {}
@@ -228,28 +237,24 @@ def build_csr_from_edges_python(
             and weights[i] < weights[best.setdefault(edge, i)]
         ):
             best[edge] = i
-    # (origin, destination, (class, access)) -> input index of the shortest edge
-    # so far
-    best_of_class_and_access = {}
-    classes_and_accesses = ()  # the class and the access of each edge
-    if edge_class_ids is not None or edge_travel_profile_access is not None:
-        classes_and_accesses = zip(
-            repeat(0) if edge_class_ids is None else edge_class_ids,
-            (
-                repeat(0)
-                if edge_travel_profile_access is None
-                else edge_travel_profile_access
-            ),
+    # (origin, destination, kind) -> input index of the shortest edge so far
+    best_of_kind = {}
+    kinds = ()
+    if any(values is not None for values in columns_of_kind):
+        kinds = zip(
+            *(
+                repeat(0) if values is None else values
+                for values in columns_of_kind
+            )
         )
-    for i, edge in enumerate(zip(origins, destinations, classes_and_accesses)):
+    for i, edge in enumerate(zip(origins, destinations, kinds)):
         if (
             edge[0] != edge[1]
-            and weights[i]
-            < weights[best_of_class_and_access.setdefault(edge, i)]
+            and weights[i] < weights[best_of_kind.setdefault(edge, i)]
         ):
-            best_of_class_and_access[edge] = i
+            best_of_kind[edge] = i
     parallel_edges = sorted(
-        i for edge, i in best_of_class_and_access.items() if best[edge[:2]] != i
+        i for edge, i in best_of_kind.items() if best[edge[:2]] != i
     )
     external_node_ids = array("q", sorted({id for edge in best for id in edge}))
     position = {id: u for u, id in enumerate(external_node_ids)}
@@ -537,10 +542,11 @@ def _list_edges(pieces, skipped=frozenset()):
     in its direction. A piece of `skipped` gives no edge.
 
     Returns:
-        Seven arrays, with one value for each edge: the index of its piece, 1 if it
+        Eight arrays, with one value for each edge: the index of its piece, 1 if it
         goes against its piece and 0 otherwise, the id of its origin, the id of its
-        destination, its length in km, the id of its class, and its travel profile
-        access. The last two are None when the pieces have no class, or no access.
+        destination, its length in km, the id of its class, its travel profile access,
+        and its speed limit. Each of the last three is None when the pieces do not have
+        it.
     """
     piece, back = array("i"), array("b")
     for i, direction in enumerate(pieces.directions):
@@ -557,6 +563,12 @@ def _list_edges(pieces, skipped=frozenset()):
         access = array(
             "B", (access_of_pieces[2 * i + b] for i, b in zip(piece, back))
         )
+    speed_limits, speed_limits_of_pieces = None, pieces.speed_limits
+    if len(speed_limits_of_pieces):
+        speed_limits = array(
+            "H",
+            (speed_limits_of_pieces[2 * i + b] for i, b in zip(piece, back)),
+        )
     return [
         piece,
         back,
@@ -565,6 +577,7 @@ def _list_edges(pieces, skipped=frozenset()):
         array("d", (pieces.km[i] for i in piece)),
         class_ids,
         access,
+        speed_limits,
     ]
 
 
@@ -663,9 +676,9 @@ def build_graph_from_pieces(
     """Build a graph from the pieces of ways.
 
     A two-way piece gives two edges, and a one-way piece gives one edge in its
-    direction. Of several edges between the same two nodes, the shortest is kept. In a
-    graph with classes, the piece of the shortest edge of each other class is split in
-    two halves, with a new node between them. The module docstring gives the rule
+    direction. Of several edges between the same two nodes, the shortest is kept. The
+    piece of the shortest edge of each other kind (class, access, speed limit) is split
+    in two halves, with a new node between them. The module docstring gives the rule
     (*How a run goes*, stage 1, and *How a piece is split*).
 
     Args:
@@ -715,9 +728,8 @@ def build_graph_from_pieces(
     first_edge_of_halves = len(piece)
     if split_pieces:
         # The edges are stored again, with the halves in place of the split pieces.
-        # This run gets no classes and no access, so it splits nothing more. With
-        # them, the second shortest edge of the class and the access of a split
-        # piece would be parallel.
+        # This run gets no kinds, so it splits nothing more. With them, the second
+        # shortest edge of the kind of a split piece would be parallel.
         piece = back = columns = None  # freed before the edges are listed again
         piece, back, *columns = _list_edges(pieces, set(split_pieces))
         first_edge_of_halves = len(piece)
@@ -735,7 +747,6 @@ def build_graph_from_pieces(
     node_points = array("i", bytes(8 * len(external_node_ids)))
     points, edge_first_shape_point_ids = array("i"), array("i", [0])
     edge_way_ids, edge_is_bridge_or_tunnel = array("q"), array("B")
-    edge_speed_limits = array("H")
     metric_count = len(pieces.metrics)
     metric_weights = [array("d") for _ in pieces.metrics]
     for u in range(len(external_node_ids)):
@@ -751,8 +762,6 @@ def build_graph_from_pieces(
             if len(pieces.is_bridge_or_tunnel):
                 flag = source_pieces.is_bridge_or_tunnel[i]
                 edge_is_bridge_or_tunnel.append(flag)
-            if len(pieces.speed_limits):
-                edge_speed_limits.append(source_pieces.speed_limits[2 * i + b])
             e = source_pieces.ends[4 * i : 4 * i + 4]
             # e holds the points of the two ends of the piece, in the order of the
             # piece. For an edge that goes against the piece, the ends swap.
@@ -784,12 +793,14 @@ def build_graph_from_pieces(
         graph["edge_travel_profile_access"] = array(
             "B", (columns[4][i] for i in kept)
         )
+    if columns[5] is not None:
+        graph["edge_speed_limits_in_hundredths_of_kmh"] = array(
+            "H", (columns[5][i] for i in kept)
+        )
     if edge_way_ids:
         graph["edge_way_ids"] = edge_way_ids
     if edge_is_bridge_or_tunnel:
         graph["edge_is_bridge_or_tunnel"] = edge_is_bridge_or_tunnel
-    if edge_speed_limits:
-        graph["edge_speed_limits_in_hundredths_of_kmh"] = edge_speed_limits
     for name, weights_of_metric in zip(pieces.metrics, metric_weights):
         graph[f"metric_{name}"] = weights_of_metric
     return graph
