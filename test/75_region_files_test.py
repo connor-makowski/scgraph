@@ -40,6 +40,8 @@ _NODES = {
     # A ferry from the west to the east, and one from the west to the island
     61: (0.1, -20.1), 62: (-20, 0.3), 63: (0.1, 20.1),
     71: (9.1, -20.1), 72: (30, 50), 73: (9.1, 120.1),
+    # A road that nothing joins to the others
+    81: (20, 15), 82: (20, 20),
 }  # fmt: skip
 _CYCLEWAY = {"highway": "cycleway", "foot": "yes"}
 _FERRY = {"route": "ferry", "motor_vehicle": "yes"}
@@ -58,6 +60,7 @@ _WAYS = [
     ([51, 52, 53, 51], {"highway": "primary"}),
     ([61, 62, 63], _FERRY),
     ([71, 72, 73], _FERRY),
+    ([81, 82], {"highway": "primary"}),
 ]
 _NO_LEFT_TURN = """<relation id="1" version="1">
 <member type="way" ref="1" role="from"/><member type="node" ref="3" role="via"/>
@@ -159,9 +162,9 @@ def region_files(folder):
     return [folder / region for region in _REGIONS]
 
 
-def _merge(folder, region_files, name="merged.scgraph"):
+def _merge(folder, region_files, name="merged.scgraph", *options):
     files, _ = _list_build_arguments(folder)
-    merge_region_files(region_files, files, folder / name, _METADATA)
+    merge_region_files(region_files, files, folder / name, _METADATA, *options)
     return folder / name
 
 
@@ -277,6 +280,14 @@ def test_a_merge_refuses_regions_cut_with_different_polygons(
 
     with pytest.raises(ValueError, match="same sha256_of_polygons"):
         _merge(folder, [region_files[0], other, region_files[2]])
+
+
+def test_a_merge_keeps_the_components_of_min_node_count_of_component(
+    folder, region_files
+):
+    merged = _merge(folder, region_files, "components.scgraph", 2)
+
+    assert (0.02, 0.015) in GeoGraph.load_from_scgraph(merged).nodes
 
 
 def test_a_merge_names_a_file_that_is_not_a_region_file(
