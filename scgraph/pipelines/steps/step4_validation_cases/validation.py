@@ -142,6 +142,17 @@ def _find_closest_node(network, point, node_mode=None) -> tuple:
     )
 
 
+def _find_km_to_road(network, case, point) -> float:
+    """Return the distance in km from `point` to the closest road that is open to the
+    travel profile of `case`. The route of the case starts or ends at this road."""
+    node_id = network.get_closest_node_id(
+        point,
+        node_modes=_list_snap_to_node_modes(network, case),
+        travel_profile=case.get("travel_profile"),
+    )
+    return haversine(point, network.nodes[node_id])
+
+
 def _find_road_component_of_each_hub(
     network, travel_profile: str | None
 ) -> dict[int, tuple[int, int, int]]:
@@ -260,7 +271,7 @@ def _check_crossing(network, case) -> str | None:
     # road on an island would still pass: the route would start from the closest
     # road, on the other side of the water.
     for end in ("origin", "destination"):
-        km, _ = _find_closest_node(network, case[end])
+        km = _find_km_to_road(network, case, case[end])
         if km > 5.0:
             return f"the {end} is {km:.1f} km from a road"
     if (
@@ -274,7 +285,7 @@ def _check_coverage(network, case) -> str | None:
     # The origin is a large city. The destination is the main city of the same
     # landmass. A route between them shows that the city is on the main road
     # network, and not on a separate piece of it.
-    km, _ = _find_closest_node(network, case["origin"])
+    km = _find_km_to_road(network, case, case["origin"])
     if km > 5.0:
         return f"the closest road is {km:.1f} km away"
     # The tree of the main city is kept between the cities of one landmass
@@ -793,12 +804,13 @@ def validate_network(
     A component of roads is a part of the roads where a trip can go from any place to any
     other place and come back. A hub passes the rule of `every_hub` when its component has
     two road nodes or more, and is larger than each other component that roads join to it,
-    even in one direction. A small island passes, because no road joins it to another
-    component. A hub whose connectors are all closed to the travel profile fails. An
-    example is a port that only motorways reach, for a bike. A case of this kind has no
-    `origin` and no `reference`: a field that the rule does not read raises an error. In a
-    case of another kind, a field that no built-in case has, such as a misspelt field,
-    gives a warning.
+    even in one direction. A hub on a small island passes, because no road joins the
+    island to another component. For the same reason, the rule does not find a hub on a
+    piece of roads that a missing road cuts from the rest. A hub whose connectors are all
+    closed to the travel profile fails. An example is a port that only motorways reach,
+    for a bike. A case of this kind has no `origin` and no `reference`: a field that the
+    rule does not read raises an error. In a case of another kind, a field that no
+    built-in case has, such as a misspelt field, gives a warning.
 
     The points of a case snap to the nodes of the node modes of its kind. A road
     distance uses road nodes, and a hub uses any node. The default snapping rule
