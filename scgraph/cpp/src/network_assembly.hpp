@@ -2,12 +2,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 #include "coordinates.hpp"
+#include "tasks_on_threads.hpp"
 
 // Functions that assemble a network file from raw edges, for a network too large for
 // Python (the roads of the planet). Read the header of
@@ -59,8 +61,8 @@ public:
         for (size_t b = 1; b < start_.size(); ++b) start_[b] += start_[b - 1];
     }
     // f(a, position of keys[a]) for each key, fetching ahead the table entry then the ids
-    template <class F>
-    void find_each(const int64_t* keys, int64_t count, F&& f) const {
+    template <class Id, class F>
+    void find_each(const Id* keys, int64_t count, F&& f) const {
         for (int64_t a = 0; a < count; ++a) {
             if (a + 2 * AHEAD < count) ASSEMBLY_PREFETCH(entry(keys[a + 2 * AHEAD]));
             if (a + AHEAD < count && entry(keys[a + AHEAD])) ASSEMBLY_PREFETCH(&ids_[*entry(keys[a + AHEAD])]);
@@ -85,6 +87,53 @@ private:
         return &start_[bucket(id) >> shift_];
     }
 };
+
+// The index in `ids` of each searched id, or -1. The contract is the docstring of
+// scgraph.network_assembly.id_renumbering.find_indexes_of_ids
+inline std::vector<int32_t> find_indexes_of_ids(std::span<const int32_t> ids, std::span<const int32_t> searched_ids) {
+    // Sort the ids with their indexes: the id is in the high 32 bits, its index in the low ones
+    std::vector<int64_t> sorted(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) sorted[i] = (int64_t{ids[i]} << 32) | static_cast<int64_t>(i);
+    std::sort(sorted.begin(), sorted.end());
+    std::vector<int32_t> index_of_each_id(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) {
+        index_of_each_id[i] = static_cast<int32_t>(sorted[i] & 0xffffffff);
+        sorted[i] >>= 32;
+    }
+    std::vector<int32_t> indexes(searched_ids.size());
+    // Each task finds one block of the searched ids, and writes only the indexes of this block
+    constexpr int64_t BLOCK = 1 << 18;
+    const int64_t searched_count = static_cast<int64_t>(searched_ids.size());
+    const int64_t block_count = (searched_count + BLOCK - 1) / BLOCK;
+    const IdIndex index(sorted);
+    run_tasks_on_threads(block_count, count_threads_for_tasks(block_count), [&](int64_t block, int) {
+        const int64_t first = block * BLOCK;
+        index.find_each(searched_ids.data() + first, std::min(BLOCK, searched_count - first), [&](int64_t a, int64_t position) {
+            indexes[first + a] = position < 0 ? -1 : index_of_each_id[position];
+        });
+    });
+    return indexes;
+}
+
+// The first ids of several parts of a network, as ids of the network that joins them. The
+// contract is the docstring of scgraph.network_assembly.id_renumbering.join_first_ids
+inline std::vector<int32_t> join_first_ids(const std::vector<std::span<const int32_t>>& first_ids_of_parts,
+                                           const std::vector<int64_t>& counts_of_parts) {
+    if (first_ids_of_parts.size() != counts_of_parts.size()) throw std::invalid_argument("expected one count for each part");
+    size_t size = 1;
+    for (const auto& first_ids : first_ids_of_parts) size += first_ids.size();
+    std::vector<int32_t> joined;
+    joined.reserve(size);
+    int64_t new_first_id = 0;
+    for (size_t part = 0; part < first_ids_of_parts.size(); ++part) {
+        for (int32_t first_id : first_ids_of_parts[part])
+            joined.push_back(static_cast<int32_t>(new_first_id + first_id - first_ids_of_parts[part][0]));
+        new_first_id += counts_of_parts[part];
+        if (new_first_id > INT32_MAX) throw std::invalid_argument("at most 2**31 - 1 ids");
+    }
+    joined.push_back(static_cast<int32_t>(new_first_id));
+    return joined;
+}
 
 struct EdgeTable {
     std::vector<int64_t> external_node_ids;

@@ -89,7 +89,7 @@ is the weighted sum `{"hours": 30, "length": 0.5}`:
 from array import array
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from itertools import compress
+from itertools import compress, count
 from math import inf, isfinite, nan
 import numbers
 from operator import truediv
@@ -800,21 +800,16 @@ def _split_lengths_into_km_and_hours(
         )
         for limit in set(limits) - {0}
     }
-    # An edge that the user closed has an infinite length. Each array takes 0.0 or the
-    # value of the edge with `if`, and not with a product: infinity times zero is not a
-    # number, and the weight of the closed edge would be wrong
-    return (
-        array(
-            "d", [0.0 if limit else km for km, limit in zip(lengths_km, limits)]
-        ),
-        array(
-            "d",
-            [
-                km * hours_per_km_at_limit[limit] if limit else 0.0
-                for km, limit in zip(lengths_km, limits)
-            ],
-        ),
-    )
+    km_without_limit = array("d", lengths_km)
+    hours_at_limit = array("d", bytes(8 * len(km_without_limit)))
+    # Change only the edges with a known speed limit. Many networks have few of them: a
+    # network loaded by zones has millions of contracted edges, which have none
+    for edge_id in compress(count(), limits):
+        hours_at_limit[edge_id] = (
+            km_without_limit[edge_id] * hours_per_km_at_limit[limits[edge_id]]
+        )
+        km_without_limit[edge_id] = 0.0
+    return km_without_limit, hours_at_limit
 
 
 def resolve_weighted_sum_off_graph_weight(
