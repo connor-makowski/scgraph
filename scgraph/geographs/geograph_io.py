@@ -411,6 +411,7 @@ class GeoGraphIO:
             - Note: The filename must end with .scgraph
             - Note: The file keeps `default_snap_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
             - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
+            - Note: A file that is protected against writing raises a PermissionError. A save through a symbolic link replaces the file that the link names
             - Note: On Windows (C++ build), a file that a live GeoGraph (or its `snap_index`) was loaded from raises a PermissionError: save to another name
 
         Optional Arguments, which are keyword-only:
