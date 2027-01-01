@@ -1,8 +1,8 @@
 """A network built region by region, then merged, has the routes of one build.
 
-A network that is too large for the memory of one build is built in regions. A road that crosses
-the border of two regions is cut in its middle, at a "border node". Then the files of the regions
-are merged (`scgraph.pipelines.region_files`). These tests build a small map in both ways, and
+A network that is too large for the memory of one build is built region by region. A "border node"
+is a node that the build adds where a road crosses the border of a region. The road is cut there,
+and each region keeps one half. Then the files of the regions are merged (`scgraph.pipelines.region_files`). These tests build a small map in both ways, and
 compare the two networks.
 
 The map has three regions, one beside the other. The sea covers the longitudes from 0.03 to 0.11:

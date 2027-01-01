@@ -14,7 +14,9 @@ build*).
 
 THE EXAMPLE OF THIS DOCSTRING
 
-Two regions, `west` and `east`. A road and a ferry cross their border:
+A region is a part of the world that has its own OpenStreetMap file, such as a country
+(`scgraph.pipelines.region_files` says more). Here are two regions, `west` and `east`. A road and
+a ferry cross their border:
 
           west            |            east
 
@@ -25,14 +27,14 @@ Two regions, `west` and `east`. A road and a ferry cross their border:
         2 --------------- b7 --------------- 3        way 7: a road from 2 to 3
 
 The roads of the ways 5 and 9 are 1.1 km long. The ways 7 and 8 are 2.2 km long. OpenStreetMap
-has the nodes 1 to 4 only. Before the builds, each way that crosses the border is cut in its
-middle (`scgraph.sources.osm.region_cut`). The point of the cut is a "border node", here b7 and
-b8. Each half is 1.1 km long.
+has the nodes 1 to 4 only. A "border node" is a node that the build adds where a road crosses the
+border of a region, here b7. A ferry gets one too, here b8. The way is cut there, in its middle
+(`scgraph.sources.osm.region_cut`), so each half is 1.1 km long.
 
 WHAT IT READS
 
 The arrays of the file of each region. The arrays stay on the disk, and a read brings only the
-needed part into memory. Most nodes are in one file. They are the "inner nodes" of their
+needed values into memory. Most nodes are in one file. They are the "inner nodes" of their
 region: 1 and 2 in `west`, 3 and 4 in `east`. Two kinds of nodes can be in several files:
 
 - A border node. Each region has one half of the road, which ends at the border node. The two
@@ -70,18 +72,19 @@ to 2. The merge gives to `b7_west` the edge to 3, which it finds at the node `b7
 HOW THE DATA IS STORED
 
 A node keeps its edges beside it, and the edges of a connecting node come from several files. So
-the merge divides the network into "parts". There is one part for each region, and one more, the
-"connecting part":
+the merge divides the network into "sections". There is one section for each region, and one
+more, the "connecting section":
 
-| Part       | Its nodes              | The edges that leave them             |
+| Section    | Its nodes              | The edges that leave them             |
 |------------|------------------------|---------------------------------------|
 | `west`     | 1, 2                   | 1-2, 2-1, 1-b8_west, 2-b7_west        |
 | `east`     | 3, 4                   | 3-4, 4-3, 3-b7_east, 4-b8_east        |
 | connecting | b7, b7_east, b7_west,  | b7-2, b7-3, b7_east-2, b7_west-3,     |
 |            | b8, b8_east, b8_west   | b8-1, b8-4, b8_east-1, b8_west-4      |
 
-An edge can go to a node of another part, as 2-b7_west. So a part also has a number for each
-node where its edges go. Such a node is an "outside node": the part holds no edge that leaves it.
+An edge can go to a node of another section, as 2-b7_west. So a section also has a number for
+each node where its edges go. Such a node is an "outside node": the section holds no edge that
+leaves it.
 
 HOW A MERGE RUNS
 
@@ -98,14 +101,14 @@ HOW A MERGE RUNS
    connecting graph, one after the other in one "large graph" on the disk. The "global id" of a
    node is its id in the large graph. Example: the file of `east` comes first and has 6 nodes.
    So the first node of the file of `west` has the global id 6.
-5. For each part, keep the nodes and the edges of these components, and write the part to the
-   disk (`_write_part`).
+5. For each section, keep the nodes and the edges of these components, and write the section to
+   the disk (`_write_section`).
 6. Give each node its id in the merged network (`_find_runs`). The nodes of a network file are
-   sorted by their Hilbert key, a number that is close for two places that are close. Each part
-   is already sorted. So the merge only has to interleave the parts. A "run" is a group of nodes
-   that follow each other both in a part and in the merged network. The example has four runs:
+   sorted by their Hilbert key, a number that is close for two places that are close. Each section
+   is already sorted. So the merge only has to interleave the sections. A "run" is a row of nodes
+   that follow each other both in a section and in the merged network. The example has four runs:
 
-   | Run                  | Part       | Ids in the merged network |
+   | Run                  | Section    | Ids in the merged network |
    |----------------------|------------|---------------------------|
    | 1, 2                 | `west`     | 0, 1                      |
    | b7, b7_east, b7_west | connecting | 2, 3, 4                   |
@@ -113,12 +116,12 @@ HOW A MERGE RUNS
    | b8, b8_east, b8_west | connecting | 7, 8, 9                   |
 
 7. For each array of the file, copy the values run after run, with the new ids
-   (`_join_parts`).
+   (`_join_sections`).
 
 WHY THE RESULT IS RIGHT
 
 - No edge is lost, and no edge is there twice. Each edge leaves one node, and this node is in
-  one part.
+  one section.
 - The lengths are right. One build has the edge 2-3, of 2.2 km. The merged network has the route
   2, b7_west, 3, of 1.1 + 1.1 = 2.2 km.
 - No new route appears. From `b7_west`, a route can only go to 3, as on the road itself.
@@ -191,8 +194,8 @@ def merge_networks(
     merge._build_connecting_graph()
     merge._keep_components(travel_profile_count, min_node_count_of_component)
     for network_id in range(len(networks) + 1):
-        merge._write_part(network_id)
-    return merge._join_parts()
+        merge._write_section(network_id)
+    return merge._join_sections()
 
 
 class _Merge:
@@ -200,7 +203,7 @@ class _Merge:
 
     A network is a region, or the network of the sea lanes, which comes last. Its id is its
     index in `networks`. The code names a node by the pair `(network_id, node_id)`, because each
-    network counts its nodes from 0. The connecting part has the id of the network of the sea
+    network counts its nodes from 0. The connecting section has the id of the network of the sea
     lanes, `sea_id`.
 
     The examples in the comments below are those of the module docstring. The regions are in the
@@ -224,19 +227,19 @@ class _Merge:
         # nodes, then the inner nodes where these edges go. The list gives the
         # (network_id, node_id) of each of its nodes
         self.connecting_graph, self.network_nodes_of_connecting_graph = {}, []
-        # The graph of each part: the regions, then the connecting graph. They follow each other
-        # in the large graph. The two lists give the id of the first node and of the first edge
-        # of each graph there
+        # The graph of each section: the regions, then the connecting graph. They follow each
+        # other in the large graph. The two lists give the id of the first node and of the first
+        # edge of each graph there
         (
-            self.graph_of_each_part,
+            self.graph_of_each_section,
             self.first_global_id_of_each_graph,
             self.first_edge_id_of_each_graph,
         ) = ([], [], [0])
         # For the edges and the nodes of the large graph: the travel profile access of each
         # edge, and one byte for each node and each edge, 1 when the merged network keeps it
         self.access_of_each_edge = self.is_node_kept = self.is_edge_kept = None
-        # For each graph, the global id of each of its nodes. Then the arrays of each part
-        self.global_ids_of_each_graph, self.parts = [], []
+        # For each graph, the global id of each of its nodes. Then the arrays of each section
+        self.global_ids_of_each_graph, self.sections = [], []
 
     def _give_distinct_ids_to_added_nodes(self):
         """Change the external ids below zero, so that two regions never have the same one.
@@ -448,7 +451,7 @@ class _Merge:
 
         The nodes of this graph are the connecting nodes, then the inner nodes where their edges
         go. Example: b7, b7_east, b7_west, b8, b8_east, b8_west, then 3, 2, 4 and 1. The graph
-        has no edge that leaves an inner node: the part of its region holds these edges.
+        has no edge that leaves an inner node: the section of its region holds these edges.
         """
         # The files of all the regions have the same arrays, so the first one gives their names
         # and their types
@@ -597,19 +600,19 @@ class _Merge:
     def _keep_components(self, travel_profile_count, min_node_count):
         """Write the large graph, and choose the nodes and the edges that the merged network
         keeps (step 4)."""
-        self.graph_of_each_part = [
+        self.graph_of_each_section = [
             *self.networks[: self.sea_id],
             self.connecting_graph,
         ]
         node_counts = [
-            len(graph["node_mode_ids"]) for graph in self.graph_of_each_part
+            len(graph["node_mode_ids"]) for graph in self.graph_of_each_section
         ]
         # Example: 6 nodes in `east` and 6 in `west` give [0, 6, 12, ...]
         self.first_global_id_of_each_graph = [
             *accumulate(node_counts, initial=0)
         ]
         large_graph = {}
-        for network_id, graph in enumerate(self.graph_of_each_part):
+        for network_id, graph in enumerate(self.graph_of_each_section):
             first_global_id = self.first_global_id_of_each_graph[network_id]
             global_ids = array(
                 "i",
@@ -681,13 +684,13 @@ class _Merge:
             )
         )
 
-    # 5. The parts
+    # 5. The sections
 
-    def _write_part(self, network_id):
-        """Write the arrays of one part to the disk, with its kept nodes and edges only. Its
+    def _write_section(self, network_id):
+        """Write the arrays of one section to the disk, with its kept nodes and edges only. Its
         nodes are in the order of the merged network."""
         graph, global_ids = (
-            self.graph_of_each_part[network_id],
+            self.graph_of_each_section[network_id],
             self.global_ids_of_each_graph[network_id],
         )
         edges_in_large_graph = slice(
@@ -707,7 +710,7 @@ class _Merge:
             key=lambda node_id: hilbert_keys[node_id] << 32
             | global_ids[node_id],
         )
-        part = renumber_nodes(
+        section = renumber_nodes(
             {
                 **graph,
                 "edge_travel_profile_access": self.access_of_each_edge[
@@ -719,43 +722,45 @@ class _Merge:
         )
         # A network file stores the shape of a two-way road once. Its reverse edge has a flag
         shapes = remove_reversed_shapes(
-            part["node_first_edge_ids"],
-            part["edge_destination_node_ids"],
-            part["edge_first_shape_point_ids"],
-            part["shape_points"],
+            section["node_first_edge_ids"],
+            section["edge_destination_node_ids"],
+            section["edge_first_shape_point_ids"],
+            section["shape_points"],
         )
-        part.update(zip(network_file.SHAPE_ARRAYS, shapes))
+        section.update(zip(network_file.SHAPE_ARRAYS, shapes))
         # Two more arrays, which the steps 6 and 7 read. The merged file does not hold them
-        part["keys"] = array(
+        section["keys"] = array(
             "Q", map(hilbert_keys.__getitem__, kept_node_ids_in_order)
         )
-        part["global_ids"] = array(
+        section["global_ids"] = array(
             "i", map(global_ids.__getitem__, kept_node_ids_in_order)
         )
-        for name, values in part.items():
-            part[name] = self._write_array(f"{name}_{network_id}", values)
-        self.parts.append(part)
+        for name, values in section.items():
+            section[name] = self._write_array(f"{name}_{network_id}", values)
+        self.sections.append(section)
 
     # 6 and 7. The merged network
 
     def _find_runs(self):
-        """Interleave the nodes of the parts (step 6).
+        """Interleave the nodes of the sections (step 6).
 
         Returns:
-            `(runs, new_node_ids)`. Each run is `[part id, first node, last node + 1]`, with the
-            ids of the nodes in the part. The runs are in the order of the merged network.
-            `new_node_ids` gives the id in the merged network of each global id, or -1 for a
-            dropped node."""
+            `(runs, new_node_ids)`. Each run is `[section id, first node, last node + 1]`, with
+            the ids of the nodes in the section. The runs are in the order of the merged
+            network. `new_node_ids` gives the id in the merged network of each global id, or -1
+            for a dropped node."""
 
-        def list_own_nodes(part_id, part):
-            """The nodes of a part without its outside nodes, which are own nodes of another
-            part. The global id of an own node is among those of the graph of the part.
+        def list_own_nodes(section_id, section):
+            """The nodes of a section without its outside nodes, which are own nodes of another
+            section. The global id of an own node is among those of the graph of the section.
             """
             first_global_id, end_global_id = self.first_global_id_of_each_graph[
-                part_id : part_id + 2
+                section_id : section_id + 2
             ]
-            global_ids = part["global_ids"]
-            nodes = zip(part["keys"], global_ids, repeat(part_id), count())
+            global_ids = section["global_ids"]
+            nodes = zip(
+                section["keys"], global_ids, repeat(section_id), count()
+            )
             return (
                 node
                 for node in nodes
@@ -764,23 +769,23 @@ class _Merge:
 
         new_node_ids = array("i", [-1]) * self.first_global_id_of_each_graph[-1]
         runs = []
-        own_nodes = heapq.merge(*map(list_own_nodes, count(), self.parts))
-        for new_node_id, (_, global_id, part_id, node_id) in enumerate(
+        own_nodes = heapq.merge(*map(list_own_nodes, count(), self.sections))
+        for new_node_id, (_, global_id, section_id, node_id) in enumerate(
             own_nodes
         ):
             new_node_ids[global_id] = new_node_id
-            # The node follows the last run when it is the next node of the same part
-            if runs and runs[-1][::2] == [part_id, node_id]:
+            # The node follows the last run when it is the next node of the same section
+            if runs and runs[-1][::2] == [section_id, node_id]:
                 runs[-1][2] += 1
             else:
-                runs.append([part_id, node_id, node_id + 1])
+                runs.append([section_id, node_id, node_id + 1])
         return runs, new_node_ids
 
-    def _join_parts(self):
+    def _join_sections(self):
         """Write the arrays of the merged network, and return them (step 7)."""
         runs, new_node_ids = self._find_runs()
         merged = {}
-        for name, values_of_first_part in self.parts[0].items():
+        for name, values_of_first_section in self.sections[0].items():
             array_format = network_file.get_array_format(name)
             if array_format is None:  # an array of the merge, such as `keys`
                 continue
@@ -790,41 +795,41 @@ class _Merge:
             # merged network
             next_id = 0
             with open(os.path.join(self.folder, name), "wb") as file:
-                for part_id, *bounds in runs:
-                    part = self.parts[part_id]
+                for section_id, *bounds in runs:
+                    section = self.sections[section_id]
                     # The bounds of the run in this array: its first item, and the one after its
                     # last item. An item is a node, an edge or a shape point. The first edge of
                     # a node gives the bounds of the edges, and so on
                     if array_format.entity != "node":
                         bounds = [
-                            part["node_first_edge_ids"][i] for i in bounds
+                            section["node_first_edge_ids"][i] for i in bounds
                         ]
                     if array_format.entity == "shape_point":
-                        first_shape_point_ids = part[
+                        first_shape_point_ids = section[
                             "edge_first_shape_point_ids"
                         ]
                         bounds = [first_shape_point_ids[i] for i in bounds]
-                    values = part[name][
+                    values = section[name][
                         values_per_item
                         * bounds[0] : values_per_item
                         * bounds[1]
                     ]
                     if name == "edge_destination_node_ids":
-                        # Id in the part -> global id -> id in the merged network
-                        values = map(part["global_ids"].__getitem__, values)
+                        # Id in the section -> global id -> id in the merged network
+                        values = map(section["global_ids"].__getitem__, values)
                         values = map(new_node_ids.__getitem__, values)
                         values = array("i", values)
                     elif holds_first_ids:
-                        # Example: the run starts at the edge 10 of its part, and at the edge 50
-                        # of the merged network. So 50 - 10 = 40 is added to each value
-                        first_id, end_id = (part[name][i] for i in bounds)
+                        # Example: the run starts at the edge 10 of its section, and at the edge
+                        # 50 of the merged network. So 50 - 10 = 40 is added to each value
+                        first_id, end_id = (section[name][i] for i in bounds)
                         shift = next_id - first_id
                         values = array("i", map(shift.__add__, values))
                         next_id += end_id - first_id
                     file.write(values)
                 if holds_first_ids:
                     file.write(array("i", [next_id]))  # the count of the items
-            merged[name] = self._map_array(name, values_of_first_part.format)
+            merged[name] = self._map_array(name, values_of_first_section.format)
         return merged
 
     def _write_array(self, name, values):

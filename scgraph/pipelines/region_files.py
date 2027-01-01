@@ -2,11 +2,24 @@
 
 WHICH PROBLEM IT SOLVES
 
-`osm_region_multimodal` builds a network in one piece, with its whole graph in memory. The
+`osm_region_multimodal` builds a network in one build, with its whole graph in memory. The
 streets of the world need more memory than one computer of a public runner has. (A public runner
 is a computer that GitHub lends to run the workflows of a project.) This module builds one
 smaller network for each region, then merges them. So each step fits in a small computer. No
 pipeline uses this module yet: its functions are internal.
+
+WHAT A REGION IS
+
+A region is a part of the world that has its own OpenStreetMap file. The regions of
+`GeoGraph.build_geograph(regions=[...])` are regions too, but the build uses them in another way:
+
+| Question               | `build_geograph(regions=[...])` | This module                         |
+|------------------------|---------------------------------|-------------------------------------|
+| What can be a region?  | An extract of Geofabrik, such   | The same, or a rectangle of the     |
+|                        | as `europe/denmark`             | world cut out of the planet file    |
+| Does it need a border? | No                              | Yes: a polygon, in a `.poly` file   |
+| How many builds?       | One, which reads the files of   | One for each region, then a merge   |
+|                        | all the regions together        |                                     |
 
 THE TWO STEPS
 
@@ -27,15 +40,15 @@ OpenStreetMap has four nodes and four ways:
         |                 |                  |
         2 --------------- | ---------------- 3        way 7: a road from 2 to 3, 2.2 km
 
-*The sources.* Each region has an "extract": a part of the OpenStreetMap file, with each way
-that has a node in the region. The ways 7 and 8 have one node in each region. So both extracts
+*The sources.* The OpenStreetMap file of a region is its "extract". It holds each way that has a
+node in the region. The ways 7 and 8 have one node in each region. So both extracts
 hold them whole.
 
 *The cut.* If both files kept the whole ways 7 and 8, the merged network would have them
 twice. So each region cuts them in their middle, and keeps its own half
-(`scgraph.sources.osm.region_cut`). The point of the cut is a "border node". It is b7 on the way
-7, and b8 on the way 8. A ferry is a way of OpenStreetMap, so the cut is the same for the ferry
-and for the road.
+(`scgraph.sources.osm.region_cut`). A "border node" is a node that the build adds where a road
+crosses the border of a region. It is b7 on the way 7. A ferry is a way of OpenStreetMap too, so
+it is cut in the same way, at b8.
 
 *The region files.* Each build gives one file:
 
@@ -66,17 +79,17 @@ WHY THE RESULT IS THE NETWORK OF ONE BUILD
 - A route cannot turn back at a border node, so the cut adds no new route.
 - A region file keeps every road, even a road that nothing joins to the others inside the
   region. Another region can join it to the rest. Only the merge sees the whole network, so only
-  the merge removes the parts that stay alone.
+  the merge removes the roads that stay alone.
 
 WHAT EACH STEP NEEDS
 
 Build every region first, in any order. Then merge.
 
 - Both steps take the eight sources of `osm_region_multimodal.SOURCE_TABLE` other than `osm`.
-- `build_region_file` also takes the extract of its region, and the `.poly` file of every region.
-  A `.poly` file gives the border of a region as a polygon. Geofabrik publishes one beside each
-  extract. Give these files in the same order for each region. Leave out a region without a road:
-  it cannot be built.
+- `build_region_file` also takes the extract of its region, and the `.poly` file of every
+  region. A `.poly` file gives the border of a region as a polygon. Geofabrik publishes one
+  beside each of its extracts. Give these files in the same order for each region. Leave out a
+  region without a road: it cannot be built.
 - Use extracts of the same day. A way that changed between two days can lose its crossing of the
   border (`scgraph.sources.osm.region_cut`).
 - Each region needs the same options. `build_region_file` ignores `min_node_count_of_component`:
@@ -239,7 +252,7 @@ def merge_region_files(
         network["node_mode_ids"] = build_node_mode_ids(
             header_of_region["node_modes"]
         )
-    # 2. The part that belongs to no region: the sea lanes, the flights and the hubs
+    # 2. The network that belongs to no region: the sea lanes, the flights and the hubs
     sea_network, hub_node_mode_ids = _join_sea_lanes_at_hubs(
         networks, headers, files
     )
@@ -295,7 +308,7 @@ def _check_regions_of_one_merge(headers):
 
 
 def _join_sea_lanes_at_hubs(networks, headers, files):
-    """Build the part of the network that belongs to no region: the sea lanes, the flights, and
+    """Build the network that belongs to no region: the sea lanes, the flights, and
     each hub that a region file holds, with its connector to the sea lanes.
 
     A hub must join two networks at least. Otherwise no route passes through it, and the network
@@ -305,7 +318,7 @@ def _join_sea_lanes_at_hubs(networks, headers, files):
     lanes are its third one.
 
     Returns:
-        The arrays of this part of the network, and the node mode ids of the hubs.
+        The arrays of this network, and the node mode ids of the hubs.
     """
     node_mode_names = [
         row["name"] for row in osm_region_multimodal.NODE_MODE_TABLE
@@ -313,7 +326,7 @@ def _join_sea_lanes_at_hubs(networks, headers, files):
     hubs = osm_region_multimodal.read_hubs(files)
     hub_node_mode_ids = {node_mode_names.index(hub.node_mode) for hub in hubs}
     # {hub: the node modes that its connectors reach, in all the region files}. Two ports of the
-    # table can have one number, so the point of a hub is a part of its key
+    # table can have one number, so the key of a hub also holds its point
     node_mode_ids_joined_by_hub = defaultdict(set)
     for network in networks:
         node_mode_ids = network["node_mode_ids"]

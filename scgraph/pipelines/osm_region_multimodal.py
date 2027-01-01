@@ -348,7 +348,8 @@ def build(
             no node. None checks nothing.
         region_cut: None builds a whole network. Another value builds one region of a
             larger network, which a merge completes later
-            (`scgraph.pipelines.region_files`). It cuts the ways at the border of the
+            (`scgraph.pipelines.region_files`, which also says what a region is
+            there). It cuts the ways at the border of the
             region. The network then holds the roads and the railways inside the
             region, and each hub that joins them. It holds no sea lane and no flight:
             the merge adds them. It keeps a road that nothing joins to the others,
@@ -490,8 +491,10 @@ def _forbid_turns_back_at_borders(
 ) -> dict[tuple[int, ...], int]:
     """Forbid to turn back at the places where the border of a region cuts a road.
 
-    Situation: a network is built region by region. A road goes from the node 2 to the node 3,
-    and the border cuts it at b7 (`scgraph.sources.osm.region_cut`). In one build of everything,
+    Situation: a network is built region by region. A "border node" is a node that
+    the build adds where a road crosses the border of a region
+    (`scgraph.sources.osm.region_cut`). Here, a road goes from the node 2 to the node 3, and b7
+    is its border node. In one build of everything,
     b7 does not exist, and a car cannot turn back between 2 and 3.
 
     Without this function, a car that may not turn left at 2 could go to b7, turn back, and come

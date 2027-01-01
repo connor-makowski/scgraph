@@ -510,9 +510,10 @@ def build_way_pieces(
     simplified to within `shape_tolerance_meters`, and None keeps every shape
     point. With `region_cut`, the function keeps the roads of one region of a larger
     network. It cuts each way at the border of the region, and keeps the parts inside
-    (`scgraph.sources.osm.region_cut`). The point of a cut is a "border node". A ferry
-    that crosses the border ends at a border node, and joins no road there, because it
-    goes on in the other region. With `work_dir`, the
+    (`scgraph.sources.osm.region_cut`). A "border node" is a node that the build adds
+    where a road crosses the border of a region. A ferry that crosses the border ends at
+    a border node too, and joins no road there, because it goes on in the other region.
+    With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
     later call reuses them. A folder serves one set of arguments: the caller empties it
     before a call with other arguments. Each step logs its counts at DEBUG.

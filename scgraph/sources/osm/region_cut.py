@@ -3,22 +3,27 @@
 WHICH PROBLEM IT SOLVES
 
 `scgraph.pipelines.region_files` builds a large network region by region, then merges the
-networks of the regions. The build of a region reads an "extract": an OpenStreetMap file with
-each way that has a node in the region. A road that crosses the border of two regions is whole in
-both extracts. If both builds kept it, the merged network would have this road twice.
+networks of the regions. A region is a part of the world that has its own OpenStreetMap file,
+such as a country, and a polygon that gives its border. The file of a region is its "extract".
+It holds each way that has a node in the region. A road that crosses the border of two regions
+is whole in both extracts. If both builds kept it, the merged network would have this road
+twice.
 
 So `RegionCut.cut_ways` cuts such a way at the border, and gives each half to one region.
 
 THE RULE OF THE CUT
 
-All the regions of a merge take the same list of polygons, in the same order. The polygon of a
-region gives its border. Geofabrik publishes it beside each extract, as a `.poly` file.
+All the regions of a merge take the same list of polygons, in the same order. Geofabrik publishes
+a polygon beside each of its extracts, as a `.poly` file.
+
+A "border node" is a node that the build adds where a road crosses the border of a region. A
+railway and a ferry get border nodes too.
 
 1. Each node of a way goes to one region. It is the first region of the list whose polygon
    contains the node. So two polygons may overlap.
 2. Where a node and the next one are in two regions, the way is cut between them. The cut is not
    on the border itself. It is in the middle of the line between the two nodes, which is simpler
-   to find. The cut adds a "border node" there. One half ends at the border node, and the other
+   to find. The cut adds a border node there. One half ends at the border node, and the other
    half starts there.
 3. The id of the border node comes from the id of the way, and from the place of the cut in the
    list of its nodes. So both builds compute the same id, and the merge recognizes the node in
@@ -45,9 +50,6 @@ first node that is in a polygon. Example, for a ferry of five nodes:
 | Region that it goes to| `west`  | `west` | `west`  | `west`  | `east` |
 
 The ferry has one cut, between the nodes 4 and 5.
-
-Do not take a border node for a "boundary node", which is the end of a chain in a reduced graph
-(`scgraph.search.graph_reducer`).
 
 WHY THE RESULT IS RIGHT
 

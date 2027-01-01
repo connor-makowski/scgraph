@@ -350,10 +350,10 @@ def _build_land_connector(
     # A hub joins the closest node of the largest component. The build of one region does not
     # see the roads of the other regions. Example: two roads of `west` leave by the border, and
     # meet in `east` only. In `west` they look like two components, and the hub could join the
-    # wrong one. So the search supposes that the other regions join all the places where the
-    # border cuts a road. It takes these border nodes (`scgraph.sources.osm.region_cut`) as one
-    # node, the first of them. Their ids are the largest ones and the nodes are sorted by id, so
-    # the border nodes are the last nodes
+    # wrong one. A "border node" is a node that the build adds where a road crosses the border
+    # of a region (`scgraph.sources.osm.region_cut`). The search supposes that the other regions
+    # join all the border nodes, so it takes them as one node, the first of them. Their ids are
+    # the largest ones and the nodes are sorted by id, so the border nodes are the last nodes
     first_border_node_id = bisect_left(layer.ids, FIRST_BORDER_NODE_ID)
     if first_border_node_id < len(layer):
         first_edge_ids = array("i", first_edge_ids[: first_border_node_id + 1])
