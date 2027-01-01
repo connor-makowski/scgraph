@@ -332,8 +332,10 @@ class GeoGraph(
         self._edge_arrays = None
         self._edge_arrays_graph = self.graph_object
         self._edge_arrays_edit_count = self.graph_object._edit_count
-        # The arrays of these edges that `EdgeClasses` keeps across an edit, by name
-        # (`_read_values_of_edges`). An edit empties it.
+        # The class id, the travel profile access and the speed limit of each of these
+        # edges, by the name of the array. An edit changes the ids of the edges, so it
+        # empties this dict. The next read computes an array again from `_edge_classes`,
+        # which finds an edge by its two nodes (`_read_values_of_edges`).
         self._values_of_edges = {}
         # The arrays of the loaded edges that the geograph passes on, by name, or
         # None (`_set_edge_arrays`)
@@ -463,7 +465,7 @@ class GeoGraph(
 
         - Return a new geograph of a part of this geograph: some node modes, some classes, the nodes inside a bounding box, and the strongly connected components of a minimum size
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
-        - The part keeps every metric, except a metric for a travel profile that the part does not have (`travel_profile` of `create_metric`). A part without roads has no travel profiles. It keeps a metric for one travel profile, such as the hours of a truck, and leaves out a metric with one weight for each travel profile. The part keeps the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
+        - The part keeps every metric, with two exceptions. It leaves out a metric for a travel profile that it does not have. For example, a part with the travel profile `car` only leaves out the hours of a truck (`travel_profile` of `create_metric`). A part without roads, such as the sea lanes, has no travel profiles: it leaves out a metric with one weight for each travel profile, and keeps every other metric. The part keeps the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
         - The part is not the network file of this geograph: its `scgraph_file` is None
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
@@ -751,7 +753,7 @@ class GeoGraph(
             - Default: None
         - `travel_profiles`:
             - Type: Iterable[str] | None
-            - What: The names of the travel profiles to prepare. Each one takes its own memory. None prepares the travel profile that a query by each metric takes: the one of the metric, else the `default_travel_profile`
+            - What: The names of the travel profiles to prepare. Each one takes its own memory. None prepares each travel profile that a query takes when its call names none: the travel profile of each metric that has one, and the `default_travel_profile`
             - Default: None
             - Example: `geograph.prepare(travel_profiles=["car", "foot"])` makes the first query by car and the first query on foot as fast as the next ones
 
