@@ -226,13 +226,9 @@ class GeoGraphArrays:
             arrays["external_node_ids"] = external_node_ids
         node_points = arrays["node_points"]
         # Rounded to int32, a point may move to another cell of the Hilbert curve
-        is_in_order = (
-            self._has_node_order_of_network_file
-            and not self.external_node_ids.has_added_nodes()
-            and (
-                memoryview(node_points).format == "i"
-                or coordinate_dtype == "float64"
-            )
+        is_in_order = self._has_nodes_in_order_of_network_file() and (
+            memoryview(node_points).format == "i"
+            or coordinate_dtype == "float64"
         )
         try:
             arrays["node_points"] = _encode_points(
@@ -275,6 +271,24 @@ class GeoGraphArrays:
         )
         return arrays, header
 
+    def _has_nodes_in_order_of_network_file(self) -> bool:
+        """Tell whether the nodes are in the order of a network file: by node mode, then
+        along the Hilbert curve (`scgraph.geometry.hilbert`). A search of the nodes inside
+        a bbox is fast only with this order. A geograph that a user builds from lists, or
+        to which a user adds a node, does not have it."""
+        return (
+            self._has_node_order_of_network_file
+            and not self.external_node_ids.has_added_nodes()
+        )
+
+    def _read_node_points(self) -> array | memoryview:
+        """Return the points of all the nodes in one flat array: the latitude of node 0,
+        the longitude of node 0, the latitude of node 1, and so on. The values are int32
+        units of 1e-7 degree or float64 degrees, as the geograph holds them."""
+        if isinstance(self.nodes, array_views.NodePoints):
+            return self.nodes.points()
+        return array("d", (value for node in self.nodes for value in node[:2]))
+
     def _get_arrays_by_node_id(
         self, *, save_shapes: bool
     ) -> dict[str, array | memoryview]:
@@ -302,13 +316,7 @@ class GeoGraphArrays:
             "node_first_edge_ids": node_first_edge_ids,
             "edge_destination_node_ids": edge_destination_node_ids,
             "metric_length": lengths,
-            "node_points": (
-                self.nodes.points()
-                if isinstance(self.nodes, array_views.NodePoints)
-                else array(
-                    "d", (value for node in self.nodes for value in node[:2])
-                )
-            ),
+            "node_points": self._read_node_points(),
         }
         edge_class_ids = self._read_edge_class_ids()
         if edge_class_ids is not None:
