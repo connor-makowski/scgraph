@@ -13,7 +13,7 @@ Each notebook shows one problem, the same example on scgraph 4.0.0 and on the br
 | [pr_605_front_between_continents.ipynb](pr_605_front_between_continents.ipynb) | `get_pareto_routes` gives every trade-off between hours and CO2 from Chicago to Lyon, by plane and by ship (#605, #611) |
 | [pr_607_zones_when_needed.ipynb](pr_607_zones_when_needed.ipynb) | A route of a truck through Europe reads 26 of the 230 zones of the network, and an area loads alone (#603, #607, #609, #617, #632). It reads local files until a published network has zones |
 | [pr_613_edge_modes.ipynb](pr_613_edge_modes.ipynb) | The key `edge_modes` tells which modes a route uses, and filters the routes without a plane |
-| [pr_615_network_region_by_region.ipynb](pr_615_network_region_by_region.ipynb) | A network built in two regions, then merged, gives the routes of one build (#615, #630). A ferry that lands on an isolated quay also joins the town (branch `fix/ferries-on-isolated-roads`) |
+| [pr_615_network_region_by_region.ipynb](pr_615_network_region_by_region.ipynb) | A network built in two regions, then merged, gives the routes of one build (#615, #630). For each vehicle that cannot leave the quay of a ferry, the ferry also joins the town (branch `fix/ferries-on-isolated-roads`) |
 | [pr_620_failed_save.ipynb](pr_620_failed_save.ipynb) | A save that fails no longer destroys the previous file |
 | [pr_621_two_points_on_one_node.ipynb](pr_621_two_points_on_one_node.ipynb) | The route between two points of one node is the straight line |
 | [pr_622_climb_on_flat_ground.ipynb](pr_622_climb_on_flat_ground.ipynb) | A street on flat ground climbs less, and some short steep streets are missed |
