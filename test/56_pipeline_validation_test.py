@@ -137,16 +137,25 @@ def test_a_network_of_several_travel_profiles_is_checked_on_the_edges_of_car(
     assert result.is_success
 
 
-def network_with_an_airport(tmp_path, there, back, connector):
-    """A road from node 0 to node 1, and a connector from node 1 to an airport. The
-    arguments give the travel profiles of each edge: car is bit 0, truck is bit 1.
-    """
+def network_with_an_airport(
+    tmp_path, access_to_node_1, access_to_node_0, access_of_the_connector
+):
+    """A road joins the nodes 0 and 1, and a connector joins node 1 to an airport.
+
+    An argument says who may take an edge, with one bit for each travel profile: 0b01 is a
+    car only, and 0b11 is a car and a truck. The road has one argument for its direction
+    to node 1, and one for its direction to node 0."""
     return GeoGraph.load_from_scgraph(
         write_network_of_points_and_edges(
             tmp_path / "airport.scgraph",
             [{"name": "car"}, {"name": "truck"}],
             [(0, 0), (0, 0.01), (0, 0.02)],
-            [(0, 1, there), (1, 0, back), (1, 2, connector), (2, 1, connector)],
+            [
+                (0, 1, access_to_node_1),
+                (1, 0, access_to_node_0),
+                (1, 2, access_of_the_connector),
+                (2, 1, access_of_the_connector),
+            ],
             lengths=[1.0, 1.0, 1.0, 1.0],
             header={
                 "classes": [{"name": "primary", "edge_mode": "road"}],
@@ -160,7 +169,7 @@ def network_with_an_airport(tmp_path, there, back, connector):
 
 
 @pytest.mark.parametrize(
-    "access_of_the_way_back",
+    "access_to_node_0",
     [
         pytest.param(0b01, id="closed in both directions"),
         pytest.param(0b11, id="closed in one direction"),
@@ -182,14 +191,12 @@ def network_with_an_airport(tmp_path, there, back, connector):
     ],
 )
 def test_a_case_of_a_truck_fails_when_the_road_is_closed_to_trucks(
-    tmp_path, case, access_of_the_way_back
+    tmp_path, case, access_to_node_0
 ):
-    network = network_with_an_airport(
-        tmp_path, 0b01, access_of_the_way_back, 0b11
-    )
+    network = network_with_an_airport(tmp_path, 0b01, access_to_node_0, 0b11)
     cases = [
-        {**case, "id": name, "travel_profile": name}
-        for name in ("car", "truck")
+        {**case, "id": travel_profile, "travel_profile": travel_profile}
+        for travel_profile in ("car", "truck")
     ]
 
     result = validate_network(network, cases)
@@ -201,8 +208,9 @@ def test_a_case_of_a_truck_fails_when_the_road_is_closed_to_trucks(
 def test_a_town_fails_for_a_truck_when_the_roads_around_it_are_closed_to_trucks(
     tmp_path, kind
 ):
-    # The road goes from longitude 0 to 2. Trucks may drive to longitude 1 only, 111 km
-    # from the town.
+    # The town is at longitude 2, and a road joins it to longitude 0. Trucks may drive
+    # from longitude 0 to 1 only. So the closest road for a truck is 111 km from the town,
+    # and a case accepts 5 km at most.
     network = GeoGraph.load_from_scgraph(
         write_network_of_points_and_edges(
             tmp_path / "town.scgraph",
@@ -214,8 +222,8 @@ def test_a_town_fails_for_a_truck_when_the_roads_around_it_are_closed_to_trucks(
     )
     town = a_case(kind, origin=(0, 2), destination=(0, 0), reference="road")
     cases = [
-        {**town, "id": name, "travel_profile": name}
-        for name in ("car", "truck")
+        {**town, "id": travel_profile, "travel_profile": travel_profile}
+        for travel_profile in ("car", "truck")
     ]
 
     result = validate_network(network, cases)
@@ -487,17 +495,23 @@ def test_an_airport_fails_when_its_flight_makes_a_stop():
     )
 
 
-# The case that checks every hub uses a mainland and an island. The mainland has the
-# road nodes 0 to 4 in a line, and an airport at each end of the line. The island has
-# the road nodes 5 and 6, and a port. No road joins the island to the mainland.
+# The network of the tests of the kind `every_hub`. Roads join the nodes 0 to 4 of the
+# mainland, and the nodes 5 and 6 of the island. No road joins the two lands.
+#
+#   west airport (7) -------- flight -------- east airport (8)
+#        |                                         |
+#        0 ------- 1 ------- 2 ------- 3 --------- 4          mainland
+#
+#   port (9) ----- 5 ------- 6                                island
 MAINLAND_AND_ISLAND_ROADS = [(0, 1), (1, 2), (2, 3), (3, 4), (5, 6)]
 WEST_AIRPORT, EAST_AIRPORT, PORT_OF_THE_ISLAND = 7, 8, 9
 EVERY_HUB = {"id": "every_hub", "kind": "every_hub"}
 
 
-def mainland_and_island(without=()):
-    """The geograph of the mainland and of the island, without the directions
-    `without` of the roads. A direction is (origin id, destination id)."""
+def mainland_and_island(closed_roads=()):
+    """The geograph of the mainland and of the island. `closed_roads` gives the roads that
+    are missing, each in one direction: (2, 1) removes the road from node 2 to node 1,
+    and keeps the road from node 1 to node 2."""
     links = [
         *MAINLAND_AND_ISLAND_ROADS,
         (WEST_AIRPORT, 0),
@@ -506,9 +520,9 @@ def mainland_and_island(without=()):
         (WEST_AIRPORT, EAST_AIRPORT),  # a flight
     ]
     graph = [{} for _ in range(10)]
-    for u, v in links + [(v, u) for u, v in links]:
-        if (u, v) not in without:
-            graph[u][v] = 1.0
+    for origin_id, destination_id in links + [(v, u) for u, v in links]:
+        if (origin_id, destination_id) not in closed_roads:
+            graph[origin_id][destination_id] = 1.0
     return GeoGraph(
         graph=graph,
         nodes=[[0, n] for n in range(5)]
@@ -525,9 +539,10 @@ def test_every_hub_passes_when_a_trip_by_road_can_leave_it_and_come_back():
 
 
 @pytest.mark.parametrize(
-    "closed_roads, fault",
+    "closed_roads, reported_component",
     [
-        # The west airport keeps the roads between the nodes 0 and 1
+        # In the first two cases, a trip from the west airport can come back only from
+        # the nodes 0 and 1. A one-way road joins them to the nodes 2, 3 and 4.
         pytest.param(
             [(2, 1)], "2 road node(s), joined", id="no road goes to the airport"
         ),
@@ -545,15 +560,16 @@ def test_every_hub_passes_when_a_trip_by_road_can_leave_it_and_come_back():
     ],
 )
 def test_every_hub_fails_when_an_airport_is_cut_from_the_roads(
-    closed_roads, fault
+    closed_roads, reported_component
 ):
-    # The flight still joins the west airport to the roads of the east airport
-    network = mainland_and_island(without=closed_roads)
+    # A flight still goes from the west airport to the east airport, which has roads. The
+    # rule does not count it, because the trip must go by road.
+    network = mainland_and_island(closed_roads=closed_roads)
 
     result = validate_network(network, [EVERY_HUB])
 
     lines = result.failures[0]["error"].splitlines()
-    assert lines[-1].startswith(f"- component of {fault}")
+    assert lines[-1].startswith(f"- component of {reported_component}")
     assert lines[-1].endswith(": airport at (0.1000, 0.0000)")
 
 
@@ -759,7 +775,8 @@ def test_validate_network_without_cases_filters_by_derived_selection_in_metadata
 
 
 def test_a_derived_network_that_a_bbox_cuts_is_not_checked_for_every_hub():
-    # The bbox can cut a road between a hub and the rest of the network
+    # The bbox can cut the road between a hub and the rest of the network. The hub would
+    # then fail, but the data has no fault.
     metadata = {"pipeline": {"name": "osm_world_multimodal"}}
     selection = {"node_modes": None, "bbox": [30.0, -10.0, 60.0, 40.0]}
 
