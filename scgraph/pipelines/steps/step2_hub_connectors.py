@@ -48,12 +48,14 @@ from scgraph.network_assembly.network_joining import (
     MAX_KM_OF_LAND_CONNECTOR,
     LandConnectorSearch,
     append_edges_with_connectors,
+    list_edges_of_connector,
 )
 from scgraph.geometry.distances import haversine
 from scgraph.network_model import network_file
 from scgraph.network_model.travel_profile_access import (
     OPEN_TO_EVERY_TRAVEL_PROFILE,
 )
+from scgraph.network_model.turn_restrictions import find_nodes_of_junction
 
 if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask
@@ -195,7 +197,8 @@ def join_networks_at_hubs(
     }
     if "sea" in layers:
         connect["sea"] = _build_sea_connector(layers["sea"], land_mask)
-    # Each hub, with the connectors it finds: network -> [(node, km, shape, access)]
+    # Each hub, with the connectors it finds: network -> [(junction, km, shape, access)].
+    # A junction is the range of the ids of its nodes, in the network of its layer.
     connectors = []
     for hub in hubs:
         edges = {
@@ -229,10 +232,14 @@ def join_networks_at_hubs(
             airport[hub.id] = h
         for mode, connectors_to_layer in edges.items():
             class_id = connector_class_id[mode]
-            for u, km, shape, access in connectors_to_layer:
-                u += first[mode]
-                add(h, u, km, shape, class_id, access)
-                add(u, h, km, shape[::-1], class_id, access)
+            for junction, km, shape, access in connectors_to_layer:
+                junction_in_join = range(
+                    first[mode] + junction.start, first[mode] + junction.stop
+                )
+                for u, v in list_edges_of_connector(h, junction_in_join):
+                    # `shape` goes from the hub to the network
+                    shape_of_edge = shape if u == h else shape[::-1]
+                    add(u, v, km, shape_of_edge, class_id, access)
     # 2. The flights, airport to airport
     for one, other in flights:
         a, b = airport[one], airport[other]
@@ -329,20 +336,28 @@ def _build_land_connector(
     max_km: float,
     travel_profile_count: int,
 ):
-    """`connect(hub)` -> [(node of `layer`, km, shape, travel profile access)], by the
-    rule of the module docstring for road and rail."""
+    """`connect(hub)` -> [(junction of `layer`, km, shape, travel profile access)], by
+    the rule of the module docstring for road and rail."""
     edge_travel_profile_access = layer.network.get("edge_travel_profile_access")
+    # `find_nodes_of_junction` reads the node mode of each node, and a layer has no such
+    # array: all its nodes have one node mode. So give it a table of one row, and the node
+    # mode id 0 for each node. Nodes with the same id in `layer.ids` are one junction.
+    node_mode_table = [{"has_turn_restrictions": True}]
+    node_mode_ids = bytes(len(layer))
     search = LandConnectorSearch(
         layer.network["node_points"],
         layer.node_first_edge_ids,
         layer.edge_destination_node_ids,
         edge_travel_profile_access,
         0 if edge_travel_profile_access is None else travel_profile_count,
+        lambda node_id: find_nodes_of_junction(
+            node_mode_table, node_mode_ids, layer.ids, node_id
+        ),
     )
 
     def connect(hub):
         water_km = ROADSTEAD_WATER_KM if hub.open_roadstead else WATER_KM
-        found = search.find_nodes(
+        found = search.find_junctions(
             hub.point,
             max_km,
             lambda u, km: _measure_water_km(
@@ -351,16 +366,18 @@ def _build_land_connector(
             < water_km,
         )
         return [
-            (u, CIRCUITY * km, [], access) for u, (km, access) in found.items()
+            (junction, CIRCUITY * km, [], access)
+            for junction, (km, access) in found.items()
         ]
 
     return connect
 
 
 def _build_sea_connector(layer: _Network, land_mask: "LandMask"):
-    """`connect(hub)` -> [(sea node, km, path, travel profile access)], with one
-    connector at most: the shortest path over water from the hub to the cell of a sea
-    node, then straight to that node."""
+    """`connect(hub)` -> [(junction of `layer`, km, path, travel profile access)], with
+    one connector at most: the shortest path over water from the hub to the cell of a sea
+    node, then straight to that node. The sea has no turn restriction, so the junction is
+    a range of one node id."""
     cells = {}  # mask cell -> its first sea node
     for s in range(len(layer)):
         cells.setdefault(land_mask.get_cell(*layer.point(s)), s)
@@ -376,7 +393,7 @@ def _build_sea_connector(layer: _Network, land_mask: "LandMask"):
         km, path = found
         s = cells[land_mask.get_cell(*path[-1])]
         km += haversine(path[-1], layer.point(s))
-        return [(s, km, path, OPEN_TO_EVERY_TRAVEL_PROFILE)]
+        return [(range(s, s + 1), km, path, OPEN_TO_EVERY_TRAVEL_PROFILE)]
 
     return connect
 

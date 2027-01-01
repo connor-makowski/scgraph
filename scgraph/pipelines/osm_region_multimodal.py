@@ -376,8 +376,9 @@ def build(
     if len(pieces["rail"].km):
         layers["rail"] = assembly.build_graph_from_pieces(pieces["rail"])
     del pieces  # the graphs hold their own arrays
-    # 2. The forbidden turns of the roads, as node ids of the road layer. The road layer
-    # comes first in the join at the hubs (6), so its node ids do not change.
+    # 2. Forbid the turns of the roads. A forbidden turn can leave a junction without a way
+    # out. A hub that joins such a junction can be reached by road, and not left. So this
+    # step comes before the join of the hubs (6), which then takes another junction.
     with log_step(logger, "read the turn restrictions", {}) as counts:
         restrictions = read_turn_restrictions(
             step1_osm_sources.get_source(files["osm"]), travel_profile_table
@@ -385,6 +386,7 @@ def build(
         forbidden_turns = list_forbidden_turns(roads, restrictions, classes)
         counts["turn_restrictions"] = len(restrictions)
         counts["forbidden_turns"] = len(forbidden_turns)
+    layers["road"] = roads = assembly.forbid_turns(roads, forbidden_turns)
     # 3. The sea lanes, with the passage of each lane as its class
     with log_step(logger, "read the sea lanes", {}) as counts:
         sea = eurostat_sea_lanes.build_sea_lane_arrays(
@@ -427,11 +429,7 @@ def build(
             flights=step1_hub_tables.read_flights(files["flights"]),
         )
         counts.update(joined)
-    # 7. Forbid the turns. It comes after the hubs: a hub is then joined to
-    # a junction that still has one node, and each added node gets the connectors
-    # of its junction.
-    graph = assembly.forbid_turns(graph, forbidden_turns)
-    # 8. The elevations of the nodes and of the edges, before the contraction.
+    # 7. The elevations of the nodes and of the edges, before the contraction.
     # The flag of the bridges and the tunnels leaves the graph in every case.
     flags = graph.pop("edge_is_bridge_or_tunnel", None)
     if add_elevations:
@@ -446,14 +444,14 @@ def build(
                 keep_tiles,
             )
             counts["edges"] = len(graph["edge_destination_node_ids"])
-    # 9. Keep the connected network, contract its chains, number its nodes
+    # 8. Keep the connected network, contract its chains, number its nodes
     arrays = assembly.assemble_network(
         graph,
         max_km_between_nodes=max_km_between_nodes,
         min_node_count_of_component=min_node_count_of_component,
         travel_profile_count=len(travel_profile_table),
     )
-    # 10. A region that no road, ferry or hub joins to the others may keep no node
+    # 9. A region that no road, ferry or hub joins to the others may keep no node
     if regions and len(regions) > 1:
         _warn_of_regions_without_nodes(files["osm"], regions, arrays)
     return (

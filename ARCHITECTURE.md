@@ -102,8 +102,8 @@ A build of roads runs these steps in this order. Each line says, on the right, w
 
 ```
 read the ways -> build the graph -> list the forbidden turns
-     -> join the hubs            each junction still has one node
      -> add the junction nodes   scgraph/network_model/turn_restrictions.py explains the method
+     -> join the hubs            after the turns, so that a trip by road can reach a hub and leave it
      -> keep the components      a junction keeps all its nodes or none, for each travel profile
      -> contract the chains      never through a junction with several nodes
      -> order the nodes          the nodes of a junction stay together

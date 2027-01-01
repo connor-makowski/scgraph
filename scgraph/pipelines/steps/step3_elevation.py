@@ -36,9 +36,8 @@ def add_elevations(
     steepest grade of each edge.
 
     Args:
-        graph: The graph of the network, as `assembly.forbid_turns` returns
-            it, with int32 points, and with `node_mode_ids` if it has several node
-            modes.
+        graph: The graph of the network, after `assembly.forbid_turns`. It has
+            int32 points, and `node_mode_ids` if it has several node modes.
         edge_is_bridge_or_tunnel: 1 for each edge on a bridge or in a tunnel, as
             `assembly.build_graph_from_pieces` gives it, or None.
         node_mode_table: The node modes that `node_mode_ids` gives. A node of the

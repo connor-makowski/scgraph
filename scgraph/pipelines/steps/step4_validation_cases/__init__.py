@@ -16,9 +16,18 @@ A row without points checks a property of the whole network. The docstring of
 
 - `every_hub.csv`: a trip by road can leave each hub and come back. A hub is a port, an
   airport or a rail terminal;
-- `every_sea_lane.csv`: no sea lane crosses land. The file
-  `steps/sea_lane_accepted_crossings.csv` lists the segments of lanes that may cross
-  land, such as a canal, with their sources.
+- `every_sea_lane.csv`: no sea lane crosses land.
+
+These two cases check every place of the network, and some places must not stop a network
+release. The file `steps/accepted_exceptions.csv` lists them. Its columns are:
+
+- `kind`: the kind of the case that accepts the place;
+- `name`: the name of the place, for the log;
+- `start_lat`, `start_lon`, `end_lat`, `end_lon`: the two ends of a segment of a lane. A
+  hub has one point, in `start_lat` and `start_lon`, with 5 decimals. Its `end_lat` and
+  `end_lon` are empty;
+- `reason`: why the place is accepted. The network can be correct there, as on a canal that
+  the maps do not show. Or the place has a known fault, and the reason gives its cause.
 
 A pipeline lists the cases for its network in `VALIDATION = {"cases": [...]}`.
 An entry of this list is one of:

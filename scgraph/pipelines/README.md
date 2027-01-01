@@ -268,7 +268,7 @@ orders the nodes.
   them all, and no chain is contracted through it. The table above comes from the extract of
   2026-11-18, built without the turn restrictions. The numbers of this item come from another
   build, on the extract of 2026-11-16. There, the turn restrictions forbid 1,091 turns and
-  add 1,028 nodes to the joined graph. The network file has 876
+  add 1,028 nodes to the graph of the roads, before the join of step 5. The network file has 876
   junctions with more than one node.
 - **Order the nodes.** The nodes are sorted by node mode, then along a Hilbert curve (a line that visits every cell of a square grid, so that close nodes get close ids). Nodes
   that are near on the map are then near in the file, so a search reads nearby memory.
@@ -327,6 +327,12 @@ still have no route for a truck. The cases of Denmark check `car`. The cases of
 | The large cities of a landmass are joined by road | `car`, `truck` |
 | A trip by road can leave each port, airport and rail terminal, reach the main roads around it, and come back. A place that no edge joins to a road is not checked | `car`, `truck` |
 | Some known routes have the length that a published source or another routing engine gives | `car`, `truck`, `bike` |
+
+On the way to a few hubs, a short piece of road is missing in the network, and the cause is known.
+One such hub would stop each network release. So the validation accepts the hubs of the table
+`scgraph/pipelines/steps/accepted_exceptions.csv`, which gives the cause of each fault. The guide
+[Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles)
+names these hubs to the users (*Known faults*).
 
 The case `every_sea_lane` of `eurostat_sea_lanes` and of `world_multimodal` checks that no sea
 lane crosses land. It downloads three maps of Natural Earth (7.5 MB). It also needs the shapes of

@@ -18,9 +18,10 @@ after the land. The path has one point in each cell, so the script keeps only th
 where the path must turn to stay on water. The mask does not know the depth of the water,
 so a path can cross a bank that is too shallow for a ship.
 
-The script does not correct the crossings of `sea_lane_accepted_crossings.csv`, such as a
-canal. It prints each crossing without a path over water. Add such a crossing to that file,
-with a source.
+Some segments cross land and are right, such as a segment on a canal. The table
+`accepted_exceptions.csv` lists them, and the script does not correct them. When the script
+finds no path over water for another segment, it prints this segment. Look at a map: when
+the segment is right, add it to that table, with the source in the column `reason`.
 
 Run the script again when the lanes or the maps change, and raise the `PIPELINE_VERSION`
 of the pipelines that read the lanes. A reviewer reads the changed rows. The script
@@ -42,7 +43,9 @@ from scgraph.pipelines.steps.step2_sea_lane_corrections import (
     KM_BETWEEN_SAMPLES,
     find_land_between,
     list_points_along,
-    read_accepted_crossings,
+)
+from scgraph.pipelines.steps.step4_validation_cases.validation import (
+    read_accepted_exceptions,
 )
 
 # In km, along the segment: where the path leaves it before the land, and where the path
@@ -124,7 +127,8 @@ def main() -> None:
         for segment in zip(line, line[1:])
     }
     rows = []
-    for segment in sorted(segments - read_accepted_crossings()):
+    accepted_crossings = read_accepted_exceptions("every_sea_lane").keys()
+    for segment in sorted(segments - accepted_crossings):
         points_on_land = find_land_between(land_mask, *segment)
         if not points_on_land:
             continue

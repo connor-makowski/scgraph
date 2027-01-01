@@ -37,7 +37,7 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 | `north_asia` | Latitudes 40 to 78, longitudes 45 east to -169, across longitude 180 |
 | `oceania` | Latitudes -50 to 0, longitudes 110 east to -134, across longitude 180 |
 
-The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck. `world_sea` and `world_rail` hold no road, so they have no travel profile.
+The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck, and the hubs with a known fault. `world_sea` and `world_rail` hold no road, so they have no travel profile.
 
 Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air. Use a sea route for its distance, and not to navigate: scgraph does not know the depth of the water.
 
@@ -427,6 +427,24 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **A bike can take a train, a ship or a flight.** The railways, the sea lanes and the flights are open to every travel profile. So a trip by bike from one part of its roads to another can go by rail, by sea or by air. `europe.select(node_modes=["road"], travel_profiles=["bike"])` keeps the roads of a bike only. A route between two separate parts of these roads then raises `PathNotFoundError`.
 - **A truck has no size.** A low bridge or a weight limit closes a road only in a build whose `travel_profile_rules` give the size of the truck.
 - **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives these roads only.
+
+**Known faults.** On the way to three hubs, a short piece of road is missing in the network. So a car and a truck can take the roads in one direction only. The table gives the other direction: there, a route uses a flight or a ship, or it does not exist. scgraph gives no warning. The network release `networks-2026.12.22` has more hubs with such a fault than this table.
+
+| Hub | Direction without a road |
+|---|---|
+| The airport of Kansai, Japan | To the airport |
+| The port of Dili, Timor-Leste | From Indonesia to the port |
+| The port of Puerto Cabezas, Nicaragua | From the port to the other towns |
+
+You can add the missing road yourself. The call of `add_coord_edge` below adds the road from the mainland to the airport of Kansai. Like each edit of a network, it removes the elevations.
+
+```py
+asia = GeoGraph.load_geograph("east_southeast_asia")
+asia.add_coord_edge((34.4150, 135.3009), (34.4428, 135.2533), symmetric=False, edge_class="motorway")
+
+osaka, kansai_airport = (34.6937, 135.5023), (34.4273, 135.2440)
+route = asia.get_route(osaka, kansai_airport, travel_profile="truck", snap_to_node_modes=["road", "airport"])
+```
 
 A network file can hold several travel profiles. For each edge, it holds the travel profiles that may take the edge, in its direction. `load_from_osm` and the OpenStreetMap pipelines build such a network in one read of the file:
 
