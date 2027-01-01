@@ -1824,9 +1824,17 @@ def coast_network(coast_cache):
     )
 
 
-# The port Near, at (0, 0.02), is close to node 3. The one-way roads 2, 3 and 4 go from
-# node 2 to node 3, to node 4 and to node 1. The turn from way 3 to way 4 is forbidden,
-# so a trip that arrives at node 3 cannot come back. Way 1 joins the nodes 1 and 2.
+# A port is beside a road without a way out. The port "Near" of the coast is at (0, 0.02),
+# and node 3 is the closest road node.
+#
+#   node 1 <---- way 4 ---- node 4
+#     |                       ^
+#     | way 1               way 3
+#     | (two ways)            |
+#   node 2 ----- way 2 ---> node 3    port Near
+#
+# At node 4, the turn from way 3 into way 4 is forbidden. So a trip that arrives at node 3
+# goes on to node 4 and stops there. The port must join node 1 or node 2.
 _FILES["/forbidden-turn.osm"] = b"""<osm version="0.6">
 <node id="1" version="1" lat="0.01" lon="0"/>
 <node id="2" version="1" lat="-0.01" lon="0"/>
@@ -2190,14 +2198,18 @@ _FILES["/t-junction.osm"] = b"""<osm version="0.6">
 </osm>"""
 
 
-def test_a_route_to_a_port_goes_by_the_junction_of_a_forbidden_turn(tmp_path):
+def test_a_route_can_go_to_a_port_from_a_junction_with_a_forbidden_turn(
+    tmp_path,
+):
     network = _build_coast_network(tmp_path, "t-junction")
 
     route = network.get_route(
         (-0.01, 0), (0, 0.02), snap_to_node_modes=["road", "port"]
     )
 
-    # From node 2 to node 1, then the connector to the port "Near"
+    # The closest junction to the port "Near" is node 1, which has two nodes because of the
+    # turn restriction. A trip from node 2 arrives on the added node. It can go to the port
+    # from there: the road of 1.1 km, then the connector, 1.2 times the straight line.
     assert route["length"] == pytest.approx(
         great_circle_km([-0.01, 0], [0, 0])
         + 1.2 * great_circle_km([0, 0], [0, 0.02])

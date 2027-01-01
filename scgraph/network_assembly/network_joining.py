@@ -48,12 +48,21 @@ A limit: the roads open to a travel profile can have a small part near a hub and
 part farther away, within 20 km. The connector goes to the larger part, so a route of
 this profile cannot go from the small part to the hub.
 
-A junction of turn restrictions has several nodes at one point
-(`scgraph.network_model.turn_restrictions`). The connector from a hub enters the
-first node of the junction, which has every exit. A connector to the hub leaves from
-each node of the junction, so a route that arrives on any of them may take it
-(`list_edges_of_connector`). A turn restriction can cut a junction from the largest
-component. The search therefore reads a network whose turns are already forbidden.
+A "junction" with a turn restriction has several nodes at one point: its first node, which
+has every exit, and added nodes, which have fewer exits
+(`scgraph.network_model.turn_restrictions`). So the connector has several edges
+(`list_edges_of_connector`):
+
+- from the hub, one edge to the first node of the junction;
+- to the hub, one edge from each node of the junction, because a route can arrive on any
+  of them.
+
+The search must read a network whose turns are already forbidden. A forbidden turn can
+leave a junction without a way out. Example: a port is 0.6 km from node 3 of a one-way
+road, and the only turn at the end of this road is forbidden. In a network without this
+turn restriction, node 3 seems to be a good node, and the port joins it. Then a truck can
+come to the port and cannot leave. With the turn restriction, node 3 is not in the largest
+component. The port joins node 1, which is 2.5 km away and has a way in and a way out.
 
 HOW A RUN GOES
 
@@ -192,8 +201,9 @@ class LandConnectorSearch:
                 None for a network without travel profiles.
             travel_profile_count: The count of the travel profiles of
                 `edge_travel_profile_access`, or 0 without this array.
-            find_nodes_of_junction_fn: The function that returns the ids of the nodes
-                of the junction of a node (`turn_restrictions.find_nodes_of_junction`).
+            find_nodes_of_junction_fn: A function that receives the id of a node, and
+                returns the ids of all the nodes of its junction. It is
+                `turn_restrictions.find_nodes_of_junction` with the arrays of the network.
         """
         self._find_nodes_of_junction_fn = find_nodes_of_junction_fn
         # For each travel profile, the count of the nodes of the component of each
@@ -225,8 +235,11 @@ class LandConnectorSearch:
     ) -> dict[range, tuple[float, int]]:
         """Return the junctions that the connectors from a point join: one for each
         travel profile, or one for a network without travel profiles. A node without a
-        turn restriction is a junction of one node. Two travel profiles can have the
-        same junction, also when their closest nodes are two different nodes of it.
+        turn restriction is a junction of one node.
+
+        Example: the nodes 6 and 7 are one junction, and the closest node is 6 for a car
+        and 7 for a truck. The two travel profiles then share one connector, to the
+        junction `range(6, 8)`.
 
         Args:
             point: The `[latitude, longitude]` of the hub, in degrees.
@@ -235,9 +248,10 @@ class LandConnectorSearch:
                 receives the id of the node and the km of the straight line.
 
         Returns:
-            `{ids of the nodes of the junction: (km of the straight line, travel
-            profile access of the connector)}`. It is empty when no node fits.
-            `list_edges_of_connector` gives the edges of a connector.
+            One item for each junction. The key is the range of the ids of its nodes. The
+            value is `(km of the straight line, travel profile access of the connector)`.
+            The dict is empty when no node fits. `list_edges_of_connector` gives the edges
+            of each connector.
         """
         near_nodes = list(self.near_nodes.find_within(point, max_km))
         is_connector_allowed_fn = functools.cache(is_connector_allowed_fn)
@@ -268,8 +282,11 @@ def list_edges_of_connector(
     hub_id: int, junction: range
 ) -> list[tuple[int, int]]:
     """Return `(origin id, destination id)` for each edge of the connector between a
-    hub and a junction. The connector enters the first node of the junction, and
-    leaves from each (module docstring, *The rule of a land connector*)."""
+    hub and a junction. The module docstring gives the reason (*The rule of a land
+    connector*).
+
+    Example: the hub 20 and the junction `range(6, 8)` give `(20, 6)`, `(6, 20)` and
+    `(7, 20)`."""
     return [
         (hub_id, junction[0]),
         *((node_id, hub_id) for node_id in junction),
@@ -768,10 +785,14 @@ def _find_connectors(
         return searches[network_id]
 
     def add_connector(point_id, network_id, junction, km, class_name, access):
-        first = first_node_ids[network_id]
-        nodes = range(first + junction.start, first + junction.stop)
+        # `junction` has the node ids of its network. In the join, these ids start at
+        # the first node id of this network.
+        first_node_id = first_node_ids[network_id]
+        junction_in_join = range(
+            first_node_id + junction.start, first_node_id + junction.stop
+        )
         for origin_id, destination_id in list_edges_of_connector(
-            point_id, nodes
+            point_id, junction_in_join
         ):
             connectors.setdefault(origin_id, {})[destination_id] = (
                 km,

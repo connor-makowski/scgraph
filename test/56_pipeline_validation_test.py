@@ -574,7 +574,8 @@ def test_every_hub_fails_when_an_airport_is_cut_from_the_roads(
 
 
 def test_every_hub_accepts_the_known_fault_of_kansai_and_reports_another_hub():
-    # No road goes to the airport of Kansai, nor to the port beside it
+    # A trip can leave the two hubs by road, and no road goes to them. The airport of Kansai
+    # is a row of `accepted_exceptions.csv`, and the port is not.
     kansai, other_port = [34.4273, 135.244], [34.5, 135.3]
     network = GeoGraph(
         graph=[{1: 1.0}, {0: 1.0}, {0: 1.0}, {0: 1.0}],

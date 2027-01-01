@@ -328,10 +328,11 @@ still have no route for a truck. The cases of Denmark check `car`. The cases of
 | A trip by road can leave each port, airport and rail terminal, reach the main roads around it, and come back. A place that no edge joins to a road is not checked | `car`, `truck` |
 | Some known routes have the length that a published source or another routing engine gives | `car`, `truck`, `bike` |
 
-The validation accepts some hubs with a known fault, so that a network release can go on. The guide
+On the way to a few hubs, a short piece of road is missing in the network, and the cause is known.
+One such hub would stop each network release. So the validation accepts the hubs of the table
+`scgraph/pipelines/steps/accepted_exceptions.csv`, which gives the cause of each fault. The guide
 [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles)
-names them (*Known faults*). The table `scgraph/pipelines/steps/accepted_exceptions.csv` gives the
-cause of each fault.
+names these hubs to the users (*Known faults*).
 
 The case `every_sea_lane` of `eurostat_sea_lanes` and of `world_multimodal` checks that no sea
 lane crosses land. It downloads three maps of Natural Earth (7.5 MB). It also needs the shapes of

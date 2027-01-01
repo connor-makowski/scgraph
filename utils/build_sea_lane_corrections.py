@@ -18,9 +18,10 @@ after the land. The path has one point in each cell, so the script keeps only th
 where the path must turn to stay on water. The mask does not know the depth of the water,
 so a path can cross a bank that is too shallow for a ship.
 
-The script does not correct the crossings of `accepted_exceptions.csv`, such as a
-canal. It prints each crossing without a path over water. Add such a crossing to that file,
-with a source.
+Some segments cross land and are right, such as a segment on a canal. The table
+`accepted_exceptions.csv` lists them, and the script does not correct them. When the script
+finds no path over water for another segment, it prints this segment. Look at a map: when
+the segment is right, add it to that table, with the source in the column `reason`.
 
 Run the script again when the lanes or the maps change, and raise the `PIPELINE_VERSION`
 of the pipelines that read the lanes. A reviewer reads the changed rows. The script

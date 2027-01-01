@@ -277,11 +277,20 @@ def _find_road_component_of_each_hub(
 
 
 def read_accepted_exceptions(kind: str) -> dict[tuple, str]:
-    """Return the places where a case of this kind accepts what its rule finds,
-    from the table `accepted_exceptions.csv`: `{place: name}`. A place is a tuple of
-    points `(latitude, longitude)`: the point of a hub, or the two ends of a segment in
-    ascending order. The column `reason` says why the place is accepted: the network is
-    correct there, or it has a known fault."""
+    """Read the places that may fail a case of this kind, from the table
+    `accepted_exceptions.csv`. The docstring of `validate_network` says why they may
+    (*The accepted exceptions*).
+
+    Args:
+        kind: The kind of the case: `every_hub` or `every_sea_lane`.
+
+    Returns:
+        The name of each place, by place. A place is a tuple of points `(latitude,
+        longitude)`:
+
+        - a hub has one point: `((34.4273, 135.244),)` is the airport of Kansai;
+        - a segment of a sea lane has two points, its ends, in ascending order.
+    """
     with open(ACCEPTED_EXCEPTIONS_FILE, newline="", encoding="utf-8") as file:
         return {
             tuple(
@@ -297,21 +306,32 @@ def read_accepted_exceptions(kind: str) -> dict[tuple, str]:
 
 
 def _find_and_log_accepted_places(
-    kind, places, faults, travel_profile=None
+    kind, checked_places, failed_places, travel_profile=None
 ) -> set:
-    """Return the places of `faults` that the table of the exceptions accepts, and log
-    their names. `places` holds each place of the network that the rule of the case
-    judged. Log a warning for a place of the table that is in the network and has no
-    fault for `travel_profile`. Another travel profile can still have the fault.
+    """Return the places that fail and that `accepted_exceptions.csv` accepts, and log
+    their names.
+
+    Also log a warning for a place of the table that no longer fails, because its row may
+    be too old. Example: a new bridge reaches the airport of Kansai. The warning names the
+    travel profile, because the place can still fail for another one.
+
+    Args:
+        kind: The kind of the case: `every_hub` or `every_sea_lane`.
+        checked_places: Every place of the network that the rule checked, in the form of
+            `read_accepted_exceptions`.
+        failed_places: The places of `checked_places` that fail the rule.
+        travel_profile: The travel profile of the case, or None for a sea lane.
     """
     names = read_accepted_exceptions(kind)
-    accepted = names.keys() & faults
+    accepted_places = names.keys() & failed_places
     case = f"{kind} for {travel_profile}" if travel_profile else kind
-    if accepted:
-        logger.info("%s accepts %s", case, sorted(map(names.get, accepted)))
-    for place in (names.keys() & places) - accepted:
+    if accepted_places:
+        logger.info(
+            "%s accepts %s", case, sorted(map(names.get, accepted_places))
+        )
+    for place in (names.keys() & checked_places) - accepted_places:
         logger.warning("%s finds no fault at %s", case, names[place])
-    return accepted
+    return accepted_places
 
 
 # ----------------------------------------------------------------------------
