@@ -521,7 +521,8 @@ def _check_hub(network, case) -> str | None:
 
 
 def _check_every_sea_lane(network, case) -> str | None:
-    # The segments of an edge join its two nodes, through its shape points
+    # List each segment of the lanes once: the line between two points of a lane that
+    # follow each other. The points are rounded as in the table of the accepted crossings.
     segments = set()
     first_edge_ids, destination_ids, _ = network._read_edge_arrays()
     for origin_id in range(len(network.nodes)):
@@ -540,7 +541,8 @@ def _check_every_sea_lane(network, case) -> str | None:
     if not segments:
         return "no sea lane"
     latitudes, longitudes = zip(*(end for ends in segments for end in ends))
-    # One degree around the lanes. A lane outside the mask would be on land.
+    # The land mask covers the lanes and one degree around them. A point outside the mask
+    # counts as land, so without this border, a lane at the edge would seem to be on land.
     bbox = (
         max(-90, min(latitudes) - 1),
         max(-180, min(longitudes) - 1),
@@ -550,7 +552,7 @@ def _check_every_sea_lane(network, case) -> str | None:
     try:
         land_mask = download_land_mask(bbox)
     except requests.RequestException as error:
-        # The other cases keep their results
+        # An exception would lose the results of the other cases, so this case fails
         return f"the download of a map failed: {error}"
     segments_across_land = [
         segment

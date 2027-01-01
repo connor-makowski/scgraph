@@ -1203,7 +1203,7 @@ def test_build_command_builds_the_file_build_geograph_loads(
 def test_build_command_with_validate_stops_when_a_case_fails(
     tmp_path, sea_lanes_are_the_local_lines, capsys, source, monkeypatch
 ):
-    # The case `every_sea_lane` downloads three maps
+    # The case `every_sea_lane` downloads three maps. The test gives it local files.
     for name in ("land", "lakes", "rivers"):
         monkeypatch.setitem(
             find_source(osm_region_multimodal, name),
@@ -1226,7 +1226,8 @@ def test_build_command_offline_leaves_out_the_case_that_needs_a_download(
     GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
     monkeypatch.setattr("requests.get", None)  # any download fails at once
 
-    # The other cases of the pipeline fail on the two lines of the local source
+    # The command stops, because the other cases of the pipeline fail: the local source
+    # has two lines only
     with (
         pytest.warns(UserWarning, match="every_sea_lane is not checked"),
         pytest.raises(SystemExit),
@@ -2467,8 +2468,9 @@ def test_eurostat_sea_lanes_lists_the_classes_of_a_lane_in_alphabetical_order(
     ]
 
 
-# A lane of Eurostat goes straight across the Oshima peninsula of Japan. It is a row
-# of `sea_lane_corrections.csv`.
+# In the file of Eurostat, a lane goes straight across the Oshima peninsula of Japan. Ships
+# go around it, through the Tsugaru Strait. The table `sea_lane_corrections.csv` has a row
+# for this lane, and the build uses it in the two directions.
 @pytest.mark.parametrize(
     "lane",
     [
@@ -2496,7 +2498,9 @@ def test_eurostat_sea_lanes_leads_a_lane_around_the_land_that_it_crosses(
 def test_eurostat_sea_lanes_refuses_a_source_where_a_corrected_segment_moved(
     tmp_path, sea_lanes_are_the_local_lines, monkeypatch
 ):
-    # The lane across the Oshima peninsula, with one end moved by 0.00001 degree
+    # The lane across the Oshima peninsula, with one end moved by 0.00001 degree, or one
+    # metre. The table of the corrections does not have this segment, so the lane would
+    # cross the peninsula again.
     lane = [139.4, 41.2, 141.25, 41.90001]
     monkeypatch.setitem(_FILES, "/lines.gpkg", _sea_gpkg([(lane, None)]))
 

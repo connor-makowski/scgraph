@@ -587,12 +587,16 @@ def test_a_misspelt_field_of_a_case_gives_a_warning(two_towns):
         validate_network(two_towns, [case])
 
 
-# The case that checks every sea lane uses a map of three lands: an island, 22 km wide
-# from longitude 0.4 to 0.6 on the equator, an islet, 4 km wide at longitude 1.5, and
-# the land that the Cape Cod Canal cuts. The canal is a row of
-# `sea_lane_accepted_crossings.csv`.
+# The map of the tests of the kind `every_sea_lane`. It has three lands, each a rectangle
+# `(south, west, north, east)`:
+#
+# - an island on the equator, 22 km wide;
+# - an islet on the equator, 4 km wide. Its middle is 2 km from water, and a lane may
+#   cross land that is less than 3 km from water;
+# - the land that the Cape Cod Canal cuts. The canal is a row of
+#   `sea_lane_accepted_crossings.csv`, so a lane may use it.
 LANDS = [
-    (-0.1, 0.4, 0.1, 0.6),  # south, west, north, east
+    (-0.1, 0.4, 0.1, 0.6),
     (-0.1, 1.48, 0.1, 1.52),
     (41.7, -70.6, 41.81, -70.51),
 ]
@@ -602,7 +606,8 @@ EVERY_SEA_LANE = {"id": "every_sea_lane", "kind": "every_sea_lane"}
 
 @pytest.fixture
 def map_of_three_lands(monkeypatch):
-    """The downloads give this map in place of the maps of Natural Earth."""
+    """Replace the download of the three maps of Natural Earth. The map of the land holds
+    LANDS, and the maps of the lakes and of the rivers are empty."""
 
     def get(url, **_):
         polygons = [
@@ -620,7 +625,8 @@ def map_of_three_lands(monkeypatch):
 
 
 def a_sea_lane(start, *points_between, end):
-    """The geograph of one lane. `points_between` are the shape points of its edge."""
+    """The geograph of one lane, as an edge from `start` to `end`. The edge goes through
+    `points_between`, its shape points."""
     return GeoGraph(
         graph=[{1: 1.0}, {0: 1.0}],
         nodes=[list(start), list(end)],
@@ -649,7 +655,6 @@ def test_every_sea_lane_fails_when_a_lane_crosses_an_island(map_of_three_lands):
             a_sea_lane((0, 0), (0.2, 0.3), (0.2, 0.7), end=(0, 1)),
             id="around it by its shape points",
         ),
-        # The middle of the islet is 2 km from water
         pytest.param(a_sea_lane((0, 1), end=(0, 2)), id="across an islet"),
         pytest.param(
             a_sea_lane(CAPE_COD_CANAL[1], end=CAPE_COD_CANAL[0]),
@@ -674,9 +679,10 @@ def test_a_failed_download_of_a_map_keeps_the_results_of_the_other_cases(
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.delenv("SCGRAPH_OFFLINE", raising=False)
     lane = a_sea_lane((0, 0), end=(0, 1))
-    too_long = a_case("route_lengths", reference=500)
+    # The route between the two towns is not 500 km long, so this case fails too
+    wrong_length = a_case("route_lengths", reference=500)
 
-    result = validate_network(lane, [too_long, EVERY_SEA_LANE])
+    result = validate_network(lane, [wrong_length, EVERY_SEA_LANE])
 
     assert [failure["kind"] for failure in result.failures] == [
         "route_lengths",

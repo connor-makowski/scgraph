@@ -193,8 +193,9 @@ The sea lanes are 72,444 lines. The pipeline makes a graph from them. These are
 the sea lanes of the whole world, not only those around Denmark: a route by sea may leave the
 region and come back.
 
-Some segments of the lanes cross an island or a peninsula. The pipeline leads each of them
-around the land, with the points of the table `steps/sea_lane_corrections.csv`.
+In the data of Eurostat, some lanes go straight across an island or a peninsula. A sea
+distance would then be too short. The pipeline leads each of these lanes around the land. The
+table `steps/sea_lane_corrections.csv` gives the points to add to the lane.
 
 Where to read more: the docstring at the top of `steps/step2_sea_lane_corrections.py`.
 
@@ -328,8 +329,9 @@ still have no route for a truck. The cases of Denmark check `car`. The cases of
 | Some known routes have the length that a published source or another routing engine gives | `car`, `truck`, `bike` |
 
 The case `every_sea_lane` of `eurostat_sea_lanes` and of `world_multimodal` checks that no sea
-lane crosses land. It downloads three maps of Natural Earth (7.5 MB).
-`validate_network` leaves this case out, with a warning, offline and for a network without shapes.
+lane crosses land. It downloads three maps of Natural Earth (7.5 MB). It also needs the shapes of
+the lanes, which are their points between two nodes. So `validate_network` leaves this case out,
+with a warning, when it is offline or when the network has no shapes.
 
 Where to read more: the docstring of `validate_network` in `scgraph.pipelines`.
 
