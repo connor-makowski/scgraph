@@ -1302,6 +1302,70 @@ def test_a_ferry_edge_does_not_start_and_end_on_the_same_bank(tmp_path):
     } == {(6, 3)}
 
 
+def test_a_ferry_that_lands_on_an_isolated_quay_also_joins_the_town(tmp_path):
+    # A ferry of 5.6 km runs from node 2 to node 3. Node 3 is on a quay: a road of
+    # 0.1 km that meets no other road. The road of the town starts at node 5,
+    # 0.3 km from node 3, and ends at node 6, 3.3 km from node 3.
+    crossing_file = tmp_path / "ferry_to_a_quay.osm"
+    _write_osm(
+        crossing_file,
+        {
+            1: (0.0, -0.03),
+            2: (0.0, 0.0),
+            3: (0.0, 0.05),
+            4: (0.0, 0.051),
+            5: (0.0, 0.053),
+            6: (0.0, 0.08),
+        },
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [2, 3], {"route": "ferry"}),
+            (3, [3, 4], {"highway": "primary"}),
+            (4, [5, 6], {"highway": "primary"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(crossing_file)
+
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+        for edge in network.get_edges(edge_class="ferry")
+    } == {(2, 3), (3, 2), (2, 5), (5, 2)}
+
+
+def test_a_short_ferry_does_not_join_two_places_of_the_same_bank(tmp_path):
+    # A ferry of 2.0 km crosses a river from node 2 to node 6. On the west bank,
+    # node 2 is on a road of 0.1 km that meets no other road. On the east bank, a
+    # road goes from node 5 to node 6, then to node 7. Node 5 is 1.1 km from node
+    # 2, across the river.
+    crossing_file = tmp_path / "ferry_across_a_river.osm"
+    _write_osm(
+        crossing_file,
+        {
+            1: (0.0, -0.001),
+            2: (0.0, 0.0),
+            5: (0.0, 0.01),
+            6: (0.015, 0.01),
+            7: (0.04, 0.01),
+        },
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [2, 6], {"route": "ferry"}),
+            (3, [5, 6], {"highway": "primary"}),
+            (4, [6, 7], {"highway": "primary"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(crossing_file)
+
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+        for edge in network.get_edges(edge_class="ferry")
+    } == {(2, 6), (6, 2)}
+
+
 def test_a_ferry_whose_two_ends_have_the_same_closest_road_node_is_left_out(
     tmp_path,
 ):
