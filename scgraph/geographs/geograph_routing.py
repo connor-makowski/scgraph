@@ -140,12 +140,12 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
     Returns:
         One dict for each leg: its `edge_mode`, its `length`, its weights
         `metric_weights` by metric name, its lengths by class `class_lengths`
-        and its node ids `path`. When the edges have the key `speed_limit_kmh`,
+        and its node ids `path`. When the edges have the key `speed_limit_in_km_per_hour`,
         the leg also has `length_with_known_speed_limit`: the length of its edges
-        whose `speed_limit_kmh` is not None. For example, a leg has an edge of 10 km
-        at 90 km/h and an edge of 4 km with no known speed limit. Its `length` is 14,
-        and its `length_with_known_speed_limit` is 10. A leg starts at the node where
-        the leg before it ends.
+        whose `speed_limit_in_km_per_hour` is not None. For example, a leg has an edge of 10
+        km at 90 km/h and an edge of 4 km with no known speed limit. Its `length` is 14, and
+        its `length_with_known_speed_limit` is 10. A leg starts at the node where the leg
+        before it ends.
     """
     legs = []
     for edge in edges:
@@ -161,7 +161,7 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
                     "path": [edge["origin_id"]],
                 }
             )
-            if "speed_limit_kmh" in edge:
+            if "speed_limit_in_km_per_hour" in edge:
                 legs[-1]["length_with_known_speed_limit"] = 0.0
         leg = legs[-1]
         leg["length"] += edge["length"]
@@ -171,7 +171,7 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
         class_lengths[edge["edge_class"]] = (
             class_lengths.get(edge["edge_class"], 0.0) + edge["length"]
         )
-        if edge.get("speed_limit_kmh"):
+        if edge.get("speed_limit_in_km_per_hour"):
             leg["length_with_known_speed_limit"] += edge["length"]
         leg["path"].append(edge["destination_id"])
     return legs

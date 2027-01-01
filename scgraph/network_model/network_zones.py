@@ -121,11 +121,11 @@ The keys of the index:
   these classes to give it a weight (`scgraph.metrics.metric.set_weights_of_contracted_edges`).
   The list has one item for each node mode. The item lists the classes of the edges inside
   the zones of this node mode, with one row for each class. A row gives the `class_id`, and
-  the `highest_speed_limit_in_hundredths_of_kmh` of the edges of this class: 9000 is 90 km/h,
-  and 0 says that no edge has a known speed limit. In the example, the roads have the class
-  0, and the edges between the road and the port have the class 1. These edges join two
-  zones, so they are inside none of them. The item of the node mode `road` then has one row,
-  with the `class_id` 0, and the item of the node mode `port` has none;
+  the `highest_speed_limit_in_hundredths_of_km_per_hour` of the edges of this class: 9000 is
+  90 km/h, and 0 says that no edge has a known speed limit. In the example, the roads have
+  the class 0, and the edges between the road and the port have the class 1. These edges
+  join two zones, so they are inside none of them. The item of the node mode `road` then has
+  one row, with the `class_id` 0, and the item of the node mode `port` has none;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph", "shapes"
   or "reduced"), its `name`, the `dtype` of its values (a key of `network_file.DTYPES`),
   the `entity` that the array describes ("node", "edge", "shape_point", and for a reduced
@@ -528,7 +528,7 @@ def _reduce_zones(arrays, zones, metadata):
         [
             {
                 "class_id": class_id,
-                "highest_speed_limit_in_hundredths_of_kmh": limit,
+                "highest_speed_limit_in_hundredths_of_km_per_hour": limit,
             }
             for class_id, limit in sorted(highest_limits.items())
         ]

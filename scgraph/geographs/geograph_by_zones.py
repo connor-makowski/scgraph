@@ -174,12 +174,12 @@ _ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION = {
         "lazy",
     ),
     "create_hours_metric": (
-        "speed_kmh",
-        "class_speed_kmh",
+        "speed_in_km_per_hour",
+        "class_speed_in_km_per_hour",
         "hours_at_hub",
-        "off_graph_speed_kmh",
+        "off_graph_speed_in_km_per_hour",
         "share_of_speed_limit",
-        "max_vehicle_speed_kmh",
+        "max_vehicle_speed_in_km_per_hour",
         "travel_profile",
         "description",
         "lazy",
@@ -253,13 +253,13 @@ class GeoGraphByZones:
         )
         self.has_speed_limits = any(
             row["block"] == "graph"
-            and row["name"] == "edge_speed_limits_in_hundredths_of_kmh"
+            and row["name"] == "edge_speed_limits_in_hundredths_of_km_per_hour"
             for row in index["arrays"]
         )
         self._first_node_ids = list_first_node_ids(index["zones"])
         # Each new zone needs a new `GeoGraph`, and the metrics must be created again on it.
         # So this dictionary keeps, for each metric name, the method to call and its arguments:
-        # {"hours": ("create_hours_metric", {"speed_kmh": 80, "lazy": True})}
+        # {"hours": ("create_hours_metric", {"speed_in_km_per_hour": 80, "lazy": True})}
         self._calls_that_create_the_metrics = {}
         # The zones of the hubs are always loaded (module docstring). In a network without
         # hubs, the object loads the first zone, because `join_zones` needs at least one
@@ -329,7 +329,7 @@ class GeoGraphByZones:
 
         Optional Arguments:
 
-        - `**arguments`: The arguments of `GeoGraph.create_hours_metric`. This method requires `speed_kmh` too. `share_of_speed_limit` needs a network with speed limits (`has_speed_limits`)
+        - `**arguments`: The arguments of `GeoGraph.create_hours_metric`. This method requires `speed_in_km_per_hour` too. `share_of_speed_limit` needs a network with speed limits (`has_speed_limits`)
 
         Raises:
 

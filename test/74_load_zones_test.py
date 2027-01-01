@@ -544,7 +544,7 @@ def test_the_share_of_a_speed_limit_needs_zones_with_speed_limits(
 
     with pytest.raises(ValueError, match="a network with speed limits"):
         by_zones.create_hours_metric(
-            "hours", speed_kmh=50, share_of_speed_limit=0.9
+            "hours", speed_in_km_per_hour=50, share_of_speed_limit=0.9
         )
 
     assert not by_zones.has_speed_limits
@@ -612,7 +612,7 @@ def _write_zones_of_two_ways(folder, access_of_direct_road=1):
             "shape_points": array("d", [0.1, 0.1]),
             "edge_has_reversed_shape": array("B", [1] + [0] * 12),
             "edge_travel_profile_access": array("B", accesses),
-            "edge_speed_limits_in_hundredths_of_kmh": array(
+            "edge_speed_limits_in_hundredths_of_km_per_hour": array(
                 "H", [100 * limit for limit in limits]
             ),
         },
@@ -715,9 +715,9 @@ def test_the_hours_of_a_vehicle_by_zones_are_those_of_the_whole_network(
         geograph.create_hours_metric(
             "hours",
             travel_profile=travel_profile,
-            speed_kmh=20,
+            speed_in_km_per_hour=20,
             share_of_speed_limit=1,
-            max_vehicle_speed_kmh=150,
+            max_vehicle_speed_in_km_per_hour=150,
         )
 
     # The metric is for one travel profile, so the query does not need to name it
@@ -752,7 +752,7 @@ def test_a_metric_by_zones_refuses_a_query_for_another_travel_profile(
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"class_speed_kmh": {"contracted_road": 5}},
+        {"class_speed_in_km_per_hour": {"contracted_road": 5}},
         {"hours_at_hub": {"reduced": {"road": 1}}},
     ],
 )
@@ -760,7 +760,9 @@ def test_a_metric_by_zones_refuses_the_names_that_only_the_reduced_graphs_have(
     server, load_by_zones, arguments
 ):
     with pytest.raises(ValueError, match="contracted_road|reduced"):
-        load_by_zones().create_hours_metric("hours", speed_kmh=50, **arguments)
+        load_by_zones().create_hours_metric(
+            "hours", speed_in_km_per_hour=50, **arguments
+        )
 
 
 def test_a_metric_by_zones_needs_a_weight_for_the_edges_not_loaded(

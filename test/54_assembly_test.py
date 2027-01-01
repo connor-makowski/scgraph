@@ -584,7 +584,7 @@ def test_a_chain_is_not_contracted_where_its_speed_limit_changes():
 
     # The limit does not change at place 2, so the edge 1-3 has no node there. The limit
     # changes at places 3 and 4, which stay.
-    limits = arrays["edge_speed_limits_in_hundredths_of_kmh"]
+    limits = arrays["edge_speed_limits_in_hundredths_of_km_per_hour"]
     limits_from_1_to_5 = {(1, 3): 5000, (3, 4): 5256, (4, 5): 5257}
     limits_from_5_to_1 = {(3, 1): 5000, (4, 3): 5256, (5, 4): 5257}
     assert (

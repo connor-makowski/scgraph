@@ -1647,7 +1647,9 @@ def test_osm_extract_ways_gives_the_speed_limits_that_its_option_asks_for(
         "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
     )
 
-    assert [edge["speed_limit_kmh"] for edge in hill.get_edges()] == [70, 70]
+    assert [
+        edge["speed_limit_in_km_per_hour"] for edge in hill.get_edges()
+    ] == [70, 70]
 
 
 def test_the_roads_of_a_region_have_the_speed_limits_that_the_option_asks_for(
@@ -1667,7 +1669,7 @@ def test_the_roads_of_a_region_have_the_speed_limits_that_the_option_asks_for(
     )
 
     roads = hill.get_edges(edge_class="primary")
-    assert [edge["speed_limit_kmh"] for edge in roads] == [70, 70]
+    assert [edge["speed_limit_in_km_per_hour"] for edge in roads] == [70, 70]
 
 
 def test_a_network_built_without_shapes_has_the_elevations_of_its_shapes(

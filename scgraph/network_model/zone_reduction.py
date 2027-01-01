@@ -143,7 +143,7 @@ ARRAYS_OF_REDUCED_GRAPH = {
     "metric_length": ("f", "kept_edge"),
     "edge_class_ids": ("B", "kept_edge"),
     "edge_travel_profile_access": ("B", "kept_edge"),
-    "edge_speed_limits_in_hundredths_of_kmh": ("H", "kept_edge"),
+    "edge_speed_limits_in_hundredths_of_km_per_hour": ("H", "kept_edge"),
 }
 # The code multiplies each length by this factor before it stores it in a float32 number.
 # This format takes the closest number that it can hold, which can be larger than the
@@ -212,7 +212,7 @@ def build_reduced_graph(
     lengths = arrays["metric_length"]
     edge_class_ids = arrays["edge_class_ids"]
     accesses = arrays.get("edge_travel_profile_access")
-    limits = arrays.get("edge_speed_limits_in_hundredths_of_kmh")
+    limits = arrays.get("edge_speed_limits_in_hundredths_of_km_per_hour")
     # 1. Read the edges of each node of the zone. The index of a node is its place in
     # `node_ids`. An edge inside the zone goes into `edges_by_origin`: for each origin, a
     # dictionary {index of the destination: length}. Any other edge goes to another zone
@@ -274,9 +274,9 @@ def build_reduced_graph(
             )
             reduced_graph["edge_class_ids"].append(edge_class_id)
             reduced_graph["edge_travel_profile_access"].append(access)
-            reduced_graph["edge_speed_limits_in_hundredths_of_kmh"].append(
-                limit
-            )
+            reduced_graph[
+                "edge_speed_limits_in_hundredths_of_km_per_hour"
+            ].append(limit)
     # The reduced graphs of the zones of a group already have contracted edges, with the
     # class `class_id`. It is not a class of the network, so remove it
     highest_limits.pop(class_id, None)

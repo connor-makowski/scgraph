@@ -230,7 +230,7 @@ OPENSTREETMAP_CREDIT = {
 }
 # The km/h in each unit that the tag `maxspeed` can have. A number alone is in km/h:
 # `maxspeed=50` is 50 km/h, and `maxspeed=30 mph` is 48.28 km/h.
-_KMH_IN_UNIT = {"": 1, "mph": 1.609344}
+_KM_PER_HOUR_IN_UNIT = {"": 1, "mph": 1.609344}
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
 
@@ -505,13 +505,13 @@ def _read_speed_limits(tags):
         return 0, 0
     limits = []
     for key in ("maxspeed:forward", "maxspeed:backward"):
-        kmh = read_number_with_unit(
-            tags.get(key, tags.get("maxspeed")), _KMH_IN_UNIT
+        km_per_hour = read_number_with_unit(
+            tags.get(key, tags.get("maxspeed")), _KM_PER_HOUR_IN_UNIT
         )
         # A limit of two bytes is below 1 << 16, which is 65536. A wrong tag can hold a
         # number of 400 digits, which Python reads as infinity. `round` refuses infinity,
         # so `min` comes first
-        limit = round(min(100 * (kmh or 0), 1 << 16))
+        limit = round(min(100 * (km_per_hour or 0), 1 << 16))
         limits.append(limit if limit < 1 << 16 else 0)
     return limits[0], limits[1]
 
