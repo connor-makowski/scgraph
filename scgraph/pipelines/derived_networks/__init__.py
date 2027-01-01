@@ -187,8 +187,8 @@ def derive_network_file(
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
             travel_profiles=travel_profiles,
-            # The digest below identifies the parent file, and its name tells a
-            # reader which one it is
+            # The header records the name of the parent file, for a human reader. The
+            # digest that the code adds below identifies its exact content
             parent_file=parent_file,
         )
     except ValueError as error:

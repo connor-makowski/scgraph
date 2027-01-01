@@ -177,18 +177,21 @@ MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART = 10
 
 def check_bbox(bbox: Sequence[float]) -> None:
     """Refuse a bbox that is not four numbers, whose south is above its north, or with a
-    longitude outside -180 to 180. Some web maps give such a longitude, and the part
-    beyond 180 would be lost without an error.
+    longitude outside -180 to 180.
 
-    A bbox whose west is larger than its east crosses longitude 180 (RFC 7946,
-    section 5.2). Example: Fiji is `(-20, 177, -16, -178)`.
+    Why the longitudes have limits: Fiji is on both sides of longitude 180. A web map can
+    give a box from 177 to 182 for it. But the nodes at 182 have the longitude -178 in a
+    network. So this box would lose the islands on the other side of 180, without an error.
+    The right box is `(-20, 177, -16, -178)`. Its west is larger than its east, which means
+    that it crosses longitude 180 (RFC 7946, section 5.2).
 
     Args:
         bbox: `(south, west, north, east)`, in degrees.
 
     Raises:
-        ValueError: The bbox has not four values, its south is above its north, or a
-            value is not a number (NaN). Or its west or its east is not a longitude.
+        ValueError: The bbox has not four values, or a value is not a number (NaN). Or
+            its south is above its north. Or its west or its east is outside -180 to
+            180. An infinite value is accepted: it sets no limit on its side.
     """
     # A NaN west or east would make every longitude fall outside the bbox
     if len(bbox) != 4 or any(map(isnan, bbox)) or bbox[0] > bbox[2]:
@@ -208,7 +211,8 @@ def check_bbox(bbox: Sequence[float]) -> None:
 def check_bbox_and_node_modes_cut_by_bbox(
     bbox: Sequence[float] | None, node_modes_cut_by_bbox: list[str] | None
 ) -> None:
-    """Refuse the errors of these two arguments that no network is needed to find.
+    """Check these two arguments before the load of a network. So a user who makes a
+    mistake gets the error at once, and not after the download of a large file.
 
     Args:
         bbox: `(south, west, north, east)`, in degrees, or None.
@@ -284,8 +288,9 @@ def select_part(
             node and every edge.
         travel_profiles: The names of the travel profiles to keep. None keeps every
             travel profile.
-        parent_file: The network file that the arrays come from. The header of the
-            part records its name. None for a network that no file holds.
+        parent_file: The path of the network file that the arrays come from, or None
+            when they come from no file. The header of the part records the name of this
+            file, so that a reader of the part knows which network it was cut from.
 
     Returns:
         `(arrays, metadata)` of the part, as `network_file.write` and
