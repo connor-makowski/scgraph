@@ -112,10 +112,10 @@ def join_zones(
                 {
                     "name": f"contracted_{row['name']}",
                     "edge_mode": None,
-                    "classes_of_contracted_edges": classes,
+                    "classes_of_inner_edges": classes,
                 }
                 for row, classes in zip(
-                    metadata["node_modes"], index["classes_of_contracted_edges"]
+                    metadata["node_modes"], index["classes_of_inner_edges"]
                 )
             ),
         ]

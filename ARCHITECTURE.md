@@ -858,7 +858,7 @@ A mapped read does not check the values; the C++ graph checks node_first_edge_id
 
 ### Zones File
 
-A network release may publish a second file for each network, such as `europe.zones`. It holds the arrays of the network file, cut into **zones**, so that `load_geograph(name, bbox=...)` downloads one area, and `load_geograph(name, load_zones_when_needed=True)` the zones of each route. A zone is a range of consecutive nodes of one node mode, with the edges that leave them and the shape points of these edges. The order of the nodes along the Hilbert curve puts near nodes in the same zone. The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file. GitHub refuses an asset of 2 GiB, so a larger zones file has several parts, such as `world.zones` and `world.zones.1`.
+A network release may publish a second file for each network, such as `europe.zones`. It holds the arrays of the network file, cut into **zones**, so that `load_geograph(name, bbox=...)` downloads one area, and `load_geograph(name, load_zones_when_needed=True)` the zones of each route. A zone is a range of consecutive nodes of one node mode, with the edges that leave them and the shape points of these edges. The order of the nodes along the Hilbert curve puts near nodes in the same zone. The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file. GitHub refuses an asset of 2 GiB, so a larger zones file has several parts, such as `world_streets.zones` and `world_streets.zones.1`.
 
 A load of an area has four steps:
 

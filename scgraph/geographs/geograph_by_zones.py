@@ -241,7 +241,7 @@ class GeoGraphByZones:
 
         Raises:
 
-        - `ValueError`: The metric to replace is in the sum of another metric. Or an argument breaks a rule of `GeoGraph.create_hours_metric`
+        - `ValueError`: The metric to replace is in the sum of another metric. Or an argument breaks a rule of `GeoGraph.create_hours_metric`, or is not one of its arguments
         - `TypeError`: An argument has a type that `GeoGraph.create_hours_metric` refuses
         """
         self._create_metric("create_hours_metric", name, arguments)

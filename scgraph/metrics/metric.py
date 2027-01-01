@@ -472,7 +472,7 @@ def resolve_weights_per_km(
     contracted_class_ids = bytes(
         row["class_id"]
         for class_row in class_table
-        for row in class_row.get("classes_of_contracted_edges", ())
+        for row in class_row.get("classes_of_inner_edges", ())
     )
     count_edges_of_class_id = (
         (bytes(edge_class_ids) + contracted_class_ids).count
@@ -495,7 +495,7 @@ def resolve_weights_per_km(
             weight = class_weight_per_km[class_name]
         elif edge_mode in weight_per_km_of_edge_mode:
             weight = weight_per_km_of_edge_mode[edge_mode]
-        elif "classes_of_contracted_edges" in class_row:
+        elif "classes_of_inner_edges" in class_row:
             weight = inf  # `set_weights_of_contracted_edges` gives the weight
         elif count_edges_of_class_id(class_id):
             raise ValueError(
@@ -558,7 +558,7 @@ def set_weights_of_contracted_edges(
     the weight per km 1 / 117.
     """
     for class_id, class_row in enumerate(class_table):
-        rows = class_row.get("classes_of_contracted_edges")
+        rows = class_row.get("classes_of_inner_edges")
         if rows is None:
             continue
         weights = [class_weights_per_km[row["class_id"]] for row in rows]

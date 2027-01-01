@@ -42,7 +42,7 @@ HOW THE FILE IS STORED
 
 An asset of a GitHub release holds less than 2 GiB. So the blocks of a large network are
 in several "parts". The first part is the file above. Each other part is a file of
-blocks only, with its number after its name, such as `world.zones.1`. A block is in one
+blocks only, with its number after its name, such as `world_streets.zones.1`. A block is in one
 part.
 
 A "block" is a part of the arrays of one zone or of one group, compressed with zlib. The
@@ -60,8 +60,8 @@ The keys of the index:
 
 - `format_version`: the version of this format (`ARCHITECTURE.md`, section 7);
 - `metadata`: the header of the network file;
-- `classes_of_contracted_edges`: for each node mode, one row for each class of the edges
-  that its contracted edges stand for. A row gives the `class_id`, and the
+- `classes_of_inner_edges`: for each node mode, one row for each class of the inner edges,
+  which the contracted edges stand for. A row gives the `class_id`, and the
   `highest_speed_limit_in_hundredths_of_kmh` of these edges, or 0 when none has a limit.
   The class id of a contracted edge itself is the count of the classes, plus the id of
   its node mode;
@@ -190,7 +190,7 @@ def write_zones_file(
     zones = _cut_into_zones(
         arrays, metadata["node_modes"], max_node_count_of_zone
     )
-    reduced_graphs, rows_of_reduced_graphs, classes_of_contracted_edges = (
+    reduced_graphs, rows_of_reduced_graphs, classes_of_inner_edges = (
         _reduce_zones(arrays, zones, metadata)
     )
     dtype_of_each_typecode = {
@@ -199,7 +199,7 @@ def write_zones_file(
     index = {
         "format_version": FORMAT_VERSION,
         "metadata": metadata,
-        "classes_of_contracted_edges": classes_of_contracted_edges,
+        "classes_of_inner_edges": classes_of_inner_edges,
         "arrays": [
             {
                 "block": (
@@ -317,7 +317,7 @@ def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
 
 
 def _reduce_zones(arrays, zones, metadata):
-    """`(reduced_graphs, rows, classes_of_contracted_edges)`: the reduced graph of each
+    """`(reduced_graphs, rows, classes_of_inner_edges)`: the reduced graph of each
     zone, then of each group, their rows of the index without the blocks, and the list
     of the same name of the index."""
     first_node_ids = list_first_node_ids(zones)
@@ -373,7 +373,7 @@ def _reduce_zones(arrays, zones, metadata):
                 highest_of_node_mode[class_id] = max(
                     limit, highest_of_node_mode.get(class_id, 0)
                 )
-    classes_of_contracted_edges = [
+    classes_of_inner_edges = [
         [
             {
                 "class_id": class_id,
@@ -383,7 +383,7 @@ def _reduce_zones(arrays, zones, metadata):
         ]
         for highest_limits in highest_limits_of_node_modes
     ]
-    return reduced_graphs, rows, classes_of_contracted_edges
+    return reduced_graphs, rows, classes_of_inner_edges
 
 
 def get_rows_with_block(index: dict, block_name: str) -> list[dict]:

@@ -313,7 +313,7 @@ route = europe.get_route(  # Lyon to Berlin
 
 - The first route also downloads a small graph of the network, which lets a search cross the zones that are not loaded.
 - The object answers `get_route` with the snap type `closest`, and `create_metric` with weights per km, weights at the hubs and sums of metrics. For anything else, such as a weight matrix, load an area or the whole network.
-- `create_hours_metric` gives the hours of a vehicle, with the arguments that it has on a whole network ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)). `share_of_speed_limit` needs a network whose `has_speed_limits` is True.
+- `create_metric` and `create_hours_metric` take a `travel_profile`. `create_hours_metric` gives the hours of a vehicle, with the arguments that it has on a whole network ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)). `share_of_speed_limit` needs a network whose `has_speed_limits` is True.
 - A route that needs new zones takes longer than a route on a loaded network, because the object builds its graph again. It keeps every zone that it read, so its memory only grows. For many routes in one region, choose `bbox`.
 - A point far from every road reads the zones between this point and its closest node. Give each point as `(latitude, longitude)`: with the two values exchanged, a route can read many zones.
 - Show the INFO messages to see each download and each new graph (`guides/routing.md`, *Logging*).
