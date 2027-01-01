@@ -1,6 +1,6 @@
 # Routes by Time, Cost and CO2
 
-This guide shows how to find the fastest route, the cheapest route or the route with the least CO2. You give each edge your own weight, read the legs of a route, and close a canal. You also find the route that climbs the least, or that burns the least fuel on the slopes.
+This guide shows how to find the fastest route, the cheapest route or the route with the least CO2. You give each edge your own weight, read the legs of a route, and close a canal. You also find the fastest route by the speed limit of each road, and the route that climbs the least or that burns the least fuel on the slopes.
 
 ```py
 from scgraph import GeoGraph
@@ -109,7 +109,7 @@ europe.create_metric(
 
 A weighted sum can also add two metrics of different units: `weighted_sum_of={"co2": 1, "hours": 10}` counts one hour as 10 kg of CO2. A **closed** edge is an edge that no route by the metric takes ([below](#closing-an-edge-mode-a-class-or-an-edge)). An edge closed in one metric of the sum is closed in the sum. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/13_pareto_front_time_cost_co2.ipynb) creates such a sum, and compares its route with the best route of each metric.
 
-**The function.** The function receives one edge as a dict, with the keys `origin_id`, `destination_id`, `length`, `edge_class`, `edge_mode` and `metric_weights`. `metric_weights` holds the weight of the edge in each metric that exists at the call. A geograph with elevations adds the keys of [Routes on Slopes](#routes-on-slopes). The function is called once for each edge, so a function is slower than weights per km.
+**The function.** The function receives one edge as a dict, with the keys `origin_id`, `destination_id`, `length`, `edge_class`, `edge_mode` and `metric_weights`. `metric_weights` holds the weight of the edge in each metric that exists at the call. A geograph with speed limits adds the key of [Hours from the Speed Limits](#hours-from-the-speed-limits), and a geograph with elevations adds the keys of [Routes on Slopes](#routes-on-slopes). The function is called once for each edge, so a function is slower than weights per km.
 
 **The rules of a call.**
 
@@ -121,6 +121,46 @@ A weighted sum can also add two metrics of different units: `weighted_sum_of={"c
 - **Lazy computation.** Pass `lazy=True` to validate argument types, metric names, class/mode keys, and `off_graph_weight_per_km` at the call. Edge-dependent checks and weight computation run at `prepare()` or the next read.
 
 The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_metric) gives every argument.
+
+## Hours from the Speed Limits
+
+The hours on a road are its km divided by the speed of the vehicle. So a metric of hours needs a speed for each road. One speed for each class is often not enough. For example, two primary roads join the same two towns:
+
+| Road | Length | Speed limit | Duration at the limit |
+|---|---|---|---|
+| Through the villages | 10 km | 30 km/h | 10 / 30 = 0.33 hours, 20 minutes |
+| Around the villages | 22 km | 110 km/h | 22 / 110 = 0.2 hours, 12 minutes |
+
+With one speed for the class `primary`, the shorter road always wins. With the speed limits, the longer road wins. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it, and the function of a metric finds it in the dict of the edge, under the key `speed_limit_in_km_per_hour`:
+
+```py
+monaco = GeoGraph.build_geograph(
+    "osm_extract_ways",
+    pipeline_options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "load_speed_limits": True},
+)
+
+# The crossings and the lights make a car slower than the limit. This example supposes that
+# its mean speed is 80 % of the limit, and 25 km/h on a road with no known speed limit.
+# 1 km with a limit of 50 km/h takes 1 / (0.8 * 50) = 0.025 hours, 90 seconds
+def get_car_hours(edge):
+    speed_limit = edge["speed_limit_in_km_per_hour"]
+    return edge["length"] / (0.8 * speed_limit if speed_limit else 25)
+
+monaco.create_metric("car_hours", edge_weight_fn=get_car_hours, off_graph_weight_per_km=1 / 20, units="h")
+
+palace = {"latitude": 43.7314, "longitude": 7.4202}
+beach = {"latitude": 43.7475, "longitude": 7.4349}
+route = monaco.get_route(origin=palace, destination=beach, metric="car_hours", output_path=True)
+route["metric_weights"]  # {'length': ..., 'car_hours': ...}
+
+# The km of the route on the roads with a known speed limit
+sum(edge["length"] for edge in monaco.get_path_edges(route["path"]) if edge["speed_limit_in_km_per_hour"])
+```
+
+- **The limit of an edge.** `speed_limit_in_km_per_hour` is the speed limit of the road in the direction of the edge, in km/h. A limit of `30 mph` is 48.28.
+- **A road with no known speed limit.** Many roads have no `maxspeed` in OpenStreetMap, or a value that is not a number, such as `none` or `FR:urban`. `speed_limit_in_km_per_hour` is then None, and the function gives a speed of your choice. It can choose this speed by class, with `edge["edge_class"]`. A ferry and a railway line always have None.
+- **A truck.** The limit of a motorway can be 130 km/h, and a truck does not drive so fast. scgraph does not read the limits of trucks (`maxspeed:hgv`). So give the highest speed of the truck in the function: with 85 km/h, the speed is `min(0.8 * speed_limit, 85)`.
+- **The networks with speed limits.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. The released networks have no speed limits.
 
 ## Routes on Slopes
 

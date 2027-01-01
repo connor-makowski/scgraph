@@ -88,7 +88,7 @@ An **option** is a choice of the caller that changes the network. The command ta
 | Pipeline | Regions | Options |
 |---|---|---|
 | `eurostat_sea_lanes` | None | None |
-| `osm_extract_ways` | None | `url` (required), `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `load_shapes`, `add_elevations` |
+| `osm_extract_ways` | None | `url` (required), `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `load_shapes`, `load_speed_limits`, `add_elevations` |
 | `osm_region_multimodal` | One or more | `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `add_elevations` |
 | `osm_world_multimodal` | None | The options of `osm_region_multimodal`, except `add_elevations`: this pipeline always adds the elevations |
 

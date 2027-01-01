@@ -123,7 +123,12 @@ class PieceArrays:
     - `travel_profile_access` (uint8, two values per piece): the access of the piece
       from its origin to its destination, then back
       (`scgraph.network_model.travel_profile_access`).
-      The array is empty when the pieces have no access.
+      The array is empty when the pieces have no access;
+    - `speed_limits` (uint16, two values per piece): the speed limit of the piece from
+      its origin to its destination, then back, in hundredths of km/h. 0 is a direction
+      with no known speed limit. For example, a road has a limit of 50 km/h there, and no
+      known speed limit back: its two values are 5000 and 0. The array is empty when the
+      read does not load the speed limits.
 
     `flush` simplifies the shapes of the new pieces to within `tolerance_meters`
     (`simplify_shapes`) and stores them. `append` calls it every BATCH pieces.
@@ -148,6 +153,7 @@ class PieceArrays:
         is_bridge_or_tunnel="B",
         metric_weights="d",
         travel_profile_access="B",
+        speed_limits="H",
     )
 
     def __init__(
@@ -191,6 +197,7 @@ class PieceArrays:
         is_bridge_or_tunnel: bool | None = None,
         metric_weights: Sequence[float] = (),
         travel_profile_access: Sequence[int] | None = None,
+        speed_limits: Sequence[int] | None = None,
     ) -> None:
         """Add one piece. `endpoint_coords` and `shape_points` are `[latitude, longitude]`
         points in degrees. `class_id` is the id of the class of the piece in the
@@ -200,7 +207,9 @@ class PieceArrays:
         None for pieces that do not come from ways. `metric_weights` gives the weight
         of the piece in each metric of `metrics`, in the same order.
         `travel_profile_access` gives the access of the piece from its origin to its
-        destination, then back, or None for pieces without access.
+        destination, then back, or None for pieces without access. `speed_limits`
+        gives the two speed limits of the piece in the same order, in hundredths of km/h,
+        or None when the read does not load the speed limits.
         """
         new = self._new
         new["origins"].append(origin_id)
@@ -223,6 +232,8 @@ class PieceArrays:
         new["metric_weights"].extend(metric_weights)
         if travel_profile_access is not None:
             new["travel_profile_access"].extend(travel_profile_access)
+        if speed_limits is not None:
+            new["speed_limits"].extend(speed_limits)
         self._starts.append(len(new["points"]) // 2)
         if len(self._starts) > self.BATCH:
             self.flush()

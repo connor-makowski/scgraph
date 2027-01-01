@@ -32,23 +32,27 @@ void bind_pipelines(nb::module_& m) {
     // Assembly kernels (contracts in scgraph/network_assembly/assembly.py)
     auto bind_csr = [](Int64Array origins, Int64Array destinations, DoubleArray weights,
                        std::optional<Uint8Array> edge_class_ids,
-                       std::optional<Uint8Array> edge_travel_profile_access) {
+                       std::optional<Uint8Array> edge_travel_profile_access,
+                       std::optional<Uint16Array> edge_speed_limits) {
         const int64_t m = (int64_t)origins.shape(0);
         if ((int64_t)destinations.shape(0) != m || (int64_t)weights.shape(0) != m
             || (edge_class_ids && (int64_t)edge_class_ids->shape(0) != m)
-            || (edge_travel_profile_access && (int64_t)edge_travel_profile_access->shape(0) != m))
+            || (edge_travel_profile_access && (int64_t)edge_travel_profile_access->shape(0) != m)
+            || (edge_speed_limits && (int64_t)edge_speed_limits->shape(0) != m))
             throw std::invalid_argument(
-                "expected one destination, one weight, one class and one access for each edge");
+                "expected one destination, one weight, one class, one access and one speed limit for each edge");
         auto t = assembly::build_csr_from_edges(origins.data(), destinations.data(), weights.data(), m,
                                                 edge_class_ids ? edge_class_ids->data() : nullptr,
                                                 edge_travel_profile_access ? edge_travel_profile_access->data()
-                                                                           : nullptr);
+                                                                           : nullptr,
+                                                edge_speed_limits ? edge_speed_limits->data() : nullptr);
         return nb::make_tuple(owned_view(std::move(t.external_node_ids)), owned_view(std::move(t.node_first_edge_ids)),
                               owned_view(std::move(t.edge_destination_node_ids)), owned_view(std::move(t.weights)),
                               owned_view(std::move(t.kept)), owned_view(std::move(t.parallel_edges)));
     };
     m.def("build_csr_from_edges", bind_csr, nb::arg("origins"), nb::arg("destinations"), nb::arg("weights"),
-          nb::arg("edge_class_ids") = nb::none(), nb::arg("edge_travel_profile_access") = nb::none());
+          nb::arg("edge_class_ids") = nb::none(), nb::arg("edge_travel_profile_access") = nb::none(),
+          nb::arg("edge_speed_limits_in_hundredths_of_km_per_hour") = nb::none());
     m.def("flag_nodes_where_values_change", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                                 Uint8Array values) {
         if (values.shape(0) != edge_destination_node_ids.shape(0))

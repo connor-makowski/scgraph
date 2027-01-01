@@ -881,6 +881,194 @@ def test_a_way_narrower_than_the_truck_is_left_out(tmp_path):
     assert edges == {(2, 3), (3, 2)}
 
 
+def _load_with_speed_limits(tmp_path, ways, **load_arguments):
+    """Load the roads `ways` and their speed limits. A way is `(id, ids of its nodes,
+    tags)`, and `_NODES` gives the place of each node."""
+    osm_file = tmp_path / "ways.osm"
+    _write_osm(osm_file, ways=ways)
+    return GeoGraph.load_from_osm(
+        osm_file,
+        load_speed_limits=True,
+        min_node_count_of_component=0,
+        **load_arguments,
+    )
+
+
+def _speed_limit_of_each_edge(network):
+    """`{(OSM id of the origin, OSM id of the destination): speed limit in km/h}`."""
+    osm_id = list(network.external_node_ids)
+    return {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): (
+            edge["speed_limit_in_km_per_hour"]
+        )
+        for edge in network.get_edges()
+    }
+
+
+@pytest.mark.parametrize(
+    "tags, limit_forward, limit_backward",
+    [
+        ({"maxspeed": "50"}, 50, 50),
+        ({"maxspeed": "30 mph"}, 48.28, 48.28),
+        ({"maxspeed": "50", "maxspeed:backward": "30"}, 50, 30),
+        ({"maxspeed": "100", "maxspeed:forward": "none"}, None, 100),
+        ({"maxspeed": "FR:urban"}, None, None),
+        # A wrong tag. A network file holds limits up to 655.35 km/h only
+        ({"maxspeed": "700"}, None, None),
+        ({"maxspeed": "9" * 400}, None, None),
+    ],
+)
+def test_an_edge_has_the_speed_limit_of_its_road_in_its_direction(
+    tmp_path, tags, limit_forward, limit_backward
+):
+    road = _load_with_speed_limits(
+        tmp_path, [(1, [1, 2], {"highway": "primary", **tags})]
+    )
+
+    assert _speed_limit_of_each_edge(road) == {
+        (1, 2): limit_forward,
+        (2, 1): limit_backward,
+    }
+
+
+# The limit of 160 km/h is for the trains. The second case is a railway line inside a
+# street: its way has the tags of both, and nothing tells whose limit it is.
+@pytest.mark.parametrize("tags_of_the_street", [{}, {"highway": "service"}])
+def test_a_railway_line_has_no_speed_limit(tmp_path, tags_of_the_street):
+    railway = _load_with_speed_limits(
+        tmp_path,
+        [
+            (
+                1,
+                [1, 2],
+                {"railway": "rail", "maxspeed": "160", **tags_of_the_street},
+            )
+        ],
+        classes=RAILWAY_LINES,
+    )
+
+    assert _speed_limit_of_each_edge(railway) == {(1, 2): None, (2, 1): None}
+
+
+# A trunk road and a shorter primary road join the nodes 70 and 71. The graph has one edge
+# at most from a node to another. So the read cuts the longer road in two halves, at a new
+# node with the id -1.
+#
+# The nodes of the trunk road are written from 70 to 71, and `oneway=-1` says that the
+# traffic goes the other way, from 71 to 70. So its limit is `maxspeed:backward`: 90.
+def test_the_two_halves_of_a_split_road_have_the_limit_of_its_direction(
+    tmp_path,
+):
+    tags_of_the_trunk_road = {
+        "highway": "trunk",
+        "maxspeed": "110",
+        "maxspeed:backward": "90",
+    }
+    network = _load_with_speed_limits(
+        tmp_path,
+        [
+            (12, [70, 72, 71], {**tags_of_the_trunk_road, "oneway": "-1"}),
+            (13, [70, 71], {"highway": "primary", "maxspeed": "30"}),
+        ],
+    )
+
+    limits_of_the_trunk_road = {(71, -1): 90, (-1, 70): 90}
+    limits_of_the_primary_road = {(70, 71): 30, (71, 70): 30}
+    assert (
+        _speed_limit_of_each_edge(network)
+        == limits_of_the_trunk_road | limits_of_the_primary_road
+    )
+
+
+# Two primary roads join the nodes 70 and 71. Without the speed limits, the read keeps only
+# the shorter one. But the longer one, through node 72, has a limit of 110 km/h in place of
+# 30. A car can be faster on it, so a metric of hours needs both.
+def test_the_longer_of_two_roads_of_one_class_stays_when_its_limit_differs(
+    tmp_path,
+):
+    network = _load_with_speed_limits(
+        tmp_path,
+        [
+            (12, [70, 72, 71], {"highway": "primary", "maxspeed": "110"}),
+            (13, [70, 71], {"highway": "primary", "maxspeed": "30"}),
+        ],
+    )
+
+    assert set(_speed_limit_of_each_edge(network).values()) == {30, 110}
+
+
+@pytest.fixture
+def road_ferry_road(tmp_path):
+    """The line 1 - 2 - 3 - 7: a road with a limit of 50 km/h, a ferry with the tag
+    `maxspeed=30`, and a road with a limit of 90 km/h."""
+    return _load_with_speed_limits(
+        tmp_path,
+        [
+            (1, [1, 2], {"highway": "primary", "maxspeed": "50"}),
+            (2, [2, 3], {"route": "ferry", "maxspeed": "30"}),
+            (3, [3, 7], {"highway": "primary", "maxspeed": "90"}),
+        ],
+    )
+
+
+LIMITS_OF_THE_ROADS = {(1, 2): 50, (2, 1): 50, (3, 7): 90, (7, 3): 90}
+LIMITS_OF_ROAD_FERRY_ROAD = LIMITS_OF_THE_ROADS | {(2, 3): None, (3, 2): None}
+
+
+# The tag `maxspeed` of a ferry is for the ship, not for the vehicles on board
+def test_a_ferry_has_no_speed_limit(road_ferry_road):
+    assert (
+        _speed_limit_of_each_edge(road_ferry_road) == LIMITS_OF_ROAD_FERRY_ROAD
+    )
+
+
+def test_a_saved_network_keeps_its_speed_limits(road_ferry_road, tmp_path):
+    road_ferry_road.save_as_scgraph(tmp_path / "road.scgraph")
+
+    loaded = GeoGraph.load_from_scgraph(tmp_path / "road.scgraph")
+
+    assert _speed_limit_of_each_edge(loaded) == LIMITS_OF_ROAD_FERRY_ROAD
+
+
+def test_an_edge_joined_from_a_network_without_speed_limits_has_none(
+    road_ferry_road,
+):
+    street = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[8, 0], [8, 0.01]])
+
+    with pytest.warns(UserWarning, match="The join adds no connector"):
+        joined = GeoGraph.join([road_ferry_road, street])
+
+    speed_limits = [
+        edge["speed_limit_in_km_per_hour"] for edge in joined.get_edges()
+    ]
+    assert sorted(speed_limits, key=str) == [50, 50, 90, 90] + [None] * 4
+
+
+def test_an_added_edge_has_no_speed_limit_and_the_others_keep_theirs(
+    road_ferry_road,
+):
+    osm_id = list(road_ferry_road.external_node_ids)
+
+    road_ferry_road.add_edge(osm_id.index(1), osm_id.index(3), 2.5)
+
+    expected_limits = LIMITS_OF_ROAD_FERRY_ROAD | {(1, 3): None}
+    assert _speed_limit_of_each_edge(road_ferry_road) == expected_limits
+
+
+def test_the_removal_of_a_node_keeps_the_speed_limits_of_the_other_edges(
+    road_ferry_road,
+):
+    removed_id = list(road_ferry_road.external_node_ids)[-1]
+
+    road_ferry_road.remove_node()
+
+    assert _speed_limit_of_each_edge(road_ferry_road) == {
+        edge: limit
+        for edge, limit in LIMITS_OF_ROAD_FERRY_ROAD.items()
+        if removed_id not in edge
+    }
+
+
 def test_a_ferry_closed_to_motor_vehicles_carries_a_person_on_foot(tmp_path):
     # A road on each bank, from node 1 to node 2 and from node 3 to node 4, and
     # a ferry for persons on foot between nodes 2 and 3

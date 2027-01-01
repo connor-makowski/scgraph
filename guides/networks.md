@@ -190,7 +190,7 @@ paris_to_le_havre = GeoGraph.build_geograph(
 | `travel_profiles`, `travel_profile_rules` | Yes. The default of `load_from_osm`: `car` | Yes, for the roads and the ferries. The default: `car`, `truck` and `bike` | As `osm_region_multimodal` |
 | `classes` | Yes. Default: `ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES` (every road, street, cycleway, footway and ferry) | Yes, classes of roads and of ferries. Default: `MAIN_ROADS + FERRIES` (`motorway` to `secondary`, their links, and ferries) | As `osm_region_multimodal` |
 | `max_km_between_nodes`, `min_node_count_of_component` | Yes | Yes | Yes, with defaults of its own |
-| `load_shapes` | Yes | No | No |
+| `load_shapes`, `load_speed_limits` | Yes | No | No |
 | `add_elevations` | Yes | Yes | No: the network always has the elevations |
 
 `eurostat_sea_lanes` has no option. `list_buildable_geographs()` gives the options of each network with their defaults, and `list_geograph_cache()` gives the builds that the cache holds with their options. With `add_elevations: True`, the build reads the elevation tiles once, and the network file in the cache keeps the elevations ([Routes on Slopes](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-on-slopes)).
@@ -500,7 +500,7 @@ michigan_waterways = GeoGraph.load_from_osm(
 
 A class that is not a `highway` value, a ferry or a railway class, such as `"river"`, has the edge mode None. A `way_filter_fn` that gives directions alone gives a geograph without classes.
 
-A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above.
+A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above. `load_speed_limits=True` also keeps the speed limit of each road, and a metric can compute the hours of a route from it ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)).
 
 Ways meet only where they share an OSM node, so roads that cross on a bridge or in a tunnel are not connected. Each edge has the length of its piece of way, in kilometers. `max_km_between_nodes` cuts a long way into several edges, so that the nodes are closer together.
 
@@ -574,11 +574,11 @@ my_network = GeoGraph.load_from_graphjson("my_network.graphjson")
 GeoGraph.get_scgraph_info("my_network.scgraph")  # what the file holds, without loading the network
 ```
 
-| Format | Graph, nodes and shapes | Node modes, classes, metrics, elevations | Build metadata and sources |
+| Format | Graph, nodes and shapes | Node modes, classes, metrics, speed limits, elevations | Build metadata and sources |
 |---|---|---|---|
 | `.scgraph` | Yes, with the external ids of the nodes | Yes | Yes |
 | `.graphjson` | Yes | No: `save_as_graphjson` warns when the geograph has them | No |
-| GeoJSON | One line for each edge, with its shape and its length | Classes and metrics; no node modes and no elevations | No |
+| GeoJSON | One line for each edge, with its shape and its length | Classes and metrics; no node modes, no speed limits and no elevations | No |
 
 A GeoJSON file holds one feature for each edge. Its properties are `origin_idx`, `destination_idx` and `distance`, the keys of scgraph 3.6. A geograph with classes adds `edge_class` and `edge_mode`. Each metric adds `metric_<name>`, such as `metric_hours`, with `null` for an edge that the metric closes. The argument `metrics` of `save_as_geojson` chooses the metrics to write.
 

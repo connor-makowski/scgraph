@@ -857,7 +857,7 @@ def test_save_as_scgraph_refuses_a_length_below_zero(tmp_path):
     [
         pytest.param(
             {"external_node_ids": array("q", [1, 2])},
-            "one node id per node",
+            "one value of external_node_ids for each node",
             id="fewer node ids than nodes",
         ),
         pytest.param(
@@ -870,7 +870,7 @@ def test_save_as_scgraph_refuses_a_length_below_zero(tmp_path):
         ),
         pytest.param(
             {"edge_class_ids": array("B", [0])},
-            "one edge class per edge",
+            "one value of edge_class_ids for each edge",
             id="fewer edge classes than edges",
         ),
         pytest.param(
@@ -879,8 +879,17 @@ def test_save_as_scgraph_refuses_a_length_below_zero(tmp_path):
                 "edge_has_reversed_shape": array("B", [0]),
                 "shape_points": array("d"),
             },
-            "one edge_has_reversed_shape value per edge",
+            "one value of edge_has_reversed_shape for each edge",
             id="fewer flags of a reversed shape than edges",
+        ),
+        pytest.param(
+            {
+                "edge_speed_limits_in_hundredths_of_km_per_hour": array(
+                    "H", [5000]
+                )
+            },
+            "one value of edge_speed_limits_in_hundredths_of_km_per_hour for each edge",
+            id="fewer speed limits than edges",
         ),
         pytest.param(
             {"edge_travel_profile_access": array("B", [1, 1])},
