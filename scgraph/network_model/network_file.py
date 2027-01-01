@@ -119,8 +119,9 @@ NO_CLASS_ID = 255
 # edge_travel_profile_access (optional, with metadata["travel_profiles"]): for each
 # edge, the bits of the travel profiles that may take it, or 255 for every travel
 # profile (`scgraph.network_model.travel_profile_access`).
-# edge_speed_limits_in_hundredths_of_kmh (optional): for each edge, its speed limit in
-# its direction in hundredths of km/h, or 0 for an edge without a limit.
+# edge_speed_limits_in_hundredths_of_kmh (optional): for each edge, the speed limit of the
+# road in the direction of the edge, in hundredths of km/h: 5000 is 50 km/h. 0 says that
+# the limit is not known. Hundredths keep a limit in miles per hour: 30 mph is 4828.
 # edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
 # together): the elevation gain and loss of each edge in decimetres, and the
 # elevation of each node in metres (`GeoGraph.add_elevations`).
@@ -834,9 +835,16 @@ def _check(filename, arrays, metadata, should_check_values=True):
         == weights_array_names,
         "one array of weights per metric expected",
     )
-    # The first ids have one value more, and a point has two values: see below
-    other_sizes = {"node_first_edge_ids", "edge_first_shape_point_ids"}
-    for name in sorted(arrays.keys() - other_sizes - {*POINT_ARRAYS}):
+    # Almost every array has one value for each node, or one for each edge. Two arrays have
+    # one value more: the count that follows their last id. The arrays of points have two
+    # values for each point. Other checks of this function read the sizes of these arrays
+    arrays_with_one_more_value = {
+        "node_first_edge_ids",
+        "edge_first_shape_point_ids",
+    }
+    for name in sorted(
+        arrays.keys() - arrays_with_one_more_value - {*POINT_ARRAYS}
+    ):
         entity = get_array_format(name).entity
         require(
             len(arrays[name]) == {"node": n, "edge": m}[entity],

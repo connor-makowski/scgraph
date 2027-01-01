@@ -32,10 +32,13 @@ HOW A RUN GOES
 1. `build_graph_from_pieces` makes one edge from a one-way piece and two edges from a
    two-way piece. An edge has the class of its piece. `build_csr_from_edges` stores the
    edges by origin. It drops an edge from a node to itself. Of several edges between the
-   same two nodes, it keeps the shortest. The class, the travel profile access
-   (`edge_travel_profile_access`) and the speed limit of an edge make its "kind". The
-   shortest edge of each other kind is a "parallel edge": a longer road can be the
-   fastest one. `build_graph_from_pieces`
+   same two nodes, it keeps the shortest. But a longer edge can be the fastest one, or the
+   only one that a truck may take. So the graph needs some of the longer edges too. Two
+   edges have the same "kind" when they have the same class, the same travel profile
+   access (`edge_travel_profile_access`: the vehicles that may take the edge) and the
+   same speed limit. Of two edges of one kind, the shorter one is also the faster one. So
+   the graph needs only the shortest edge of each kind. When this edge is not the
+   shortest of all, it is a "parallel edge". `build_graph_from_pieces`
    splits the piece of each parallel edge in two halves, with a new node between them
    (*How a piece is split*). It then stores the edges again. So one edge at most goes
    from a node to another, and the shortest edge of each kind stays
@@ -80,6 +83,13 @@ the primary road are parallel edges. The primary road is split at its middle, wh
 new node -1 is. The graph has the nodes -1, 10 and 20. It has two motorway edges of 3 km
 between 10 and 20. It has four primary edges of 2 km: from 10 to -1, from -1 to 20, and
 their reverses. Without the split, the graph would lose the primary road.
+
+Example of the speed limits in stage 1: two primary roads join the junctions 10 and 20.
+One is 2 km long and has a limit of 30 km/h: a car at the limit takes 2 / 30 hours, which
+is 4 minutes. The other is 3 km long and has a limit of 90 km/h: 3 / 90 hours, which is
+2 minutes. The longer road is the faster one. The two limits differ, so the two roads are
+of two kinds, and both stay. With a limit of 30 km/h on both roads, they would be of one
+kind, and only the road of 2 km would stay.
 
 Example of stage 3: the road 0-4-3-2-1-5 has edges of 1 km, both ways, and
 `max_km_between_nodes` is 2. The walk starts at node 0 and cuts at node 3, then at
@@ -197,7 +207,8 @@ def build_csr_from_edges_python(
         edge_travel_profile_access: The travel profile access of each edge (uint8),
             or None for edges without access.
         edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge
-            (uint16), or None for edges without speed limits.
+            (uint16), 0 for an edge without a known limit. None when the source was read
+            without the speed limits.
 
     Returns:
         `(external_node_ids, node_first_edge_ids, edge_destination_node_ids, weights, kept, parallel_edges)`.
@@ -211,18 +222,18 @@ def build_csr_from_edges_python(
         and the first of the input when two are as short. `parallel_edges` (int32)
         lists the input indices of the parallel edges, in rising order. A parallel edge
         is the shortest edge of its kind between its two nodes, by the same rule, and it
-        is not the kept edge. The kind is the class, the access and the speed limit. A
-        missing array counts as one value for every edge. Without these three arrays,
-        `parallel_edges` is empty.
+        is not the kept edge. Two edges are of one kind when they have the same class,
+        the same access and the same speed limit. When one of the three arrays is None,
+        the other two make the kind. When the three are None, `parallel_edges` is empty.
     """
-    columns_of_kind = (
+    arrays_that_make_the_kind = (
         edge_class_ids,
         edge_travel_profile_access,
         edge_speed_limits_in_hundredths_of_kmh,
     )
     if not len(origins) == len(destinations) == len(weights) or any(
         values is not None and len(values) != len(origins)
-        for values in columns_of_kind
+        for values in arrays_that_make_the_kind
     ):
         raise ValueError(
             "expected one destination, one weight, one class, one access and one "
@@ -238,23 +249,28 @@ def build_csr_from_edges_python(
         ):
             best[edge] = i
     # (origin, destination, kind) -> input index of the shortest edge so far
-    best_of_kind = {}
-    kinds = ()
-    if any(values is not None for values in columns_of_kind):
-        kinds = zip(
+    shortest_edge_of_each_kind = {}
+    # The kind of an edge is the tuple (class id, access, speed limit). Without any of the
+    # three arrays, the list is empty: the loop below reads no edge, and no edge is parallel
+    kind_of_each_edge = ()
+    if any(values is not None for values in arrays_that_make_the_kind):
+        kind_of_each_edge = zip(
             *(
                 repeat(0) if values is None else values
-                for values in columns_of_kind
+                for values in arrays_that_make_the_kind
             )
         )
-    for i, edge in enumerate(zip(origins, destinations, kinds)):
+    for i, edge in enumerate(zip(origins, destinations, kind_of_each_edge)):
         if (
             edge[0] != edge[1]
-            and weights[i] < weights[best_of_kind.setdefault(edge, i)]
+            and weights[i]
+            < weights[shortest_edge_of_each_kind.setdefault(edge, i)]
         ):
-            best_of_kind[edge] = i
+            shortest_edge_of_each_kind[edge] = i
     parallel_edges = sorted(
-        i for edge, i in best_of_kind.items() if best[edge[:2]] != i
+        i
+        for edge, i in shortest_edge_of_each_kind.items()
+        if best[edge[:2]] != i
     )
     external_node_ids = array("q", sorted({id for edge in best for id in edge}))
     position = {id: u for u, id in enumerate(external_node_ids)}
@@ -545,8 +561,8 @@ def _list_edges(pieces, skipped=frozenset()):
         Eight arrays, with one value for each edge: the index of its piece, 1 if it
         goes against its piece and 0 otherwise, the id of its origin, the id of its
         destination, its length in km, the id of its class, its travel profile access,
-        and its speed limit. Each of the last three is None when the pieces do not have
-        it.
+        and its speed limit in its own direction. Each of the last three arrays is None
+        when the pieces do not hold this value.
     """
     piece, back = array("i"), array("b")
     for i, direction in enumerate(pieces.directions):
@@ -676,9 +692,10 @@ def build_graph_from_pieces(
     """Build a graph from the pieces of ways.
 
     A two-way piece gives two edges, and a one-way piece gives one edge in its
-    direction. Of several edges between the same two nodes, the shortest is kept. The
-    piece of the shortest edge of each other kind (class, access, speed limit) is split
-    in two halves, with a new node between them. The module docstring gives the rule
+    direction. Of several edges between the same two nodes, the shortest is kept. A
+    longer edge stays too when it is the shortest one with its class, its access and its
+    speed limit, because it can be the fastest one. Its piece is split in two halves,
+    with a new node between them. The module docstring gives the rule with an example
     (*How a run goes*, stage 1, and *How a piece is split*).
 
     Args:
@@ -728,8 +745,10 @@ def build_graph_from_pieces(
     first_edge_of_halves = len(piece)
     if split_pieces:
         # The edges are stored again, with the halves in place of the split pieces.
-        # This run gets no kinds, so it splits nothing more. With them, the second
-        # shortest edge of the kind of a split piece would be parallel.
+        # The split pieces are gone from this second run. So the next shortest edge of
+        # each kind would now count as a parallel edge, although the halves already
+        # give a shorter road of this kind. Without the arrays that make the kind, the
+        # run finds no parallel edge.
         piece = back = columns = None  # freed before the edges are listed again
         piece, back, *columns = _list_edges(pieces, set(split_pieces))
         first_edge_of_halves = len(piece)

@@ -625,7 +625,7 @@ class GeoGraphIO:
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A ferry is the exception: each end of a ferry joins the closest road node within 2 km (`scgraph.sources.osm.reader.FERRY_END_KM`). A travel profile that cannot arrive at this node to board, or leave it after the ferry, takes the closest node where it can, among the nodes that a road joins to it within 2 km
         - Each edge has the length of the line through its nodes and its shape points, in kilometers. This length is never shorter than the straight line between its ends
         - The edge of a ferry goes from one road node to the other. Its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
-        - Two nodes have at most one edge from the first to the second. Of the ways between them, the shortest stays an edge. The shortest way of each other class stays too, and with `load_speed_limits` the shortest way of each other speed limit. Such a way has a new node at its middle. This new node has an id below zero in `external_node_ids`
+        - Two nodes have at most one edge from the first to the second. Of the ways between them, the shortest stays an edge. A longer way of another class stays too, because it can be faster, such as a motorway beside a street. With `load_speed_limits`, a longer way of the same class and of another speed limit stays too. Of the ways with the same class and the same limit, only the shortest stays. Each longer way that stays gets a new node at its middle. This new node has an id below zero in `external_node_ids`
         - The nodes are the OSM nodes where kept ways meet or end. A way is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`. A bridge or a tunnel is cut only where it meets another way
         - Nodes are numbered along a Hilbert curve (nodes close on the globe get close ids), and `external_node_ids[i]` is node i's OSM id
         - A route makes no turn that a turn restriction of the file forbids for its travel profile
@@ -710,12 +710,12 @@ class GeoGraphIO:
             - Default: True
         - `load_speed_limits`
             - Type: bool
-            - What: Whether to keep the speed limit of each edge in its direction, from the tag `maxspeed` of its way. `get_edges` and the function `edge_weight_fn` of `create_metric` then give it in km/h, under the key `speed_limit_kmh`. The guide *Routes by Time, Cost and CO2* makes hours from it
-                - `maxspeed:forward` and `maxspeed:backward` replace `maxspeed` in their direction. A number is in km/h, and `30 mph` is 48.28 km/h
-                - `speed_limit_kmh` is None for a way without the tag, or with a value that is not a number, such as `none`, `signals`, `walk` or `FR:urban`. It is None for a ferry, a railway line or another way without the tag `highway`
-                - The read ignores the limits of one kind of vehicle or of some hours: `maxspeed:hgv` and `maxspeed:conditional`
+            - What: Whether to keep the speed limit of each road, so that a metric can compute hours from it. OpenStreetMap gives the limit in the tag `maxspeed` of a way. `get_edges` then gives it for each edge, in the direction of the edge, under the key `speed_limit_kmh`. The function `edge_weight_fn` of `create_metric` receives the same key. The guide *Routes by Time, Cost and CO2* gives an example
+                - `maxspeed=50` is 50 km/h, and `maxspeed=30 mph` is 48.28 km/h. A tag of one direction, `maxspeed:forward` or `maxspeed:backward`, replaces `maxspeed` in this direction
+                - `speed_limit_kmh` is None when the limit is not known: the way has no tag, or its value is not a number, such as `none`, `signals`, `walk` or `FR:urban`. It is also None for a ferry, a railway line or another way without the tag `highway`
+                - The read ignores a limit for one kind of vehicle, such as `maxspeed:hgv` for trucks, and a limit for some hours of the day, `maxspeed:conditional`
             - Default: False: the edges have no key `speed_limit_kmh`
-            - Note: Many roads have no `maxspeed` in OpenStreetMap, so a metric also needs a speed for an edge without a limit
+            - Note: Many roads have no `maxspeed` in OpenStreetMap. So a metric also needs a speed for the roads without a known limit
         - `node_mode`
             - Type: str | None
             - What: The name of the node mode of every node, such as `"road"` for the ways of a `way_filter_fn`. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`
