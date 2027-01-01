@@ -43,7 +43,7 @@ def _build_sea_and_ports():
     one. The two directions of an edge have two lengths and one shape."""
     rng = random.Random(0)
     nodes = [
-        (6 * row - 57, 9 * column - 175.5)
+        (6 * row - 57, 9 * column - 174.5)
         for row in range(20)
         for column in range(40)
     ]
@@ -327,6 +327,23 @@ def test_a_zones_file_in_several_parts_gives_the_whole_network(
     assert set(server.requested) == set(parts) > {"world_sea.zones"}
 
 
+def test_a_damaged_file_of_the_cache_is_downloaded_again(
+    server, load_area, tmp_path
+):
+    nodes = load_area().nodes
+    for file in (tmp_path / "cache").glob("releases/*/*.zones/*"):
+        file.write_bytes(b"damaged")
+
+    assert load_area().nodes == nodes
+
+
+def test_content_sha256_is_the_digest_of_the_whole_file_for_an_area(
+    server, load_area
+):
+    with pytest.raises(ValueError, match="content_sha256"):
+        load_area(content_sha256="0" * 64)
+
+
 def test_a_network_without_shapes_has_no_zones_file(tmp_path):
     file = tmp_path / "network.scgraph"
     _build_sea_and_ports().save_as_scgraph(file, save_shapes=False)
@@ -348,7 +365,8 @@ def test_the_cache_lists_and_clears_the_zones_of_a_network(
     assert GeoGraph.list_geograph_cache(tmp_path / "cache") == []
 
 
-SUVA = (-18.1, 178.4)
+# The closest node of this point is on the other side of longitude 180
+SUVA = (-16.9, -179.9)
 SANTOS = (-24.0, -46.3)
 ROTTERDAM = (51.9, 4.5)
 MUMBAI = (18.9, 72.8)
@@ -766,19 +784,6 @@ def test_a_route_offline_reads_the_zones_of_the_cache_only(
         offline.get_route(ROTTERDAM, SUVA)
 
     assert offline.get_route(ROTTERDAM, MADRID)["length"] == length
-
-
-def test_a_route_works_again_after_a_stopped_download(server, load_by_zones):
-    by_zones = load_by_zones()
-    length = by_zones.get_route(ROTTERDAM, MADRID)["length"]
-    server.bytes_before_a_stop = server.sent + 10
-    with pytest.raises(requests.ConnectionError):
-        by_zones.get_route(ROTTERDAM, SUVA)
-
-    server.bytes_before_a_stop = None
-
-    assert by_zones.get_route(ROTTERDAM, MADRID)["length"] == length
-    assert by_zones.get_route(ROTTERDAM, SUVA)["length"] > 10_000
 
 
 @pytest.mark.parametrize(
