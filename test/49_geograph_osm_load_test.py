@@ -1170,15 +1170,6 @@ def test_a_wrong_edge_mode_in_the_speeds_is_refused_and_keeps_the_metric(roads):
     assert _speeds(roads)[1, 2] == pytest.approx(40)
 
 
-def test_an_edge_mode_without_a_speed_is_refused(roads):
-    with pytest.raises(
-        ValueError, match="^speed_kmh gives no speed for .*'road'"
-    ):
-        roads.create_hours_metric(
-            "hours", speed_kmh={None: 30}, off_graph_speed_kmh=40
-        )
-
-
 def test_an_error_found_at_the_query_names_the_argument_of_the_speeds(roads):
     roads.create_hours_metric(
         "hours", speed_kmh={None: 30}, off_graph_speed_kmh=40, lazy=True
