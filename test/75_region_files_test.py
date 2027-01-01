@@ -269,7 +269,8 @@ def one_build_and_merged_network(source_folder, region_files):
         )
         network.create_metric(
             "hours",
-            edge_weight_fn=lambda e: e["length"] / (e["speed_limit_kmh"] or 10),
+            edge_weight_fn=lambda e: e["length"]
+            / (e["speed_limit_in_km_per_hour"] or 10),
             off_graph_weight_per_km=1,
         )
     return one_build_and_merged_network

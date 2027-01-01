@@ -216,9 +216,9 @@ def format_contents_of_networks(world_info: dict, commit: str) -> list[str]:
         "terminal joins the group to the rest of the network. So a road that is open to "
         "a bike can be missing for a bike only.",
         "- A road has a known speed limit when OpenStreetMap gives one in the tag "
-        "`maxspeed`. Many roads have no such tag: for them, `speed_limit_kmh` is None. "
-        "On some roads, a truck has a lower limit than a car (`maxspeed:hgv`). The "
-        "networks do not hold it.",
+        "`maxspeed`. Many roads have no such tag: for them, `speed_limit_in_km_per_hour` "
+        "is None. On some roads, a truck has a lower limit than a car (`maxspeed:hgv`). "
+        "The networks do not hold it.",
         "- The networks do not hold the limits of height, width or weight of the "
         "roads.",
         "- The sea lanes, the ports, the airports, the rail terminals and the flights do "
