@@ -186,7 +186,7 @@ class GeoGraphIO:
         - The file holds the lines of the edges only: a geograph loaded from it follows no turn restriction
         - To save a part of a network, select it with `select`, then save it
         - The file is written one edge at a time, so a large network does not need the whole file in memory
-        - The method writes a new file in the folder of `filename`, then replaces the previous file with it. So the folder must allow new files, and a save that fails keeps the previous file
+        - A save that fails, for example on a full disk, keeps the previous file. The method first writes a temporary file in the folder of `filename`, so this folder must allow new files. The temporary file takes the place of the previous file only when it is complete
         - Returns None
 
         Required Arguments:
@@ -323,7 +323,7 @@ class GeoGraphIO:
 
         - Save the current geograph as a JSON file that can be used to recreate the geograph later
         - This is particularly useful for larger geographs that you want to save and load later without having to recreate them from scratch
-        - The method writes a new file in the folder of `filename`, then replaces the previous file with it. So the folder must allow new files, and a save that fails keeps the previous file
+        - A save that fails, for example on a full disk, keeps the previous file. The method first writes a temporary file in the folder of `filename`, so this folder must allow new files. The temporary file takes the place of the previous file only when it is complete
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
         - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
@@ -396,7 +396,7 @@ class GeoGraphIO:
         Function:
 
         - Save the current geograph as a binary network file, much faster to load than graphjson
-        - The method writes a new file in the folder of `filename`, then replaces the previous file with it. So the folder must allow new files, and a save that fails keeps the previous file
+        - A save that fails, for example on a full disk, keeps the previous file. The method first writes a temporary file in the folder of `filename`, so this folder must allow new files. The temporary file takes the place of the previous file only when it is complete
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
         - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes, the travel profiles and the speed limits of the edges, the metrics and the GeoGraph defaults are saved; `default_metric` and `default_travel_profile` are not saved. A metric has its weights in the file, and a metric by travel profile has its definition (see `create_metric`)
         - The elevations of the nodes and of the edges are saved, if the geograph has them (see `add_elevations`)
@@ -412,7 +412,7 @@ class GeoGraphIO:
             - Note: The filename must end with .scgraph
             - Note: The file keeps `default_snap_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
             - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
-            - Note: A file that is protected against writing raises a PermissionError. A save through a symbolic link replaces the file that the link names
+            - Note: A file that is protected against writing raises a PermissionError. When `filename` is a symbolic link, the method replaces the file that the link names, and the link stays
             - Note: On Windows (C++ build), a file that a live GeoGraph (or its `snap_index`) was loaded from raises a PermissionError: save to another name
 
         Optional Arguments, which are keyword-only:
@@ -631,7 +631,7 @@ class GeoGraphIO:
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A ferry is the exception: each end of a ferry joins the closest road node within 2 km (`scgraph.sources.osm.reader.FERRY_END_KM`). A travel profile that cannot arrive at this node to board, or leave it after the ferry, takes the closest node where it can, among the nodes that a road joins to it within 2 km
         - Each edge has the length of the line through its nodes and its shape points, in kilometers. This length is never shorter than the straight line between its ends
         - The edge of a ferry goes from one road node to the other. Its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
-        - Two nodes have at most one edge from the first to the second. Of the ways between them, the shortest stays an edge. The shortest way of each other class stays too, and with `load_speed_limits` the shortest way of each other speed limit. Such a way has a new node at its middle. This new node has an id below zero in `external_node_ids`
+        - Two nodes have at most one edge from the first to the second. Of the ways between them, the shortest stays an edge. A longer way of another class stays too, because it can be faster, such as a motorway beside a street. With `load_speed_limits`, a longer way of the same class and of another speed limit stays too. Of the ways with the same class and the same limit, only the shortest stays. Each longer way that stays gets a new node at its middle. This new node has an id below zero in `external_node_ids`
         - The nodes are the OSM nodes where kept ways meet or end. A way is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`. A bridge or a tunnel is cut only where it meets another way
         - Nodes are numbered along a Hilbert curve (nodes close on the globe get close ids), and `external_node_ids[i]` is node i's OSM id
         - A route makes no turn that a turn restriction of the file forbids for its travel profile
@@ -655,7 +655,7 @@ class GeoGraphIO:
             - What: The travel profiles of the network: the rules of each kind of traffic. A name is `"car"`, `"truck"`, `"bike"` or `"foot"`, a person on foot. The rules say which ways are open, their directions, and the forbidden turns. The read checks the tags of each way against the rules of each profile. The docstring of `scgraph.sources.osm.travel_profiles` gives each rule with its tags
                 - Access: a tag such as `access=private`, `hgv=no` or `bicycle=no` closes a way. The most specific tag decides: `access=private` with `foot=yes` is open to a person on foot. A way for local traffic (`destination`) stays open
                 - Classes: a car and a truck may not use a cycleway, a footway or a path. A bike and a person on foot may not use a motorway or a trunk road, and a bike may not use a footway. A tag of the profile such as `bicycle=yes` opens such a way. The general tags `access=yes` and `vehicle=yes` do not
-                - Directions: a car, a truck and a bike follow the one-way streets, and leave out a way with `oneway=reversible`. A way with `oneway=alternating`, such as a bridge of one lane with traffic lights, is open in both directions. A real trip can wait there. scgraph does not count this time. The tag `oneway:bicycle=no` applies to a bike, and the tag `oneway:foot=yes` applies to a person on foot
+                - Directions: a car, a truck and a bike follow the one-way streets. A way with `oneway=reversible` changes its direction with the time of day, such as into the city in the morning and out of it in the evening. The read leaves it out, because a route has no time of day. A way with `oneway=alternating` has one lane for the two directions, such as a narrow bridge with traffic lights. The cars of each direction pass in turn, so the way is open in both directions. scgraph does not count the wait at the lights. The tag `oneway:bicycle=no` applies to a bike, and the tag `oneway:foot=yes` applies to a person on foot
                 - Turn restrictions: a car, a truck and a bike follow them. A person on foot follows only a tag such as `restriction:foot`
             - Default: `["car"]` (`scgraph.sources.osm.travel_profiles.DEFAULT_TRAVEL_PROFILES`)
             - Example: `["car", "foot"]` keeps the streets of a car and the footways. A one-way street gives an edge for car and foot in its direction, and an edge for foot only against it. A query takes "car" by default, or names its travel profile: `get_route(..., travel_profile="foot")`
@@ -716,12 +716,12 @@ class GeoGraphIO:
             - Default: True
         - `load_speed_limits`
             - Type: bool
-            - What: Whether to keep the speed limit of each edge in its direction, from the tag `maxspeed` of its way. `get_edges` and the function `edge_weight_fn` of `create_metric` then give it in km/h, under the key `speed_limit_kmh`. The guide *Routes by Time, Cost and CO2* makes hours from it
-                - `maxspeed:forward` and `maxspeed:backward` replace `maxspeed` in their direction. A number is in km/h, and `30 mph` is 48.28 km/h
-                - `speed_limit_kmh` is None for a way without the tag, or with a value that is not a number, such as `none`, `signals`, `walk` or `FR:urban`. It is None for a ferry, a railway line or another way without the tag `highway`
-                - The read ignores the limits of one kind of vehicle or of some hours: `maxspeed:hgv` and `maxspeed:conditional`
+            - What: Whether to keep the speed limit of each road, so that a metric can compute hours from it. OpenStreetMap gives the limit in the tag `maxspeed` of a way. `get_edges` then gives it for each edge, in the direction of the edge, under the key `speed_limit_kmh`. The function `edge_weight_fn` of `create_metric` receives the same key. The guide *Routes by Time, Cost and CO2* gives an example
+                - `maxspeed=50` is 50 km/h, and `maxspeed=30 mph` is 48.28 km/h. A tag of one direction, `maxspeed:forward` or `maxspeed:backward`, replaces `maxspeed` in this direction
+                - `speed_limit_kmh` is None for a road with no known speed limit: the way has no tag, or its value is not a number, such as `none`, `signals`, `walk` or `FR:urban`. It is also None for a ferry, a railway line or another way without the tag `highway`
+                - The read ignores a limit for one kind of vehicle, such as `maxspeed:hgv` for trucks, and a limit for some hours of the day, `maxspeed:conditional`
             - Default: False: the edges have no key `speed_limit_kmh`
-            - Note: Many roads have no `maxspeed` in OpenStreetMap, so a metric also needs a speed for an edge without a limit
+            - Note: Many roads have no `maxspeed` in OpenStreetMap. So a metric also needs a speed for the roads with no known speed limit
         - `node_mode`
             - Type: str | None
             - What: The name of the node mode of every node, such as `"road"` for the ways of a `way_filter_fn`. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`

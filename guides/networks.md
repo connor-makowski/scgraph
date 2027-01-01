@@ -40,7 +40,7 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 
 The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck, and the hubs with a known fault. `world_sea` and `world_rail` hold no road, so they have no travel profile.
 
-Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air. A sea route gives a distance, and not a way to navigate.
+Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air. Use a sea route for its distance, and not to navigate: scgraph does not know the depth of the water.
 
 Distances are in kilometers. `GeoGraph.list_geographs()` lists every network that `load_geograph` takes. For a released network, it gives the numbers of nodes and of edges. It also gives the sizes of the downloads and the date of the newest source data. The [releases page](https://github.com/connor-makowski/scgraph/releases) of the repository shows the files of each network release.
 
@@ -121,7 +121,7 @@ GeoGraph.list_geographs()
 # [..., {"name": "europe", "cached": True, "kind": "released", "description": "...", "nodes": ..., ...},
 #  {"name": "marnet", "cached": False, "kind": "built-in", "description": "...", "superseded_by": "world_sea"}, ...]
 
-# What the cache holds: one dict per file, with its kind, name, regions, file and bytes
+# What the cache holds: one dict per file or folder, with its kind, name, regions, file and bytes
 GeoGraph.list_geograph_cache()
 ```
 
@@ -166,7 +166,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 
 | Pipeline | Network | Source |
 |---|---|---|
-| `eurostat_sea_lanes` | Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, lanes led around the land that they cross, Arctic passages removed (the older `marnet` has them) | Eurostat SeaRoute, GeoPackage at a fixed commit of its repository |
+| `eurostat_sea_lanes` | Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, lanes that crossed an island or a peninsula led around it, Arctic passages removed (the older `marnet` has them) | Eurostat SeaRoute, GeoPackage at a fixed commit of its repository |
 | `osm_extract_ways` | The ways of some classes of one extract: roads with their ferries, or railway lines. Each edge has its class and every point of its way, and each edge keeps the travel profiles that may take it, with their turn restrictions. It is the network that `load_from_osm` loads from the same file with the same arguments | The OpenStreetMap extract at the address that you give, for example of [Geofabrik](https://download.geofabrik.de) or of [BBBike](https://download.bbbike.org/osm/bbbike/) |
 | `osm_region_multimodal` | Main and secondary roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from the hub tables of the scgraph repository, which a build downloads (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
 | `osm_world_multimodal` | `osm_region_multimodal` for the world, with the elevations (needs the C++ extension). This pipeline builds the released network `world_multimodal` | The sources of `osm_region_multimodal`, with the OpenStreetMap planet in place of the extracts, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the elevations. The planet is read by byte ranges and never stored |
@@ -192,7 +192,7 @@ paris_to_le_havre = GeoGraph.build_geograph(
 | `classes` | Yes. Default: `ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES` (every road, street, cycleway, footway and ferry) | Yes, classes of roads and of ferries. Default: `MAIN_ROADS + FERRIES` (`motorway` to `secondary`, their links, and ferries) | As `osm_region_multimodal` |
 | `max_km_between_nodes`, `min_node_count_of_component` | Yes | Yes | Yes, with defaults of its own |
 | `load_shapes` | Yes | No | No |
-| `load_speed_limits` | Yes | Yes. An edge of the network then ends where the speed limit changes, so the network has more edges. A route between two places can then start or end at another node, and its length can change | No: the network always has the speed limits |
+| `load_speed_limits` | Yes | Yes. An edge holds one speed limit, so the build then adds a node where the limit of a road changes. The network has more nodes and more edges. A point of a query can then have another nearest node, so the length of a route can change | No: the network always has the speed limits |
 | `add_elevations` | Yes | Yes | No: the network always has the elevations |
 
 `eurostat_sea_lanes` has no option. `list_buildable_geographs()` gives the options of each network with their defaults, and `list_geograph_cache()` gives the builds that the cache holds with their options. With `add_elevations: True`, the build reads the elevation tiles once, and the network file in the cache keeps the elevations ([Routes on Slopes](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-on-slopes)).
@@ -236,7 +236,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 - `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads. A reduction hides the nodes that a search can skip. The guide [Routing on a Network](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction) defines it.
 - `osm_region_multimodal` and `osm_world_multimodal` simplify the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape. `osm_extract_ways` keeps every point.
 - `select` gives a part of a built network, as of a released network.
-- `validate_network` (`from scgraph.pipelines import validate_network`) checks a network against built-in cases or cases of your own. For example, `validate_network(geograph, [{"id": "hubs", "kind": "every_hub", "travel_profile": "truck"}])` checks that a truck has a round trip by road between each hub that has a road connector and the largest component of roads around it.
+- `validate_network` (`from scgraph.pipelines import validate_network`) checks a network against built-in cases or cases of your own. Example: can a truck leave each port, airport and rail terminal by road, and come back? `validate_network(geograph, [{"id": "hubs", "kind": "every_hub", "travel_profile": "truck"}])` checks it. Its docstring gives the exact rule.
 
 **A pipeline of your own.** `build_geograph(pipeline=my_module)` builds the network of your own pipeline module, for example an adapted copy of a pipeline of scgraph. The cache keeps it in `networks/<last part of the module name>/`. A module with the name of a pipeline of scgraph raises a `ValueError`.
 
@@ -266,9 +266,9 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 | `min_node_count_of_component` | The strongly connected components of at least this number of nodes. A bbox leaves small pieces of roads at its border, and the default drops them. The roads of an island are a separate component, and the default keeps them |
 | `travel_profiles` | The edges that one of these travel profiles may take ([*The Travel Profiles*](#the-travel-profiles) below) |
 
-The part keeps the metrics, the classes, the elevations and the shapes of its edges. It leaves out a [metric for one travel profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-for-one-travel-profile) when it has other travel profiles only. A part without roads, such as the sea lanes, has no travel profiles. It keeps the hours of a truck, and it leaves out a [metric by travel profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-by-travel-profile). It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
+The part keeps the metrics, the classes, the elevations and the shapes of its edges. Two kinds of metrics depend on the travel profiles. The hours of a truck are a [metric for one travel profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-for-one-travel-profile): a part with the travel profile `car` only leaves them out. A part without roads, such as the sea lanes, has no travel profiles. So it leaves out a [metric by travel profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-by-travel-profile), which has one weight for each of them, and it keeps the other metrics. The part also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
-Three calls load a released network. The first and the last give the same routes. With `bbox`, a route uses only the nodes of the area. So it can be longer than on the whole network, and scgraph gives no warning:
+There are three ways to load a released network:
 
 | You need | Call |
 |---|---|
@@ -276,29 +276,33 @@ Three calls load a released network. The first and the last give the same routes
 | The routes of one area, such as a city or a country | `GeoGraph.load_geograph("europe", bbox=...)` |
 | A few routes, anywhere in the network | `GeoGraph.load_geograph("europe", load_zones_when_needed=True)` |
 
-**An area of a released network.** `load_geograph` takes `bbox` and `node_modes_cut_by_bbox`, with the same meaning. It returns the same geograph as `load_geograph(name).select(...)` with these two arguments:
+The first and the last call give the same routes. With `bbox`, a route stays inside the area. So it can be longer, and scgraph gives no warning.
+
+**An area of a released network.** You need the roads around Paris, and not the whole of Europe. Give the box of this area to `load_geograph`. The result is the same geograph as `load_geograph("europe").select(bbox=...)`, but the memory never holds a graph of the whole network:
 
 ```py
 # The roads, the railways and the hubs around Paris
 paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 ```
 
-- scgraph cuts a released network into **zones**. A zone holds some thousands of nodes that are near each other, with their edges. The call finds the zones that your area needs. The download depends on the network release:
+- You do not download the whole of Europe. scgraph cuts a released network into small pieces, the **zones**. A zone holds some thousands of nodes that are near each other, with their roads. The call downloads only the zones that touch your box:
 
 | Case | What the call downloads |
 |---|---|
 | The cache holds the whole network file, for the same `load_shapes` | Nothing |
-| The network release has a zones file, such as `europe.zones` | The zones of the area that the cache does not hold |
+| The network release has a zones file, such as `europe.zones` | The zones of your area that the cache does not hold |
 | The network release has no zones file | The whole network file. The cache keeps it for a later call |
 
 - The network releases up to `networks-2026.12.22` have no zones file.
-- The call reads the area from the file, without a geograph of the whole network. For a small area of a large network, it takes less time and less memory than a load and a `select`. For an area that holds most of the network, the difference is small.
-- The area keeps the nodes inside the box, and the edges between two kept nodes. So a route can be longer than in the whole network, where it may leave the box.
-- The box also cuts the road of a port or of an airport near its border. Add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48.
-- The travel profiles apply to the result: `paris_area.select(travel_profiles=["car"])`. To keep some classes only, load the whole network, and give `bbox` and `classes` in one `select`: the two calls can keep fewer roads near a port or a ferry.
+- For a small area of a large network, the call takes less time and less memory than a load and a `select`. For an area that holds most of the network, the difference is small.
+- A route stays inside the box. In the whole network, the best road may leave the box for a few kilometers, so the route can be shorter.
+- Add a margin of 20 km to your area. Without it, a port or an airport near the border of the box can lose its road, when this road is outside the box. This margin is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris.
+- `node_modes_cut_by_bbox` has the same meaning as in `select`.
+- To keep one travel profile, call `select` on the result: `paris_area.select(travel_profiles=["car"])`.
+- To keep some classes of roads, load the whole network, and give `bbox` and `classes` in one call of `select`. The reason is the ports: `select(classes=...)` keeps a path from each port to the kept roads. But a load with `bbox` has already dropped some small pieces of roads at the border of the box, and the path can need one of them.
 - For several areas that hold most of a network together, load the network once, then call `select` for each area.
 
-**A few routes anywhere in a released network.** With `load_zones_when_needed=True`, `load_geograph` downloads only an index. Each route then downloads the zones that it needs, and has the same length and the same weights as on the whole network:
+**A few routes anywhere in a released network.** You need the route of a truck from Lyon to Berlin. The whole network of Europe is a large download for one route, and you do not know which area the route crosses. Use `load_zones_when_needed=True`. `load_geograph` then downloads only an index, which tells where each zone is. `get_route` downloads the zones that the route needs. The route has the same length and the same weights as on the whole network:
 
 ```py
 europe = GeoGraph.load_geograph("europe", load_zones_when_needed=True)
@@ -314,16 +318,18 @@ route = europe.get_route(  # Lyon to Berlin
 )
 ```
 
-- The first call of `create_metric` or of `get_route` also downloads the ports, the airports, the rail terminals, and a small graph of the other zones. The search uses this graph to cross the zones that are not loaded.
+- To find the way between two cities, the search must cross zones that are not loaded. For this, the first call of `create_metric` or of `get_route` downloads small graphs that stand for these zones. They give the length to cross a zone, but not its roads. This first call also downloads the zones of the ports, the airports and the rail terminals.
 - The cache keeps the downloaded zones. With `offline=True`, a route works when earlier calls downloaded what it needs.
-- The object answers `get_route` with the snap type `closest`, and `create_metric` with weights per km, weights at the hubs and sums of metrics. For anything else, such as a weight matrix, load an area or the whole network.
-- `create_metric` and `create_hours_metric` take a `travel_profile`. `create_hours_metric` gives the hours of a vehicle, with the arguments that it has on a whole network ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)). `share_of_speed_limit` needs a network whose `has_speed_limits` is True.
-- A route that needs new zones takes longer than a route on a loaded network, because the object builds its graph again. It keeps every zone that it read, so its memory only grows. For many routes in one region, choose `bbox`.
-- A point far from every road reads the zones between this point and its closest node. Give each point as `(latitude, longitude)`: with the two values exchanged, a route can read many zones.
+- The object has three methods, `create_metric`, `create_hours_metric` and `get_route`, with some limits. Each point snaps to its closest node (the snap type `closest`). A metric takes weights per km, weights at the hubs and sums of metrics, but not a function that gives the weight of an edge. For anything else, such as a weight matrix, load an area or the whole network.
+- `create_hours_metric` gives the hours of a vehicle, with the same arguments as on a whole network ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)). `share_of_speed_limit` needs a network whose `has_speed_limits` is True.
+- A route that needs new zones is slower than a route on a loaded network, because the object builds its graph again. The object keeps every zone that it loaded, so its memory only grows. For many routes in one area, choose `bbox`.
+- Give each point as `(latitude, longitude)`. With the two values exchanged, a point can be far from every road, in the middle of an ocean. The object then loads all the zones between this point and its closest node, which can be many.
 - Show the INFO messages to see each download and each new graph (`guides/routing.md`, *Logging*).
 - The call always returns a `GeoGraphByZones`, also when the cache holds the whole network file. The network releases up to `networks-2026.12.22` have no zones file: with them, it raises `FileNotFoundError`. Load an area or the whole network instead.
 
-**The hubs of a part of some classes.** A port, an airport or a rail terminal often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport. The connectors, the sea lanes, the flights and the railways have classes too. So start from `network.classes`, and leave out the roads that you do not want, as in the example below. A list of road classes alone cuts the hubs from the roads, and `select` gives a warning when `road_connector` is missing. To keep the roads without the hubs, add `node_modes=["road"]`.
+**The hubs of a part of some classes.** A "hub" is a port, an airport or a rail terminal. It often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport.
+
+The edge between a hub and a road also has a class: `road_connector`. With `classes=["motorway", "primary"]`, the part has no such edge, so no route can go from a road to a port. `select` then gives a warning. The sea lanes, the flights and the railways have classes too. So start from the list of all the classes, `network.classes`, and leave out the roads that you do not want, as in the example below. If you want the roads only, without the hubs, add `node_modes=["road"]`.
 
 ```py
 # The motorways, the trunk roads and the primary roads of Europe, with its ports,
@@ -365,14 +371,14 @@ if not Path("france.scgraph").exists():
 france = GeoGraph.load_from_scgraph("france.scgraph")
 ```
 
-The file holds the data of one network release. After an upgrade of scgraph, delete it to get a part of the new release.
+The file keeps the data of the day when you saved it. A new version of scgraph can use newer network data. So delete the file after an upgrade of scgraph, and the next start creates it again with the new data.
 
 **A part of a file on disk.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
 ```py
 from scgraph.pipelines import derive_network_file
 
-# Pass the path of a network file on disk, such as one from list_geograph_cache()
+# Pass the path of a network file on disk, such as a .scgraph file from list_geograph_cache()
 derive_network_file(
     "europe.scgraph",
     "iberia.scgraph",
@@ -382,7 +388,20 @@ derive_network_file(
 iberia = GeoGraph.load_from_scgraph("iberia.scgraph")
 ```
 
-With `classes` or `travel_profiles`, `derive_network_file` also removes most crossings that lost their streets. One edge then replaces the short edges between two kept nodes. This edge ends at the first node where it is 2 km long or more. When the parent file was built with a smaller `max_km_between_nodes`, this value replaces the 2 km. Every port, airport and rail terminal of the part stays. A route between two kept nodes has the same length. Its line is the same too, except in a file without shapes: there, it does not pass through the removed crossings. A query point near a removed crossing starts at another node. Its route can change by some km, and by tens of km in the worst places. To keep each crossing, call `select` with the same arguments, then `save_as_scgraph`.
+**Fewer nodes with `classes` or `travel_profiles`.** These two arguments can remove the streets that cross a kept road. At such a junction, a route can then only go straight on. So `derive_network_file` removes most of these junctions, and the file is smaller. One edge replaces the short edges between two kept nodes.
+
+Example: a main road crosses a street 1 km after its start, and another street 1 km further. The file without the streets has one edge of 2 km in place of two edges of 1 km. This edge ends at the first node where it is 2 km long or more, so that a query point is never far from a node. When the parent file was built with a smaller `max_km_between_nodes`, this value replaces the 2 km.
+
+The table compares this file with the part that `select` gives for the same arguments.
+
+| What | In the derived file |
+|---|---|
+| The ports, the airports and the rail terminals | They all stay |
+| The length of a route between two kept nodes | The same |
+| The line of this route | The same. In a file without shapes, the line does not pass through the removed junctions |
+| A route from a query point near a removed junction | It starts at another node. Its length can change by some km, and by tens of km in the worst places |
+
+To keep each junction, call `select` with the same arguments, then `save_as_scgraph`.
 
 ## Joining Networks
 
@@ -500,7 +519,7 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **A truck has no size.** A low bridge or a weight limit closes a road only in a build whose `travel_profile_rules` give the size of the truck.
 - **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives these roads only.
 
-**Known faults.** At three hubs, a car and a truck can take the roads in one direction only. The network release `networks-2026.12.22` has more hubs of this kind. The route in the other direction uses a flight or a ship, or it does not exist. scgraph gives no warning.
+**Known faults.** On the way to three hubs, a short piece of road is missing in the network. So a car and a truck can take the roads in one direction only. The table gives the other direction: there, a route uses a flight or a ship, or it does not exist. scgraph gives no warning. The network release `networks-2026.12.22` has more hubs with such a fault than this table.
 
 | Hub | Direction without a road |
 |---|---|
@@ -508,7 +527,7 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 | The port of Dili, Timor-Leste | From Indonesia to the port |
 | The port of Puerto Cabezas, Nicaragua | From the port to the other towns |
 
-The call of `add_coord_edge` below adds the missing road from the mainland to the airport of Kansai. As each edit of a network, it removes the elevations.
+You can add the missing road yourself. The call of `add_coord_edge` below adds the road from the mainland to the airport of Kansai. Like each edit of a network, it removes the elevations.
 
 ```py
 asia = GeoGraph.load_geograph("east_southeast_asia")
@@ -590,7 +609,7 @@ michigan_waterways = GeoGraph.load_from_osm(
 
 A class that is not a `highway` value, a ferry or a railway class, such as `"river"`, has the edge mode None. A `way_filter_fn` that gives directions alone gives a geograph without classes.
 
-A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above. `load_speed_limits=True` also gives each road its speed limit, and a metric makes hours from it ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)).
+A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above. `load_speed_limits=True` also keeps the speed limit of each road, and a metric can compute the hours of a route from it ([Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits)).
 
 Ways meet only where they share an OSM node, so roads that cross on a bridge or in a tunnel are not connected. Each edge has the length of its piece of way, in kilometers. `max_km_between_nodes` cuts a long way into several edges, so that the nodes are closer together.
 
@@ -697,7 +716,11 @@ railways = GeoGraph.load_from_geojson("company_railways.geojson", node_mode="rai
 
 A geograph loaded from a file keeps this metadata (`geograph.metadata`) and the path of the file (`geograph.scgraph_file`). `save_as_scgraph` writes this metadata again, unless you give other `metadata`. A geograph that comes from `select` or from `join` has no `scgraph_file`. It is a new network, not the content of a file. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#7-network-file-format) describes the format.
 
-**A save that fails.** A save of a geograph, of a grid, of a hierarchy or of a route that fails, for example on a full disk, keeps the previous file. scgraph writes a temporary file in the same folder, then moves it onto the previous one. So the folder must allow new files, and the disk must have room for both. scgraph cannot replace a file that is mounted alone in a container: mount its folder. A process that is killed during a save leaves the temporary file, whose name starts with a dot and ends with `.saving`.
+**A save that fails.** Suppose that you save a network again under the same name, and the disk becomes full before the end of the save. You keep the previous file. scgraph first writes a temporary file in the same folder. Only a complete temporary file takes the place of the previous file. The other saves follow the same rule: a grid, a hierarchy (`CHGraph`, `TNRGraph`) and a route. This rule has three consequences:
+
+- The folder must allow new files, and the disk must have room for both files.
+- In a container, such as a Docker container, mount the folder of the file. scgraph cannot replace a file that is mounted alone.
+- A process that is killed during a save leaves the temporary file. Its name starts with a dot and ends with `.saving`. You can delete it.
 
 **Where a file may be saved.** `save_as_scgraph` and `save_as_graphjson` raise a `ValueError` for a file under `networks/` of the cache directory. Save an edited network in another folder.
 

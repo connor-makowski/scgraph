@@ -477,8 +477,10 @@ def test_a_route_to_a_place_without_roads_warns_and_names_the_node_modes():
 
 
 def test_two_points_of_one_road_node_near_a_port_give_no_warning():
-    # Each point is 55.6 km from the same road node and from the port beside it. The
-    # straight line between the two points has 111 km.
+    # Each point is 55.6 km from the same road node, and as far from the port beside it.
+    # The port is not closer than the road, so a route from the port would not be better.
+    # The route is the straight line between the two points, of 111 km. This length must
+    # not count as the distance to the closest road.
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _region_with_a_port_abroad().get_route(

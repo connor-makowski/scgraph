@@ -106,11 +106,15 @@ def _add_path_weights(
 def _remove_loops(
     node_ids: list[int], edge_ids: list[int]
 ) -> tuple[list[int], list[int]]:
-    """Return the path without the part between two visits of one node. Example: the
-    nodes 0, 1, 2, 1, 3 become 0, 1, 3."""
+    """Return the path without its loops. A "loop" is the part of a path between two
+    visits of one node: a detour that brings nothing.
+
+    Example: the path through the nodes 0, 1, 2, 1, 3 visits node 1 twice. The result
+    has the nodes 0, 1, 3, and the ids of the edges 0-1 and 1-3."""
     index_of_last_visit = {
         node_id: index for index, node_id in enumerate(node_ids)
     }
+    # An index in `node_ids`. At each node, go on from the last visit of this node
     index = index_of_last_visit[node_ids[0]]
     kept_node_ids, kept_edge_ids = [node_ids[index]], []
     while index + 1 < len(node_ids):
@@ -136,9 +140,12 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
     Returns:
         One dict for each leg: its `edge_mode`, its `length`, its weights
         `metric_weights` by metric name, its lengths by class `class_lengths`
-        and its node ids `path`. When the edges have a `speed_limit_kmh`, the
-        leg also has `length_with_speed_limit`. A leg starts at the node where the
-        leg before it ends.
+        and its node ids `path`. When the edges have the key `speed_limit_kmh`,
+        the leg also has `length_with_known_speed_limit`: the length of its edges
+        whose `speed_limit_kmh` is not None. For example, a leg has an edge of 10 km
+        at 90 km/h and an edge of 4 km with no known speed limit. Its `length` is 14,
+        and its `length_with_known_speed_limit` is 10. A leg starts at the node where
+        the leg before it ends.
     """
     legs = []
     for edge in edges:
@@ -155,7 +162,7 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
                 }
             )
             if "speed_limit_kmh" in edge:
-                legs[-1]["length_with_speed_limit"] = 0.0
+                legs[-1]["length_with_known_speed_limit"] = 0.0
         leg = legs[-1]
         leg["length"] += edge["length"]
         for name, weight in edge["metric_weights"].items():
@@ -165,7 +172,7 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
             class_lengths.get(edge["edge_class"], 0.0) + edge["length"]
         )
         if edge.get("speed_limit_kmh"):
-            leg["length_with_speed_limit"] += edge["length"]
+            leg["length_with_known_speed_limit"] += edge["length"]
         leg["path"].append(edge["destination_id"])
     return legs
 
@@ -258,8 +265,11 @@ def _is_direct_route(
 ) -> bool:
     """Return True when the straight line between two query points is not
     longer than the shorter off-graph access leg (ARCHITECTURE.md, section 3).
-    A query also takes the straight line in place of a path of one node: each
-    caller compares the nodes of the two points.
+
+    A route also takes the straight line in a second case, which this function does
+    not test: the two points snap to the same node. Each caller compares the two nodes
+    itself. Example: the node is 5 km north of one point and 5 km east of the other.
+    The way through the node has 10 km, and the straight line has 7.1 km.
     """
     return direct_distance <= (
         origin_snap_distance
@@ -274,8 +284,11 @@ def _find_direct_pairs(
 ) -> Iterator[tuple[int, int, float]]:
     """Yield `(origin_index, destination_index, direct_km)` for every pair of
     points where `get_route` takes the direct straight line instead of the
-    network. When all the points share one node, every pair is direct: a list of
-    them would take more memory than the matrix."""
+    network.
+
+    The function yields the pairs one by one and keeps no list of them. In the worst
+    case, all the points snap to one node, and every pair is direct. A list of every
+    pair would then take more memory than the matrix of the weights."""
     ordered_destinations = sorted(
         enumerate(snapped_destinations),
         key=lambda item: item[1].coordinates[0],
@@ -291,7 +304,8 @@ def _find_direct_pairs(
     for origin_index, origin in enumerate(snapped_origins):
         origin_latitude, origin_longitude = origin.coordinates
         origin_off_graph_km = origin.off_graph_km
-        # A path of one node is never shorter than the straight line
+        # The origin and these destinations snap to the same node. The way through this
+        # node is never shorter than the straight line, so every pair is direct.
         for destination_index in destination_indexes_by_node_id.get(
             origin.node_id, ()
         ):
@@ -307,7 +321,7 @@ def _find_direct_pairs(
         last = bisect_right(sorted_latitudes, origin_latitude + latitude_bound)
         for destination_index, destination in ordered_destinations[first:last]:
             if destination.node_id == origin.node_id:
-                continue
+                continue  # the loop above already gave this pair
             shorter_off_graph_km = (
                 origin_off_graph_km
                 if origin_off_graph_km < destination.off_graph_km
@@ -787,7 +801,8 @@ class GeoGraphRouting:
                 }
             )
             if self.has_speed_limits:
-                off_graph_legs[-1]["length_with_speed_limit"] = 0.0
+                # No road joins a point to its node, so nothing gives a speed limit
+                off_graph_legs[-1]["length_with_known_speed_limit"] = 0.0
         return off_graph_legs
 
     def _format_leg(
@@ -797,9 +812,12 @@ class GeoGraphRouting:
         `output_length_units`, and its coordinate path in the format
         `output_coordinate_path`. Its `metric_weights` get its length. The leg
         is changed in place."""
-        for key in {"length", "length_with_speed_limit"} & set(leg):
-            leg[key] = distance_converter(
-                leg[key],
+        # A leg has the second length only on a geograph with speed limits
+        for length_key in {"length", "length_with_known_speed_limit"} & set(
+            leg
+        ):
+            leg[length_key] = distance_converter(
+                leg[length_key],
                 input_units=self.geograph_units,
                 output_units=output_length_units,
             )
@@ -852,7 +870,7 @@ class GeoGraphRouting:
         - On a geograph of two travel profiles or more, a route takes only the edges that its travel profile may take (`travel_profile`)
         - The route is the straight line between the two points, without a node of the network, in two cases. `path` is then empty:
             - The straight line is not longer than the line from one of the points to its closest node
-            - The path would have one node only, because the two points snap to the same node
+            - The two points snap to the same node. The way through this node is never shorter than the straight line
 
         - Return a dictionary that describes the route, with the keys:
             - `path`: With `output_path=True`, the list of the node ids of the route, in the order that the route visits them
@@ -867,9 +885,13 @@ class GeoGraphRouting:
                 - A route without an edge is one leg of the mode 'off_graph'
                 - `length` and `metric_weights` are the length and the weights of the leg, as those of the route. The length of the route is the sum of the lengths of its legs, and so is each weight of `metric_weights`
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_length_units`. It is empty for an off-graph leg
-                - `length_with_speed_limit` is the length of the leg on the edges with a known speed limit, in `output_length_units`. Only a geograph with speed limits gives it (`has_speed_limits`). In a metric of `create_hours_metric` with a `share_of_speed_limit`, the hours of the other km rest on the speeds of the caller
+                - `length_with_known_speed_limit` is the length of the leg on the edges with a known speed limit, in `output_length_units`. A leg has this key only when `has_speed_limits` is True. It tells how far to trust the hours of `create_hours_metric` with a `share_of_speed_limit`. For a leg of 100 km where it is 80, the limits give the hours of 80 km. The speeds that you gave to `create_hours_metric` decide the hours of the other 20 km
                 - `coordinate_path` holds the points of the leg, in the format of `output_coordinate_path`
-            - `edge_modes`: With `output_legs=True`, the edge mode of each leg on the network, in the order of the legs. EG: `["road", "sea", "road"]`. It omits the off-graph legs, so it is empty for a route without an edge. It is `[None]` on a geograph without classes
+            - `edge_modes`: With `output_legs=True`, the edge modes of the route, each one once, in the order in which the route first takes them. EG: `["road", "air"]` for a truck, then a plane, then a truck
+                - The edge mode of an edge is its kind of transport: `road`, `rail`, `sea` or `air`. A ferry that carries trucks has the edge mode `road`, because the truck stays the vehicle of the trip
+                - EG: `"air" not in route["edge_modes"]` is True for a route without a flight
+                - For the order of the whole trip, read the `edge_mode` of each leg in `legs`
+                - The off-graph legs have no edge, so `off_graph` is not in the list. The list is empty when the origin and the destination snap to the same node. None stands for the edges without an edge mode: the list is `[None]` when the geograph has no classes
             - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
                 - Each dictionary gives a node where the route goes from a leg of one edge mode to a leg of another
                 - It also gives the node mode of this node, such as road, sea or port (see `node_modes`)
@@ -1021,7 +1043,7 @@ class GeoGraphRouting:
                 - With None, the call gives a `UserWarning` when a port, an airport or a rail terminal is closer to one of the points than the end of its off-graph leg, by more than 20 km. The warning gives the value to write here. With `weight_only=True`, the call does not check this
         - `output_legs`
             - Type: bool
-            - What: Whether to output the legs of the route, their edge modes and its transfers, under the keys `legs`, `edge_modes` and `transfers` described above
+            - What: Whether to output the legs of the route, its edge modes and its transfers, under the keys `legs`, `edge_modes` and `transfers` described above
             - Default: False
         - `weight_only`
             - Type: bool
@@ -1154,7 +1176,8 @@ class GeoGraphRouting:
                 circuity=snap_circuity,
                 units=units,
             )
-            # A path of one node is never shorter than the straight line
+            # When the two points snap to the same node, the way through this node is never
+            # shorter than the straight line
             is_direct = (
                 origin_node_id == destination_node_id
                 or _is_direct_route(
@@ -1271,7 +1294,9 @@ class GeoGraphRouting:
                         circuity_ratio == 1.0
                         or (len(origin_id) == 1 and len(destination_id) == 1)
                     )
-                    # The test of a path of one node below needs the path
+                    # When the two points have a candidate node in common, the best
+                    # path can be this node alone. The code after the search finds this
+                    # case in the path, so the search must return more than a weight.
                     and origin_id.keys().isdisjoint(destination_id)
                     and supports_weight_only(algorithm_fn, search_function)
                 )
@@ -1291,7 +1316,8 @@ class GeoGraphRouting:
                 check_search_result_has_weight(output)
                 path = output.get("path")
                 if path and len(path) == 1:
-                    # A path of one node is never shorter than the straight line
+                    # The best way goes from the origin to one node, then to the
+                    # destination, without an edge. The straight line is never longer.
                     output = {
                         "path": [],
                         "weight": direct_length * circuity_ratio,
@@ -1387,7 +1413,10 @@ class GeoGraphRouting:
             hub_km = haversine(point, self.nodes[hub_id])
             km_to_road = leg_km
             if not path:
-                # The straight line can be longer than the way to the closest road
+                # `leg_km` is now the distance to the other point, not to a road.
+                # Example: two points are 111 km apart, and a road passes 56 km from
+                # each of them. A port beside this road is no reason for a warning. So
+                # the test below must read the 56 km.
                 closest_node = self.nodes[get_closest_node_id(point)]
                 km_to_road = min(leg_km, haversine(point, closest_node))
             if km_to_road > hub_km + max_connector_km:
@@ -1510,11 +1539,13 @@ class GeoGraphRouting:
                     leg, output_length_units, output_coordinate_path
                 )
             route["legs"], route["transfers"] = legs, transfers
-            route["edge_modes"] = [
+            edge_modes_of_legs = (
                 leg["edge_mode"]
                 for leg in legs
                 if leg["edge_mode"] != "off_graph"
-            ]
+            )
+            # A dictionary keeps each name once, in the order of its first use
+            route["edge_modes"] = list(dict.fromkeys(edge_modes_of_legs))
         if not output_path:
             del route["path"]
         return route
@@ -1553,18 +1584,18 @@ class GeoGraphRouting:
             - Of several routes with the same weights in the metrics of `metrics`, one is returned
             - Each query point snaps to its closest node.
               Sometimes the straight line between the two points is not longer than the line from one of the points to its closest node.
-              It is the same when the two points snap to the same node.
-              The result is then this straight line alone, as in `get_route`
+              Sometimes the two points snap to the same node.
+              In these two cases, the result is the straight line between the two points alone, as in `get_route`
             - The search keeps several routes at each node, so it takes longer than `get_route` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. `max_routes` and `dominance_tolerance` bound a large front. A call without `max_routes` that returns more than 1,000 routes warns. `max_search_labels` bounds the memory of the search
             - On a network of roads and of other edge modes, each road node keeps the routes of many combinations of edge modes.
               A label is a route from the origin to one node that the search keeps.
               The count of labels grows with the length of the route.
-              When the search reaches `max_search_labels`, it stops or goes on, as this argument explains.
+              The argument `max_search_labels` limits this count, and its description tells what happens at the limit.
               Ctrl+C stops the search with a KeyboardInterrupt, and the routes found are lost.
               A loaded network is already reduced, because its loader reduces it.
               A network loaded without the node mode `road` makes fewer labels
             - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto routes, with fewer labels.
-              With a `dominance_tolerance` above 0, the reduced geograph and the network can return different routes. Both results keep the promise of `dominance_tolerance`.
+              With a `dominance_tolerance` above 0, the reduced geograph and the network can return different routes. In both results, each Pareto route has a returned route within the tolerance.
               Of several routes with the same weights, it may return another one.
               The reduced geograph adds the weights of the edges of a route in another order than the network.
               So a weight can differ in its last digits, by the rounding of a sum.
@@ -1574,7 +1605,7 @@ class GeoGraphRouting:
               A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
             - A reduction that does not store its routes to the boundary (`routes_to_the_boundary` of `create_reduction()`) makes the search walk the chain of each reduced end.
               The search then makes more labels than on a reduction with stored routes, so `max_search_labels` can stop it with fewer routes
-            - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*. `scgraph/cpp/src/pareto_gaps.hpp` explains how the search divides the front
+            - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*. `scgraph/cpp/src/pareto_gaps.hpp` explains how the call goes on after `max_search_labels`
 
         Required Arguments:
 
@@ -1593,24 +1624,28 @@ class GeoGraphRouting:
 
         - `max_routes`
             - Type: int | None
-            - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them. With a `dominance_tolerance` above 0, it can hold fewer routes, within the tolerance of these ones
-            - Note: These routes are often small variants of the fastest route. For a few routes from one end of the front to the other, give a larger `dominance_tolerance` and no `max_routes`
+            - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them. With a `dominance_tolerance` above 0, one returned route can take the place of several of these routes, so the result can hold fewer routes
+            - Note: These routes are often small variants of the fastest route. To get a few routes that differ more, from the fastest to the cheapest, give a larger `dominance_tolerance` and no `max_routes`
             - Default: None (every Pareto route)
         - `dominance_tolerance`
             - Type: float
-            - What: Each Pareto route has a returned route whose weight, in every metric of `metrics`, is at most `1 + dominance_tolerance` times its own. With a larger value, the search makes fewer labels, so it ends on longer trips, and it returns fewer routes
+            - What: The error that you accept, to get fewer routes and a search that ends on longer trips. The result leaves out a Pareto route only when it holds another route that is nearly as good. In every metric of `metrics`, the weight of this other route is at most `1 + dominance_tolerance` times the weight of the Pareto route
             - Default: 0 (every Pareto route)
-            - Note: With a value above 0, a returned route is not always a Pareto route. Another returned route can be much better in one metric, and at most `1 + dominance_tolerance` times its weight in the others
             - Note: EG: With 0.01, the first route can have up to 1 % more hours than the fastest route
+            - Note: With a value above 0, a returned route is not always a Pareto route.
+              EG: With 0.01, a network has a route of 100 hours and 150 euros. The result can hold a route of 100.5 hours and 149 euros in its place. It can also hold a route of 100.4 hours and 200 euros, which the route of 100 hours and 150 euros dominates
             - Note: The value is a fraction, not a percentage: 0.05 is 5 %. A value of 1 or more gives a warning, because 1 is 100 %
         - `max_search_labels`
             - Type: int | None
-            - What: The count of labels that a search makes at most, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric. A search that reaches this count stops. With two metrics, a `dominance_tolerance` above 0 and no `max_routes`, the call then divides the front into parts, and searches each part with about this count of labels at most. So the count limits the memory of the call, and not its time. A trip between continents can take minutes with a tolerance of 0.01, and much more time with a much smaller one. A part that is too small to divide can still stop the call
-            - Default: 30,000,000. None sets no limit
-            - Note: With None, the search does not stop, so it does not divide the front
-            - Note: A search that stops returns the routes that it found, and warns. The warning gives a weight in the first metric of `metrics`. Below this weight, the front is complete. Above it, routes can be missing. A search that stops before it finds a route raises a MemoryError
+            - What: The largest count of labels that one search makes, 1 or more. It limits the memory of the call. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric.
+              A search that reaches this count stops. The call then goes on if it has two metrics, a `dominance_tolerance` above 0 and no `max_routes`. It divides the rest of the Pareto front into parts, and makes one search for each part, with the same limit.
+              Any other call ends there, with the routes found
+            - Default: 30,000,000. None sets no limit: one search then finds the whole front
+            - Note: This argument does not limit the time. A trip between continents can take minutes with a `dominance_tolerance` of 0.01, and much more time with a much smaller value
+            - Note: A call that ends before the front is complete returns the routes found, and warns. The warning gives a weight in the first metric of `metrics`. Below this weight, the front is complete. Above it, routes can be missing. When the call stops before it finds a route, it raises a MemoryError.
+              A call that goes on can also end in this way, when a search reaches the limit in a part that is too small to divide
             - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
-            - Note: With three metrics or more, the limit bounds the memory and not the time: the time grows with the square of the count of labels. Give a `dominance_tolerance`, such as 0.01, or a limit of about one million labels
+            - Note: With three metrics or more, the time of a search grows with the square of the count of labels. Give a `dominance_tolerance`, such as 0.01, or a limit of about one million labels
         - `output_length_units`
             - Type: str
             - What: The units of `length`, as in `get_route`
@@ -1651,7 +1686,7 @@ class GeoGraphRouting:
         - `TypeError`: `metrics` or `travel_profiles` is a string: give a list of names
         - `ValueError`: An argument is wrong. The message names it
         - `PathNotFoundError`: No route joins the two points with edges that are open in every metric of `metrics`
-        - `MemoryError`: The search made more than `max_search_labels` labels before it found a route
+        - `MemoryError`: The search made more than `max_search_labels` labels before it found a route. With two metrics, a `dominance_tolerance` above 0 and no `max_routes`, the call goes on after this limit and does not raise this error
         """
         max_routes, max_search_labels = self._check_pareto_arguments(
             metrics, max_routes, dominance_tolerance, max_search_labels
@@ -1687,8 +1722,9 @@ class GeoGraphRouting:
             )
             for point in (origin_coordinates, destination_coordinates)
         )
-        # The tests of `get_route` for the straight line. Two points of one node, or
-        # of one junction, have the same nodes.
+        # The two cases where `get_route` takes the straight line. With turn
+        # restrictions, a junction has several nodes at one place, and a point joins all
+        # of them. So two points of one junction have the same set of nodes.
         if (
             origin_node_distances.keys() == destination_node_distances.keys()
         ) or _is_direct_route(
@@ -1717,8 +1753,9 @@ class GeoGraphRouting:
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels or 0,
             )
-            # The search stopped at max_search_labels. The front is complete below
-            # first_key_at_stop, a weight in the first metric
+            # The search stopped at max_search_labels. first_key_at_stop is a weight in
+            # the first metric, such as 79 hours. Below it, the front is complete.
+            # Above it, routes can be missing
             if first_key_at_stop < inf:
                 advice = (
                     "give a larger max_search_labels, or load the network with "
@@ -1767,11 +1804,12 @@ class GeoGraphRouting:
                 warnings.warn(
                     "The search stopped at max_search_labels="
                     f"{max_search_labels} labels. The result holds "
-                    f"{len(paths)} route(s). They include the part of the front whose weight "
+                    f"{len(paths)} route(s). The Pareto front is complete where the weight "
                     f"in {metrics[0]!r} is below {bound_text}. Routes above it "
                     "may be missing."
                     + (
-                        # The search has already gone on beyond the limit
+                        # This call already went on after the limit, and then
+                        # stopped in a part that is too small to divide
                         ""
                         if len(metrics) == 2
                         and dominance_tolerance > 0
@@ -1780,7 +1818,7 @@ class GeoGraphRouting:
                         "no max_routes, the search goes on beyond this limit, "
                         "and returns a route within 1 % of each Pareto route."
                     )
-                    + f" For the rest of the front, {advice}",
+                    + f" To find the missing routes, {advice}",
                     stacklevel=2,
                 )
             if not paths:
@@ -1798,14 +1836,14 @@ class GeoGraphRouting:
                 and len(paths) > _MAX_ROUTE_COUNT_WITHOUT_WARNING
             ):
                 warnings.warn(
-                    f"get_pareto_routes returned {len(paths)} routes. For a few "
-                    "routes from one end of the front to the other, give "
+                    f"get_pareto_routes returned {len(paths)} routes. To get a few "
+                    "routes that differ more from each other, give "
                     + (
                         "a larger dominance_tolerance"
                         if dominance_tolerance > 0
                         else "dominance_tolerance, such as 0.05 for 5 %"
                     )
-                    + ". For the routes with the smallest weights in "
+                    + ". To get only the routes with the smallest weights in "
                     f"{metrics[0]!r} only, give max_routes.",
                     stacklevel=2,
                 )
@@ -1896,25 +1934,29 @@ class GeoGraphRouting:
             if dominance_tolerance == 0:
                 return found_paths, first_key_at_stop
         else:
-            kept_paths, first_key_at_stop = find_pareto_paths_on_reduction(
-                kept_node_graph,
-                reduction,
-                weights,
-                inverse_weights,
-                self._read_edge_arrays()[:2],
-                metric_weights,
-                origin_node_ids,
-                destination_node_ids,
-                max_paths=max_paths,
-                dominance_tolerance=dominance_tolerance,
-                max_search_labels=max_search_labels,
+            node_ids_of_paths, first_key_at_stop = (
+                find_pareto_paths_on_reduction(
+                    kept_node_graph,
+                    reduction,
+                    weights,
+                    inverse_weights,
+                    self._read_edge_arrays()[:2],
+                    metric_weights,
+                    origin_node_ids,
+                    destination_node_ids,
+                    max_paths=max_paths,
+                    dominance_tolerance=dominance_tolerance,
+                    max_search_labels=max_search_labels,
+                )
             )
             found_paths = [
-                (path, self._find_edge_ids_of_path(path)) for path in kept_paths
+                (node_ids, self._find_edge_ids_of_path(node_ids))
+                for node_ids in node_ids_of_paths
             ]
         if dominance_tolerance > 0:
-            # The path of a merged label can come back to a node. Without this part, no
-            # weight of the path is larger
+            # With a tolerance, the search takes two close places for one. So a path
+            # can make a small detour, from a place to the other one and back. The path
+            # without the detour is never worse, because no edge has a negative weight
             found_paths = [_remove_loops(*path) for path in found_paths]
         # The weights of each path along the edges of the network, as the
         # search on the network adds them. The weights of the reduction add the
@@ -1929,20 +1971,22 @@ class GeoGraphRouting:
             )
             for _, edge_ids in found_paths
         ]
-        # In the order of the weights, a path comes after every path that is not above
-        # it. With two metrics, the last kept path has the smallest second weight, so
-        # it is enough to read this one.
+        # Read the paths in the order of their weights, such as their hours. Only a path
+        # read before can then dominate the present one. So each path is compared with
+        # the kept paths only. With two metrics, such as hours and euros, the last kept
+        # path has the fewest euros of the kept paths, so it is enough to compare with
+        # this one.
         kept_path_ids = []
         for path_id in sorted(
             range(len(found_paths)), key=weights_of_paths.__getitem__
         ):
             path_weights = weights_of_paths[path_id]
-            compared_ids = (
+            kept_path_ids_to_compare = (
                 kept_path_ids[-1:] if len(metrics) == 2 else kept_path_ids
             )
             if not any(
                 all(map(le, weights_of_paths[kept_id], path_weights))
-                for kept_id in compared_ids
+                for kept_id in kept_path_ids_to_compare
             ):
                 kept_path_ids.append(path_id)
         return [

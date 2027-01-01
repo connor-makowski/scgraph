@@ -1,10 +1,11 @@
 """`GeoGraph.load_geograph` with a `bbox` or with `load_zones_when_needed`, for a network
 release with zones files.
 
-A zones file is a network cut by place (`scgraph.network_model.network_zones`). The load of
-an area downloads its zones by byte ranges, and so does a route with
-`load_zones_when_needed`. The tests replace the download: the fixture `server` holds a
-network release with one small network, made here, under the name `world_sea`.
+A zones file holds a network cut into small pieces, the "zones"
+(`scgraph.network_model.network_zones`). A user who loads one area downloads only the zones
+of this area. With `load_zones_when_needed`, each route downloads the zones that it needs.
+The tests replace the download: the fixture `server` stands for a network release. It holds
+one small network, which this file builds, under the name `world_sea`.
 """
 
 import gzip
@@ -28,41 +29,63 @@ TAG = "networks-2000.01.01"
 RELEASE_URL = (
     f"https://github.com/connor-makowski/scgraph/releases/download/{TAG}/"
 )
-# The bboxes of three areas: (south, west, north, east). The first two areas need some of
-# the zones only. Sea lanes go from them to zones that their load does not download.
+# The bboxes of three areas: (south, west, north, east). The first two areas need only some
+# of the zones. Some sea lanes leave these areas, to zones that the load does not download.
 WESTERN_HEMISPHERE = (-90, -180, 90, -0.1)
-PACIFIC = (-40, 160, 10, -150)  # it crosses longitude 180
+PACIFIC = (
+    -40,
+    160,
+    10,
+    -150,
+)  # its west is larger than its east: it crosses longitude 180
 WORLD = (-90, -180, 90, 180)
 SOURCE = {"name": "lanes", "credit": "The sea office", "license": "CC0-1.0"}
 
 
 def _build_sea_and_ports():
-    """A network of 800 sea nodes, in a grid of 20 rows and 40 columns over the globe, and
-    of 6 ports. A sea lane joins two neighbors of the grid, also across longitude 180. A
-    port joins two sea nodes. The lengths are random, so each route is the only shortest
-    one. The two directions of an edge have two lengths and one shape."""
-    rng = random.Random(0)
+    """Build a network of sea lanes and ports over the globe.
+
+    - The nodes 0 to 799 are sea nodes, in a grid of 20 rows and 40 columns. A sea lane
+      joins two neighbors of the grid, also across longitude 180.
+    - The nodes 800 to 805 are ports. Each port has an edge to two sea nodes.
+
+    The lengths are random, so two routes never have the same length: there is only one
+    shortest route between two points. The two directions of an edge have two different
+    lengths, and the same shape."""
+    random_numbers = random.Random(0)
     nodes = [
         (6 * row - 57, 9 * column - 174.5)
         for row in range(20)
         for column in range(40)
     ]
-    pairs = [(u, u + 1 if u % 40 < 39 else u - 39) for u in range(800)]
-    pairs += [(u, u + 40) for u in range(760)]
-    classes = [rng.choice(["lane", "canal", "closed_lane"]) for _ in pairs]
-    for port in range(800, 806):
-        u = rng.randrange(760)
-        nodes.append((nodes[u][0] + 1, nodes[u][1]))
-        pairs += [(port, u), (port, u + 40)]
+    # The neighbor to the east, then the neighbor to the north. The neighbor to the east of
+    # the last column, 39, is the column 0 of the same row
+    pairs = [
+        (sea_id, sea_id + 1 if sea_id % 40 < 39 else sea_id - 39)
+        for sea_id in range(800)
+    ]
+    pairs += [(sea_id, sea_id + 40) for sea_id in range(760)]
+    classes = [
+        random_numbers.choice(["lane", "canal", "closed_lane"]) for _ in pairs
+    ]
+    for port_id in range(800, 806):
+        sea_id = random_numbers.randrange(760)
+        nodes.append((nodes[sea_id][0] + 1, nodes[sea_id][1]))
+        pairs += [(port_id, sea_id), (port_id, sea_id + 40)]
         classes += ["port_connector"] * 2
     graph, shapes, edge_classes = ([{} for _ in nodes] for _ in range(3))
-    for (u, v), edge_class in zip(pairs, classes):
-        for a, b in ((u, v), (v, u)):
-            graph[a][b] = great_circle_km(nodes[u], nodes[v]) * rng.uniform(
-                1, 2
-            )
-            shapes[a][b] = [(nodes[u][0] + 0.5, nodes[u][1])]
-            edge_classes[a][b] = edge_class
+    for (first_id, second_id), edge_class in zip(pairs, classes):
+        for origin_id, destination_id in (
+            (first_id, second_id),
+            (second_id, first_id),
+        ):
+            graph[origin_id][destination_id] = great_circle_km(
+                nodes[first_id], nodes[second_id]
+            ) * random_numbers.uniform(1, 2)
+            shapes[origin_id][destination_id] = [
+                (nodes[first_id][0] + 0.5, nodes[first_id][1])
+            ]
+            edge_classes[origin_id][destination_id] = edge_class
     return GeoGraph(
         graph=graph,
         nodes=nodes,
@@ -80,7 +103,9 @@ def _build_sea_and_ports():
 
 @pytest.fixture(scope="module")
 def files_of_the_release(tmp_path_factory):
-    """The files of the network in a network release, by name."""
+    """The content of each file of the network release, by name of file: the whole network,
+    with the shapes of its edges and without them, and its zones file. A zone has 5 nodes at
+    most, so this small network has more than 160 zones."""
     folder = tmp_path_factory.mktemp("release")
     network = _build_sea_and_ports()
     file = folder / "world_sea.scgraph"
@@ -100,11 +125,16 @@ def files_of_the_release(tmp_path_factory):
 
 @pytest.fixture
 def server(files_of_the_release, monkeypatch):
-    """The network release. `server.files` maps the name of a file to its bytes.
-    `server.requested` lists the name of each requested file. `server.sent` counts the
-    bytes sent. When `server.bytes_before_a_stop` is a number, the server stops once it has
-    sent this many bytes. It ignores the byte ranges when `server.answers_byte_ranges` is False.
-    """
+    """A server that holds the network release. scgraph asks it for files with
+    `requests.get`, which this fixture replaces. A test reads or changes these attributes:
+
+    - `files`: the bytes of each file, by name;
+    - `requested`: the name of the file of each request, in order;
+    - `sent`: the count of the bytes that the server has sent;
+    - `bytes_before_a_stop`: when it is a number, the download stops after this count of
+      bytes, as with a lost connection;
+    - `answers_byte_ranges`: with False, the server sends the whole file when scgraph asks
+      for a range of bytes, as some servers do."""
     server = types.SimpleNamespace(
         files=dict(files_of_the_release),
         requested=[],
@@ -136,7 +166,7 @@ def server(files_of_the_release, monkeypatch):
 
 @pytest.fixture
 def load_area(tmp_path):
-    """Load an area of the network into the cache of the test."""
+    """A function that loads an area of the network, with an empty cache for each test."""
 
     def load_area(bbox=WESTERN_HEMISPHERE, **arguments):
         arguments = {"cache_dir": tmp_path / "cache", **arguments}
@@ -148,7 +178,8 @@ def load_area(tmp_path):
 
 
 def _read_digest(geograph, folder):
-    """The digest of the nodes, the edges and the header of a geograph."""
+    """Return the digest of the nodes, the edges and the header of a geograph. Two
+    geographs with the same digest have the same content."""
     file = str(folder / "geograph.scgraph")
     geograph.save_as_scgraph(file)
     return GeoGraph.get_scgraph_info(file)["content_sha256"]
@@ -224,12 +255,12 @@ def _ignore_byte_ranges(server):
 
 
 @pytest.mark.parametrize(
-    "change", [_remove_the_zones_file, _ignore_byte_ranges]
+    "change_the_server", [_remove_the_zones_file, _ignore_byte_ranges]
 )
 def test_a_load_without_zones_downloads_the_whole_network_file(
-    server, load_area, change
+    server, load_area, change_the_server
 ):
-    change(server)
+    change_the_server(server)
 
     load_area()
 
@@ -239,10 +270,11 @@ def test_a_load_without_zones_downloads_the_whole_network_file(
 def test_a_load_after_a_stopped_download_downloads_the_missing_blocks_only(
     server, load_area, tmp_path
 ):
-    # One request downloads all the blocks
+    # A first load, into another cache, gives the count of the bytes of a whole download.
+    # The download below stops one byte before its end, inside the last block
     load_area(WORLD, cache_dir=tmp_path / "other cache")
     bytes_of_the_area = server.sent
-    server.bytes_before_a_stop = bytes_of_the_area - 1  # inside the last block
+    server.bytes_before_a_stop = bytes_of_the_area - 1
     server.sent = 0
     with pytest.raises(requests.ConnectionError):
         load_area(WORLD)
@@ -254,14 +286,15 @@ def test_a_load_after_a_stopped_download_downloads_the_missing_blocks_only(
     assert 0 < server.sent < bytes_of_the_area / 2
 
 
-# Byte 100 is in the index. The last byte is in the last block.
-@pytest.mark.parametrize("position", [100, -1])
+# The test changes one byte of the zones file. The byte 100 is in the index, and the last
+# byte (-1) is in the last block.
+@pytest.mark.parametrize("position_of_damaged_byte", [100, -1])
 def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
-    server, load_area, position
+    server, load_area, position_of_damaged_byte
 ):
     zones_file = server.files["world_sea.zones"]
     damaged_file = bytearray(zones_file)
-    damaged_file[position] ^= 1
+    damaged_file[position_of_damaged_byte] ^= 1
     server.files["world_sea.zones"] = bytes(damaged_file)
     with pytest.raises(ValueError, match="damaged download"):
         load_area(WORLD)
@@ -272,14 +305,24 @@ def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
 
 
 def _replace_in_index(content, old, new):
-    """The zones file `content`, with another text in its index."""
-    # The magic bytes, the digest of the index, the length of the index, then the index
-    end = 48 + int.from_bytes(content[40:48], "little")
-    index = zlib.decompress(content[48:end])
+    """Return the zones file `content`, with the text `new` in its index in place of
+    `old`. The length and the digest of the index are right, so scgraph accepts the
+    file. This makes a file of a later version of scgraph."""
+    # The file starts with 8 magic bytes, 32 bytes for the digest of the index and 8 bytes
+    # for its length. The index comes next
+    end_of_index = 48 + int.from_bytes(content[40:48], "little")
+    index = zlib.decompress(content[48:end_of_index])
     assert old in index
-    text = zlib.compress(index.replace(old, new))
-    text = len(text).to_bytes(8, "little") + text
-    return content[:8] + hashlib.sha256(text).digest() + text + content[end:]
+    length_and_index = zlib.compress(index.replace(old, new))
+    length_and_index = (
+        len(length_and_index).to_bytes(8, "little") + length_and_index
+    )
+    return (
+        content[:8]
+        + hashlib.sha256(length_and_index).digest()
+        + length_and_index
+        + content[end_of_index:]
+    )
 
 
 def _use_a_later_format_version(server):
@@ -365,13 +408,15 @@ def test_the_cache_lists_and_clears_the_zones_of_a_network(
     assert GeoGraph.list_geograph_cache(tmp_path / "cache") == []
 
 
-# The closest node of this point is on the other side of longitude 180
+# The places between which the tests below find routes. The closest node of Suva is on the
+# other side of longitude 180
 SUVA = (-16.9, -179.9)
 SANTOS = (-24.0, -46.3)
 ROTTERDAM = (51.9, 4.5)
 MUMBAI = (18.9, 72.8)
 MADRID = (40.4, -3.7)
-# A metric whose weights depend on the class of the edge and on the hubs
+# The arguments of a metric in hours. A ship goes at 30 km/h, and at 10 km/h in a canal. It
+# cannot use the closed lanes, and it takes 12 hours to go from a port to the sea
 HOURS = {
     "weight_per_km": 1 / 30,
     "class_weight_per_km": {"closed_lane": None, "canal": 1 / 10},
@@ -381,7 +426,8 @@ HOURS = {
 
 @pytest.fixture
 def load_by_zones(tmp_path):
-    """Load the network, whose zones the routes load, into the cache of the test."""
+    """A function that loads the network with `load_zones_when_needed`. Each route then
+    loads the zones that it needs, and keeps them in the cache of the test."""
 
     def load_by_zones(**arguments):
         return GeoGraph.load_geograph(
@@ -401,7 +447,8 @@ def load_by_zones(tmp_path):
     [
         (SUVA, SANTOS, None),
         (ROTTERDAM, MUMBAI, None),
-        # No zone of the sea lanes is read when the search starts
+        # The points snap to ports, whose zones are always loaded. So no zone of the sea
+        # lanes is loaded when the search starts
         (SUVA, SANTOS, ["port"]),
     ],
 )
@@ -434,7 +481,7 @@ def test_a_route_by_zones_is_the_route_of_the_whole_network(
         for geograph in (by_zones, whole_network)
     )
 
-    # The two searches add the same weights in another order
+    # The two searches add the same weights in another order, so the last digits can differ
     weights = {
         "length": expected.pop("length"),
         **expected.pop("metric_weights"),
@@ -462,7 +509,7 @@ def test_a_route_by_zones_gives_its_weight_only(
 
 
 def test_a_network_by_zones_gives_the_sources_to_cite(server, load_by_zones):
-    assert load_by_zones().metadata["sources"] == [SOURCE]
+    assert load_by_zones().metadata == {"sources": [SOURCE]}
 
 
 def test_the_share_of_a_speed_limit_needs_zones_with_speed_limits(
@@ -479,23 +526,36 @@ def test_the_share_of_a_speed_limit_needs_zones_with_speed_limits(
 
 
 def _write_zones_of_two_ways(folder, access_of_direct_road=1):
-    """Return the zones file of a network with ways between two towns, the nodes 0 and 2.
+    """Return the bytes of the zones file of a small network. Two towns, the nodes 0 and 2,
+    are joined by three ways:
 
-    - The roads are in one zone: the nodes 0 to 2. The nodes 1 and 2 are one junction with
-      a turn restriction. The ways arrive at the node 2.
-    - The sea is in one zone: the node 3.
-    - The railways are in one group of two zones: the nodes 4 to 6, and the nodes 7 and 8.
-      The short way, through the node 6, is open to cars only, and so are a road of 10 m
-      more and the sea lane from the node 3. The long way goes through the node 5. The
-      edges from one zone to the other have a class of their own.
-    - The long way has the highest speed limit. An edge without a limit has the limit 0.
-    - The edge 0 -> 4 reads the shape of the edge 4 -> 0, which is in another zone.
-    """
+    | Way | Length | Open to | Speed limits |
+    |---|---|---|---|
+    | 0 -> 4 -> 6 -> 7 -> 2, by rail | 20 + 30 + 30 + 20 = 100 km | cars only | 10 km/h by rail |
+    | 0 -> 2, by road | 100.01 km | `access_of_direct_road`: cars only by default | 44 km/h |
+    | 0 -> 4 -> 5 -> 7 -> 2, by rail | 20 + 115 + 5 + 20 = 160 km | cars and bikes | 200 km/h from 4 to 5 |
+
+    So the shortest route of a car and the shortest route of a bike cross the railways by
+    two different ways. The longest way has the highest speed limit, so it can be the
+    fastest one. The zones have 3 nodes at most:
+
+    - the nodes 0 to 2, on roads. The nodes 1 and 2 are at the same place: they are one
+      junction with a turn restriction;
+    - the node 3, at sea. Its only way out is closed to bikes;
+    - the nodes 4 to 6, and the nodes 7 and 8, on railways. These two zones form one group.
+      The edges between them have a class of their own, `fast_rail`. In the second zone, the
+      highest limit of the class `rail` is 10 km/h. In the first zone, it is 200 km/h.
+
+    The edge 0 -> 4 has the shape of the edge 4 -> 0, read backwards. This edge is in
+    another zone."""
     points = [(0, 0), (0, 1), (0, 1), (1, 0.5)]
     points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8), (0, 0.9)]
+    # The travel profiles that may take an edge: 1 for a car, 2 for a bike, 1 + 2 for both
     car, every_profile = 1, 3
     road, sea, rail, fast_rail = 0, 1, 2, 3
-    edges = [  # origin id, destination id, km, access, class id, speed limit
+    # Each edge: origin id, destination id, km, access, class id, speed limit in km/h. The
+    # limit 0 means that the network has no known limit for this edge
+    edges = [
         (0, 4, 20, every_profile, road, 0),
         (0, 2, 100.01, access_of_direct_road, road, 44),
         (1, 7, 20, every_profile, road, 0),
@@ -573,7 +633,10 @@ def test_a_route_by_zones_is_open_to_its_travel_profile(
 ):
     server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
     by_zones = load_by_zones()
-    # The train is faster than the road because of the edges between its two zones
+    # In hours, a car takes the railway: 20 + 30 * 1.2 + 30 * 0.1 + 20 = 79, and the road
+    # has 100.01. The edges between the two zones of railways make the difference. A search
+    # that forgets their class, `fast_rail`, finds 20 + 60 * 1.2 + 20 = 112, and takes the
+    # road
     by_zones.create_metric(
         "hours",
         weight_per_km={"road": 1, "sea": 1, "rail": 1.2},
@@ -591,16 +654,19 @@ def test_a_route_by_zones_is_open_to_its_travel_profile(
     )
 
     assert route["path"] == path
-    # The route takes the train at the node 4 and leaves it at the node 7
+    # The route changes from the road to the railway at the node 4, and back at the node 7
     assert [row["node_id"] for row in route["transfers"]] == [4, 7]
-    # The point (0, 0), its node, then the shape of the edge 0 -> 4
+    # The list starts with the point of the user and the node 0. The next point is the shape
+    # of the edge 0 -> 4
     assert route["coordinate_path"][2] == (0.1, 0.1)
 
 
 @pytest.mark.parametrize(
     "travel_profile, origin, destination, snap_to_node_modes, path",
     [
-        # The long way takes 2.22 hours, and the road 2.27 hours
+        # An edge without a known limit has 20 km/h, and the vehicle has 150 km/h at most.
+        # By the longest way: 20/20 + 115/150 + 5/20 + 20/100 = 2.22 hours. By the direct
+        # road: 100.01/44 = 2.27 hours
         ("car", (0, 0), (0, 1), ["road"], [0, 4, 5, 7, 2]),
         # The closest node, 3, is closed to bikes. The next one, 5, is in another zone
         ("bike", (1, 0.5), (0, 0.8), ["sea", "rail"], [5, 7]),
@@ -628,7 +694,7 @@ def test_the_hours_of_a_vehicle_by_zones_are_those_of_the_whole_network(
             max_vehicle_speed_kmh=150,
         )
 
-    # The query takes the vehicle of the metric
+    # The metric is for one travel profile, so the query does not need to name it
     route, expected = (
         geograph.get_route(
             origin,
@@ -642,11 +708,11 @@ def test_the_hours_of_a_vehicle_by_zones_are_those_of_the_whole_network(
     )
 
     assert route["path"] == expected["path"] == path
-    # A leg also gives its `length_with_speed_limit`
+    # A leg also gives its `length_with_known_speed_limit`
     assert route["legs"] == expected["legs"]
 
 
-def test_a_metric_by_zones_refuses_a_query_for_another_vehicle(
+def test_a_metric_by_zones_refuses_a_query_for_another_travel_profile(
     server, load_by_zones, tmp_path
 ):
     server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
@@ -655,6 +721,20 @@ def test_a_metric_by_zones_refuses_a_query_for_another_vehicle(
 
     with pytest.raises(ValueError, match="'bike', not for 'car'"):
         by_zones.get_route((0, 0), (0, 1), metric="co2", travel_profile="car")
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"class_speed_kmh": {"contracted_road": 5}},
+        {"hours_at_hub": {"reduced": {"road": 1}}},
+    ],
+)
+def test_a_metric_by_zones_refuses_the_names_that_only_the_reduced_graphs_have(
+    server, load_by_zones, arguments
+):
+    with pytest.raises(ValueError, match="contracted_road|reduced"):
+        load_by_zones().create_hours_metric("hours", speed_kmh=50, **arguments)
 
 
 def test_a_metric_by_zones_needs_a_weight_for_the_edges_not_loaded(
@@ -676,7 +756,9 @@ def test_a_route_by_zones_takes_the_weights_of_its_travel_profile(
         tmp_path, access_of_direct_road=3
     )
     by_zones = load_by_zones()
-    # A bike by rail weighs 40 + 0.1 * 120 = 52, and by the direct road 100.01
+    # By rail, a bike has 40 km of road and 120 km of railway: 40 * 1 + 120 * 0.1 = 52. By
+    # the direct road, it has 100.01. With the weights of a car, the direct road would be
+    # the best way
     by_zones.create_metric(
         "cost",
         weight_per_km={"road": 1, "sea": 1, "rail": {"car": 2, "bike": 0.1}},
@@ -697,7 +779,7 @@ def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
 
     route = load_by_zones().get_route(
         (0, 0),
-        (1, 0.55),  # 6 km from the node 3
+        (1, 0.55),  # 6 km from the node 3, in a zone that is not loaded
         snap_to_node_modes=["road", "sea"],
         travel_profile="car",
         output_path=True,
@@ -720,7 +802,7 @@ def test_a_route_by_zones_ignores_an_array_of_a_later_version(
     assert route["length"] > 0
 
 
-def test_a_metric_works_when_the_routes_have_read_every_zone(
+def test_a_metric_works_when_the_routes_have_loaded_every_zone(
     server, load_by_zones, tmp_path
 ):
     server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
@@ -748,7 +830,7 @@ def test_a_metric_keeps_its_weights_when_the_caller_changes_the_dictionary(
     hours = by_zones.get_route(SUVA, SANTOS, **trip)["metric_weights"]["hours"]
 
     hours_at_hub["port"]["sea"] = 0
-    by_zones.get_route(ROTTERDAM, MUMBAI)  # it reads new zones
+    by_zones.get_route(ROTTERDAM, MUMBAI)  # it loads new zones
 
     route = by_zones.get_route(SUVA, SANTOS, **trip)
     assert route["metric_weights"]["hours"] == pytest.approx(hours)
@@ -827,7 +909,7 @@ def test_a_route_by_zones_refuses_an_unknown_option(server, load_by_zones):
         ),
     ],
 )
-def test_a_call_that_needs_more_than_the_zones_of_a_route_names_the_way_out(
+def test_a_call_that_needs_more_than_the_zones_of_a_route_names_the_other_loads(
     server, load_by_zones, call
 ):
     with pytest.raises((AttributeError, ValueError), match="bbox="):
@@ -843,7 +925,7 @@ def test_a_call_that_needs_more_than_the_zones_of_a_route_names_the_way_out(
         ("marnet", {}),  # a network of scgraph 3.6.0 has no zones
     ],
 )
-def test_zones_when_needed_refuses_what_it_does_not_combine_with(
+def test_load_zones_when_needed_refuses_other_arguments_and_networks_without_zones(
     server, name, arguments
 ):
     with pytest.raises(ValueError, match="load_zones_when_needed"):

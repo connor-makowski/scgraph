@@ -144,7 +144,8 @@ MEDITERRANEAN = (30, -6, 46, 36.5)
 
 
 def _read_digest(geograph, folder):
-    """The digest of the nodes, the edges and the header of a geograph."""
+    """Return the digest of the nodes, the edges and the header of a geograph. Two
+    geographs with the same digest have the same content."""
     file = str(folder / "geograph.scgraph")
     geograph.save_as_scgraph(file)
     return GeoGraph.get_scgraph_info(file)["content_sha256"]
@@ -176,15 +177,15 @@ def test_an_area_of_a_network_of_3_6_0_is_the_part_that_select_gives(
     assert _read_digest(area, tmp_path) == _read_digest(part, tmp_path)
 
 
-# A lazy load reads the network at its first use, and still refuses the
-# arguments at the call.
+# With `lazy=True`, the call loads no network. The load comes at the first use of the
+# geograph. But a wrong argument must raise its error at the call, where the mistake is.
 @pytest.mark.parametrize(
     "arguments",
     [
         {"bbox": (46, -6, 30, 36.5)},  # the south is above the north
         {"bbox": (30, -6, 46)},  # the east is missing
-        {"bbox": (-20, 177, -16, 182)},  # no longitude is above 180
-        {"node_modes_cut_by_bbox": ["port"]},  # no bbox
+        {"bbox": (-20, 177, -16, 182)},  # a longitude is 180 at most
+        {"node_modes_cut_by_bbox": ["port"]},  # the bbox is missing
     ],
 )
 def test_the_arguments_of_an_area_are_refused_before_any_download(

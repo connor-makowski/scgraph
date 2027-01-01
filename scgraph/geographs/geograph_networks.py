@@ -112,6 +112,8 @@ def _load_network(
                 raise FileNotFoundError(
                     f"{error}. {describe_other_loads(name)}"
                 ) from error
+        # The arrays and the header of a network that holds the area, from the zones or from the
+        # whole file. `select_part` then cuts it at the sides of the bbox
         part = None
         source_file = get_released_file_name(name, load_shapes)
         whole_file = cache_path.joinpath(
@@ -119,7 +121,10 @@ def _load_network(
             resolve_tag(network_release),
             source_file,
         )
-        # `content_sha256` is the digest of the whole file, so its check needs this file
+        # The zones are for a user who loads an area. There are two exceptions. A user who
+        # gives `content_sha256` gives the digest of the whole network file, so only this
+        # file can be compared with it. And when the cache already holds the whole file, the
+        # zones would be a useless download
         if not (bbox is None or content_sha256 or whole_file.is_file()):
             try:
                 zones = open_zones()
@@ -143,8 +148,9 @@ def _load_network(
             if bbox is None:
                 return GeoGraph.load_from_scgraph(str(source_file))
             part = network_file.read(source_file, mapped=True)
-        # The arrays are views of the file, or the zones of the area. So the call
-        # builds no graph of the whole network. The download checked the content
+        # Neither source brings the whole network into the memory. The zones are the ones of
+        # the area. `read` with `mapped=True` does not copy the file: each array reads the
+        # file when the code uses it. The download has already checked the content
         try:
             return GeoGraph._from_network_arrays(
                 *network_selection.select_part(
@@ -168,6 +174,8 @@ def _load_network(
             f"({pinned_network_release.TAG}). `network_release`, "
             "`content_sha256` and `load_shapes` do not apply to it"
         )
+    # The name is now one of the networks of scgraph 3.6.0, such as `marnet`. They are small,
+    # so the area is a part of the whole network in memory
     if bbox is not None:
         whole_network = _load_network(
             name, cache_dir, offline, None, None, True, None, None
@@ -247,7 +255,8 @@ class GeoGraphNetworks:
         - Load a built-in GeoGraph by name, using a local cache.
         - A network release is a set of networks that the maintainers of scgraph build from open sources and publish together under one tag. A network of a network release is a released network. The name of a released network, such as `europe`, `world_sea` or `world_multimodal`, loads that network. `list_geographs` gives every name, and `guides/networks.md` describes each network (section *Released Networks*).
         - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256` and `load_shapes` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
-        - With `bbox`, the call returns an area of the network: the same geograph as `load_geograph(name).select(bbox=..., node_modes_cut_by_bbox=...)`. When the network release has a zones file for the network, the call downloads only the zones of the area: ranges of nodes that are near each other. The cache keeps them, and a later call downloads the missing zones only. Otherwise, or with `content_sha256`, the first call downloads the whole network file. A whole file that is already in the cache, for the same `load_shapes`, is always used. For a released network, the call builds no graph of the whole network, so it takes less time and memory than the two calls
+        - With `bbox`, the call returns one area of the network, such as the roads around Paris. The result is the same geograph as `load_geograph(name).select(bbox=...)`. For a released network, the call builds no graph of the whole network, so it takes less time and less memory than these two calls
+        - With `bbox`, the call does not download the whole network when the network release has a zones file. This file holds the network cut into small pieces, the "zones". The call downloads only the zones that the box needs. The cache keeps them, and a later call downloads only the missing ones. The call uses the whole network file in two cases: the cache already holds it for the same `load_shapes`, or you give `content_sha256`, which is the digest of this file
         - The geograph records the default reduction of `create_reduction`, which its first query builds. A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to call `remove_reduction()`.
         - The points below apply to the seven networks of scgraph 3.6.0 (`marnet`, `us_freeway`, ...), which are published as `.graphjson` files.
         - On first call for a given name, downloads the .graphjson file from GitHub into the cache directory.
@@ -276,10 +285,12 @@ class GeoGraphNetworks:
         - `bbox`
             - Type: Sequence[float] | None
             - What: The bounding box of the area to load, `(south, west, north, east)` in degrees, as in `select`: a west larger than the east crosses longitude 180
-            - Note: The area keeps the nodes inside the box, and the edges between two kept nodes. So a route can be longer than in the whole network, where it may leave the box
-            - Note: The box also cuts the roads that lead to a port or an airport near its border. Add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48
-            - Note: As `select` does by default, the load drops each strongly connected component of fewer than 10 nodes. To keep them, load the whole network and call `select` with `min_node_count_of_component`
-            - Note: For some classes or some travel profiles of the area, call `select` on the result: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8)).select(travel_profiles=["car"])`. With `travel_profiles`, the two calls keep the same nodes and edges as one `select` with all these arguments. With `classes`, they can keep fewer roads near a port or a ferry: for the same part, load the whole network and call `select` once. `metadata["selection"]` then records the arguments of the last call only
+            - Example: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))` loads the roads, the railways and the airports around Paris
+            - Note: A route stays inside the box. So it can be longer than in the whole network, where the best road may leave the box for a few kilometers
+            - Note: Add a margin of 20 km to your area. Without it, a port or an airport near the border of the box can lose its road, when this road is outside the box. This margin is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris
+            - Note: The box cuts some roads at its border into small pieces, which no route can leave. The load drops each piece of fewer than 10 nodes, as `select` does by default. To keep them, load the whole network and call `select` with `min_node_count_of_component`
+            - Note: To keep one travel profile, call `select` on the result: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8)).select(travel_profiles=["car"])`. The result has the same nodes and edges as one `select` of the whole network with all these arguments. `metadata["selection"]` records the arguments of the last call only
+            - Note: To keep some classes of roads, load the whole network, and give `bbox` and `classes` in one call of `select`. `select` keeps a path from each port and each ferry to the kept roads, and this path can need one of the small pieces that the load has dropped. So with two calls, the result can have fewer roads near a port or a ferry
             - Default: None (the whole network)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None
@@ -288,7 +299,7 @@ class GeoGraphNetworks:
             - Default: None (the bbox cuts every node mode)
         - `load_zones_when_needed`
             - Type: bool
-            - What: Whether to download, for each route, only the zones of the network that this route needs. Choose it for some routes anywhere in a large network. For many routes in one region, `bbox` is faster
+            - What: Whether to download only the parts of the network that each route needs. The file of the network is cut into small pieces, the zones, and each call of `get_route` downloads the zones of its route. Choose it for a few routes anywhere in a large network. For many routes in one area, `bbox` is faster
             - The call then returns a `GeoGraphByZones`, also when the cache holds the whole network file. It answers `get_route`, with the metrics of `create_metric` and of `create_hours_metric`. For anything else, load an area with `bbox`, or the whole network
             - Default: False
         - `load_shapes`
@@ -338,8 +349,7 @@ class GeoGraphNetworks:
         if load_zones_when_needed and (bbox or content_sha256 or lazy):
             raise ValueError(
                 "load_zones_when_needed=True takes no bbox, no content_sha256 and no "
-                "lazy=True: it loads the parts of the whole network that each route "
-                "needs"
+                "lazy=True: it loads the zones that each route needs"
             )
         offline = resolve_offline(offline)
         # The name becomes a part of a path and of a URL, so no other name may pass
@@ -364,7 +374,8 @@ class GeoGraphNetworks:
             network_release,
             content_sha256,
             load_shapes,
-            # A lazy load reads them later, and the caller may change its lists
+            # With `lazy=True`, the load reads these two lists later, at the first use of
+            # the geograph. The caller may change its lists before. So keep a copy
             None if bbox is None else tuple(bbox),
             node_modes_cut_by_bbox and tuple(node_modes_cut_by_bbox),
             load_zones_when_needed,

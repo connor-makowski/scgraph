@@ -94,9 +94,10 @@ struct EdgeTable {
     std::vector<double> weights;
 };
 
-// edge_class_ids, edge_travel_profile_access and edge_speed_limits are null for edges
-// without classes, without access or without speed limits. A missing array counts as one
-// value for every edge. Without the three, parallel_edges is empty
+// The last three arrays make the "kind" of an edge: two edges are of one kind when they have
+// the same class, the same access and the same speed limit. An array is null when the source
+// does not give it: the other two then make the kind. When the three are null, parallel_edges
+// is empty. edge_speed_limits is in hundredths of km/h: 0 is an edge with no known speed limit
 inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* destinations,
                               const double* weights, int64_t edge_count,
                               const uint8_t* edge_class_ids = nullptr,
@@ -160,8 +161,10 @@ inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* des
     table.weights.reserve(edges.size());
     table.kept.reserve(edges.size());
     const bool has_kinds = edge_class_ids || edge_travel_profile_access || edge_speed_limits;
-    // The class, the access and the speed limit of an edge, in one number
-    auto kind = [&](uint32_t edge_id) {
+    // The kind of an edge as one number: 8 bits for the class, 8 for the access and 16 for the
+    // speed limit. Two edges of one kind have the same number. Example: the class 2, the access
+    // 255 and the limit 5000 (50 km/h, 0x1388) give 0x02FF1388
+    auto kind_of = [&](uint32_t edge_id) {
         return (edge_class_ids ? uint32_t{edge_class_ids[edge_id]} << 24 : 0) |
                (edge_travel_profile_access ? uint32_t{edge_travel_profile_access[edge_id]} << 16 : 0) |
                (edge_speed_limits ? edge_speed_limits[edge_id] : 0);
@@ -186,17 +189,20 @@ inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* des
             table.kept.push_back(best);
             table.weights.push_back(weights[best]);
             if (!has_kinds || i - first < 2) continue;
-            // The edges first to i - 1 join the same two nodes. Sorted by kind, then by weight
-            // and by input index, the first edge of each kind is its shortest. It is parallel,
-            // except the kept edge
+            // The edges first to i - 1 join the same two nodes. This sort puts the edges of one
+            // kind together, the shortest first. So an edge is the shortest of its kind when the
+            // edge before it is of another kind. It is then a parallel edge, except when it is
+            // the shortest of all the kinds: the lines above already keep that one
             std::sort(edges.begin() + first, edges.begin() + i, [&](uint64_t a, uint64_t b) {
                 const uint32_t x = static_cast<uint32_t>(a), y = static_cast<uint32_t>(b);
-                return std::make_tuple(kind(x), weights[x], x) < std::make_tuple(kind(y), weights[y], y);
+                return std::make_tuple(kind_of(x), weights[x], x) < std::make_tuple(kind_of(y), weights[y], y);
             });
             for (int32_t j = first; j < i; ++j) {
                 const uint32_t edge_id = static_cast<uint32_t>(edges[j]);
-                const bool is_shortest = j == first || kind(edge_id) != kind(static_cast<uint32_t>(edges[j - 1]));
-                if (is_shortest && edge_id != best) table.parallel_edges.push_back(static_cast<int32_t>(edge_id));
+                const bool is_shortest_of_its_kind =
+                    j == first || kind_of(edge_id) != kind_of(static_cast<uint32_t>(edges[j - 1]));
+                if (is_shortest_of_its_kind && edge_id != best)
+                    table.parallel_edges.push_back(static_cast<int32_t>(edge_id));
             }
         }
         begin = end;
@@ -218,8 +224,10 @@ struct Components {
     std::vector<int32_t> labels, sizes;
 };
 
-// `is_edge_flagged` holds one byte for each edge, and the search follows the flagged edges only.
-// It is null when the search follows every edge.
+// A network can have edges that a car may not take, such as footpaths. To find the components of
+// the roads for a car, the caller gives `is_edge_flagged`: one byte for each edge, 1 for an edge
+// that the search may follow, 0 for an edge that it ignores. With a null pointer, the search
+// follows every edge.
 inline Components find_strongly_connected_components(const int32_t* node_first_edge_ids,
                                                      const int32_t* edge_destination_node_ids, int64_t node_count,
                                                      int64_t edge_count, const uint8_t* is_edge_flagged) {

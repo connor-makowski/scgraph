@@ -32,10 +32,13 @@
 
 namespace nb = nanobind;
 
-// Returns the raise_if_interrupted of one search, which runs without the GIL. Ctrl+C sends a
-// signal, and Python handles it when the main thread calls PyErr_CheckSignals. This raises
-// KeyboardInterrupt. The search calls the function very often, so it takes the GIL ten times a
-// second at most.
+// Returns the function raise_if_interrupted that a search of Pareto paths calls from time to time.
+// Such a search can take minutes, and Python does not see Ctrl+C while C++ code runs. So this
+// function asks Python, with PyErr_CheckSignals, whether the user pressed Ctrl+C. If so, it throws
+// the KeyboardInterrupt of Python, and the search stops.
+// The search runs without the GIL, the lock of Python, so that other threads of Python can run. The
+// function needs this lock to ask Python. The search calls it very often, so it takes the lock ten
+// times a second at most.
 static std::function<void()> make_raise_if_interrupted() {
     using clock = std::chrono::steady_clock;
     return [last_check = clock::now()]() mutable {

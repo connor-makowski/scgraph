@@ -129,7 +129,7 @@ def join_networks_at_hubs(
     class_table: Sequence[dict],
     travel_profile_count: int,
     flights: Iterable[tuple[int, int]] = (),
-    network_counts_elsewhere: Sequence[int] | None = None,
+    network_count_of_each_hub_elsewhere: Sequence[int] | None = None,
 ) -> tuple[dict, dict[str, int]]:
     """Join several networks at their hubs.
 
@@ -156,11 +156,13 @@ def join_networks_at_hubs(
         travel_profile_count: The count of the travel profiles of
             `edge_travel_profile_access`, for the layers that hold this array.
         flights: The two airport ids of each pair with regular flights.
-        network_counts_elsewhere: For each hub, the count of the networks that it
-            reaches outside `layers`. A build by regions joins the land
-            networks in the file of each region, and the sea lanes and the flights in the
-            merge (`scgraph.pipelines.region_files`). None when `layers` holds every
-            network.
+        network_count_of_each_hub_elsewhere: For each hub, the count of the networks that
+            it reaches outside `layers`. None when `layers` holds every network. A
+            large network is built region by region, then merged
+            (`scgraph.pipelines.region_files`). No call then sees all the networks of a
+            hub. Example: a port joins a road and the sea lanes. The build of the region
+            sees the road only, and the merge sees the sea lanes only. With a count of 1,
+            each call knows that the port reaches two networks, and keeps it.
 
     Returns:
         The joined network as the network file's arrays, and the number of hubs
@@ -206,10 +208,13 @@ def join_networks_at_hubs(
     }
     if "sea" in layers:
         connect["sea"] = _build_sea_connector(layers["sea"], land_mask)
-    # Each hub, with the count of the networks that it reaches, and the connectors that it
-    # finds: network -> [(junction, km, shape, access)]
+    # For each hub: the hub, the count of the networks that it reaches, here and elsewhere, and
+    # the connectors that it finds here: network -> [(junction, km, shape, access)]. A junction
+    # is the range of the ids of its nodes, in the network of its layer.
     connectors = []
-    for hub, count_elsewhere in zip(hubs, network_counts_elsewhere or repeat(0)):
+    for hub, count_elsewhere in zip(
+        hubs, network_count_of_each_hub_elsewhere or repeat(0)
+    ):
         edges = {
             mode: connect[mode](hub)
             for mode in hub.joined_node_modes
@@ -241,12 +246,13 @@ def join_networks_at_hubs(
         for mode, connectors_to_layer in edges.items():
             class_id = connector_class_id[mode]
             for junction, km, shape, access in connectors_to_layer:
-                nodes = range(
+                junction_in_join = range(
                     first[mode] + junction.start, first[mode] + junction.stop
                 )
-                for u, v in list_edges_of_connector(h, nodes):
-                    line = shape if u == h else shape[::-1]
-                    add(u, v, km, line, class_id, access)
+                for u, v in list_edges_of_connector(h, junction_in_join):
+                    # `shape` goes from the hub to the network
+                    shape_of_edge = shape if u == h else shape[::-1]
+                    add(u, v, km, shape_of_edge, class_id, access)
     # 2. The flights, airport to airport
     for one, other in flights:
         a, b = airport[one], airport[other]
@@ -346,14 +352,20 @@ def _build_land_connector(
     """`connect(hub)` -> [(junction of `layer`, km, shape, travel profile access)], by
     the rule of the module docstring for road and rail."""
     edge_travel_profile_access = layer.network.get("edge_travel_profile_access")
-    # All the nodes of a layer have one node mode. The nodes of a junction have the same
-    # external id (`layer.ids`).
+    # `find_nodes_of_junction` reads the node mode of each node, and a layer has no such
+    # array: all its nodes have one node mode. So give it a table of one row, and the node
+    # mode id 0 for each node. Nodes with the same id in `layer.ids` are one junction.
     node_mode_table = [{"has_turn_restrictions": True}]
     node_mode_ids = bytes(len(layer))
     first_edge_ids = layer.node_first_edge_ids
     ends = layer.edge_destination_node_ids
-    # The border nodes of a region are its last nodes (`scgraph.sources.osm.region_cut`). The
-    # other regions join them, so the search takes them as one node, the first of them.
+    # A hub joins the closest node of the largest component. The build of one region does not
+    # see the roads of the other regions. Example: two roads of `west` leave by the border, and
+    # meet in `east` only. In `west` they look like two components, and the hub could join the
+    # wrong one. A "border node" is a node that the build adds where a road crosses the border
+    # of a region (`scgraph.sources.osm.region_cut`). The search supposes that the other regions
+    # join all the border nodes, so it takes them as one node, the first of them. Their ids are
+    # the largest ones and the nodes are sorted by id, so the border nodes are the last nodes
     first_border_node_id = bisect_left(layer.ids, FIRST_BORDER_NODE_ID)
     if first_border_node_id < len(layer):
         first_edge_ids = array("i", first_edge_ids[: first_border_node_id + 1])
@@ -365,8 +377,8 @@ def _build_land_connector(
         ends,
         edge_travel_profile_access,
         0 if edge_travel_profile_access is None else travel_profile_count,
-        lambda u: find_nodes_of_junction(
-            node_mode_table, node_mode_ids, layer.ids, u
+        lambda node_id: find_nodes_of_junction(
+            node_mode_table, node_mode_ids, layer.ids, node_id
         ),
     )
 
@@ -375,7 +387,7 @@ def _build_land_connector(
         found = search.find_junctions(
             hub.point,
             max_km,
-            # A border node is no place of the source
+            # A hub never joins a border node: one build of everything does not have it
             lambda u, km: u != first_border_node_id
             and _measure_water_km(land_mask, hub.point, layer.point(u), km)
             < water_km,
@@ -389,9 +401,10 @@ def _build_land_connector(
 
 
 def _build_sea_connector(layer: _Network, land_mask: "LandMask"):
-    """`connect(hub)` -> [(sea node as a range of one id, km, path, travel profile
-    access)], with one connector at most: the shortest path over water from the hub to
-    the cell of a sea node, then straight to that node."""
+    """`connect(hub)` -> [(junction of `layer`, km, path, travel profile access)], with
+    one connector at most: the shortest path over water from the hub to the cell of a sea
+    node, then straight to that node. The sea has no turn restriction, so the junction is
+    a range of one node id."""
     cells = {}  # mask cell -> its first sea node
     for s in range(len(layer)):
         cells.setdefault(land_mask.get_cell(*layer.point(s)), s)

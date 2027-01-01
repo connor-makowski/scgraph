@@ -228,7 +228,8 @@ OPENSTREETMAP_CREDIT = {
     "license": "ODbL-1.0",
     "license_url": "https://www.openstreetmap.org/copyright",
 }
-# The km/h in each unit of a speed limit. OpenStreetMap writes no unit for km/h.
+# The km/h in each unit that the tag `maxspeed` can have. A number alone is in km/h:
+# `maxspeed=50` is 50 km/h, and `maxspeed=30 mph` is 48.28 km/h.
 _KMH_IN_UNIT = {"": 1, "mph": 1.609344}
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
@@ -451,16 +452,24 @@ def _is_bridge_or_tunnel(tags):
 
 
 def _read_speed_limits(tags):
-    """Return the speed limits of a way forward, then backward, in hundredths of
-    km/h, as a network file holds them. 0 says that the direction has no known limit.
+    """Return the speed limit of a way in each of its two directions: forward, which is
+    the order of its nodes in OpenStreetMap, then backward.
 
-    `maxspeed:forward` and `maxspeed:backward` replace `maxspeed` in their direction.
-    A value that is not a number, such as `none`, `signals` or `FR:urban`, gives no
-    limit. Neither does a number above 655.35 km/h, the largest that two bytes hold.
-    A railway line has no limit, also on a street: its `maxspeed` can be a limit for
-    trains. Neither has another way without the tag `highway`.
+    The two limits are in hundredths of km/h, as a network file holds them: 5000 is
+    50 km/h. 0 is a road with no known speed limit: the user then gives the speed.
 
-    Example: `maxspeed=30 mph` and `maxspeed:backward=50` give `(4828, 5000)`.
+    | Tags of the road                          | Result       | Reason                   |
+    |-------------------------------------------|--------------|--------------------------|
+    | `maxspeed=50`                             | (5000, 5000) | One tag, two directions  |
+    | `maxspeed=30 mph`, `maxspeed:backward=50` | (4828, 5000) | The tag of a direction   |
+    |                                           |              | replaces `maxspeed`      |
+    | `maxspeed=none`, `signals` or `FR:urban`  | (0, 0)       | The value has no number  |
+    | `maxspeed=700`                            | (0, 0)       | Two bytes hold 655.35 at |
+    |                                           |              | most                     |
+
+    A way without the tag `highway`, such as a ferry, is not a road, so the result is
+    (0, 0). A railway line in a street has the tag `highway` too. Its `maxspeed` can be the
+    limit of the trains, so the result is (0, 0) too.
     """
     if "highway" not in tags or tags.get("railway") == "rail":
         return 0, 0
@@ -469,7 +478,9 @@ def _read_speed_limits(tags):
         kmh = read_number_with_unit(
             tags.get(key, tags.get("maxspeed")), _KMH_IN_UNIT
         )
-        # `min` first: a number too long for a float is infinity
+        # A limit of two bytes is below 1 << 16, which is 65536. A wrong tag can hold a
+        # number of 400 digits, which Python reads as infinity. `round` refuses infinity,
+        # so `min` comes first
         limit = round(min(100 * (kmh or 0), 1 << 16))
         limits.append(limit if limit < 1 << 16 else 0)
     return limits[0], limits[1]
@@ -533,7 +544,8 @@ def locate_ways(
             of a way. A pipeline gives the names of
             `scgraph.network_model.edge_classes.CLASS_TABLE`. Empty
             by default: a select function then gives the direction alone.
-        load_speed_limits: Whether to read the speed limits of each way.
+        load_speed_limits: Whether to read the speed limits of each way, from its tag
+            `maxspeed`.
 
     Returns:
         `(junctions, polylines)`. `junctions[mode]` holds the OSM ids of the nodes
@@ -696,12 +708,16 @@ def build_way_pieces(
     a select function may give, as `{name: id}`. None takes the ids of
     `scgraph.network_model.edge_classes.CLASS_TABLE`. A piece keeps the access of its way forward
     and backward, if the select function gave it. With `load_speed_limits`, a piece
-    also keeps the speed limits of its way (`_read_speed_limits`), and a ferry has
-    none. The shape of a piece is
+    also keeps the speed limits of its way forward and backward (`_read_speed_limits`).
+    The pieces of a ferry have the value 0: a vehicle does not drive there. The shape of a
+    piece is
     simplified to within `shape_tolerance_meters`, and None keeps every shape
-    point. With `region_cut`, the function keeps the parts of the ways that are in one
-    region (`scgraph.sources.osm.region_cut`). A ferry that crosses the border of the
-    region ends at a border node, and joins no road there. With `work_dir`, the
+    point. With `region_cut`, the function keeps the roads of one region of a larger
+    network. It cuts each way at the border of the region, and keeps the parts inside
+    (`scgraph.sources.osm.region_cut`). A "border node" is a node that the build adds
+    where a road crosses the border of a region. A ferry that crosses the border ends at
+    a border node too, and joins no road there, because it goes on in the other region.
+    With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
     later call reuses them. A folder serves one set of arguments: the caller empties it
     before a call with other arguments. Each step logs its counts at DEBUG.
@@ -801,8 +817,10 @@ def build_way_pieces(
             latitudes = mode_pieces.ends[0::2]
             longitudes = mode_pieces.ends[1::2]
             near = NearNodes(latitudes, longitudes)
-            # The id and the point of each border node where a ferry ends. A border node
-            # is the end of no piece, so it gets a negative number: -1, -2...
+            # In a build of one region, a ferry that crosses the border ends at a border
+            # node (`scgraph.sources.osm.region_cut`). No road has an end there, so the
+            # numbers above do not name this place. It gets a negative number: -1, then
+            # -2... The dict gives the (id, point) of each of them
             border_nodes = {}
             # A ferry is cut at its junctions only. Each piece gives edges of its class.
             edges = []
@@ -826,10 +844,12 @@ def build_way_pieces(
                                 near, mode_pieces, end
                             )
                         else:
-                            # The ferry goes on in the other region
-                            number = -1 - len(border_nodes)
-                            border_nodes[number] = end_id, end
-                            nodes = [(0, number, 255, 255)]
+                            # The ferry goes on in the other region, so it joins the
+                            # border node itself: at 0 km, and open to every travel
+                            # profile (255) in both directions
+                            number_of_border_node = -1 - len(border_nodes)
+                            border_nodes[number_of_border_node] = end_id, end
+                            nodes = [(0, number_of_border_node, 255, 255)]
                         road_nodes_near_ends[tuple(end)] = nodes
                     nodes_near_origin, nodes_near_destination = (
                         road_nodes_near_ends[tuple(point)] for point in ends
@@ -906,8 +926,10 @@ def build_way_pieces(
 
 
 def _get_id_and_point(pieces: PieceArrays, end: int) -> tuple[int, list[float]]:
-    """Return the id and the point of the node at `end`, numbered as in
-    `build_way_pieces`."""
+    """Return the id and the `[latitude, longitude]` of the node at one end of a piece.
+    The ends are numbered in a row, as in `build_way_pieces`: the piece `i` starts at the
+    end `2 * i` and stops at the end `2 * i + 1`. Example: the end 7 is the
+    destination of the piece 3."""
     ids = (pieces.origins, pieces.destinations)[end % 2]
     return ids[end // 2], [
         decode_coordinate(x) for x in pieces.ends[2 * end : 2 * end + 2]

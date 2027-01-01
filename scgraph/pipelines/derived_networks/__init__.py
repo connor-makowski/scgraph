@@ -14,27 +14,52 @@ writes all the derived files of a network release.
 
 Each route of the derived file is a route of the parent file, with the same length.
 
-HOW CHAINS ARE CONTRACTED
+WHY THE DERIVED FILE LOSES SOME JUNCTIONS
 
-`classes` and `travel_profiles` can drop the streets that cross a kept road. Each of
-these crossings then has two neighbors only. When the call gives one of these two
-arguments, `derive_network_file` contracts such chains, as a build does
-(`scgraph.network_assembly.assembly`, stages 3 and 4). An edge ends at the first
-node where it is 2 km long or more (`MAX_KM_BETWEEN_NODES`). When the parent file was
-built with a smaller `max_km_between_nodes`, this value replaces the 2 km. A larger value of the parent file, such as the 10 km of the world network, has no
-effect: a query point would then start too far from its place. A junction that has several
-nodes for its turn restrictions keeps them all, and each hub stays.
-`min_node_count_of_component` counts the nodes before the contraction.
-`GeoGraph.select` contracts no chain, because each node of its part is a node of the
-geograph.
+A user can ask for the main roads only, with `classes`. In the parent file, a main road
+crosses many streets, and each junction is a node. Without the streets, a vehicle that
+arrives at such a junction can only go on along the main road. The node is then useless: it
+makes the file larger, and it offers no choice to a route.
 
-Example: a main road of three edges of 1 km crosses two streets. Without the streets,
-the first crossing is removed. The second one stays, because the edge that ends there
-is 2 km long.
+So `derive_network_file` removes these nodes when the call gives `classes` or
+`travel_profiles`. A "chain" is a row of edges that such nodes separate. "To contract" a
+chain is to replace its edges by one edge, with the sum of their lengths. A build does the
+same (`scgraph.network_assembly.assembly`, stages 3 and 4).
 
-Without these two arguments, the function contracts no chain, because a bbox drops
-roads at its border only. So the files of `DERIVED_NETWORKS` keep each node that their
-arguments select.
+A contracted edge must not be too long. A route starts at the node that is the closest to
+the point of the user. With 10 km between two nodes, this node could be 5 km away. So a
+contracted edge ends at the first node where it is 2 km long or more
+(`MAX_KM_BETWEEN_NODES`).
+
+Example: a main road has the nodes A, B, C and D, with 1 km between two neighbors. One
+street crosses it at B, and another street at C. The user keeps the class of the main road.
+The function walks along the road from the end with the lower node id, here A.
+
+| Node | Length of the edge that arrives there | What happens                          |
+|------|---------------------------------------|---------------------------------------|
+| B    | 1 km, from A                          | B is removed, and the edge goes on    |
+| C    | 1 + 1 = 2 km, from A                  | C stays, and a new edge starts there  |
+| D    | 1 km, from C                          | D stays: it is the end of the road    |
+
+The derived file has the nodes A, C and D. The route from A to D is still 2 + 1 = 3 km long.
+
+Some nodes stay, even with two neighbors only:
+
+- A "hub": a port, an airport or a rail terminal. An airport with two flights is a place
+  where a traveller can stop, not a point in the middle of one long flight.
+- The nodes of a junction with a turn restriction, such as "no left turn". The network has
+  several nodes at the place of this junction (`scgraph.network_model.turn_restrictions`).
+- A node where the road changes its class, or its travel profiles.
+
+Three more rules:
+
+- The parent file can have a limit of its own, `max_km_between_nodes`. The smaller of this
+  limit and 2 km counts. The world network has 10 km, so its derived files take 2 km.
+- `min_node_count_of_component` counts the nodes before the chains are contracted.
+- With the other arguments only, no chain is contracted. A bbox removes roads at its border
+  only, so few junctions lose their streets. `DERIVED_NETWORKS` uses these arguments only.
+
+`GeoGraph.select` never contracts a chain: each node of its part is a node of the geograph.
 
 WHAT THE HEADER RECORDS
 
@@ -165,11 +190,14 @@ def derive_network_file(
     """Write a part of the network of a network file as a new network file, without a
     `GeoGraph`. The arguments of the part are those of `GeoGraph.select`, with the same
     meaning, and `select_part` of `scgraph.network_assembly.network_selection` gives
-    the steps. With `classes` or `travel_profiles`, the function then contracts the
-    chains: most crossings that lost their streets are not nodes of the derived file
-    (module docstring). In a file without shapes, the line of a route does not pass
-    through them. To keep these nodes, save the part of `GeoGraph.select` with
-    `save_as_scgraph`.
+    the steps.
+
+    `classes` and `travel_profiles` can remove the streets that cross a kept road. With one
+    of them, the function also removes most of the junctions that lost their streets. One
+    edge then replaces the edges on both sides of the junction. The module docstring gives
+    the rule and an example. Without shapes, this edge is a straight line, which does not
+    pass through the removed junction. To keep each junction, save the part of
+    `GeoGraph.select` with `save_as_scgraph`.
 
     Args:
         parent_file: The network file to derive from.
@@ -218,8 +246,8 @@ def derive_network_file(
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
             travel_profiles=travel_profiles,
-            # The digest below identifies the parent file, and its name tells a
-            # reader which one it is
+            # The header records the name of the parent file, for a human reader. The
+            # digest that the code adds below identifies its exact content
             parent_file=parent_file,
         )
     except ValueError as error:
@@ -230,32 +258,47 @@ def derive_network_file(
     if not save_shapes:
         for name in network_file.SHAPE_ARRAYS:
             arrays.pop(name, None)
-    # The other arguments leave few crossings without their streets
+    # These two arguments can remove the streets that cross a kept road. The junctions are
+    # then useless nodes. The other arguments leave few of them
     if classes is not None or travel_profiles is not None:
         arrays = _contract_chains_of_part(arrays, metadata)
     return network_file.write(derived_file, arrays, metadata)
 
 
 def _contract_chains_of_part(arrays, metadata):
-    """Return the arrays of a part with its chains contracted. The function empties
-    `arrays`, and writes the new count of nodes of each node mode into `metadata`.
+    """Remove the junctions that lost their streets from a part of a network (module
+    docstring, *Why the derived file loses some junctions*).
+
+    Args:
+        arrays: The arrays of the part, as `select_part` returns them. The function
+            empties this dict, to free the memory.
+        metadata: The header of the derived file. The function writes the new count of
+            nodes of each node mode into it.
+
+    Returns:
+        The arrays of the smaller part.
     """
     node_count = len(arrays["node_first_edge_ids"]) - 1
     _, arrays["node_mode_ids"] = network_file.read_node_mode_table_and_ids(
         metadata, node_count
     )
-    # Each edge gets its own shape, and the edges of each node are sorted
+    # A file stores the shape of a two-way road once, for one direction. The contraction
+    # needs a shape for each direction, and the edges of each node sorted by destination.
+    # `renumber_nodes` gives both. The nodes keep their ids
     graph = assembly.renumber_nodes(arrays, range(node_count))
-    arrays.clear()  # freed now: one copy of the part at a time
-    options = (metadata.get("pipeline") or {}).get("options", {})
+    arrays.clear()  # `graph` is a copy: the memory holds the part once again
+    parent_build_options = (metadata.get("pipeline") or {}).get("options", {})
     node_modes = metadata.get("node_modes", ())
     graph = assembly.contract_chains_of_graph(
         graph,
         max_km_between_nodes=min(
-            options.get("max_km_between_nodes", MAX_KM_BETWEEN_NODES),
+            parent_build_options.get(
+                "max_km_between_nodes", MAX_KM_BETWEEN_NODES
+            ),
             MAX_KM_BETWEEN_NODES,
         ),
-        # An airport with two flights is not a point of one long flight
+        # An airport with two flights has two neighbors, as a useless junction has. But a
+        # traveller can stop there. So the ports, the airports and the rail terminals stay
         node_mode_ids_to_keep={
             node_mode_id
             for node_mode_id, row in enumerate(node_modes)

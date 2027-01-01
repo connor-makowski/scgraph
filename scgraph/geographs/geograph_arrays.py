@@ -122,11 +122,12 @@ class GeoGraphArrays:
             )
             if name in arrays
         }
-        # The geograph passes these arrays on to a save, `select` and `join`, until
-        # an edit. `EdgeClasses` holds the classes. It also holds the travel
-        # profile access and the speed limits, which an edit keeps. The shapes hold
-        # the flags of the reversed shapes, so a geograph without shapes saves no
-        # such flag.
+        # The file can hold other values of the edges, such as
+        # `edge_is_bridge_or_tunnel`. A save, `select` and `join` write them again. An
+        # edit drops them, because they no longer fit the edges. Two cases are left out:
+        # - the arrays of `values_of_edges`: `EdgeClasses` keeps them across an edit;
+        # - the flags of the reversed shapes: they belong to the shapes, and a geograph
+        #   loaded without its shapes must not save them.
         arrays_of_loaded_edges = {
             name: arrays[name]
             for name in network_file.list_arrays_of_entity(arrays, "edge")
@@ -278,17 +279,19 @@ class GeoGraphArrays:
         return arrays, header
 
     def _has_nodes_in_order_of_network_file(self) -> bool:
-        """Whether the nodes are sorted by node mode, then along the Hilbert curve. A
-        geograph built from lists, or with a node added, does not have this order.
-        """
+        """Tell whether the nodes are in the order of a network file: by node mode, then
+        along the Hilbert curve (`scgraph.geometry.hilbert`). A search of the nodes inside
+        a bbox is fast only with this order. A geograph that a user builds from lists, or
+        to which a user adds a node, does not have it."""
         return (
             self._has_node_order_of_network_file
             and not self.external_node_ids.has_added_nodes()
         )
 
     def _read_node_points(self) -> array | memoryview:
-        """The latitude, then the longitude, of each node, as the geograph holds them:
-        int32 units of 1e-7 degree or float64 degrees."""
+        """Return the points of all the nodes in one flat array: the latitude of node 0,
+        the longitude of node 0, the latitude of node 1, and so on. The values are int32
+        units of 1e-7 degree or float64 degrees, as the geograph holds them."""
         if isinstance(self.nodes, array_views.NodePoints):
             return self.nodes.points()
         return array("d", (value for node in self.nodes for value in node[:2]))
@@ -296,10 +299,10 @@ class GeoGraphArrays:
     def _get_arrays_by_node_id(
         self, *, save_shapes: bool
     ) -> dict[str, array | memoryview]:
-        """Return the arrays of the edges, the points of the nodes, the class of
-        each edge, the arrays of the loaded edges (`_set_edge_arrays`), the travel
-        profile access and the speed limit of each edge, and the shapes, by the node
-        ids and the edge ids of the geograph.
+        """Return the arrays that a network file holds, by the node ids and the edge ids
+        of the geograph: the edges with their lengths, the points of the nodes, the
+        class, the travel profile access and the speed limit of each edge, the other
+        arrays of the loaded edges (`_set_edge_arrays`), and the shapes.
 
         The arrays have the names of a network file. The arrays that the geograph
         holds come without a copy. The points of the nodes are those of the file,
