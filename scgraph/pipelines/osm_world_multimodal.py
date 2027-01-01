@@ -30,7 +30,7 @@ from scgraph.pipelines import osm_region_multimodal as regional
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.search.graph_backend import has_cpp
 
-PIPELINE_VERSION = 8
+PIPELINE_VERSION = 9
 
 # The sources of the regional pipeline, with the planet in place of the extract
 SOURCE_TABLE = [
@@ -105,6 +105,7 @@ VALIDATION = {
         "rail_corridors",
         "sea_distances",
         "passages",
+        "every_sea_lane",
         "river_ports",
         "hubs",
         "every_hub",

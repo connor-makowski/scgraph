@@ -88,7 +88,10 @@ def main(argv: list[str] | None = None) -> None:
         # The geograph is released when the function returns, so that the runner
         # can move the file into the cache
         validate_built_network(
-            GeoGraph.load_from_scgraph(file), args.name, args.regions
+            GeoGraph.load_from_scgraph(file),
+            args.name,
+            args.regions,
+            offline=args.offline or None,
         )
 
     logging.basicConfig(

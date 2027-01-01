@@ -52,12 +52,34 @@ version gives the same answers. It stays reachable as `python.find_water_path_ce
 
 import json
 import math
+import tempfile
 from array import array
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from heapq import heappop, heappush
 
 from scgraph.geometry.distances import haversine
+from scgraph.infrastructure.files import download_file
+
+
+def _describe_map(name, layer):
+    """Return the row of one map of Natural Earth, for the `SOURCE_TABLE` of a pipeline."""
+    return {
+        "name": name,
+        "url": f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_10m_{layer}.geojson",
+        "credit": "Natural Earth (1:10m)",
+        "version": "5.1.2",
+        "license": "LicenseRef-public-domain",
+        "license_url": "https://github.com/nvkelso/natural-earth-vector/blob/f1890d9f152c896d250a77557a5751a93d494776/LICENSE.md",
+    }
+
+
+# The three maps that `LandMask.from_natural_earth` reads
+NATURAL_EARTH_SOURCE_TABLE = [
+    _describe_map("land", "land"),
+    _describe_map("lakes", "lakes"),
+    _describe_map("rivers", "rivers_lake_centerlines"),
+]
 
 # The steps to the 8 neighbours of a cell, as (rows, columns), in the order of the
 # search
@@ -284,6 +306,42 @@ class LandMask:
         cell = self.get_cell(latitude, longitude)
         return cell is None or bool(_is_land(self.bits, cell))
 
+    def find_water_cells_near(
+        self,
+        point: Sequence[float],
+        max_km: float,
+        targets: Sequence[int] = (),
+    ) -> Iterator[tuple[float, int]]:
+        """Yield `(km, cell)` for each water cell whose centre is within `max_km` of
+        `point`. `km` is the distance from the point to this centre.
+
+        A cell of `targets` counts as water, even when the mask shows land there.
+        `targets` holds the cells where a search for a path ends, in ascending order.
+        """
+        row = math.floor((point[0] - self.south) / self.size)
+        column = math.floor((point[1] - self.west) / self.size)
+        # Read the cells in a rectangle around the point that holds every cell within
+        # `max_km`. A cell is narrower near the poles, so a row there has more columns.
+        rows_on_each_side = 1 + int(max_km / self.north_km)
+        for near_row in range(
+            max(0, row - rows_on_each_side),
+            min(self.height, row + rows_on_each_side + 1),
+        ):
+            columns_on_each_side = 1 + int(max_km / self.east_km[near_row])
+            for near_column in range(
+                column - columns_on_each_side, column + columns_on_each_side + 1
+            ):
+                # In a mask of the whole world (`wrap`), the column after the last one
+                # is the first one
+                cell = near_row * self.width + near_column % self.width
+                if (self.wrap or 0 <= near_column < self.width) and (
+                    not _is_land(self.bits, cell)
+                    or _contains_cell(targets, cell)
+                ):
+                    km = haversine(point, self.get_cell_centre(cell))
+                    if km <= max_km:
+                        yield km, cell
+
     def find_water_path(
         self,
         start: Sequence[float],
@@ -303,23 +361,14 @@ class LandMask:
             `(km, points)`: the length of the path, with the leg from `start` to the first
             cell, and the centres of its cells. None when there is no such path.
         """
-        cell = self.get_cell(*start)
-        if cell is None:
+        if self.get_cell(*start) is None:
             return None
-        row, column = divmod(cell, self.width)
-        reach = 1 + int(start_on_land_km / self.east_km[row])  # east <= north
+        max_km_to_water = min(start_on_land_km, max_km)
         first = min(
-            (
-                (haversine(start, self.get_cell_centre(c)), c)
-                for r in range(row - reach, row + reach + 1)
-                for j in range(column - reach, column + reach + 1)
-                if 0 <= r < self.height and (self.wrap or 0 <= j < self.width)
-                for c in [r * self.width + j % self.width]
-                if not _is_land(self.bits, c) or _contains_cell(targets, c)
-            ),
-            default=(math.inf, None),
+            self.find_water_cells_near(start, max_km_to_water, targets),
+            default=None,
         )
-        if first[0] > min(start_on_land_km, max_km):
+        if first is None:
             return None
         found = find_water_path_cells(
             self.bits, self.width, self.height, self.wrap, first[1], targets,
@@ -328,6 +377,29 @@ class LandMask:
         if found is None:
             return None
         return first[0] + found[0], [self.get_cell_centre(c) for c in found[1]]
+
+
+def download_land_mask(
+    bbox: tuple[float, float, float, float] | None = None,
+) -> LandMask:
+    """Download the three maps of Natural Earth (7.5 MB) into a temporary folder, and
+    build a land mask from them, as `LandMask.from_natural_earth` does.
+
+    Args:
+        bbox: The area of the mask, as `(south, west, north, east)` in degrees. None is
+            the whole world, and its mask takes 470 MB of memory.
+
+    Raises:
+        requests.RequestException: A download fails.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        files = {
+            source["name"]: f"{folder}/{source['name']}.geojson"
+            for source in NATURAL_EARTH_SOURCE_TABLE
+        }
+        for source in NATURAL_EARTH_SOURCE_TABLE:
+            download_file(source["url"], files[source["name"]])
+        return LandMask.from_natural_earth(**files, bbox=bbox)
 
 
 def _read_parts(filename):

@@ -1,8 +1,11 @@
 """Tests of `scgraph.pipelines.validate_network`: a network checked against known routes."""
 
 import importlib
+import io
+import json
 
 import pytest
+import requests
 
 from helpers import (
     great_circle_km,
@@ -584,6 +587,121 @@ def test_a_misspelt_field_of_a_case_gives_a_warning(two_towns):
         validate_network(two_towns, [case])
 
 
+# The map of the tests of the kind `every_sea_lane`. It has three lands, each a rectangle
+# `(south, west, north, east)`:
+#
+# - an island on the equator, 22 km wide;
+# - an islet on the equator, 4 km wide. Its middle is 2 km from water, and a lane may
+#   cross land that is less than 3 km from water;
+# - the land that the Cape Cod Canal cuts. The canal is a row of
+#   `sea_lane_accepted_crossings.csv`, so a lane may use it.
+LANDS = [
+    (-0.1, 0.4, 0.1, 0.6),
+    (-0.1, 1.48, 0.1, 1.52),
+    (41.7, -70.6, 41.81, -70.51),
+]
+CAPE_COD_CANAL = [(41.73225, -70.6305), (41.78125, -70.481)]
+EVERY_SEA_LANE = {"id": "every_sea_lane", "kind": "every_sea_lane"}
+
+
+@pytest.fixture
+def map_of_three_lands(monkeypatch):
+    """Replace the download of the three maps of Natural Earth. The map of the land holds
+    LANDS, and the maps of the lakes and of the rivers are empty."""
+
+    def get(url, **_):
+        polygons = [
+            [[[w, s], [e, s], [e, n], [w, n], [w, s]]] for s, w, n, e in LANDS
+        ]
+        land = {"geometry": {"type": "MultiPolygon", "coordinates": polygons}}
+        features = [land] if url.endswith("_land.geojson") else []
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = io.BytesIO(json.dumps({"features": features}).encode())
+        return response
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.delenv("SCGRAPH_OFFLINE", raising=False)
+
+
+def a_sea_lane(start, *points_between, end):
+    """The geograph of one lane, as an edge from `start` to `end`. The edge goes through
+    `points_between`, its shape points."""
+    return GeoGraph(
+        graph=[{1: 1.0}, {0: 1.0}],
+        nodes=[list(start), list(end)],
+        shapes=[
+            {1: list(points_between)},
+            {0: list(points_between[::-1])},
+        ],
+    )
+
+
+def test_every_sea_lane_fails_when_a_lane_crosses_an_island(map_of_three_lands):
+    lane = a_sea_lane((0, 0), end=(0, 1))
+
+    result = validate_network(lane, [EVERY_SEA_LANE])
+
+    assert result.failures[0]["error"] == (
+        "1 of 1 segments cross land: (0, 0) to (0, 1)"
+    )
+
+
+@pytest.mark.parametrize(
+    "lane",
+    [
+        pytest.param(a_sea_lane((0.12, 0), end=(0.12, 1)), id="beside it"),
+        pytest.param(
+            a_sea_lane((0, 0), (0.2, 0.3), (0.2, 0.7), end=(0, 1)),
+            id="around it by its shape points",
+        ),
+        pytest.param(a_sea_lane((0, 1), end=(0, 2)), id="across an islet"),
+        pytest.param(
+            a_sea_lane(CAPE_COD_CANAL[1], end=CAPE_COD_CANAL[0]),
+            id="along an accepted canal",
+        ),
+    ],
+)
+def test_every_sea_lane_passes_when_no_lane_crosses_an_island(
+    map_of_three_lands, lane
+):
+    result = validate_network(lane, [EVERY_SEA_LANE])
+
+    assert result.is_success, result.failures
+
+
+def test_a_failed_download_of_a_map_keeps_the_results_of_the_other_cases(
+    monkeypatch,
+):
+    def get(url, **_):
+        raise requests.ConnectionError("no network")
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.delenv("SCGRAPH_OFFLINE", raising=False)
+    lane = a_sea_lane((0, 0), end=(0, 1))
+    # The route between the two towns is not 500 km long, so this case fails too
+    wrong_length = a_case("route_lengths", reference=500)
+
+    result = validate_network(lane, [wrong_length, EVERY_SEA_LANE])
+
+    assert [failure["kind"] for failure in result.failures] == [
+        "route_lengths",
+        "every_sea_lane",
+    ]
+    assert "no network" in result.failures[1]["error"]
+
+
+def test_validate_network_without_cases_leaves_out_every_sea_lane_without_shapes(
+    two_towns,
+):
+    two_towns.metadata = {"pipeline": {"name": "eurostat_sea_lanes"}}
+
+    with pytest.warns(UserWarning, match="every_sea_lane is not checked"):
+        result = validate_network(two_towns)
+
+    assert "every_sea_lane" not in [case["id"] for case in result.cases]
+
+
 def test_a_case_accepts_query_point_dicts_and_keeps_cases_on_the_result(
     two_towns,
 ):
@@ -686,7 +804,10 @@ def test_validate_network_without_cases_omits_the_cases_of_a_truck_for_a_network
     )
     street.metadata = {"pipeline": {"name": "osm_world_multimodal"}}
 
-    with caplog.at_level("INFO", logger="scgraph.pipelines"):
+    with (
+        caplog.at_level("INFO", logger="scgraph.pipelines"),
+        pytest.warns(UserWarning, match="every_sea_lane is not checked"),
+    ):
         result = validate_network(street)
 
     assert {case["travel_profile"] for case in result.cases} == {None}

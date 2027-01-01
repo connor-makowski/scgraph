@@ -112,7 +112,7 @@ module name gives the group of a step, not its number:
 flowchart TD
     A["Step 1: get the nine sources"]
     A --> B["Step 2: read and cut the ways<br/>26,457 pieces of road and of railway"]
-    A --> C["Step 3: read the sea lanes<br/>42,250 nodes"]
+    A --> C["Step 3: read the sea lanes"]
     B --> D["Step 4: tell land from water<br/>around the roads"]
     A --> D
     B --> E["Step 5: join the networks at the hubs<br/>66,146 nodes, 195,274 edges"]
@@ -189,9 +189,15 @@ Where to read more: the docstrings at the top of `scgraph/sources/osm/reader.py`
 
 #### 3. Reading the Sea Lanes
 
-The sea lanes are 72,444 lines. The pipeline makes a graph of 42,250 nodes from them. These are
+The sea lanes are 72,444 lines. The pipeline makes a graph from them. These are
 the sea lanes of the whole world, not only those around Denmark: a route by sea may leave the
 region and come back.
+
+In the data of Eurostat, some lanes go straight across an island or a peninsula. A sea
+distance would then be too short. The pipeline leads each of these lanes around the land. The
+table `steps/sea_lane_corrections.csv` gives the points to add to the lane.
+
+Where to read more: the docstring at the top of `steps/step2_sea_lane_corrections.py`.
 
 #### 4. Telling Land from Water
 
@@ -321,6 +327,11 @@ still have no route for a truck. The cases of Denmark check `car`. The cases of
 | The large cities of a landmass are joined by road | `car`, `truck` |
 | A trip by road can leave each port, airport and rail terminal, reach the main roads around it, and come back. A place that no edge joins to a road is not checked | `car`, `truck` |
 | Some known routes have the length that a published source or another routing engine gives | `car`, `truck`, `bike` |
+
+The case `every_sea_lane` of `eurostat_sea_lanes` and of `world_multimodal` checks that no sea
+lane crosses land. It downloads three maps of Natural Earth (7.5 MB). It also needs the shapes of
+the lanes, which are their points between two nodes. So `validate_network` leaves this case out,
+with a warning, when it is offline or when the network has no shapes.
 
 Where to read more: the docstring of `validate_network` in `scgraph.pipelines`.
 
