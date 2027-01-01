@@ -914,6 +914,7 @@ def _speed_limits(network):
         ({"maxspeed": "FR:urban"}, None, None),
         # A network file holds limits up to 655.35 km/h
         ({"maxspeed": "700"}, None, None),
+        ({"maxspeed": "9" * 400}, None, None),
     ],
 )
 def test_an_edge_has_the_speed_limit_of_its_road_in_its_direction(
@@ -954,6 +955,22 @@ def test_the_two_halves_of_a_split_road_have_the_limit_of_its_direction(
     trunk_road = {(71, -1): 90, (-1, 70): 90}
     primary_road = {(70, 71): 30, (71, 70): 30}
     assert _speed_limits(network) == trunk_road | primary_road
+
+
+# Two primary roads join the nodes 70 and 71. The road through node 72 is longer and has
+# the higher limit, so a car can be faster on it.
+def test_the_longer_of_two_roads_of_one_class_stays_when_its_limit_differs(
+    tmp_path,
+):
+    network = _load_with_speed_limits(
+        tmp_path,
+        [
+            (12, [70, 72, 71], {"highway": "primary", "maxspeed": "110"}),
+            (13, [70, 71], {"highway": "primary", "maxspeed": "30"}),
+        ],
+    )
+
+    assert set(_speed_limits(network).values()) == {30, 110}
 
 
 @pytest.fixture
