@@ -52,8 +52,9 @@ WHAT DIFFERS FROM ONE BUILD
 - The merged network allows a turn that OpenStreetMap forbids when the restriction goes through a
   way that crosses a border (`scgraph.sources.osm.region_cut`).
 - Two roads that meet at a junction outside every polygon are not joined there.
-- Near a border, a small place whose way out a turn restriction closes can be lost, with the
-  one-way road that leads to it.
+- A street that a border cuts can be lost, or closed to a vehicle, when a turn restriction
+  closes its only way in or its only way on. One build sees the whole street, and lets a
+  vehicle turn back at its end.
 - A border node on the ground is one more sample of the elevations, so the climb of a road that
   crosses a border can change by a few metres.
 """
