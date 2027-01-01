@@ -1479,7 +1479,7 @@ class GeoGraphRouting:
           The list is sorted by the weight in the first metric of `metrics`, then in the second, and so on.
           Each dictionary has the keys of a result of `get_route`: `length`, `metric_weights`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
           On a geograph of two travel profiles or more, it also has `travel_profiles`: the list of the travel profiles of the route, such as `["bike"]`. It has no key `travel_profile`.
-          `metric_weights` gives the weight of the route in every metric of the geograph, also in a metric that `metrics` does not name
+          `metric_weights` gives the weight of the route in every metric of the geograph, also in a metric that `metrics` does not name. It leaves out a metric for another travel profile
         - EG: `geograph.get_pareto_routes(origin, destination, ["hours", "euros"])` returns the fastest route, the cheapest route, and every route between them that no other route makes both faster and cheaper
         - Notes:
             - A search by a weighted sum of the metrics finds only the Pareto routes on the convex hull of the front. This call finds them all
@@ -2268,7 +2268,7 @@ class GeoGraphRouting:
         - `output_metrics`
             - Type: Sequence[str] | None
             - What: The names of the metrics to return in the result dictionary, each a name of `metrics`
-            - Default: None (every metric of `metrics`, in the order of `metrics`)
+            - Default: None (every metric of `metrics`, in the order of `metrics`, except a metric for another travel profile)
             - Notes:
                 - EG: `geograph.get_weight_matrices(places, metric="hours", output_metrics=["hours", "length"])` returns the hours and the lengths of the fastest routes in one call
                 - A repeated name appears once in the result dictionary
@@ -2330,6 +2330,9 @@ class GeoGraphRouting:
         # Validate units, metric names and travel profile before building any
         # lazy metric weights or graph reduction.
         check_units(output_length_units, "output_length_units")
+        if output_metrics is not None:
+            check_is_not_string(output_metrics, "output_metrics")
+            output_metrics = list(output_metrics)
         travel_profile_id = self._find_travel_profile_id_of_query(
             travel_profile, metric, *(output_metrics or ())
         )
@@ -2338,7 +2341,6 @@ class GeoGraphRouting:
                 self._read_metrics_for_travel_profile(travel_profile_id)
             )
         else:
-            check_is_not_string(output_metrics, "output_metrics")
             requested_metrics = list(dict.fromkeys(output_metrics))
             if not requested_metrics:
                 raise ValueError("output_metrics must name one metric or more")

@@ -327,7 +327,8 @@ class GeoGraphMetrics:
             raise ValueError(
                 f"Unknown metric {metric!r}: the metrics of this geograph are "
                 f"{['length', *metrics]}. An edit of the network removes raw "
-                "metrics that have no definition"
+                "metrics that have no definition, and a part leaves out a metric "
+                "for a travel profile that it does not have"
                 + (
                     f". {metric!r} is the `default_metric` of this geograph: "
                     "create this metric again, or set `default_metric`"
@@ -428,7 +429,8 @@ class GeoGraphMetrics:
         `description` of the lengths of its file. The info of another metric has
         its `name`, its `units` and `description` if it has them, and
         `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg. A metric by
-        travel profile has its `definition` in place of this weight. The list and its
+        travel profile has its `definition` in place of this weight. A metric for one
+        travel profile also has its `travel_profile`. The list and its
         rows are read-only: `create_metric` takes the arguments of a `definition`.
         """
         length = {"name": "length", "units": self.geograph_units}
@@ -500,7 +502,7 @@ class GeoGraphMetrics:
             - `edge_weight_fn` and a dict of `weight_per_km` need it
             - When it is None, a number of `weight_per_km` gives this weight, and a sum adds the weights per km of the off-graph legs of its metrics
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
-        - `travel_profile`: The travel profile that the metric is for, such as `"truck"` for the CO2 of a truck. A query by this metric takes this travel profile, and refuses another one. The `metric_weights` of a route of another travel profile leave the metric out. A sum takes the travel profile of the metrics that it names. None gives a metric for every travel profile
+        - `travel_profile`: The travel profile that the metric is for, such as `"truck"` for the CO2 of a truck. A query by this metric takes this travel profile, and refuses another one. The `metric_weights` of a route of another travel profile leave the metric out. A sum takes the travel profile of the metrics that it names. A metric of `edge_weight_fn` takes none from the metrics that the function reads: name it here. None gives a metric for every travel profile
         - `units`: The units of the weights, as free text
         - `description`: Where the weights come from, as free text; the text of this call when None
         - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
