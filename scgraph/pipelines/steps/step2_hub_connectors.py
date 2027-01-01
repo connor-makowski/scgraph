@@ -352,7 +352,8 @@ def _build_land_connector(
     """`connect(hub)` -> [(junction of `layer`, km, shape, travel profile access)], by
     the rule of the module docstring for road and rail."""
     edge_travel_profile_access = layer.network.get("edge_travel_profile_access")
-    # The nodes of a layer have one node mode, and the nodes of a junction one id
+    # All the nodes of a layer have one node mode. The nodes of a junction have the same
+    # external id (`layer.ids`).
     node_mode_table = [{"has_turn_restrictions": True}]
     node_mode_ids = bytes(len(layer))
     first_edge_ids = layer.node_first_edge_ids
