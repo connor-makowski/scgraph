@@ -111,8 +111,10 @@ def get_released_file_name(name: str, has_shapes: bool) -> str:
 
 
 def get_zones_file_name(name: str) -> str:
-    """Return the name of the zones file of a network in a network release, such as
-    `europe.zones`. In the cache, a folder of this name holds the downloaded zones.
+    """Return the name of the zones file of a network, such as `europe.zones`. This file of
+    a network release holds the network cut into small pieces, the "zones"
+    (`scgraph.network_model.network_zones`). In the cache, a folder of the same name holds
+    the zones that scgraph has downloaded.
 
     Args:
         name: The name of the network, such as `europe`.

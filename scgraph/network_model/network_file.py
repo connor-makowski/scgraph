@@ -102,7 +102,8 @@ class ArrayFormat(NamedTuple):
     # array with its own rule (the lengths, the elevations), or that no later
     # step reads.
     value_without_data: int | None = None
-    # The count of the values of one entity: a point has a latitude and a longitude
+    # How many values the array holds for each thing. A length of an edge is 1 value. The
+    # point of a node is 2 values: its latitude and its longitude
     value_count: int = 1
 
 
@@ -373,12 +374,14 @@ def build_header_metadata(
                 f"that name in its 'sources'"
             )
     node_mode_ids = bytes(node_mode_ids)
-    rows = [
+    node_mode_table_with_counts = [
         {**row, "node_count": node_mode_ids.count(node_mode_id)}
         for node_mode_id, row in enumerate(node_mode_table)
     ]
-    # Sorted ids of rows are the ids that the counts give
-    if node_mode_ids != bytes(build_node_mode_ids(rows)):
+    # The counts describe the nodes only when the nodes are sorted by node mode. To check it,
+    # build the ids again from the counts, and compare. Example: the ids [0, 1, 0] have the
+    # counts 2 and 1. These counts give [0, 0, 1], so the nodes are not sorted
+    if node_mode_ids != bytes(build_node_mode_ids(node_mode_table_with_counts)):
         raise ValueError(
             "node_mode_ids must give each node a row of node_mode_table, and the nodes "
             "must be sorted by node mode"
@@ -387,7 +390,7 @@ def build_header_metadata(
         "crs": CRS,
         "metrics": metric_table or [{"name": "length", "units": "km"}],
         **(
-            {"node_modes": rows}
+            {"node_modes": node_mode_table_with_counts}
             if node_mode_table != get_default_node_mode_table()
             else {}
         ),
@@ -1026,9 +1029,10 @@ def _align(position):
 
 
 def to_little_endian(values: array) -> array:
-    """Return the values of an array in the byte order of a file, or the values of a
-    file in the byte order of the computer. The array itself changes, on a big-endian
-    computer only."""
+    """Change the byte order of an array between the one of the computer and the one of a
+    file, which is always little-endian. The same call works in both directions. On most
+    computers, the two orders are the same, and the array does not change. On a big-endian
+    computer, the function swaps the bytes of the array itself."""
     if sys.byteorder == "big":
         values.byteswap()
     return values
