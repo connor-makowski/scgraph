@@ -10,6 +10,10 @@ streets, and built box by box.
 - Service ways and tracks (`service`, `track`) are left out. An address on a private drive or
   in a car park joins the closest street: the last metres of a delivery are the straight line
   that a query adds between a point and its node.
+- Ferries. Some ferries land on a quay that only service ways join to the town. Such a ferry
+  does not reach the streets of the town. Example: the ferry from Geelong to Devonport, so
+  Tasmania has no route to the rest of Australia. Up to 258 quays of the world are in this case
+  for a car. Some of them are on a small island, where the ferry goes no farther.
 - Paths. A bike takes a path (`path`) only when a tag such as `bicycle=yes` opens it. The
   bike rules of the other networks also open a path without such a tag. This network leaves
   out these paths: 62 % of their km in Luxembourg and 59 % in Saarland.
