@@ -1625,6 +1625,26 @@ def test_osm_extract_ways_gives_the_speed_limits_that_its_option_asks_for(
     ] == [70, 70]
 
 
+def test_the_roads_of_a_region_have_the_speed_limits_that_the_option_asks_for(
+    source, tmp_path, monkeypatch
+):
+    pytest.importorskip("osmium")
+    for name, path in _LOCAL_SOURCES.items():
+        monkeypatch.setitem(
+            find_source(osm_region_multimodal, name), "url", source + path
+        )
+
+    hill = GeoGraph.build_geograph(
+        "osm_region_multimodal",
+        regions=["hill"],
+        pipeline_options={"load_speed_limits": True},
+        cache_dir=tmp_path,
+    )
+
+    roads = hill.get_edges(edge_class="primary")
+    assert [edge["speed_limit_in_km_per_hour"] for edge in roads] == [70, 70]
+
+
 def test_a_network_built_without_shapes_has_the_elevations_of_its_shapes(
     source, tmp_path
 ):
@@ -1742,6 +1762,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "classes": sorted(MAIN_ROADS + FERRIES),
         "max_km_between_nodes": 2,
         "min_node_count_of_component": None,
+        "load_speed_limits": False,
         "add_elevations": False,
     }
 

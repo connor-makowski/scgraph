@@ -21,6 +21,12 @@ THE OPTIONS
   (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`).
 - `min_node_count_of_component`: the smallest number of nodes of a kept strongly
   connected component. None by default: the network keeps its largest component.
+- `load_speed_limits`: whether each road edge keeps its speed limit, as the argument of
+  `GeoGraph.load_from_osm`. `GeoGraph.create_hours_metric` can then compute the hours
+  from the limits. False by default. An edge holds one limit, so with true the build keeps
+  a node where the limit of a road changes, and the network has more edges. The cuts of
+  `max_km_between_nodes` start again at each of these nodes, so they can be at other
+  places.
 - `add_elevations`: whether the build adds the elevation of each node, and the gain,
   the loss and the steepest grade of each edge. False by default. With true, the
   build reads the elevation tiles of the area, and warns before it downloads more
@@ -111,7 +117,8 @@ NODES AND SHAPES
 - The network of a region keeps its strongly connected components of at least
   `min_node_count_of_component` nodes, or its largest one by default.
 - A chain is a run of nodes without a junction. The build contracts a chain into one
-  edge. A chain is never contracted across two node modes or two classes.
+  edge. The chain ends where the node mode or the class changes. With
+  `load_speed_limits`, it also ends where the speed limit changes.
 - A road or a railway is cut every `max_km_between_nodes`, and a contracted edge
   ends at the first node where it reaches this length. Two nodes along a road or a
   railway are then at most about twice this length apart. A sea lane is not cut,
@@ -122,8 +129,8 @@ NODES AND SHAPES
   loss and its steepest grade (`step3_elevation`), read every 30 m along its
   simplified shape from the AWS Terrain Tiles.
 - One edge at most goes from a node to another. Of several roads from one junction
-  to another, the build keeps the shortest of each class and travel profile access
-  (`scgraph.network_assembly.assembly`). The shortest of all joins
+  to another, the build keeps the shortest of each class, travel profile access and
+  speed limit (`scgraph.network_assembly.assembly`). The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
   middle, with a negative id. The same rule holds for ferries and railways.
 
@@ -209,6 +216,7 @@ OPTIONS = (
     "classes",
     "max_km_between_nodes",
     "min_node_count_of_component",
+    "load_speed_limits",
     "add_elevations",
 )
 # The travel profiles of a build that names none. `foot` is not among them, because a
@@ -229,13 +237,14 @@ def resolve_options(options: dict) -> dict:
 
     Raises:
         TypeError: `classes` or `travel_profiles` is a string, or a rule of a
-            travel profile has the wrong type. `add_elevations` is not true or
-            false.
+            travel profile has the wrong type. `load_speed_limits` or
+            `add_elevations` is not true or false.
         ValueError: A travel profile or a rule is unknown, or a travel profile is
             named twice. A class is not a class of roads or of ferries.
     """
-    if "add_elevations" in options:
-        check_is_bool(options["add_elevations"], "add_elevations")
+    for option_name in ("load_speed_limits", "add_elevations"):
+        if option_name in options:
+            check_is_bool(options[option_name], option_name)
     travel_profile_table = read_travel_profile_table(
         options.get("travel_profiles", TRAVEL_PROFILES_OF_RELEASED_NETWORKS),
         options.get("travel_profile_rules"),
@@ -310,6 +319,7 @@ def build(
     min_node_count_of_component: int | None = None,
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
+    load_speed_limits: bool = False,
     add_elevations: bool = False,
     keep_tiles: bool = True,
     offline: bool | None = None,
@@ -332,6 +342,8 @@ def build(
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
         cache_dir: The cache directory, which keeps the elevation tiles.
+        load_speed_limits: Whether each road edge keeps its speed limit. An edge then ends
+            where the limit changes.
         add_elevations: Whether the build adds the elevations of the nodes and of
             the edges.
         keep_tiles: False deletes each elevation tile that the build downloaded, after
@@ -379,6 +391,7 @@ def build(
         optional_modes=("rail",),
         ferry_selects={"road": select_ferries} if select_ferries else None,
         class_ids=class_ids,
+        load_speed_limits=load_speed_limits,
     )
     roads = assembly.build_graph_from_pieces(pieces["road"])
     layers = {"road": roads}
