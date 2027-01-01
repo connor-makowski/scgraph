@@ -1205,8 +1205,15 @@ def test_build_command_builds_the_file_build_geograph_loads(
 
 
 def test_build_command_with_validate_stops_when_a_case_fails(
-    tmp_path, sea_lanes_are_the_local_lines, capsys
+    tmp_path, sea_lanes_are_the_local_lines, capsys, source, monkeypatch
 ):
+    # The case `every_sea_lane` downloads three maps
+    for name in ("land", "lakes", "rivers"):
+        monkeypatch.setitem(
+            find_source(osm_region_multimodal, name),
+            "url",
+            source + _LOCAL_SOURCES[name],
+        )
     # The two lines of the local source join no port of the cases of the pipeline
     with pytest.raises(SystemExit) as stop:
         command_line.main(
