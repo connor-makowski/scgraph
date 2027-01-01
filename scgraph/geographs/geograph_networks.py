@@ -55,7 +55,10 @@ from scgraph.network_distribution.released_files import (
     fetch_released_file,
     resolve_tag,
 )
-from scgraph.network_distribution.released_zones import ReleasedZones
+from scgraph.network_distribution.released_zones import (
+    ReleasedZones,
+    UnknownFormatVersionError,
+)
 from scgraph.pipelines import BUILDABLE_NETWORKS
 from scgraph.network_distribution import (
     network_release as pinned_network_release,
@@ -131,6 +134,8 @@ def _load_network(
                 part = join_zones(zones.index, zone_ids, zones.read(zone_ids))
             except FileNotFoundError as error:
                 logger.info("Loading the whole file of %s: %s", name, error)
+            except UnknownFormatVersionError as error:
+                logger.warning("Loading the whole file of %s: %s", name, error)
         if part is None:
             source_file = fetch_released_file(
                 name=name,
@@ -328,6 +333,7 @@ class GeoGraphNetworks:
         - `ValueError` if `name` is not the name of a network that `list_geographs()` lists, also with `lazy=True`
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
         - `ValueError` if the file does not have the digest of `content_sha256`, or if `network_release` is not a tag
+        - `ValueError` with `load_zones_when_needed`, if this version of scgraph does not read the format version of the zones file. With `bbox`, the call then loads the whole network file, and a logging warning says so
         - `ValueError` if `network_release`, `content_sha256` or `load_shapes` is passed for a network that is not loaded from a network release
         - `FileNotFoundError` if the network release does not have the file, or with `offline` if the file is not in the cache. With `load_zones_when_needed`, this file is the zones file
         - `ConnectionError` if the server refuses the download

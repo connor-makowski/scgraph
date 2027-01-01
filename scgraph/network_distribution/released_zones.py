@@ -26,8 +26,9 @@ needs the zones 12 and 13, the folder `releases/networks-2026.11.20/europe.zones
 | `12.graph`, `13.graph` | The nodes and the edges of each zone |
 | `12.shapes`, `13.shapes` | The shapes of the edges of each zone. A load without shapes does not download them |
 
-A call for a route also downloads `0.reduced`, `1.reduced` and so on: the reduced graph of
-each zone, a small graph that stands for the zone (`scgraph.network_model.zone_reduction`).
+A call for a route also downloads files such as `12.reduced`: a reduced graph, which is a
+small graph that stands for a zone or for a group of zones
+(`scgraph.network_model.zone_reduction`). The number is the id of the reduced graph.
 
 The code checks the digest of a block, then writes the file under another name, then gives
 it its name in one step. So each file of the folder is whole:
@@ -74,6 +75,12 @@ from scgraph.network_model import network_zones
 logger = logging.getLogger(__name__)
 
 
+class UnknownFormatVersionError(ValueError):
+    """The zones file has a format version that this version of scgraph cannot read.
+    Example: a user keeps an old scgraph, and asks it for a new network release.
+    """
+
+
 class ReleasedZones:
     """The zones of one network of a network release, for a reader that does not care where
     the bytes come from.
@@ -104,6 +111,8 @@ class ReleasedZones:
             FileNotFoundError: The network release has no zones file for this network,
                 the server sends the whole file when the code asks for a range of bytes,
                 or `offline` is True and the cache does not hold the index.
+            UnknownFormatVersionError: This version of scgraph does not read the format
+                version of the zones file.
             ValueError: `tag` is not a tag, or the index is damaged.
             ConnectionError: The server answers with another error status.
             requests.RequestException: The download stops before its end.
@@ -134,15 +143,22 @@ class ReleasedZones:
             recorded_index_sha256 if is_pinned else None,
             offline,
         )
+        format_version = self.index.get("format_version")
+        if format_version != network_zones.FORMAT_VERSION:
+            raise UnknownFormatVersionError(
+                f"{self._url} has format version {format_version}; this version of "
+                f"scgraph reads version {network_zones.FORMAT_VERSION}"
+            )
 
-    def fetch(self, zone_ids: Iterable[int], *, reduced: bool = False) -> None:
-        """Download the blocks of some zones that the cache does not hold, and put them in
-        the cache.
+    def fetch(self, ids: Iterable[int], *, reduced: bool = False) -> None:
+        """Download the blocks of some zones, or of some reduced graphs, that the cache does
+        not hold, and put them in the cache.
 
         Args:
-            zone_ids: The ids of the zones, in increasing order.
-            reduced: False for the nodes and the edges of each zone. True for its reduced
-                graph, which stands for a zone that is not loaded.
+            ids: The ids of the zones, or the ids of the reduced graphs, in increasing
+                order.
+            reduced: False to download zones, with their nodes and their edges. True to
+                download reduced graphs, which stand for zones that are not loaded.
 
         Raises:
             FileNotFoundError: `offline` is True and the cache does not hold a block, or
@@ -158,30 +174,33 @@ class ReleasedZones:
             # Each block: its file in the cache, and its row in the index
             [
                 (
-                    self._folder.joinpath(f"{zone_id}.{block_name}"),
-                    self.index["zones"][zone_id][block_name],
+                    self._folder.joinpath(f"{zone_or_graph_id}.{block_name}"),
+                    network_zones.get_rows_with_block(self.index, block_name)[
+                        zone_or_graph_id
+                    ][block_name],
                 )
                 for block_name in self._list_block_names(reduced)
-                for zone_id in zone_ids
+                for zone_or_graph_id in ids
             ],
             self._offline,
         )
 
     def read(
-        self, zone_ids: Iterable[int], *, reduced: bool = False
+        self, ids: Iterable[int], *, reduced: bool = False
     ) -> Iterator[dict[str, array]]:
-        """Yield the arrays of each zone, by name. The method calls `fetch` first, with the
-        same arguments and the same errors. It reads a zone only when the caller takes it,
-        so the memory never holds all the blocks."""
-        self.fetch(zone_ids, reduced=reduced)
-        for zone_id in zone_ids:
+        """Yield the arrays of each zone, or of each reduced graph, by name. The method
+        calls `fetch` first, with the same arguments and the same errors. It reads a block
+        only when the caller takes it, so the memory never holds all the blocks.
+        """
+        self.fetch(ids, reduced=reduced)
+        for zone_or_graph_id in ids:
             arrays = {}
             for block_name in self._list_block_names(reduced):
                 content = self._folder.joinpath(
-                    f"{zone_id}.{block_name}"
+                    f"{zone_or_graph_id}.{block_name}"
                 ).read_bytes()
                 arrays |= network_zones.read_block(
-                    self.index, zone_id, block_name, content
+                    self.index, zone_or_graph_id, block_name, content
                 )
             yield arrays
 

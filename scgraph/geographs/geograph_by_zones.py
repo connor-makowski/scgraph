@@ -24,6 +24,13 @@ HOW A ROUTE IS FOUND
 The object keeps one ordinary `GeoGraph`. It holds the loaded zones and the reduced graphs
 of all the other zones, so a search in it can cross the whole network.
 
+Europe has many zones, and most of them are far from the route. To read a reduced graph for
+each of them takes time. So the file also has a reduced graph for each "group": up to 64
+zones that follow each other in the file. The object chooses the reduced graphs in this way:
+
+- No zone of the group is loaded: one reduced graph stands for the whole group.
+- A zone of the group is loaded: each other zone of the group has its own reduced graph.
+
 1. Load the zones around the origin and around the destination (see below, *How the closest
    node is found*).
 2. Search the route in the `GeoGraph`.
@@ -285,7 +292,7 @@ class GeoGraphByZones:
 
         - `ValueError`: The call gives another argument. Or it replaces a metric that another metric sums (`weighted_sum_of`). Or an argument breaks a rule of `GeoGraph.create_metric`
         - `TypeError`: An argument has a type that `GeoGraph.create_metric` refuses
-        - `FileNotFoundError`, `ConnectionError`, `requests.RequestException`: As in `get_route`. The first call of `create_metric` or of `get_route` downloads the zones of the ports, the airports and the rail terminals, and a small graph for each other zone
+        - `FileNotFoundError`, `ConnectionError`, `requests.RequestException`: As in `get_route`. The first call of `create_metric` or of `get_route` downloads the zones of the ports, the airports and the rail terminals, and small graphs that stand for the other zones
         """
         for argument, value in arguments.items():
             if (
@@ -331,7 +338,7 @@ class GeoGraphByZones:
         Function:
 
         - Find the shortest route between two points of the network. The result is the one that `GeoGraph.get_route` gives on the whole network
-        - The network is cut into small pieces, the zones. The first call of `create_metric` or of `get_route` downloads a small graph for each zone, which gives the length to cross the zone. So a search can cross a zone that is not loaded. Each call then downloads the zones that its route needs, when the cache does not hold them
+        - The network is cut into small pieces, the zones. The first call of `create_metric` or of `get_route` downloads small graphs that stand for the other zones, and give the length to cross them. So a search can cross a zone that is not loaded. Each call then downloads the zones that its route needs, when the cache does not hold them
 
         Required Arguments:
 
@@ -445,18 +452,14 @@ class GeoGraphByZones:
 
         zones = self._zones
         loaded_zone_ids = sorted(self._loaded_zone_ids)
-        zone_ids_not_loaded = [
-            zone_id
-            for zone_id in range(len(zones.index["zones"]))
-            if zone_id not in self._loaded_zone_ids
-        ]
+        reduced_graph_ids = self._choose_reduced_graphs()
         with log_step(
             logger,
             "build the geograph of the loaded zones",
             {"name": self._name, "zones": len(loaded_zone_ids)},
             logging.INFO,
         ):
-            reduced_graphs = list(zones.read(zone_ids_not_loaded, reduced=True))
+            reduced_graphs = list(zones.read(reduced_graph_ids, reduced=True))
             geograph = GeoGraph._from_network_arrays(
                 *join_zones(
                     zones.index,
@@ -489,6 +492,31 @@ class GeoGraphByZones:
         # is still None, and never has the ids of another `GeoGraph`
         self._geograph = geograph
         return geograph
+
+    def _choose_reduced_graphs(self) -> list[int]:
+        """Return the ids of the reduced graphs that stand for the zones that are not
+        loaded. They are the graph of each group without a loaded zone, and the graph of
+        each other zone that is not loaded.
+
+        Example: the zones 0, 1 and 2 form a group, and the zone 3 forms another one. The
+        reduced graphs 0 to 3 are those of the zones, and the reduced graphs 4 and 5 are
+        those of the two groups. When only the zone 3 is loaded, the function returns [4].
+        When the zones 0, 2 and 3 are loaded, it returns [1]."""
+        # The ids of the zones that are loaded, or that a chosen reduced graph stands for
+        covered_zone_ids = set(self._loaded_zone_ids)
+        reduced_graph_ids = []
+        # Look at the groups before the zones. In the index, they come after the zones, so
+        # start at the end
+        for reduced_graph_id, row in reversed(
+            list(enumerate(self._zones.index["reduced_graphs"]))
+        ):
+            zone_ids = range(
+                row["first_zone_id"], row["first_zone_id"] + row["zone_count"]
+            )
+            if covered_zone_ids.isdisjoint(zone_ids):
+                covered_zone_ids.update(zone_ids)
+                reduced_graph_ids.append(reduced_graph_id)
+        return sorted(reduced_graph_ids)
 
     def _load_zones_near(
         self,

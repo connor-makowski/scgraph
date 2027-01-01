@@ -9,9 +9,11 @@ one small network, which this file builds, under the name `world_sea`.
 """
 
 import gzip
+import hashlib
 import io
 import random
 import types
+import zlib
 from array import array
 
 import pytest
@@ -302,6 +304,53 @@ def test_a_damaged_download_is_refused_and_does_not_enter_the_cache(
     assert len(load_area(WORLD).nodes) > 0
 
 
+def _replace_in_index(content, old, new):
+    """Return the zones file `content`, with the text `new` in its index in place of
+    `old`. The length and the digest of the index are right, so scgraph accepts the
+    file. This makes a file of a later version of scgraph."""
+    # The file starts with 8 magic bytes, 32 bytes for the digest of the index and 8 bytes
+    # for its length. The index comes next
+    end_of_index = 48 + int.from_bytes(content[40:48], "little")
+    index = zlib.decompress(content[48:end_of_index])
+    assert old in index
+    length_and_index = zlib.compress(index.replace(old, new))
+    length_and_index = (
+        len(length_and_index).to_bytes(8, "little") + length_and_index
+    )
+    return (
+        content[:8]
+        + hashlib.sha256(length_and_index).digest()
+        + length_and_index
+        + content[end_of_index:]
+    )
+
+
+def _use_a_later_format_version(server):
+    server.files["world_sea.zones"] = _replace_in_index(
+        server.files["world_sea.zones"],
+        b'"format_version": 1',
+        b'"format_version": 2',
+    )
+
+
+def test_an_area_of_zones_of_a_later_format_version_comes_from_the_whole_file(
+    server, load_area, caplog
+):
+    _use_a_later_format_version(server)
+
+    load_area()
+
+    assert server.requested[-1] == "world_sea.scgraph.gz"
+    assert "has format version 2" in caplog.text  # a warning, not an info
+
+
+def test_a_route_by_zones_refuses_a_later_format_version(server, load_by_zones):
+    _use_a_later_format_version(server)
+
+    with pytest.raises(ValueError, match="format version 2; .* version 1"):
+        load_by_zones()
+
+
 def test_a_damaged_file_of_the_cache_is_downloaded_again(
     server, load_area, tmp_path
 ):
@@ -454,13 +503,14 @@ def _write_zones_of_two_ways(folder, access_of_direct_road=1):
     | 0 -> 2, by road | 100.01 km | `access_of_direct_road`: cars only by default |
     | 0 -> 4 -> 5 -> 7 -> 2, by rail | 20 + 60 + 60 + 20 = 160 km | cars and bikes |
 
-    So the shortest route of a car and the shortest route of a bike cross the zone of the
-    railways by two different ways. The zones are:
+    So the shortest route of a car and the shortest route of a bike cross the railways by
+    two different ways. The zones have 3 nodes at most:
 
     - the nodes 0 to 2, on roads. The nodes 1 and 2 are at the same place: they are one
       junction with a turn restriction;
     - the node 3, at sea;
-    - the nodes 4 to 7, on railways.
+    - the nodes 4 to 6, and the node 7, on railways. These two zones form one group. The
+      edges between them have a class of their own, `fast_rail`.
 
     The edge 0 -> 4 has the shape of the edge 4 -> 0, read backwards. This edge is in
     another zone."""
@@ -468,7 +518,7 @@ def _write_zones_of_two_ways(folder, access_of_direct_road=1):
     points += [(0, 0.2), (0.4, 0.5), (0, 0.5), (0, 0.8)]
     # The travel profiles that may take an edge: 1 for a car, 2 for a bike, 1 + 2 for both
     car, every_profile = 1, 3
-    road, sea, rail = 0, 1, 2
+    road, sea, rail, fast_rail = 0, 1, 2, 3
     edges = [  # origin id, destination id, km, access, class id
         (0, 4, 20, every_profile, road),
         (0, 2, 100.01, access_of_direct_road, road),
@@ -479,8 +529,8 @@ def _write_zones_of_two_ways(folder, access_of_direct_road=1):
         (4, 3, 90, every_profile, sea),
         (4, 5, 60, every_profile, rail),
         (4, 6, 30, car, rail),
-        (5, 7, 60, every_profile, rail),
-        (6, 7, 30, car, rail),
+        (5, 7, 60, every_profile, fast_rail),
+        (6, 7, 30, car, fast_rail),
         (7, 2, 20, every_profile, road),
     ]
     _, destination_ids, lengths, accesses, class_ids = zip(*edges)
@@ -515,27 +565,48 @@ def _write_zones_of_two_ways(folder, access_of_direct_road=1):
                 {"name": "road", "edge_mode": "road"},
                 {"name": "sea", "edge_mode": "sea"},
                 {"name": "rail", "edge_mode": "rail"},
+                {"name": "fast_rail", "edge_mode": "rail"},
             ],
             "travel_profiles": [{"name": "car"}, {"name": "bike"}],
         },
     )
-    write_zones_file(folder / "network.scgraph", folder / "network.zones")
+    write_zones_file(
+        folder / "network.scgraph",
+        folder / "network.zones",
+        max_node_count_of_zone=3,
+    )
     return (folder / "network.zones").read_bytes()
 
 
 @pytest.mark.parametrize(
-    "travel_profile, path",
-    [("car", [0, 4, 6, 7, 2]), ("bike", [0, 4, 5, 7, 2])],
+    "travel_profile, metric, path",
+    [
+        ("car", "length", [0, 4, 6, 7, 2]),
+        ("bike", "length", [0, 4, 5, 7, 2]),
+        ("car", "hours", [0, 4, 6, 7, 2]),
+    ],
 )
 def test_a_route_by_zones_is_open_to_its_travel_profile(
-    server, load_by_zones, tmp_path, travel_profile, path
+    server, load_by_zones, tmp_path, travel_profile, metric, path
 ):
     server.files["world_sea.zones"] = _write_zones_of_two_ways(tmp_path)
+    by_zones = load_by_zones()
+    # In hours, a car takes the railway: 20 + 30 * 1.2 + 30 * 0.1 + 20 = 79, and the road
+    # has 100.01. The edges between the two zones of railways make the difference. A search
+    # that forgets their class, `fast_rail`, finds 20 + 60 * 1.2 + 20 = 112, and takes the
+    # road
+    by_zones.create_metric(
+        "hours",
+        weight_per_km={"road": 1, "sea": 1, "rail": 1.2},
+        class_weight_per_km={"fast_rail": 0.1},
+        off_graph_weight_per_km=1,
+    )
 
-    route = load_by_zones().get_route(
+    route = by_zones.get_route(
         (0, 0),
         (0, 1),
         travel_profile=travel_profile,
+        metric=metric,
         output_path=True,
         output_legs=True,
     )
@@ -588,6 +659,20 @@ def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
     )
 
     assert route["path"] == [0, 4, 3]
+
+
+def test_a_route_by_zones_ignores_an_array_of_a_later_version(
+    server, load_by_zones
+):
+    server.files["world_sea.zones"] = _replace_in_index(
+        server.files["world_sea.zones"],
+        b'"external_node_ids"',
+        b'"array_of_a_later_version"',
+    )
+
+    route = load_by_zones().get_route(ROTTERDAM, MADRID)
+
+    assert route["length"] > 0
 
 
 def test_a_metric_works_when_the_routes_have_loaded_every_zone(

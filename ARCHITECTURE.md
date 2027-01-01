@@ -864,7 +864,9 @@ A load of an area has four steps:
 3. `zone_joining.join_zones` puts the zones one after the other, and gives new ids to their nodes. It drops the edges to a zone that is not loaded.
 4. `network_selection.select_part` takes the area, as from a whole network. The result has the same arrays and the same header.
 
-**A route by zones.** A user needs the route from Lyon to Berlin, and nobody knows before the search which zones it crosses. `GeoGraphByZones` keeps one `GeoGraph`. It holds the loaded zones. Each other zone is there as a small **reduced graph**, which gives the length to cross the zone but not its roads. `get_route` searches this `GeoGraph`. When the route crosses a zone that is not loaded, it loads this zone and searches again. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method, and why the route is exact.
+**The version of a zones file.** A user can have an old version of scgraph, and ask it for a new zones file. The index gives a `format_version`, so that the old version can refuse a file that it would read incorrectly. It is `1`, and it has no link with the version of the network file. A change that an old version can ignore keeps the same number: a new key in the index, or a new optional array with a dtype of `network_file.DTYPES`.
+
+**A route by zones.** A user needs the route from Lyon to Berlin, and nobody knows before the search which zones it crosses. `GeoGraphByZones` keeps one `GeoGraph`. It holds the loaded zones. In place of the other zones, it has small **reduced graphs**, which give the length to cross a zone but not its roads. Far from the route, one reduced graph stands for a whole **group** of up to 64 zones. `get_route` searches this `GeoGraph`. When the route crosses a zone that is not loaded, it loads this zone and searches again. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method, and why the route is exact.
 
 ### Node Mode Counts and Edge Class Ids
 
