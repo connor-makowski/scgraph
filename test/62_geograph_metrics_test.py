@@ -6,6 +6,11 @@ import math
 import pytest
 
 from scgraph import GeoGraph, PathNotFoundError
+from scgraph.metrics.reference_tables import (
+    HOURS_PER_HUB_OF_FREIGHT_2022,
+    KG_CO2E_PER_TONNE_KM_DESNZ_2026,
+    KM_PER_HOUR_OF_FREIGHT_2026,
+)
 from scgraph.search.graph import Graph as PythonGraph
 
 from helpers import great_circle_km
@@ -602,6 +607,61 @@ def test_the_hours_of_speeds_are_the_weights_per_km_of_these_speeds(network):
     minutes = _get_weight_of_each_edge(network, "minutes")
     assert {edge: 60 * h for edge, h in hours.items()} == pytest.approx(minutes)
     assert network.metric_table[1]["units"] == "h"
+
+
+def test_the_reference_tables_give_the_hours_and_the_co2_of_freight():
+    # Ten places in a line, and one leg from each place to the next. The one route takes
+    # every leg, with each change of edge mode of the table:
+    #
+    #   road -truck- port -train- port -ship- port -truck- rail terminal -train-
+    #   rail terminal -truck- airport -plane- airport -plane- airport -truck- road
+    node_mode_of_each_hub = (
+        ["port"] * 3 + ["rail_terminal"] * 2 + ["airport"] * 3
+    )
+    truck_leg, train_leg = (6.0, "road_connector"), (190.0, "rail_main")
+    legs = [
+        truck_leg,
+        train_leg,
+        (600.0, "open_sea"),
+        truck_leg,
+        train_leg,
+        truck_leg,
+    ]
+    legs += [(1500.0, "flight"), (1500.0, "flight"), truck_leg]
+    places_in_a_line = _build_network(
+        [
+            (node_mode, 0.0, node_id / 100)
+            for node_id, node_mode in enumerate(
+                ["road", *node_mode_of_each_hub, "road"]
+            )
+        ],
+        [(node_id, node_id + 1, *leg) for node_id, leg in enumerate(legs)],
+        {**CLASSES, "flight": "air"},
+    )
+    places_in_a_line.create_hours_metric(
+        "hours",
+        speed_in_km_per_hour={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},
+        hours_at_hub=HOURS_PER_HUB_OF_FREIGHT_2022,
+    )
+    kg_co2e_per_tonne_km = KG_CO2E_PER_TONNE_KM_DESNZ_2026
+    places_in_a_line.create_metric(
+        "co2",
+        weight_per_km=kg_co2e_per_tonne_km,
+        off_graph_weight_per_km=kg_co2e_per_tonne_km["road"],
+    )
+
+    route = places_in_a_line.get_route((0.0, 0.0), (0.0, 0.09), metric="hours")
+
+    # Ports: truck to train, train to ship, ship to truck. Rail terminals: truck to train,
+    # train to truck. Airports: truck to plane, plane to plane, plane to truck
+    hours_at_hubs = 32 + 50 + 50 + 32 + 32 + 40 + 18 + 40
+    # The km of each edge mode: 4 x 6 by truck, 2 x 190 by train, 600 by ship and
+    # 2 x 1500 by plane. The numbers are those of the tables
+    hours_of_travel = 24 / 60 + 380 / 38 + 600 / 30 + 3000 / 750
+    co2_of_legs = 24 * 0.09634 + 380 * 0.03274 + 600 * 0.01977 + 3000 * 0.66646
+    weights = route["metric_weights"]
+    assert weights["hours"] == pytest.approx(hours_at_hubs + hours_of_travel)
+    assert weights["co2"] == pytest.approx(co2_of_legs)
 
 
 # The toll of each class: 7 on the motorway. The dict has the classes of the
