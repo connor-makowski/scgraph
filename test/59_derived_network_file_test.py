@@ -645,8 +645,9 @@ def _write_small_world(path, pipeline_name):
         shapes=shapes,
         node_mode_ids=node_mode_ids,
         node_mode_table=WORLD_NODE_MODE_TABLE,
-        # The notes of a network release describe the travel profiles of any other class
-        # of roads, and this network has none
+        # A zones file needs a network with classes. This network has no travel profiles, so
+        # its edges get the class `road_connector`. For any other class of roads, the notes of
+        # a network release must also describe the travel profiles
         class_table=[{"name": "road_connector", "edge_mode": "road"}],
         edge_classes=[
             dict.fromkeys(edges, "road_connector") for edges in graph
@@ -736,8 +737,9 @@ def test_the_index_of_a_network_release_describes_every_file(
     )
 
 
-# `utils/pin_network_release.py` downloads the index of a published network release. The
-# test gives it the index of a draft.
+# A maintainer runs `utils/pin_network_release.py` after the publication of a network release.
+# The script reads the index of this release, `networks.json`, and writes a Python module. This
+# test gives it the index of a draft, which needs no publication.
 def test_the_pinned_module_records_the_zones_file_of_each_network(
     small_world_file, tmp_path
 ):
@@ -754,12 +756,12 @@ def test_the_pinned_module_records_the_zones_file_of_each_network(
     exec(pin_network_release["format_module"](**index), module)
 
     # Bytes 8 to 39 of a zones file hold the digest of its index
-    digests = {
+    digest_of_each_index = {
         file.stem: file.read_bytes()[8:40].hex()
         for file in (tmp_path / "release").glob("*.zones")
     }
-    assert "europe" in digests
-    assert module["ZONES_INDEX_SHA256"] == digests
+    assert "europe" in digest_of_each_index
+    assert module["ZONES_INDEX_SHA256"] == digest_of_each_index
 
 
 def _write_world_of_two_nodes(folder, class_table):

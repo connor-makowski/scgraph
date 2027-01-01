@@ -32,10 +32,12 @@ RELEASE_URL = "https://github.com/connor-makowski/scgraph/releases/download"
 
 
 def resolve_tag(tag: str | None) -> str:
-    """Return the tag of a network release: `tag`, or the pinned one when it is None.
+    """Return the tag of the network release to load: the one that the user gives, or the
+    release that this version of scgraph loads by default when `tag` is None.
 
     Raises:
-        ValueError: `tag` is not a tag. It becomes a part of a path and of a URL.
+        ValueError: `tag` is not a valid tag. The tag becomes a part of a path and of a URL,
+            so a text such as `../other` must not pass.
     """
     tag = pinned_network_release.TAG if tag is None else tag
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):

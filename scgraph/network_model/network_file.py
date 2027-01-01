@@ -1028,9 +1028,10 @@ def _align(position):
 
 
 def to_little_endian(values: array) -> array:
-    """Return the values of an array in the byte order of a file, or the values of a
-    file in the byte order of the computer. The array itself changes, on a big-endian
-    computer only."""
+    """Change the byte order of an array between the one of the computer and the one of a
+    file, which is always little-endian. The same call works in both directions. On most
+    computers, the two orders are the same, and the array does not change. On a big-endian
+    computer, the function swaps the bytes of the array itself."""
     if sys.byteorder == "big":
         values.byteswap()
     return values

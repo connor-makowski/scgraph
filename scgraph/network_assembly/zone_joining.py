@@ -2,32 +2,42 @@
 
 WHAT IT ANSWERS
 
-A load of one area downloads the zones that can hold a node of the area
-(`scgraph.network_model.network_zones` defines a zone and a block). `join_zones` returns
-the arrays and the header of a network that holds the nodes of these zones only.
-`network_selection.select_part` then takes the area from it, as from a whole network.
+The file of a large network is cut into small areas, the "zones"
+(`scgraph.network_model.network_zones`). A user loads the roads around one city, and scgraph
+downloads only the zones that this area needs: the "loaded zones". `join_zones` makes one
+network from them, as if the rest of the world did not exist. `network_selection.select_part`
+then cuts this network at the sides of the area, as it cuts a whole network.
 
 HOW A RUN GOES
 
-A present zone is a zone that the caller gives. An absent zone is any other zone.
+1. Put the arrays of the loaded zones one after the other, in the order of the network.
+2. Give new ids. The arrays of a zone hold ids of the whole network. But in the new network,
+   the first loaded zone starts at the node 0, and so on. The nodes of a zone stay side by
+   side, so the same number is added to all their ids. The ids of its edges and of its shape
+   points move in the same way.
+3. Drop the edges to a zone that is not loaded: their destination is not in the new network.
 
-1. Put the arrays of the present zones one after the other, in the order of the network.
-2. Give new ids. In a block, `node_first_edge_ids`, `edge_first_shape_point_ids` and
-   `edge_destination_node_ids` hold ids of the whole network. The nodes of a present
-   zone stay consecutive, so all of them move by one number, and so do its edges and
-   its shape points.
-3. Drop the edges to an absent zone: their destination has no new id.
+Example: the network has 12 road nodes in three zones, and a port in a fourth zone. Each line
+is two edges, one in each direction.
 
-Example: the zones hold the nodes 0 to 99, 100 to 199 and 200 to 299. The zones 0 and 2
-are present. The nodes 200 to 299 become 100 to 199: they move by -100. An edge of zone 0
-to the node 250 now goes to the node 150. An edge to the node 120 is dropped.
+        zone 0              zone 1               zone 2           zone 3
+    0 - 1 - 2 - 3  ----  4 -- 5 -- 7  ----  8 - 9 - 10 - 11  ----  12
+                         |         |
+                         +--- 6 ---+
 
-WHY THE AREA IS THE SAME
+The area of the user needs the zones 1 and 2.
 
-Every node inside the bbox is in a present zone, and so is every node of a node mode
-that the bbox does not cut. So an absent zone holds only nodes that `select_part`
-drops, with their edges. The nodes keep their order, and so do the edges of each node.
-The part therefore has the same arrays as a part of the whole network.
+- Step 1 puts the nodes 4 to 7, then the nodes 8 to 11.
+- Step 2 adds -4 to each id: the nodes 4 to 11 become 0 to 7. The edge 7 -> 8 becomes the
+  edge 3 -> 4.
+- Step 3 drops the edge 4 -> 3, to the zone 0, and the edge 11 -> 12, to the zone 3.
+
+WHY THE AREA IS THE SAME AS IN THE WHOLE NETWORK
+
+`find_zones_of_area` finds each zone that can hold a node of the area. So a zone that is not
+loaded has no node of the area, and `select_part` would drop all its nodes and their edges.
+The order of the other nodes does not change, and the edges of each node keep their order. So
+the result has exactly the same arrays as a selection in the whole network.
 """
 
 from array import array
@@ -45,15 +55,16 @@ def join_zones(
     zone_ids: Sequence[int],
     arrays_of_zones: Iterable[dict[str, array]],
 ) -> tuple[dict[str, array | memoryview], dict]:
-    """Return the network arrays and the header of a network that holds some zones.
-    The module docstring gives the steps.
+    """Return the arrays and the header of a network that holds some zones only. The module
+    docstring gives the steps, with an example.
 
     Args:
         index: The index of the zones file.
         zone_ids: The ids of the zones to join, in increasing order.
         arrays_of_zones: For each zone of `zone_ids`, its arrays by name, as
-            `network_zones.read_block` returns them. The function reads one zone at a
-            time, so an iterator keeps one zone in memory.
+            `network_zones.read_block` returns them. The function takes one zone at a
+            time. So the caller can give an iterator that reads each zone only when the
+            function needs it.
 
     Returns:
         `(arrays, metadata)`, as `network_selection.select_part` takes them.
@@ -62,7 +73,9 @@ def join_zones(
     first_node_ids = list(
         accumulate((zone["node_count"] for zone in zones), initial=0)
     )
-    # What to add to the id of a node of each zone, or None for an absent zone
+    # The number to add to the node ids of each zone, or None for a zone that is not loaded.
+    # Example: the zones 1 and 2 are loaded, and each zone has 4 nodes. The zone 1 starts at
+    # the node 4 and becomes the first one: 0 - 4 = -4. For the zone 2, 4 - 8 = -4
     shift_of_each_zone = [None] * len(zones)
     node_count, node_count_of_each_mode = 0, Counter()
     for zone_id in zone_ids:
@@ -75,17 +88,18 @@ def join_zones(
         {**row, "node_count": node_count_of_each_mode[node_mode_id]}
         for node_mode_id, row in enumerate(metadata["node_modes"])
     ]
-    joined = {}
+    joined_arrays = {}
     is_edge_kept = bytearray()
     for arrays in arrays_of_zones:
-        # 2. Move the ids of the zone after those of the zones before it
+        # 2. The new ids of the edges and of the shape points. The zones before this one have
+        # already `len(is_edge_kept)` edges, so the edges of this zone start there
         arrays["node_first_edge_ids"] = _move_ids(
             arrays["node_first_edge_ids"], len(is_edge_kept)
         )
         if "shape_points" in arrays:
             arrays["edge_first_shape_point_ids"] = _move_ids(
                 arrays["edge_first_shape_point_ids"],
-                len(joined.get("shape_points", ())) // 2,
+                len(joined_arrays.get("shape_points", ())) // 2,
             )
         destinations = array("i")
         for node_id in arrays["edge_destination_node_ids"]:
@@ -97,21 +111,24 @@ def join_zones(
         arrays["edge_destination_node_ids"] = destinations
         # 1. The arrays, one zone after the other
         for name, values in arrays.items():
-            joined.setdefault(name, array(values.typecode)).extend(values)
-    joined["node_first_edge_ids"].append(len(is_edge_kept))
-    if "shape_points" in joined:
-        joined["edge_first_shape_point_ids"].append(
-            len(joined["shape_points"]) // 2
+            joined_arrays.setdefault(name, array(values.typecode)).extend(
+                values
+            )
+    joined_arrays["node_first_edge_ids"].append(len(is_edge_kept))
+    if "shape_points" in joined_arrays:
+        joined_arrays["edge_first_shape_point_ids"].append(
+            len(joined_arrays["shape_points"]) // 2
         )
-    # 3. Drop the edges to an absent zone
+    # 3. Drop the edges to a zone that is not loaded
     if 0 in is_edge_kept:
-        joined = select_nodes_and_edges(
-            joined, b"\1" * node_count, is_edge_kept
+        joined_arrays = select_nodes_and_edges(
+            joined_arrays, b"\1" * node_count, is_edge_kept
         )
-    return joined, metadata
+    return joined_arrays, metadata
 
 
 def _move_ids(ids, new_first_id):
-    """The ids, moved so that the first one becomes `new_first_id`."""
+    """Add the same number to all the ids, so that the first one becomes `new_first_id`.
+    Example: [7, 10, 12, 14] with the new first id 0 becomes [0, 3, 5, 7]."""
     shift = new_first_id - ids[0] if ids else 0
     return array("i", map(add, ids, repeat(shift)))

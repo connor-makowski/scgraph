@@ -747,19 +747,22 @@ def select_nodes_and_edges(
     is_edge_kept: bytes | bytearray | None,
     labels: array | None = None,
 ) -> dict[str, array | memoryview]:
-    """Return the arrays of the flagged nodes, and of the kept edges between them.
+    """Return the arrays of a part of a network: the kept nodes, and the kept edges
+    between two kept nodes.
 
-    `select_edges` computes the arrays whose values change. For the other arrays, it
-    gives runs: the ranges of positions of the network that the part keeps
+    `select_edges` computes the arrays whose values change, such as the destination of
+    each edge, because the nodes get new ids. For the other arrays, it gives "runs": the
+    ranges of positions of the network that the part keeps
     (`scgraph/cpp/src/edge_selection.hpp` explains them). An array that keeps one run
     is a slice of the array of the network.
 
     Args:
         arrays: The arrays of the network, by name.
         is_node_kept: One byte for each node: 1 for a kept node, else 0.
-        is_edge_kept: The same for each edge. None keeps every edge.
-        labels: The number of the component of each node. An edge between two
-            components is dropped. None drops no edge for this reason.
+        is_edge_kept: One byte for each edge: 1 for a kept edge, else 0. None keeps
+            every edge between two kept nodes.
+        labels: The number of the strongly connected component of each node, to drop
+            the edges between two components. None keeps these edges.
     """
     (
         node_first_edge_ids,

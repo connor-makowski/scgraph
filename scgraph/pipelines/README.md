@@ -521,8 +521,9 @@ The network release `networks-2026.12.22` holds 23 files.
   a result.
 
 A network release after `networks-2026.12.22` also holds one **zones file** for each network,
-such as `oceania.zones`. `load_geograph("oceania", bbox=...)` downloads one area from it. A
-zones file serves the loads with and without the shapes.
+such as `oceania.zones`. It holds the network cut into small areas, the zones. A user who calls
+`load_geograph("oceania", bbox=...)` downloads only the zones of this area. One zones file serves
+the loads with the shapes and the loads without them.
 
 `utils/draft_network_release.py` compresses the files, and writes the zones files, the index and
 the notes of the network release. The notes give the classes of roads and railways that the networks hold, with
@@ -546,8 +547,9 @@ maintainers see.
 3. **Pin the network release.** Each version of scgraph **pins** one network release: it
    records the tag of this network release, and loads its networks. The maintainer runs
    `python utils/pin_network_release.py TAG`, and a PR adds the new module to `dev`.
-   - The script writes the tag, the `content_sha256` of each file, the digest of each zones
-     file and the counts of each network into `scgraph/network_distribution/network_release.py`.
+   - The script writes the tag, the `content_sha256` of each file, the digest of the index of
+     each zones file and the counts of each network into
+     `scgraph/network_distribution/network_release.py`.
    - The script formats the module as `utils/prettify.py` does, so this formatter changes no
      line.
 4. **Update the documents.** The README and the guides of `guides/` hold no number of a
