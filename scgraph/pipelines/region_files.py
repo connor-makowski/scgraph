@@ -109,9 +109,10 @@ The nodes:
   straight on.
 - `min_node_count_of_component` counts the nodes of the merged network. One build counts them
   before it removes the nodes in the middle of the roads.
-- The merge removes the small parts of the network that no route can enter or leave. The
-  regions have already removed the nodes in the middle of their roads. So the node where such
-  a part met a road stays in the middle of this road, and a place can snap to it.
+- One build removes the small groups of roads that no route can enter or leave. Then it removes
+  the nodes in the middle of the roads. Here, each region removes these nodes, and only the
+  merge removes the small groups. So the node where such a group met a road stays in the middle
+  of this road. A place can have this node as its closest node.
 
 The hubs and the ferries near a border:
 

@@ -1856,8 +1856,9 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
     ]
 
 
-def _copy_primary_roads_and_ferries(source, copy):
-    """Copy the primary roads, the ferries and the service ways that lead to a ferry."""
+def _copy_ferries_primary_roads_and_ways_between_them(source, copy):
+    """Copy the ferries, the primary roads, and the service ways that lead from a ferry to one
+    of these roads."""
     car = read_travel_profile_table(["car"])
     select_roads, select_ferries, tag_keys = build_way_filter(
         ["primary", "ferry"], car
@@ -1875,11 +1876,14 @@ def _copy_primary_roads_and_ferries(source, copy):
 
 @pytest.fixture
 def copy_of_some_ways(planet_url, tmp_path):
-    """A copy of the primary roads and of the ferry of the PBF, with their nodes."""
+    """A copy of the test file, which has one ferry and no service way. The copy holds this ferry
+    and the primary roads, with their nodes."""
     layout = str(tmp_path / "layout.json")
     step1_osm_sources.PLANET["download"](planet_url, layout)
     copy = str(tmp_path / "copy.osm.pbf")
-    _copy_primary_roads_and_ferries(step1_osm_sources.get_source(layout), copy)
+    _copy_ferries_primary_roads_and_ways_between_them(
+        step1_osm_sources.get_source(layout), copy
+    )
     return copy
 
 
@@ -1925,10 +1929,12 @@ def test_the_copy_of_some_ways_holds_no_other_way_and_no_other_node(
 def test_the_copy_of_some_ways_holds_the_service_ways_from_a_ferry_to_a_road(
     tmp_path,
 ):
-    # The ferry 1-2-3 calls at the quay 2. It lands at node 3 on a boarding bridge, and the
-    # service ways leave this bridge at node 4. The road of the town is 6-7
+    # The ferry 1-2-3 stops at the quay 2, and ends at the node 3. The cars leave it there by the
+    # ramp 3-4-5, and the service ways leave this ramp at the node 4. The road of the town is
+    # 6-7. The service way 6-10 starts on this road and leads to no ferry, so the copy must
+    # leave it out
     nodes = {node_id: (0.0, node_id / 1000) for node_id in range(1, 11)}
-    ferry, bridge, road = (10, [1, 2, 3]), (11, [3, 4, 5]), (12, [6, 7])
+    ferry, ramp, road = (10, [1, 2, 3]), (11, [3, 4, 5]), (12, [6, 7])
     ways_to_the_ferry = [
         (21, [4, 8, 9]),
         (20, [8, 6]),
@@ -1938,21 +1944,23 @@ def test_the_copy_of_some_ways_holds_the_service_ways_from_a_ferry_to_a_road(
     service_ways_of_the_town = [(22, [6, 10])]
     tags_of_ways = [
         ([ferry], {"route": "ferry"}),
-        ([bridge, road], {"highway": "primary"}),
+        ([ramp, road], {"highway": "primary"}),
         (
             ways_to_the_ferry + service_ways_of_the_town,
             {"highway": "service"},
         ),
     ]
-    port = tmp_path / "port.osm"
+    file_of_the_port = tmp_path / "port.osm"
     _write_osm(
-        port,
+        file_of_the_port,
         nodes,
         sorted((*way, tags) for ways, tags in tags_of_ways for way in ways),
     )
 
     copy = str(tmp_path / "copy.osm.pbf")
-    _copy_primary_roads_and_ferries(str(port), copy)
+    _copy_ferries_primary_roads_and_ways_between_them(
+        str(file_of_the_port), copy
+    )
 
     way_ids = [way.id for way in osmium.FileProcessor(copy, osmium.osm.WAY)]
     node_ids = [node.id for node in osmium.FileProcessor(copy, osmium.osm.NODE)]
