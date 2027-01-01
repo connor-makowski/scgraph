@@ -869,7 +869,11 @@ class GeoGraphRouting:
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_length_units`. It is empty for an off-graph leg
                 - `length_with_speed_limit` is the length of the leg on the edges with a known speed limit, in `output_length_units`. Only a geograph with speed limits gives it (`has_speed_limits`). In a metric of `create_hours_metric` with a `share_of_speed_limit`, the hours of the other km rest on the speeds of the caller
                 - `coordinate_path` holds the points of the leg, in the format of `output_coordinate_path`
-            - `edge_modes`: With `output_legs=True`, the edge mode of each leg on the network, in the order of the legs. EG: `["road", "sea", "road"]`. It omits the off-graph legs, so it is empty for a route without an edge. It is `[None]` on a geograph without classes
+            - `edge_modes`: With `output_legs=True`, the edge modes of the route, each one once, in the order in which the route first takes them. EG: `["road", "air"]` for a truck, then a plane, then a truck
+                - The edge mode of an edge is its kind of transport: `road`, `rail`, `sea` or `air`. A ferry that carries trucks has the edge mode `road`, because the truck stays the vehicle of the trip
+                - EG: `"air" not in route["edge_modes"]` is True for a route without a flight
+                - For the order of the whole trip, read the `edge_mode` of each leg in `legs`
+                - The off-graph legs have no edge, so `off_graph` is not in the list. The list is empty when the origin and the destination snap to the same node. Like `node_modes`, it is `[None]` when the geograph has no such names
             - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
                 - Each dictionary gives a node where the route goes from a leg of one edge mode to a leg of another
                 - It also gives the node mode of this node, such as road, sea or port (see `node_modes`)
@@ -1021,7 +1025,7 @@ class GeoGraphRouting:
                 - With None, the call gives a `UserWarning` when a port, an airport or a rail terminal is closer to one of the points than the end of its off-graph leg, by more than 20 km. The warning gives the value to write here. With `weight_only=True`, the call does not check this
         - `output_legs`
             - Type: bool
-            - What: Whether to output the legs of the route, their edge modes and its transfers, under the keys `legs`, `edge_modes` and `transfers` described above
+            - What: Whether to output the legs of the route, its edge modes and its transfers, under the keys `legs`, `edge_modes` and `transfers` described above
             - Default: False
         - `weight_only`
             - Type: bool
@@ -1510,11 +1514,13 @@ class GeoGraphRouting:
                     leg, output_length_units, output_coordinate_path
                 )
             route["legs"], route["transfers"] = legs, transfers
-            route["edge_modes"] = [
+            edge_modes_of_legs = (
                 leg["edge_mode"]
                 for leg in legs
                 if leg["edge_mode"] != "off_graph"
-            ]
+            )
+            # A dictionary keeps each name once, in the order of its first use
+            route["edge_modes"] = list(dict.fromkeys(edge_modes_of_legs))
         if not output_path:
             del route["path"]
         return route

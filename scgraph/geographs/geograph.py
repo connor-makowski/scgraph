@@ -211,16 +211,16 @@ class GeoGraph(
             - Default: 'float64'
         - `class_table`
             - Type: list of dicts | None
-            - What: The classes of the edges, each a dict with its `name` (str) and the `edge_mode` of its edges; read back as `class_table`. The attribute `classes` is the list of their names
+            - What: The classes of the edges, each a dict with its `name` (str) and the `edge_mode` of its edges: their kind of transport, `road`, `rail`, `sea` or `air`; read back as `class_table`. The attribute `classes` is the list of their names
             - Note: At most 255 classes; more raise a ValueError
-            - Example: `[{"name": "motorway", "edge_mode": "road"}, {"name": "ferry", "edge_mode": "sea"}]`
+            - Example: `[{"name": "motorway", "edge_mode": "road"}, {"name": "suez", "edge_mode": "sea"}]`
             - Default: None (a geograph without classes)
         - `edge_classes`
             - Type: list of dicts | None
             - What: One dict per node, {destination: name of a class}: the class of each edge, as a name of `class_table`; `get_edges` reads it back as `edge_class`
             - Note: An edge that is not in its dict has no class
             - Note: A name that is not in `class_table`, a destination that is no edge of `graph`, a list that has not one dict per node, or `edge_classes` without `class_table` raises a ValueError
-            - Example: `[{1: "motorway"}, {0: "motorway", 2: "ferry"}, {1: "ferry"}]`
+            - Example: `[{1: "motorway"}, {0: "motorway", 2: "suez"}, {1: "suez"}]`
             - Default: None (no edge has a class)
         - `default_off_graph_circuity`
             - Type: float | int
