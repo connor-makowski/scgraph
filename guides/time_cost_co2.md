@@ -124,7 +124,14 @@ The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scg
 
 ## Hours from the Speed Limits
 
-A primary road at 110 km/h can be faster than a shorter primary road at 30 km/h. A speed by class does not see the difference, because the two roads have one class. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it, and the function of a metric finds it in the dict of the edge, under the key `speed_limit_kmh`:
+The hours on a road are its km divided by the speed of the vehicle. So a metric of hours needs a speed for each road. One speed for each class is often not enough. For example, two primary roads join the same two towns:
+
+| Road | Length | Speed limit | Duration at the limit |
+|---|---|---|---|
+| Through the villages | 10 km | 30 km/h | 10 / 30 = 0.33 hours, 20 minutes |
+| Around the villages | 22 km | 110 km/h | 22 / 110 = 0.2 hours, 12 minutes |
+
+With one speed for the class `primary`, the shorter road always wins. With the speed limits, the longer road wins. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it, and the function of a metric finds it in the dict of the edge, under the key `speed_limit_kmh`:
 
 ```py
 monaco = GeoGraph.build_geograph(
@@ -132,7 +139,9 @@ monaco = GeoGraph.build_geograph(
     pipeline_options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "load_speed_limits": True},
 )
 
-# Hours of a car at 80 % of the speed limit, and at 25 km/h on a road without a known limit
+# The crossings and the lights make a car slower than the limit. This example supposes that
+# its mean speed is 80 % of the limit, and 25 km/h on a road without a known limit.
+# 1 km with a limit of 50 km/h takes 1 / (0.8 * 50) = 0.025 hours, 90 seconds
 def get_car_hours(edge):
     speed_limit = edge["speed_limit_kmh"]
     return edge["length"] / (0.8 * speed_limit if speed_limit else 25)
@@ -148,10 +157,10 @@ route["metric_weights"]  # {'length': ..., 'car_hours': ...}
 sum(edge["length"] for edge in monaco.get_path_edges(route["path"]) if edge["speed_limit_kmh"])
 ```
 
-- `speed_limit_kmh` is the limit of the edge in its direction, in km/h: `30 mph` is 48.28.
-- It is None without a known limit: a road without the tag, a value such as `none` or `FR:urban`, a ferry or a railway line. Many roads have no `maxspeed` in OpenStreetMap. So the function gives a speed for these edges, and can choose it by `edge["edge_class"]`.
-- A truck is slower than the limit of a motorway. scgraph does not read the limits of trucks (`maxspeed:hgv`), so its function holds the highest speed of the truck, here 85 km/h: `min(0.8 * speed_limit, 85)`.
-- `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. The released networks have no speed limits.
+- **The limit of an edge.** `speed_limit_kmh` is the speed limit of the road in the direction of the edge, in km/h. A limit of `30 mph` is 48.28.
+- **A road without a known limit.** Many roads have no `maxspeed` in OpenStreetMap, or a value that is not a number, such as `none` or `FR:urban`. `speed_limit_kmh` is then None, and the function gives a speed of your choice. It can choose this speed by class, with `edge["edge_class"]`. A ferry and a railway line always have None.
+- **A truck.** The limit of a motorway can be 130 km/h, and a truck does not drive so fast. scgraph does not read the limits of trucks (`maxspeed:hgv`). So give the highest speed of the truck in the function: with 85 km/h, the speed is `min(0.8 * speed_limit, 85)`.
+- **The networks with speed limits.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. The released networks have no speed limits.
 
 ## Routes on Slopes
 

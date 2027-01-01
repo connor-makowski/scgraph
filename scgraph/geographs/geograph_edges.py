@@ -216,9 +216,10 @@ class GeoGraphEdges:
     def _read_values_of_edges(
         self, array_name: str, edges: list[tuple[int, int]] | None = None
     ) -> array | memoryview | dict[int, int] | None:
-        """Return the value of each edge in an array of `EdgeClasses`, such as
-        `edge_class_ids`, by edge id. Return None for a geograph without this array:
-        without classes, without travel profiles, or without speed limits.
+        """Return the class id, the travel profile access or the speed limit of each
+        edge, by edge id. `array_name` chooses one of the three, by the name of its array
+        in a network file, such as `edge_class_ids`. Return None for a geograph without
+        this array: without classes, without travel profiles, or without speed limits.
 
         `edges` gives a few edges to read as (origin id, edge id), or None for every
         edge. The array of every edge is computed once and kept until an edit. A read
@@ -266,7 +267,7 @@ class GeoGraphEdges:
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
         - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric. A metric by travel profile (see `create_metric`) is included only when `travel_profile` is given
         - A geograph with travel profiles (see `travel_profile_table`) also gives `travel_profiles`, the names of the travel profiles that may take the edge in its direction
-        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_kmh`, the general speed limit of the road in the direction of the edge, in km/h. A limit for some vehicles only, such as trucks, is not in it. The value is None for a road without a known limit. It is also None for a ferry and for a railway, a sea lane or a flight, because a speed limit is a rule of the roads
+        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_kmh`: the speed limit of the road in the direction of the edge, in km/h. It is the limit for every vehicle: a lower limit for trucks only is not in it. None means that the limit is not known: the source gives no number for this road. A ferry, a railway, a sea lane and a flight also have None, because only a road has a speed limit
         - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
         node_first_edge_ids, edge_destination_node_ids, _ = (
@@ -412,7 +413,7 @@ class GeoGraphEdges:
             for key, values in elevation_values:
                 edge[key] = values[edge_id] / 10
             if edge_speed_limits is not None:
-                # 0 is the value of an edge without a limit
+                # 0 says that the limit is not known: the user reads None
                 edge["speed_limit_kmh"] = (
                     edge_speed_limits[edge_id] / 100 or None
                 )

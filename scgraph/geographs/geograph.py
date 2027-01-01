@@ -332,8 +332,10 @@ class GeoGraph(
         self._edge_arrays = None
         self._edge_arrays_graph = self.graph_object
         self._edge_arrays_edit_count = self.graph_object._edit_count
-        # The arrays of these edges that `EdgeClasses` keeps across an edit, by name
-        # (`_read_values_of_edges`). An edit empties it.
+        # The class id, the travel profile access and the speed limit of each of these
+        # edges, by the name of the array. An edit changes the ids of the edges, so it
+        # empties this dict. The next read computes an array again from `_edge_classes`,
+        # which finds an edge by its two nodes (`_read_values_of_edges`).
         self._values_of_edges = {}
         # The arrays of the loaded edges that the geograph passes on, by name, or
         # None (`_set_edge_arrays`)
