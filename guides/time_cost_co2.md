@@ -200,7 +200,7 @@ The search keeps several routes at each node, so it takes longer than `get_route
 | Argument | What it does | Default |
 |---|---|---|
 | `max_routes` | The result holds the `max_routes` Pareto routes with the smallest weights in the first metric. The search stops when it has found them. These routes are often small variants of the fastest route | Every Pareto route |
-| `dominance_tolerance` | With `0.01`, each Pareto route has a returned route within 1 % of it in every metric. The search makes fewer labels, so it ends on longer trips, and it returns fewer routes. A returned route is then not always a Pareto route, and the first route can have up to 1 % more hours than the fastest route | `0`: every Pareto route |
+| `dominance_tolerance` | The error that you accept, to get fewer routes and a search that ends on longer trips. With `0.01`, the result leaves out a Pareto route only when it holds another route that is at most 1 % worse in every metric. So the first route can have up to 1 % more hours than the fastest route, and a returned route is not always a Pareto route | `0`: every Pareto route |
 | `max_search_labels` | A **label** is a route from the origin to one node that the search keeps. A search stops when it has made `max_search_labels` labels. It returns the routes that it found, and warns. The warning gives a weight in the first metric. Below this weight, the front is complete. Above it, routes can be missing. A search that stops before it finds a route raises a `MemoryError` | 30,000,000 labels |
 
 On `europe`, each road node keeps the routes of many combinations of road, rail, sea and air. So the search makes many labels at each road node. The count of labels grows with the length of the route.

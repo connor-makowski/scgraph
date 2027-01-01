@@ -106,11 +106,15 @@ def _add_path_weights(
 def _remove_loops(
     node_ids: list[int], edge_ids: list[int]
 ) -> tuple[list[int], list[int]]:
-    """Return the path without the part between two visits of one node. Example: the
-    nodes 0, 1, 2, 1, 3 become 0, 1, 3."""
+    """Return the path without its loops. A "loop" is the part of a path between two
+    visits of one node: a detour that brings nothing.
+
+    Example: the path through the nodes 0, 1, 2, 1, 3 visits node 1 twice. The result
+    has the nodes 0, 1, 3, and the ids of the edges 0-1 and 1-3."""
     index_of_last_visit = {
         node_id: index for index, node_id in enumerate(node_ids)
     }
+    # An index in `node_ids`. At each node, go on from the last visit of this node
     index = index_of_last_visit[node_ids[0]]
     kept_node_ids, kept_edge_ids = [node_ids[index]], []
     while index + 1 < len(node_ids):
@@ -1516,7 +1520,7 @@ class GeoGraphRouting:
               A loaded network is already reduced, because its loader reduces it.
               A network loaded without the node mode `road` makes fewer labels
             - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto routes, with fewer labels.
-              With a `dominance_tolerance` above 0, the reduced geograph and the network can return different routes. Both results keep the promise of `dominance_tolerance`.
+              With a `dominance_tolerance` above 0, the reduced geograph and the network can return different routes. In both results, each Pareto route has a returned route within the tolerance.
               Of several routes with the same weights, it may return another one.
               The reduced geograph adds the weights of the edges of a route in another order than the network.
               So a weight can differ in its last digits, by the rounding of a sum.
@@ -1545,15 +1549,16 @@ class GeoGraphRouting:
 
         - `max_routes`
             - Type: int | None
-            - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them. With a `dominance_tolerance` above 0, it can hold fewer routes, within the tolerance of these ones
+            - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them. With a `dominance_tolerance` above 0, one returned route can take the place of several of these routes, so the result can hold fewer routes
             - Note: These routes are often small variants of the fastest route. For a few routes from one end of the front to the other, give a larger `dominance_tolerance` and no `max_routes`
             - Default: None (every Pareto route)
         - `dominance_tolerance`
             - Type: float
-            - What: Each Pareto route has a returned route whose weight, in every metric of `metrics`, is at most `1 + dominance_tolerance` times its own. With a larger value, the search makes fewer labels, so it ends on longer trips, and it returns fewer routes
+            - What: The error that you accept, to get fewer routes and a search that ends on longer trips. The result leaves out a Pareto route only when it holds another route that is nearly as good. In every metric of `metrics`, the weight of this other route is at most `1 + dominance_tolerance` times the weight of the Pareto route
             - Default: 0 (every Pareto route)
-            - Note: With a value above 0, a returned route is not always a Pareto route. Another returned route can be much better in one metric, and at most `1 + dominance_tolerance` times its weight in the others
             - Note: EG: With 0.01, the first route can have up to 1 % more hours than the fastest route
+            - Note: With a value above 0, a returned route is not always a Pareto route.
+              EG: With 0.01, a network has a route of 100 hours and 150 euros. The result can hold a route of 100.5 hours and 149 euros in its place. It can also hold a route of 100.4 hours and 200 euros, which the route of 100 hours and 150 euros dominates
             - Note: The value is a fraction, not a percentage: 0.05 is 5 %. A value of 1 or more gives a warning, because 1 is 100 %
         - `max_search_labels`
             - Type: int | None
@@ -1845,25 +1850,29 @@ class GeoGraphRouting:
             if dominance_tolerance == 0:
                 return found_paths, first_key_at_stop
         else:
-            kept_paths, first_key_at_stop = find_pareto_paths_on_reduction(
-                kept_node_graph,
-                reduction,
-                weights,
-                inverse_weights,
-                self._read_edge_arrays()[:2],
-                metric_weights,
-                origin_node_ids,
-                destination_node_ids,
-                max_paths=max_paths,
-                dominance_tolerance=dominance_tolerance,
-                max_search_labels=max_search_labels,
+            node_ids_of_paths, first_key_at_stop = (
+                find_pareto_paths_on_reduction(
+                    kept_node_graph,
+                    reduction,
+                    weights,
+                    inverse_weights,
+                    self._read_edge_arrays()[:2],
+                    metric_weights,
+                    origin_node_ids,
+                    destination_node_ids,
+                    max_paths=max_paths,
+                    dominance_tolerance=dominance_tolerance,
+                    max_search_labels=max_search_labels,
+                )
             )
             found_paths = [
-                (path, self._find_edge_ids_of_path(path)) for path in kept_paths
+                (node_ids, self._find_edge_ids_of_path(node_ids))
+                for node_ids in node_ids_of_paths
             ]
         if dominance_tolerance > 0:
-            # The path of a merged label can come back to a node. Without this part, no
-            # weight of the path is larger
+            # With a tolerance, the search takes two close places for one. So a path
+            # can make a small detour, from a place to the other one and back. The path
+            # without the detour is never worse, because no edge has a negative weight
             found_paths = [_remove_loops(*path) for path in found_paths]
         # The weights of each path along the edges of the network, as the
         # search on the network adds them. The weights of the reduction add the
