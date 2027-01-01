@@ -1285,19 +1285,23 @@ def test_a_part_keeps_the_edges_that_have_the_class_and_the_travel_profile(
 
 
 def _list_random_boxes(count):
-    """Bounding boxes `(south, west, north, east)` of all sizes. A box can cross
-    longitude 180."""
-    rng = random.Random(0)
+    """Return bounding boxes `(south, west, north, east)` at random places, 0.1 to
+    316 degrees wide. Some boxes cross longitude 180: their west is larger than their
+    east."""
+    random_numbers = random.Random(0)
     boxes = []
     for _ in range(count):
-        south, west = rng.uniform(-90, 90), rng.uniform(-180, 180)
-        side = 10 ** rng.uniform(-1, 2.5)
+        south, west = random_numbers.uniform(-90, 90), random_numbers.uniform(
+            -180, 180
+        )
+        side = 10 ** random_numbers.uniform(-1, 2.5)
         north, east = min(90.0, south + side / 2), west + min(359, side)
         boxes.append((south, west, north, east - 360 * (east > 180)))
     return boxes
 
 
-SEA_NODE = 2999
+# The id of the only sea node of `_build_random_points`. The nodes 0 to 2998 are road nodes
+SEA_NODE_ID = 2999
 BOXES = [
     (-90, -180, 90, 180),
     (-20, 177, -16, -178),  # Fiji, across longitude 180
@@ -1307,14 +1311,15 @@ BOXES = [
 ]
 
 
-def _list_ids_of_roads_inside(points, bbox):
-    """The ids of the road nodes of `_build_random_points` that a bbox holds. The test
-    of each point does not use scgraph."""
+def _list_ids_of_road_nodes_inside(points, bbox):
+    """Return the ids of the road nodes of `_build_random_points` that are inside a bbox.
+    This is the expected result: it compares every node with the box, without scgraph.
+    """
     south, west, north, east = bbox
     return [
         node_id
         for node_id, (latitude, longitude) in enumerate(points)
-        if node_id != SEA_NODE
+        if node_id != SEA_NODE_ID
         and south <= latitude <= north
         and (
             west <= longitude <= east
@@ -1324,16 +1329,18 @@ def _list_ids_of_roads_inside(points, bbox):
 
 
 def _build_random_points():
-    """A geograph of 2,999 road nodes and one sea node, without edges, in the order of
-    the call."""
-    rng = random.Random(1)
+    """Build a geograph of 2,999 road nodes and one sea node, at random places of the
+    world and without edges. The nodes are not sorted along the Hilbert curve.
+    """
+    random_numbers = random.Random(1)
     points = [
-        (rng.uniform(-90, 90), rng.uniform(-180, 180)) for _ in range(3000)
+        (random_numbers.uniform(-90, 90), random_numbers.uniform(-180, 180))
+        for _ in range(3000)
     ]
     return GeoGraph(
         graph=[{} for _ in points],
         nodes=points,
-        node_mode_ids=[0] * SEA_NODE + [1],
+        node_mode_ids=[0] * SEA_NODE_ID + [1],
         node_mode_table=[{"name": "road"}, {"name": "sea"}],
     )
 
@@ -1350,7 +1357,8 @@ def _add_node_to_random_points(tmp_path):
     return network
 
 
-# Fiji, across longitude 180, and Europe. The next test takes the other boxes.
+# Two boxes are enough here: Fiji, across longitude 180, and Europe. `select` finds the nodes
+# with the same function as `get_nodes`, and the next test checks this function on every box.
 @pytest.mark.parametrize("bbox", [BOXES[1], (36, -10, 60, 30)])
 def test_a_part_of_a_bbox_holds_the_same_nodes_as_a_test_of_every_node(bbox):
     network = _build_random_points()
@@ -1362,13 +1370,16 @@ def test_a_part_of_a_bbox_holds_the_same_nodes_as_a_test_of_every_node(bbox):
     )
 
     points = list(network.nodes)
-    ids = _list_ids_of_roads_inside(points, bbox)
+    ids = _list_ids_of_road_nodes_inside(points, bbox)
     # The bbox does not cut the node mode `sea`
-    assert set(part.nodes) == {points[i] for i in [*ids, SEA_NODE]}
+    assert set(part.nodes) == {
+        points[node_id] for node_id in [*ids, SEA_NODE_ID]
+    }
 
 
-# A network of a file has its nodes in the order of the Hilbert curve. A network built
-# from lists, or with a node added, does not have this order.
+# The nodes of a network file are sorted along the Hilbert curve, so `get_nodes` can read only
+# the nodes near the box. A network built from lists, or with a node added, is not sorted.
+# `get_nodes` then compares every node with the box. The result must be right in each case.
 @pytest.mark.parametrize(
     "build_network",
     [
@@ -1383,7 +1394,7 @@ def test_get_nodes_gives_the_nodes_of_a_bbox_in_the_order_of_their_ids(
 ):
     network = build_network(tmp_path)
     points = list(network.nodes)
-    # The border of the last box goes through two nodes
+    # The last box has the nodes 0 and 1 in two opposite corners, so they are on its sides
     boxes = [*BOXES, (*map(min, *points[:2]), *map(max, *points[:2]))]
 
     ids_by_box = [
@@ -1392,7 +1403,7 @@ def test_get_nodes_gives_the_nodes_of_a_bbox_in_the_order_of_their_ids(
     ]
 
     assert ids_by_box == [
-        _list_ids_of_roads_inside(points, bbox) for bbox in boxes
+        _list_ids_of_road_nodes_inside(points, bbox) for bbox in boxes
     ]
 
 
@@ -1410,7 +1421,8 @@ def test_a_bbox_takes_the_precision_of_the_points_of_a_file(
     list_nodes, tmp_path
 ):
     network = _load_random_points(tmp_path)
-    # The file stores this latitude as that of the first node
+    # A file stores a latitude with a precision of 1e-7 degree. This latitude is 4e-8 degree
+    # north of node 0, less than half of it. So both have the same latitude in the file
     latitude = network.nodes[0][0] + 4e-8
 
     nodes = list_nodes(network, (latitude, -math.inf, latitude, math.inf))

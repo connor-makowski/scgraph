@@ -76,11 +76,14 @@ def decode_coordinate(units: int) -> float:
 
 
 def round_to_stored_degrees(degrees: float) -> float:
-    """Return the degrees that a network file with int32 points gives back for one
-    coordinate. An infinite value stays infinite.
+    """Round a latitude or a longitude as a network file with int32 points does: to
+    1e-7 degree. An infinite value stays infinite.
 
-    A comparison of a value of the caller with such points rounds this value first.
-    Example: a file stores 48.12345678 as 48.1234568, which is north of it.
+    A user asks for the nodes inside a box, and a node is exactly on the north side of
+    this box. Without this function, the search could miss the node. Example: the north
+    side and the node both have the latitude 48.12345678. The file stores the node at
+    48.1234568, which is a little north of the side. So the code rounds the side too,
+    before it compares: 48.1234568 <= 48.1234568, and the node is inside.
     """
     return round(degrees * UNITS_PER_DEGREE, 0) / UNITS_PER_DEGREE
 

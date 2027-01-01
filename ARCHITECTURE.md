@@ -758,7 +758,7 @@ The row of a metric by travel profile has a `definition` in place of `off_graph_
     "off_graph_weight_per_km": {"car": 0.0333, "bike": 0.0667}}}
 ```
 
-**The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve. `GeoGraph.select` and `GeoGraph.get_nodes` use this order to find the nodes of a bounding box. `read` checks the `node_order` of the header. It does not compare the points with this order. If the points have another order, the result can lack some nodes.
+**The node order.** The nodes are sorted by node mode, in the order of the rows of `metadata.node_modes`: this sort is a rule of the format. The nodes of the first row have the ids `0` to `node_count - 1`, and the next rows follow. `"hilbert"` orders the nodes of one node mode along a 2D Hilbert curve. `GeoGraph.select` and `GeoGraph.get_nodes` need this order: they read only the nodes near a bounding box, and not every node of the network (`scgraph.geometry.hilbert`). `read` checks the `node_order` that the header announces. It does not check that the points follow this order, because this check takes time on a large network. So a tool that writes its own file must sort the nodes. If it does not, a selection by bounding box can miss some nodes.
 
 **One node mode.** The file has no `node_modes` only if its one node mode is the row with `name: None` and no other key.
 
