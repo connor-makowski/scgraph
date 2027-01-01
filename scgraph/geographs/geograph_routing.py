@@ -1567,7 +1567,7 @@ class GeoGraphRouting:
               Any other call ends there, with the routes found
             - Default: 30,000,000. None sets no limit: one search then finds the whole front
             - Note: This argument does not limit the time. A trip between continents can take minutes with a `dominance_tolerance` of 0.01, and much more time with a much smaller value
-            - Note: A call that ends before the front is complete returns the routes found, and warns. The warning gives a weight in the first metric of `metrics`. Below this weight, the front is complete. Above it, routes can be missing. When the call found no route, it raises a MemoryError.
+            - Note: A call that ends before the front is complete returns the routes found, and warns. The warning gives a weight in the first metric of `metrics`. Below this weight, the front is complete. Above it, routes can be missing. When the call stops before it finds a route, it raises a MemoryError.
               A call that goes on can also end in this way, when a search reaches the limit in a part that is too small to divide
             - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
             - Note: With three metrics or more, the time of a search grows with the square of the count of labels. Give a `dominance_tolerance`, such as 0.01, or a limit of about one million labels
@@ -1611,7 +1611,7 @@ class GeoGraphRouting:
         - `TypeError`: `metrics` or `travel_profiles` is a string: give a list of names
         - `ValueError`: An argument is wrong. The message names it
         - `PathNotFoundError`: No route joins the two points with edges that are open in every metric of `metrics`
-        - `MemoryError`: The search made more than `max_search_labels` labels before it found a route
+        - `MemoryError`: The search made more than `max_search_labels` labels before it found a route. With two metrics, a `dominance_tolerance` above 0 and no `max_routes`, the call goes on after this limit and does not raise this error
         """
         max_routes, max_search_labels = self._check_pareto_arguments(
             metrics, max_routes, dominance_tolerance, max_search_labels
