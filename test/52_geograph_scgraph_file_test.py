@@ -883,8 +883,12 @@ def test_save_as_scgraph_refuses_a_length_below_zero(tmp_path):
             id="fewer flags of a reversed shape than edges",
         ),
         pytest.param(
-            {"edge_speed_limits_in_hundredths_of_kmh": array("H", [5000])},
-            "one value of edge_speed_limits_in_hundredths_of_kmh for each edge",
+            {
+                "edge_speed_limits_in_hundredths_of_km_per_hour": array(
+                    "H", [5000]
+                )
+            },
+            "one value of edge_speed_limits_in_hundredths_of_km_per_hour for each edge",
             id="fewer speed limits than edges",
         ),
         pytest.param(

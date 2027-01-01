@@ -19,7 +19,7 @@ WHAT IT HOLDS
   arrays above, with `edge_class_ids`: the class id of each of them. A network with
   travel profiles also gives `edge_travel_profile_access`: the travel profiles that
   may take each of them (`scgraph.network_model.travel_profile_access`). A network
-  with speed limits also gives `edge_speed_limits_in_hundredths_of_kmh`: the speed
+  with speed limits also gives `edge_speed_limits_in_hundredths_of_km_per_hour`: the speed
   limit of each of them. 5000 is 50 km/h, and 0 is an edge with no known speed limit.
   Only the removal of a node changes these arrays: it removes the edges of the node.
 - The "added edges": a dict `{(origin id, destination id): class id}` of the
@@ -199,7 +199,7 @@ class EdgeClasses:
         edge_destination_node_ids: array | memoryview | None = None,
         edge_class_ids: array | memoryview | None = None,
         edge_travel_profile_access: array | memoryview | None = None,
-        edge_speed_limits_in_hundredths_of_kmh: (
+        edge_speed_limits_in_hundredths_of_km_per_hour: (
             array | memoryview | None
         ) = None,
     ) -> None:
@@ -215,7 +215,7 @@ class EdgeClasses:
                 edge without a class, or None.
             edge_travel_profile_access: The travel profile access of each loaded
                 edge (uint8), or None.
-            edge_speed_limits_in_hundredths_of_kmh: The speed limit of each loaded
+            edge_speed_limits_in_hundredths_of_km_per_hour: The speed limit of each loaded
                 edge (uint16), such as 5000 for 50 km/h, 0 for an edge with no known
                 speed limit. None for a network without speed limits. The arrays are
                 kept without a copy.
@@ -254,8 +254,8 @@ class EdgeClasses:
                 ),
                 ("edge_travel_profile_access", edge_travel_profile_access),
                 (
-                    "edge_speed_limits_in_hundredths_of_kmh",
-                    edge_speed_limits_in_hundredths_of_kmh,
+                    "edge_speed_limits_in_hundredths_of_km_per_hour",
+                    edge_speed_limits_in_hundredths_of_km_per_hour,
                 ),
             )
             if values is not None
@@ -360,7 +360,7 @@ class EdgeClasses:
     def has_array(self, array_name: str) -> bool:
         """Return True when the loader gave the array `array_name`. For example, a
         geograph has speed limits when it has the array
-        `edge_speed_limits_in_hundredths_of_kmh`."""
+        `edge_speed_limits_in_hundredths_of_km_per_hour`."""
         return array_name in self._values_of_loaded_edges
 
     def find_value(

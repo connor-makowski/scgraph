@@ -52,7 +52,7 @@ void bind_pipelines(nb::module_& m) {
     };
     m.def("build_csr_from_edges", bind_csr, nb::arg("origins"), nb::arg("destinations"), nb::arg("weights"),
           nb::arg("edge_class_ids") = nb::none(), nb::arg("edge_travel_profile_access") = nb::none(),
-          nb::arg("edge_speed_limits_in_hundredths_of_kmh") = nb::none());
+          nb::arg("edge_speed_limits_in_hundredths_of_km_per_hour") = nb::none());
     m.def("flag_nodes_where_values_change", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                                 Uint8Array values) {
         if (values.shape(0) != edge_destination_node_ids.shape(0))
