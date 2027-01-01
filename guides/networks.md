@@ -696,7 +696,11 @@ railways = GeoGraph.load_from_geojson("company_railways.geojson", node_mode="rai
 
 A geograph loaded from a file keeps this metadata (`geograph.metadata`) and the path of the file (`geograph.scgraph_file`). `save_as_scgraph` writes this metadata again, unless you give other `metadata`. A geograph that comes from `select` or from `join` has no `scgraph_file`. It is a new network, not the content of a file. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#7-network-file-format) describes the format.
 
-**A save that fails.** A save of a geograph, of a grid, of a hierarchy or of a route that fails, for example on a full disk, keeps the previous file. scgraph writes a temporary file in the same folder, then moves it onto the previous one. So the folder must allow new files, and the disk must have room for both. scgraph cannot replace a file that is mounted alone in a container: mount its folder. A process that is killed during a save leaves the temporary file, whose name starts with a dot and ends with `.saving`.
+**A save that fails.** Suppose that you save a network again under the same name, and the disk becomes full before the end of the save. You keep the previous file. scgraph first writes a temporary file in the same folder. Only a complete temporary file takes the place of the previous file. The other saves follow the same rule: a grid, a hierarchy (`CHGraph`, `TNRGraph`) and a route. This rule has three consequences:
+
+- The folder must allow new files, and the disk must have room for both files.
+- In a container, such as a Docker container, mount the folder of the file. scgraph cannot replace a file that is mounted alone.
+- A process that is killed during a save leaves the temporary file. Its name starts with a dot and ends with `.saving`. You can delete it.
 
 **Where a file may be saved.** `save_as_scgraph` and `save_as_graphjson` raise a `ValueError` for a file under `networks/` of the cache directory. Save an edited network in another folder.
 
