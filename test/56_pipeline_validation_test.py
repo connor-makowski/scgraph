@@ -658,7 +658,7 @@ def test_a_failed_download_of_a_map_keeps_the_results_of_the_other_cases(
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.delenv("SCGRAPH_OFFLINE", raising=False)
     lane = a_sea_lane((0, 0), end=(0, 1))
-    too_long = a_case("route_lengths", reference=500, network="sea")
+    too_long = a_case("route_lengths", reference=500)
 
     result = validate_network(lane, [too_long, EVERY_SEA_LANE])
 
