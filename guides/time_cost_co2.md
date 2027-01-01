@@ -140,7 +140,7 @@ monaco = GeoGraph.build_geograph(
 )
 
 # The crossings and the lights make a car slower than the limit. This example supposes that
-# its mean speed is 80 % of the limit, and 25 km/h on a road without a known limit.
+# its mean speed is 80 % of the limit, and 25 km/h on a road with no known speed limit.
 # 1 km with a limit of 50 km/h takes 1 / (0.8 * 50) = 0.025 hours, 90 seconds
 def get_car_hours(edge):
     speed_limit = edge["speed_limit_kmh"]
@@ -153,12 +153,12 @@ beach = {"latitude": 43.7475, "longitude": 7.4349}
 route = monaco.get_route(origin=palace, destination=beach, metric="car_hours", output_path=True)
 route["metric_weights"]  # {'length': ..., 'car_hours': ...}
 
-# The km of the route on the roads with a known limit
+# The km of the route on the roads with a known speed limit
 sum(edge["length"] for edge in monaco.get_path_edges(route["path"]) if edge["speed_limit_kmh"])
 ```
 
 - **The limit of an edge.** `speed_limit_kmh` is the speed limit of the road in the direction of the edge, in km/h. A limit of `30 mph` is 48.28.
-- **A road without a known limit.** Many roads have no `maxspeed` in OpenStreetMap, or a value that is not a number, such as `none` or `FR:urban`. `speed_limit_kmh` is then None, and the function gives a speed of your choice. It can choose this speed by class, with `edge["edge_class"]`. A ferry and a railway line always have None.
+- **A road with no known speed limit.** Many roads have no `maxspeed` in OpenStreetMap, or a value that is not a number, such as `none` or `FR:urban`. `speed_limit_kmh` is then None, and the function gives a speed of your choice. It can choose this speed by class, with `edge["edge_class"]`. A ferry and a railway line always have None.
 - **A truck.** The limit of a motorway can be 130 km/h, and a truck does not drive so fast. scgraph does not read the limits of trucks (`maxspeed:hgv`). So give the highest speed of the truck in the function: with 85 km/h, the speed is `min(0.8 * speed_limit, 85)`.
 - **The networks with speed limits.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. The released networks have no speed limits.
 

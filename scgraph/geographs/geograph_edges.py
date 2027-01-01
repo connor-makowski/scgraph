@@ -277,7 +277,7 @@ class GeoGraphEdges:
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
         - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric. A metric by travel profile (see `create_metric`) is included only when `travel_profile` is given
         - A geograph with travel profiles (see `travel_profile_table`) also gives `travel_profiles`, the names of the travel profiles that may take the edge in its direction
-        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_kmh`: the speed limit of the road in the direction of the edge, in km/h. It is the limit for every vehicle: a lower limit for trucks only is not in it. None means that the limit is not known: the source gives no number for this road. A ferry, a railway, a sea lane and a flight also have None, because only a road has a speed limit
+        - A geograph with speed limits (see `load_speed_limits` of `load_from_osm`) also gives `speed_limit_kmh`: the speed limit of the road in the direction of the edge, in km/h. It is the limit for every vehicle: a lower limit for trucks only is not in it. None is a road with no known speed limit: the source gives no number for it. A ferry, a railway, a sea lane and a flight also have None, because only a road has a speed limit
         - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
         node_first_edge_ids, edge_destination_node_ids, _ = (
@@ -423,7 +423,7 @@ class GeoGraphEdges:
             for key, values in elevation_values:
                 edge[key] = values[edge_id] / 10
             if edge_speed_limits is not None:
-                # 0 says that the limit is not known: the user reads None
+                # 0 is an edge with no known speed limit: the user reads None
                 edge["speed_limit_kmh"] = (
                     edge_speed_limits[edge_id] / 100 or None
                 )

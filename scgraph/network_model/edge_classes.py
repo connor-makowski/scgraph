@@ -20,12 +20,12 @@ WHAT IT HOLDS
   travel profiles also gives `edge_travel_profile_access`: the travel profiles that
   may take each of them (`scgraph.network_model.travel_profile_access`). A network
   with speed limits also gives `edge_speed_limits_in_hundredths_of_kmh`: the speed
-  limit of each of them, where 5000 is 50 km/h and 0 is an unknown limit. Only the
-  removal of a node changes these arrays: it removes the edges of the node.
+  limit of each of them. 5000 is 50 km/h, and 0 is an edge with no known speed limit.
+  Only the removal of a node changes these arrays: it removes the edges of the node.
 - The "added edges": a dict `{(origin id, destination id): class id}` of the
   edges that an `add_` method of the geograph added. Every travel profile may take
-  an added edge. The speed limit of an added edge is unknown, because no `add_` method
-  takes one.
+  an added edge. An added edge has no known speed limit, because no `add_` method takes
+  one.
 
 THE IDEA: AN EDGE IS FOUND BY ITS TWO NODES
 
@@ -216,9 +216,9 @@ class EdgeClasses:
             edge_travel_profile_access: The travel profile access of each loaded
                 edge (uint8), or None.
             edge_speed_limits_in_hundredths_of_kmh: The speed limit of each loaded
-                edge (uint16), such as 5000 for 50 km/h, 0 for an edge without a known
-                limit. None for a network without speed limits. The arrays are kept
-                without a copy.
+                edge (uint16), such as 5000 for 50 km/h, 0 for an edge with no known
+                speed limit. None for a network without speed limits. The arrays are
+                kept without a copy.
 
         Raises:
             ValueError: `class_table` has more than 255 rows.
@@ -373,7 +373,7 @@ class EdgeClasses:
         loaded edge. An added edge has the class that its `add_` method gave, and
         every travel profile. An edge without a value has the `value_without_data`
         of the array (`network_file.ArrayFormat`): 255 for no class, 255 for every
-        travel profile, or 0 for an unknown speed limit.
+        travel profile, or 0 for no known speed limit.
         """
         edge = (origin_id, destination_id)
         value_without_data = get_array_format(array_name).value_without_data

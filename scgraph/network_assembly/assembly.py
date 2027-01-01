@@ -207,8 +207,8 @@ def build_csr_from_edges_python(
         edge_travel_profile_access: The travel profile access of each edge (uint8),
             or None for edges without access.
         edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge
-            (uint16), 0 for an edge without a known limit. None when the source was read
-            without the speed limits.
+            (uint16), 0 for an edge with no known speed limit. None when the source was
+            read without the speed limits.
 
     Returns:
         `(external_node_ids, node_first_edge_ids, edge_destination_node_ids, weights, kept, parallel_edges)`.

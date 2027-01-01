@@ -97,7 +97,7 @@ struct EdgeTable {
 // The last three arrays make the "kind" of an edge: two edges are of one kind when they have
 // the same class, the same access and the same speed limit. An array is null when the source
 // does not give it: the other two then make the kind. When the three are null, parallel_edges
-// is empty. edge_speed_limits is in hundredths of km/h, and 0 says that the limit is not known
+// is empty. edge_speed_limits is in hundredths of km/h: 0 is an edge with no known speed limit
 inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* destinations,
                               const double* weights, int64_t edge_count,
                               const uint8_t* edge_class_ids = nullptr,
