@@ -1,5 +1,5 @@
-"""Write and read a zones file: a network cut into zones, so that a load of one area, or a
-route, downloads the zones that it needs only.
+"""Write and read a zones file: a network cut into zones. A load of one area, or a route,
+then downloads only the zones that it needs.
 
 WHAT IT ANSWERS
 
@@ -41,10 +41,15 @@ holds the arrays of the nodes and of the edges. The shapes block holds the three
 of the shapes. The reduced block holds the reduced graph of the zone, which lets a route
 cross the zone without its other blocks (`scgraph.network_model.zone_reduction`). The
 reduced blocks are one after the other, so one request reads all of them. A load without
-shapes reads no shapes block, and a load of an area reads no reduced block. Before the
-compression, a block is the values of its arrays, one array after the other, in
-little-endian order. The values are those of the network file: an edge keeps the id of
-its destination in the whole network.
+shapes reads no shapes block, and a load of an area reads no reduced block.
+
+Before the compression, a block is the values of its arrays, one array after the other, in
+little-endian order. In a graph block and in a shapes block, the values are those of the
+network file: an edge keeps the id of its destination in the whole network.
+`node_first_edge_ids` has one value for each node, and `edge_first_shape_point_ids` one for
+each edge. The network file has one value more, which a block does not hold. In a reduced
+block, `node_first_edge_ids` starts at 0, and the lengths are rounded down to float32
+(`scgraph.network_model.zone_reduction`).
 
 The keys of the index:
 
@@ -69,12 +74,13 @@ HOW THE ZONES OF AN AREA ARE FOUND
 hold a node of the bbox only if the positions from its first node to its last node meet
 one of these ranges. Example: the bbox needs the positions 500 to 700. The zones
 of the roads go from 0 to 450, from 460 to 620, and from 625 to 9000. The second and the
-third zone can hold a node of the bbox. The search of `select_part` uses the same ranges.
+third zone can hold a node of the bbox. `select_part` uses the same function, with larger squares.
 
 WHY A READER CAN TRUST A BLOCK
 
-scgraph records the digest of the index of each released network. The index holds the
-digest of each block, which the reader checks before it decompresses the block. The
+For the pinned network release, scgraph records the digest of the index of each network. For
+another release, the digest at the start of the file only finds a damaged download. The index
+holds the digest of each block, which the reader checks before it decompresses the block. The
 counts of the row also give the size of the decompressed block, so the
 decompression stops at this size.
 """

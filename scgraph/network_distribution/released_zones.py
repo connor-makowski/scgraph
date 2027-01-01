@@ -210,7 +210,9 @@ def _download_pieces(url, start, sizes) -> Iterator[bytes]:
         timeout=60,
     ) as response:
         status_code = response.status_code
-        if status_code in (200, 404):  # 200 is the whole file, not a range
+        if status_code == 404:
+            raise FileNotFoundError(f"The server has no file {url}")
+        if status_code == 200:  # the whole file, not a range
             raise FileNotFoundError(f"The server has no byte ranges of {url}")
         if status_code != 206:
             raise ConnectionError(
@@ -253,6 +255,6 @@ def _keep_in_cache(file, content):
             download.write_bytes(content)
     except PermissionError:
         # Windows does not replace a file that another process reads. That process
-        # has the same block
-        if not file.is_file():
+        # has the same block. A damaged block in a folder without the right to write stays
+        if not file.is_file() or file.read_bytes() != content:
             raise
