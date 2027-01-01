@@ -914,6 +914,7 @@ def _speed_limits(network):
         ({"maxspeed": "FR:urban"}, None, None),
         # A network file holds limits up to 655.35 km/h
         ({"maxspeed": "700"}, None, None),
+        ({"maxspeed": "9" * 400}, None, None),
     ],
 )
 def test_an_edge_has_the_speed_limit_of_its_road_in_its_direction(
@@ -954,6 +955,22 @@ def test_the_two_halves_of_a_split_road_have_the_limit_of_its_direction(
     trunk_road = {(71, -1): 90, (-1, 70): 90}
     primary_road = {(70, 71): 30, (71, 70): 30}
     assert _speed_limits(network) == trunk_road | primary_road
+
+
+# Two primary roads join the nodes 70 and 71. The road through node 72 is longer and has
+# the higher limit, so a car can be faster on it.
+def test_the_longer_of_two_roads_of_one_class_stays_when_its_limit_differs(
+    tmp_path,
+):
+    network = _load_with_speed_limits(
+        tmp_path,
+        [
+            (12, [70, 72, 71], {"highway": "primary", "maxspeed": "110"}),
+            (13, [70, 71], {"highway": "primary", "maxspeed": "30"}),
+        ],
+    )
+
+    assert set(_speed_limits(network).values()) == {30, 110}
 
 
 @pytest.fixture
@@ -1160,6 +1177,35 @@ def test_an_edge_mode_without_a_speed_is_refused(roads):
         roads.create_hours_metric(
             "hours", speed_kmh={None: 30}, off_graph_speed_kmh=40
         )
+
+
+def test_an_error_found_at_the_query_names_the_argument_of_the_speeds(roads):
+    roads.create_hours_metric(
+        "hours", speed_kmh={None: 30}, off_graph_speed_kmh=40, lazy=True
+    )
+
+    with pytest.raises(ValueError, match="^speed_kmh gives no speed for"):
+        roads.get_route(_NODES[1], _NODES[3], metric="hours")
+
+
+# An infinite length closes an edge. The road 1-2 has a speed limit, and 2-3 has none
+@pytest.mark.parametrize("closed_edge", [(1, 2), (2, 3)])
+def test_a_closed_road_stays_closed_in_the_hours_at_the_speed_limits(
+    roads, closed_edge
+):
+    osm_id = list(roads.external_node_ids)
+    origin_id, destination_id = map(osm_id.index, closed_edge)
+    roads.add_edge(origin_id, destination_id, math.inf, edge_class="primary")
+
+    roads.create_hours_metric("hours", speed_kmh=40, share_of_speed_limit=0.8)
+
+    hours = {
+        edge["metric_weights"]["hours"]
+        for edge in roads.get_edges()
+        if edge["origin_id"] == origin_id
+        and edge["destination_id"] == destination_id
+    }
+    assert hours == {math.inf}
 
 
 def test_a_share_of_the_speed_limit_needs_a_network_with_speed_limits():
