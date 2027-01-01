@@ -843,7 +843,7 @@ def contract_chains_of_graph(
     it, then gives each contracted edge its other values: the shape, the class, the
     elevations, and the weight in each other metric. These are the stages 3 and 4 of the
     module docstring, with examples. A build calls the function
-    (`assemble_network`). `derive_network_file` calls it too, for the crossings that
+    (`assemble_network`). `derive_network_file` calls it too, for the junctions that
     lost their streets. The function logs its counts at DEBUG.
 
     Example: the road A-B-C has the edges A-B, of 1 km and 0.25 h, and B-C, of 2 km and
