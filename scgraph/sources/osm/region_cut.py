@@ -19,16 +19,17 @@ THE RULE OF THE CUT
    two polygons may overlap. A node that no polygon contains, such as a node of a ferry in the
    middle of the sea, is in the region of the node before it on the way. The nodes at the start
    of a way take the region of the first node that a polygon contains.
-2. Where two consecutive nodes of a way are in two regions, the way is cut at a point of the
-   great circle between them. So the two parts have the length of the whole. The cut adds a
-   "border node" there. The parts of the way on both sides end at this node.
+2. Where two consecutive nodes of a way are in two regions, the way is cut in the middle of the
+   great circle between them, not on the border itself. So the two parts have the length of the whole. The cut adds a
+   "border node" there. The parts of the way on both sides end at this node. It is not the
+   "boundary node" of a chain (`scgraph.search.graph_reducer`).
 3. The id of a border node is made of the id of its way and of the place of the cut on the
    way (`FIRST_BORDER_NODE_ID`). So the two regions give it the same id, and the merge finds
    it in both files.
 
 Example: the way 7 has the nodes 1, 2 and 3. The nodes 1 and 2 are in the region A, and the
 node 3 is in the region B. The border node has the id 2**50 + 7 * 4096 + 2, because the node 3
-is at the place 2 of the way. The region A has the nodes 1 and 2 and the border node. The
+has the index 2 in the list of the nodes of the way, counted from 0. The region A has the nodes 1 and 2 and the border node. The
 region B has the border node and the node 3.
 
 WHY THE RESULT IS RIGHT
@@ -38,7 +39,7 @@ regions find the same cuts. A border node is on one line of one way, so it is ne
 junction. A junction in a polygon is in one region, whose extract holds all its ways. So this
 region alone applies its turn restrictions.
 
-There are three exceptions:
+There are four exceptions:
 - A junction that no polygon contains. Two of its ways can give it two regions, and the merged
   network does not join these two ways there. The polygons of neighbouring regions leave few
   such places between them.
@@ -47,6 +48,9 @@ There are three exceptions:
 - An extract without some nodes of its ways. The reader splits a way at a missing node, and the
   two parts can then give one id to two cuts. An extract made with the strategy
   `complete_ways` of osmium holds every node.
+- Two extracts of different days. When a way gets one more node between the two days, its border
+  node can have two ids, one in each region. The merged network then does not join the road at
+  the border. Use extracts of the same day, or cut them from one file.
 """
 
 import math
