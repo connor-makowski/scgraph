@@ -322,6 +322,8 @@ def test_no_route_with_dominance_tolerance_comes_back_to_a_node():
     assert [route["path"] for route in routes] == [[0, 1, 3, 5], [0, 1, 4, 5]]
 
 
+# A search that stops at the limit of labels gives a warning
+@pytest.mark.filterwarnings("error")
 def test_a_search_with_dominance_tolerance_ends_with_fewer_labels():
     # Each stage has two branches that differ by 1.8 %: one is faster, and the other
     # one is cheaper. The search makes 54 labels, so it ends before the limit of 100
