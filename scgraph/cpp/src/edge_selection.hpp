@@ -134,13 +134,22 @@ EdgeSelection select_edges(std::span<const int32_t> node_first_edge_ids,
                            std::span<const int32_t> edge_first_shape_point_ids,
                            std::span<const uint8_t> edge_has_reversed_shape);
 
-// flag_edges_between_flagged_nodes returns one byte for each edge of a network: 1 when the
-// origin and the destination of the edge are flagged and have the same label, 0 otherwise.
-// `is_node_flagged` holds one byte for each node. `labels` is empty, or holds the label of each
-// node. The function visits the edges of each flagged node once.
-//   Example: in the network of select_edges above, with the road nodes 0 and 1 flagged, the
-//   edges 0 -> 1 and 1 -> 0 get 1, and the five other edges get 0. With labels = [0, 5, 1, 2, 3],
-//   these two edges also get 0.
+// flag_edges_between_flagged_nodes finds the edges that stay inside a set of nodes. A selection
+// asks for example: which edges are between two road nodes? The caller "flags" each node of the
+// set: it gives the byte 1 to this node, and the byte 0 to each other node.
+//
+// The function returns one byte for each edge of the network. An edge gets 1 when its origin and
+// its destination are both flagged. Any other edge gets 0.
+//   Example: in the network of select_edges above, the road nodes 0 and 1 are flagged, so
+//   is_node_flagged = [1, 1, 0, 0, 0]. The edges 0 -> 1 and 1 -> 0 get 1. The edge 1 -> 2 gets 0,
+//   because the port 2 is not flagged. The four edges between the port and the sea also get 0.
+//
+// `labels` is empty, or holds the label of each node, as in select_edges: the number of its
+// strongly connected component. With labels, the two ends of the edge must also be in one
+// component.
+//   Example: with labels = [0, 5, 1, 2, 3], the nodes 0 and 1 are in two components. So the edges
+//   0 -> 1 and 1 -> 0 get 0 too.
+//
 // A damaged file throws std::invalid_argument for a wrong first edge id, and std::out_of_range
 // for an edge to a missing node.
 std::vector<uint8_t> flag_edges_between_flagged_nodes(std::span<const int32_t> node_first_edge_ids,

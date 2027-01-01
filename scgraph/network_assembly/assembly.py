@@ -129,8 +129,9 @@ THE C++ VERSION
 `build_csr_from_edges`, `find_strongly_connected_components`, `keep_junctions_whole`,
 `flag_nodes_where_values_change` and `contract_chains` have a C++ version
 (`cpp/src/network_assembly.hpp`), which a network of the planet needs.
-`flag_edges_between_flagged_nodes` has one in `cpp/src/edge_selection.hpp`. This module uses
-them when the extension is built, and they take `array` or `memoryview` buffers. The
+`flag_edges_between_flagged_nodes`, which finds the edges inside a set of nodes, has one in
+`cpp/src/edge_selection.hpp`. This module uses these C++ versions when the extension is
+built, and they take `array` or `memoryview` buffers. The
 pure-Python versions give the same results. The namespace `python` of this module gives
 them, for example `assembly.python.contract_chains`. The C++ version returns
 memoryviews, and the Python version returns `array`s.
@@ -183,8 +184,10 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# The translation of a flag: 0 stays 0, and 1 becomes a byte with its eight bits at 1
-_ALL_BITS_OF_FLAG = bytes([0, 255]) + bytes(254)
+# A table for `bytes.translate`. It changes the flag of an edge into a mask for the access of
+# this edge: the flag 1 becomes 255, which keeps the eight bits in an `&`, and the flag 0
+# stays 0, which removes them
+_BIT_MASK_OF_FLAG = bytes([0, 255]) + bytes(254)
 
 
 def build_csr_from_edges_python(
@@ -1181,10 +1184,13 @@ def keep_components_of_each_travel_profile(
         with the access of each edge (uint8), and one byte for each node and for
         each edge, 1 for a kept one. A dropped edge has the access 0.
     """
-    # With the C++ extension, each step below is a pass in C, without a loop over the
-    # nodes or the edges in Python.
+    # A network of the planet has millions of edges, and a Python loop over them is slow. So
+    # the code below reads a whole array of bytes as one large integer. One `|` or one `&`
+    # between two of these integers then does the work for every byte. Example with two
+    # nodes: the flags [1, 0] and [1, 1] are the integers 0x0100 and 0x0101. Their `|` is
+    # 0x0101, which is the flags [1, 1].
     access = bytes(edge_travel_profile_access)
-    # As one large integer, an array of bytes takes one `|` or one `&`
+    # The flags of the nodes, as such an integer: no node is in a kept component yet
     is_node_in_kept_component = 0
     access_of_every_row = (1 << travel_profile_count) - 1
     for travel_profile_id in range(travel_profile_count):
@@ -1216,14 +1222,17 @@ def keep_components_of_each_travel_profile(
                 for value in range(256)
             )
         )
-        # `access_without_bit` holds the bits of the other travel profiles. An edge
-        # that keeps the bit gets its whole access back. With the bit 1, the access 3
-        # becomes 2 | (3 & 255) = 3 when the edge keeps the bit, else
-        # 2 | (3 & 0) = 2. An edge that the profile may not take has no bit to lose.
+        # `access_without_bit` holds the access of each edge without the bit of this
+        # travel profile. An edge that keeps the bit must get its whole access back.
+        # Example: car has the bit 1 and foot has the bit 2. An edge with the access 3 is
+        # open to both, and its access without the bit of car is 2.
+        # - The edge keeps the bit, so its mask is 255: 2 | (3 & 255) = 3.
+        # - The edge loses the bit, so its mask is 0: 2 | (3 & 0) = 2, foot only.
+        # An edge that is not open to car has no such bit, so nothing changes for it.
         access = (
             int.from_bytes(access_without_bit)
             | int.from_bytes(access)
-            & int.from_bytes(bytes(keeps_bit).translate(_ALL_BITS_OF_FLAG))
+            & int.from_bytes(bytes(keeps_bit).translate(_BIT_MASK_OF_FLAG))
         ).to_bytes(len(access))
     # An edge of the access 0 is open to no travel profile
     is_edge_open = access.translate(bytes([0]) + bytes([1]) * 255)

@@ -2,11 +2,13 @@
 Pure-Python version of the C++ `select_edges` and `flag_edges_between_flagged_nodes`, with
 the same results. `scgraph/cpp/src/edge_selection.hpp` describes them. Read it first.
 
-`select_edges` has the same steps, checks and messages as in C++.
-`flag_edges_between_flagged_nodes` has fewer checks of a damaged file.
+`select_edges` has the same steps, checks and messages as in C++. Its step 1 lists the kept
+nodes with `itertools.compress`, which is faster than a Python loop.
 
-Different: step 1 lists the kept nodes with `compress`, in C, not in a Python loop.
-`flag_edges_between_flagged_nodes` visits the edges with `map`, also in C.
+`flag_edges_between_flagged_nodes` differs from the C++ version in two ways:
+
+- It visits the edges with `map`, because a Python loop over each edge is slower.
+- It makes fewer checks of a damaged file.
 """
 
 from array import array
@@ -183,14 +185,23 @@ def flag_edges_between_flagged_nodes(
     labels: array | memoryview | None = None,
 ) -> bytes:
     """
-    Return one byte for each edge: 1 when its origin and its destination are flagged and
-    have the same label, 0 otherwise.
+    Find the edges that stay inside a set of nodes, such as the edges between two road
+    nodes. The caller gives the byte 1 to each node of the set: this node is "flagged".
+
+    Example: the street 0 - 1 - 2 has the edges 0 -> 1, 1 -> 0, 1 -> 2 and 2 -> 1. With
+    `is_node_flagged = bytes([1, 1, 0])`, the result is `bytes([1, 1, 0, 0])`: the node 2
+    is not flagged, so its two edges get 0.
 
     Args:
         node_first_edge_ids, edge_destination_node_ids: As in `select_edges`.
-        is_node_flagged: One byte for each node: 1 for a flagged node.
-        labels: The number of the strongly connected component of each node (int32).
-            None compares no label.
+        is_node_flagged: One byte for each node: 1 for a flagged node, 0 for another one.
+        labels: The number of the strongly connected component of each node (int32). The
+            two ends of an edge must then also have the same label. With None, the
+            function does not read the components.
+
+    Returns:
+        One byte for each edge: 1 when its origin and its destination are flagged and
+        have the same label, 0 otherwise.
 
     Raises:
         ValueError: If an array does not have one value for each node.
@@ -205,21 +216,30 @@ def flag_edges_between_flagged_nodes(
         raise IndexError("destination id out of range")
 
     if labels is None:
-        # The flagged nodes of a network are in long runs, such as the nodes of one node
-        # mode. The edges that leave a run are one slice.
+        # The flagged nodes often follow each other in a long "run". For example, all the
+        # road nodes of a network have consecutive ids. The edges are stored by origin, so
+        # the edges that leave the nodes of a run are also consecutive: one slice holds
+        # them. Their origin is flagged, so only their destination needs a test.
+        # `first_node_id` is the first node of the run. `end_node_id` is the node after
+        # its last one.
         is_flagged = bytes(is_node_flagged)
         is_edge_flagged = bytearray(len(edge_destination_node_ids))
-        end = 0
-        while (first := is_flagged.find(1, end)) >= 0:
-            end = is_flagged.find(0, first)
-            end = node_count if end < 0 else end
-            edges = slice(node_first_edge_ids[first], node_first_edge_ids[end])
-            is_edge_flagged[edges] = map(
-                is_flagged.__getitem__, edge_destination_node_ids[edges]
+        end_node_id = 0
+        while (first_node_id := is_flagged.find(1, end_node_id)) >= 0:
+            end_node_id = is_flagged.find(0, first_node_id)
+            end_node_id = node_count if end_node_id < 0 else end_node_id
+            edges_of_run = slice(
+                node_first_edge_ids[first_node_id],
+                node_first_edge_ids[end_node_id],
+            )
+            is_edge_flagged[edges_of_run] = map(
+                is_flagged.__getitem__, edge_destination_node_ids[edges_of_run]
             )
         return bytes(is_edge_flagged)
-    # An unflagged origin gets the label -1, and an unflagged destination gets -2. So the
-    # two ends have the same label only when both are flagged.
+    # One comparison for each edge must test both the labels and the flags. So a node that
+    # is not flagged gets a false label: -1 as an origin and -2 as a destination. The real
+    # labels are 0 or more. Then the two ends of an edge have the same label only when both
+    # nodes are flagged and are in one component.
     label_of_each_origin, label_of_each_destination = (
         [
             label if is_flagged else unflagged_label
@@ -227,13 +247,15 @@ def flag_edges_between_flagged_nodes(
         ]
         for unflagged_label in (-1, -2)
     )
-    edge_counts = map(
+    edge_count_of_each_node = map(
         sub, islice(node_first_edge_ids, 1, None), node_first_edge_ids
     )
     return bytes(
         map(
             eq,
-            chain.from_iterable(map(repeat, label_of_each_origin, edge_counts)),
+            chain.from_iterable(
+                map(repeat, label_of_each_origin, edge_count_of_each_node)
+            ),
             map(
                 label_of_each_destination.__getitem__, edge_destination_node_ids
             ),

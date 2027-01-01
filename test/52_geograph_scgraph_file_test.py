@@ -1245,19 +1245,22 @@ def test_a_part_keeps_the_strongly_connected_components_of_each_travel_profile(
 
 
 def _write_street_of_car_and_street_of_foot(path):
-    """Two streets that do not touch, of the class `primary`: only car may take the
-    street of the nodes 0 and 1, and only foot the street of the nodes 2 and 3.
-    """
+    """Write a network of two streets that do not touch, and return its path. Both have
+    the class `primary`. Only a car may take the street between the nodes 0 and 1. Only a
+    person on foot may take the street between the nodes 2 and 3."""
     return write_network_of_points_and_edges(
         path,
         CAR_AND_FOOT,
         [(0.0, 0.01 * i) for i in range(4)],
+        # 0b01 is the bit of car, the first row of CAR_AND_FOOT, and 0b10 the bit of foot
         [(0, 1, 0b01), (1, 0, 0b01), (2, 3, 0b10), (3, 2, 0b10)],
         header={"classes": [{"name": "primary", "edge_mode": "road"}]},
     )
 
 
-def test_a_part_keeps_the_component_of_one_travel_profile_only(tmp_path):
+def test_a_part_keeps_each_street_that_one_travel_profile_only_may_take(
+    tmp_path,
+):
     path = _write_street_of_car_and_street_of_foot(tmp_path / "a.scgraph")
 
     part = GeoGraph.load_from_scgraph(path).select(
@@ -1267,7 +1270,7 @@ def test_a_part_keeps_the_component_of_one_travel_profile_only(tmp_path):
     assert list(part.external_node_ids) == [0, 1, 2, 3]
 
 
-def test_a_part_of_a_class_and_a_travel_profile_keeps_the_edges_of_both(
+def test_a_part_keeps_the_edges_that_have_the_class_and_the_travel_profile(
     tmp_path,
 ):
     path = _write_street_of_car_and_street_of_foot(tmp_path / "a.scgraph")
