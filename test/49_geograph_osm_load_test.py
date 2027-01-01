@@ -899,7 +899,7 @@ def _speed_limit_of_each_edge(network):
     osm_id = list(network.external_node_ids)
     return {
         (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): (
-            edge["speed_limit_kmh"]
+            edge["speed_limit_in_km_per_hour"]
         )
         for edge in network.get_edges()
     }
@@ -1038,7 +1038,9 @@ def test_an_edge_joined_from_a_network_without_speed_limits_has_none(
     with pytest.warns(UserWarning, match="The join adds no connector"):
         joined = GeoGraph.join([road_ferry_road, street])
 
-    speed_limits = [edge["speed_limit_kmh"] for edge in joined.get_edges()]
+    speed_limits = [
+        edge["speed_limit_in_km_per_hour"] for edge in joined.get_edges()
+    ]
     assert sorted(speed_limits, key=str) == [50, 50, 90, 90] + [None] * 4
 
 
