@@ -124,7 +124,7 @@ You create a metric with the hours of a truck. Some roads are closed to trucks. 
 
 ```py
 roads = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "truck"])
-roads.create_metric("truck_hours", weight_per_km=1 / 50, travel_profile="truck", units="h")
+roads.create_hours_metric("truck_hours", travel_profile="truck", speed_in_km_per_hour=50)
 by_truck = roads.get_route(origin=origin, destination=destination, metric="truck_hours")
 ```
 
@@ -132,6 +132,7 @@ by_truck = roads.get_route(origin=origin, destination=destination, metric="truck
 - **A cost of the truck.** A `weighted_sum_of` that names `truck_hours`, such as 30 euros for each hour, is also a metric for the truck. A sum of the hours of a truck and of the hours of a car raises a `ValueError`. So does a call of `get_pareto_routes` with these two metrics.
 - **The route of another vehicle.** The `metric_weights` of a route of a car have no `truck_hours`.
 - **A metric without `travel_profile`**, such as `length`, serves every vehicle. scgraph does not read the vehicle in the name of a metric. When you create `truck_hours` without `travel_profile="truck"`, a query by it still takes the default travel profile, such as `car`.
+- **The other arguments.** [Hours from the Speed Limits](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#hours-from-the-speed-limits) gives the other arguments of `create_hours_metric`. `create_metric` takes `travel_profile` too, for example for the CO2 of a truck.
 
 ### A Metric by Travel Profile
 

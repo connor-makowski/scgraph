@@ -583,6 +583,27 @@ def test_the_hub_weight_is_added_to_an_edge_that_enters_or_leaves_it(network):
     ) == (0.25 + 15.0, 0.25 + 15.0, 4.0)
 
 
+def test_the_hours_of_speeds_are_the_weights_per_km_of_these_speeds(network):
+    # The speeds are the weights per km of MINUTES, converted: 2 minutes for 1 km is
+    # 30 km/h, and 0.25 minute is 240 km/h. So each edge has the same duration in the two
+    # metrics
+    network.create_hours_metric(
+        "hours",
+        speed_in_km_per_hour={"road": 30, "rail": 240, "sea": 30},
+        class_speed_in_km_per_hour={"primary": 40, "motorway": 120},
+        hours_at_hub={"rail_terminal": {"rail": 0.25}},
+        max_vehicle_speed_in_km_per_hour=120,  # the train at 240 km/h keeps its speed
+    )
+    network.create_metric(
+        "minutes", **MINUTES, weight_at_hub={"rail_terminal": {"rail": 15.0}}
+    )
+
+    hours = _get_weight_of_each_edge(network, "hours")
+    minutes = _get_weight_of_each_edge(network, "minutes")
+    assert {edge: 60 * h for edge, h in hours.items()} == pytest.approx(minutes)
+    assert network.metric_table[1]["units"] == "h"
+
+
 # The toll of each class: 7 on the motorway. The dict has the classes of the
 # network only.
 TOLL_OF_EACH_CLASS = {**dict.fromkeys(CLASSES, 0.0), "motorway": 7.0}

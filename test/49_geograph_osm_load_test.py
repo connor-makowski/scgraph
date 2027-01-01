@@ -1069,6 +1069,222 @@ def test_the_removal_of_a_node_keeps_the_speed_limits_of_the_other_edges(
     }
 
 
+# Two ways go from node 1 to node 2: a direct road with a limit of 30 km/h, and a longer way
+# through node 4 with a limit of 110 km/h. The tests also need two edges with no known speed
+# limit: the road from node 2 to node 3, and the ferry from node 3 to node 4.
+ROADS_WITH_AND_WITHOUT_LIMIT = [
+    (1, [1, 2], {"highway": "primary", "maxspeed": "30"}),
+    (2, [1, 4], {"highway": "primary", "maxspeed": "110"}),
+    (3, [4, 2], {"highway": "primary", "maxspeed": "110"}),
+    (4, [2, 3], {"highway": "secondary"}),
+    (5, [3, 4], {"route": "ferry"}),
+]
+
+
+@pytest.fixture
+def roads(tmp_path):
+    return _load_with_speed_limits(tmp_path, ROADS_WITH_AND_WITHOUT_LIMIT)
+
+
+def _speed_of_each_edge(network):
+    """`{(OSM id of the origin, OSM id of the destination): speed in km/h}`. The speed is
+    the length of the edge divided by its weight in the metric `hours`. A closed edge has
+    an infinite weight, so its speed is 0."""
+    osm_id = list(network.external_node_ids)
+    return {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): (
+            edge["length"] / edge["metric_weights"]["hours"]
+        )
+        for edge in network.get_edges()
+    }
+
+
+def test_a_road_has_a_share_of_its_speed_limit_or_the_speed_of_the_roads(roads):
+    roads.create_hours_metric(
+        "hours", speed_in_km_per_hour=40, share_of_speed_limit=0.8
+    )
+
+    speeds = _speed_of_each_edge(roads)
+    assert speeds[1, 2] == pytest.approx(0.8 * 30)
+    assert speeds[1, 4] == pytest.approx(0.8 * 110)
+    assert speeds[2, 3] == pytest.approx(40)  # no known speed limit
+
+
+def test_the_highest_speed_of_a_vehicle_holds_on_every_road_and_not_on_a_ferry(
+    roads,
+):
+    roads.create_hours_metric(
+        "hours",
+        speed_in_km_per_hour=90,
+        share_of_speed_limit=0.8,
+        max_vehicle_speed_in_km_per_hour=70,
+    )
+
+    speeds = _speed_of_each_edge(roads)
+    assert speeds[1, 4] == pytest.approx(70)  # and not 0.8 * 110 = 88
+    assert speeds[2, 3] == pytest.approx(70)  # no known speed limit: and not 90
+    assert speeds[3, 4] == pytest.approx(90)  # the ferry carries the vehicle
+
+
+def test_a_metric_without_a_share_ignores_the_speed_limits(roads):
+    roads.create_hours_metric(
+        "hours", speed_in_km_per_hour=90, max_vehicle_speed_in_km_per_hour=70
+    )
+
+    # This road has a limit of 30 km/h
+    assert _speed_of_each_edge(roads)[1, 2] == pytest.approx(70)
+
+
+def test_the_fastest_route_takes_the_longer_road_with_the_higher_limit(roads):
+    roads.create_hours_metric(
+        "hours", speed_in_km_per_hour=40, share_of_speed_limit=0.8
+    )
+
+    route = roads.get_route(_NODES[1], _NODES[2], metric="hours")
+
+    assert route["length"] == pytest.approx(_km(1, 4) + _km(4, 2))
+
+
+def test_a_road_with_a_speed_limit_stays_closed_when_its_class_is_closed(roads):
+    roads.create_hours_metric(
+        "hours",
+        speed_in_km_per_hour=40,
+        class_speed_in_km_per_hour={"primary": None},
+        share_of_speed_limit=0.8,
+    )
+
+    assert _speed_of_each_edge(roads)[1, 4] == 0
+
+
+# The speed between a point and its node is that of the roads, 90, or the one of the call, 80
+@pytest.mark.parametrize(
+    "off_graph_speed", [{}, {"off_graph_speed_in_km_per_hour": 80}]
+)
+def test_the_highest_speed_of_a_vehicle_holds_between_a_point_and_its_node(
+    roads, off_graph_speed
+):
+    roads.create_hours_metric(
+        "hours",
+        speed_in_km_per_hour=90,
+        max_vehicle_speed_in_km_per_hour=70,
+        **off_graph_speed,
+    )
+
+    hours_per_km = roads.metric_table[1]["off_graph_weight_per_km"]
+    assert hours_per_km == pytest.approx(1 / 70)
+
+
+@pytest.mark.parametrize(
+    "argument, value, name_in_message",
+    [
+        ("speed_in_km_per_hour", 0, "speed_in_km_per_hour"),
+        (
+            "speed_in_km_per_hour",
+            {"road": -50},
+            r"speed_in_km_per_hour\['road'\]",
+        ),
+        (
+            "class_speed_in_km_per_hour",
+            {"primary": 0},
+            r"class_speed_in_km_per_hour\['primary'\]",
+        ),
+        ("off_graph_speed_in_km_per_hour", 0, "off_graph_speed_in_km_per_hour"),
+        (
+            "max_vehicle_speed_in_km_per_hour",
+            0,
+            "max_vehicle_speed_in_km_per_hour",
+        ),
+        ("share_of_speed_limit", 80, "share_of_speed_limit"),
+    ],
+)
+def test_a_speed_or_a_share_that_breaks_its_rule_is_refused(
+    roads, argument, value, name_in_message
+):
+    speeds = {
+        "speed_in_km_per_hour": 50,
+        "off_graph_speed_in_km_per_hour": 20,
+        argument: value,
+    }
+
+    with pytest.raises(ValueError, match=f"^{name_in_message} must be .* 0"):
+        roads.create_hours_metric("hours", **speeds)
+
+
+@pytest.mark.parametrize("speed_in_km_per_hour", [{None: 50}, {"road": None}])
+def test_speeds_without_a_speed_on_the_roads_need_an_off_graph_speed(
+    roads, speed_in_km_per_hour
+):
+    with pytest.raises(
+        ValueError, match="'road': give off_graph_speed_in_km_per_hour"
+    ):
+        roads.create_hours_metric(
+            "hours", speed_in_km_per_hour=speed_in_km_per_hour
+        )
+
+
+def test_a_wrong_edge_mode_in_the_speeds_is_refused_and_keeps_the_metric(roads):
+    roads.create_hours_metric("hours", speed_in_km_per_hour=40)
+
+    with pytest.raises(
+        ValueError, match="^speed_in_km_per_hour has the key 'rod'"
+    ):
+        roads.create_hours_metric(
+            "hours", speed_in_km_per_hour={"road": 50, "rod": 50}
+        )
+
+    assert _speed_of_each_edge(roads)[1, 2] == pytest.approx(40)
+
+
+# `speed_in_km_per_hour` has no speed for the roads. With `lazy=True`, scgraph reads the
+# classes of the edges at the first query, and finds the error only then. The message must
+# still name `speed_in_km_per_hour`, and not `weight_per_km`, the argument of
+# `create_metric`
+def test_an_error_found_at_the_query_names_the_argument_of_the_speeds(roads):
+    roads.create_hours_metric(
+        "hours",
+        speed_in_km_per_hour={None: 30},
+        off_graph_speed_in_km_per_hour=40,
+        lazy=True,
+    )
+
+    with pytest.raises(
+        ValueError, match="^speed_in_km_per_hour gives no speed for"
+    ):
+        roads.get_route(_NODES[1], _NODES[3], metric="hours")
+
+
+# An edge of infinite length is closed. The road 1-2 has a known speed limit, and the road
+# 2-3 has no known speed limit: scgraph computes their hours in two different ways
+@pytest.mark.parametrize("closed_edge", [(1, 2), (2, 3)])
+def test_a_closed_road_stays_closed_in_the_hours_at_the_speed_limits(
+    roads, closed_edge
+):
+    osm_id = list(roads.external_node_ids)
+    origin_id, destination_id = map(osm_id.index, closed_edge)
+    roads.add_edge(origin_id, destination_id, math.inf, edge_class="primary")
+
+    roads.create_hours_metric(
+        "hours", speed_in_km_per_hour=40, share_of_speed_limit=0.8
+    )
+
+    hours = {
+        edge["metric_weights"]["hours"]
+        for edge in roads.get_edges()
+        if edge["origin_id"] == origin_id
+        and edge["destination_id"] == destination_id
+    }
+    assert hours == {math.inf}
+
+
+def test_a_share_of_the_speed_limit_needs_a_network_with_speed_limits():
+    street = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[8, 0], [8, 0.01]])
+
+    with pytest.raises(ValueError, match="needs a network with speed limits"):
+        street.create_hours_metric(
+            "hours", speed_in_km_per_hour=40, share_of_speed_limit=0.8
+        )
+
+
 def test_a_ferry_closed_to_motor_vehicles_carries_a_person_on_foot(tmp_path):
     # A road on each bank, from node 1 to node 2 and from node 3 to node 4, and
     # a ferry for persons on foot between nodes 2 and 3
