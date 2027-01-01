@@ -16,12 +16,15 @@ range starts at a multiple of 16384.
 
 `find_curve_ranges_that_cover` starts with the whole grid. It drops a square outside the
 bbox, and keeps the range of a square inside it. It cuts any other square into 4, down to
-squares of 128 x 128 cells: smaller squares would give more ranges to read, for few nodes
-less. So the ranges hold every point of the bbox, and also some points near its border.
+squares of 128 x 128 cells, and keeps the whole range of such a square. Smaller squares
+would give more ranges, and each range needs two binary searches. So the ranges hold every
+point of the bbox, and also some points near its border.
 
 Example: the bbox `(0, 0, 90, 180)` is the north-east quarter of the grid. The curve visits
 the quarters in the order south-west, north-west, north-east, south-east. So the bbox is
-the range from 2 x 4^15 to 3 x 4^15.
+the range from 2 x 4^15 to 3 x 4^15. The bbox of Paris `(48.6, 1.9, 49.1, 2.8)` touches four
+squares of 128 x 128 cells. They form one square of 256 x 256 cells, so they give one range
+of 65536 positions.
 """
 
 from array import array

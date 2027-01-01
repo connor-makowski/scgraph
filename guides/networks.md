@@ -274,17 +274,20 @@ The part keeps the metrics, the classes, the elevations and the shapes of its ed
 paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 ```
 
-- The download depends on the network release:
+- scgraph cuts a released network into **zones**. A zone holds some thousands of nodes that are near each other, with their edges. The call finds the zones that your area needs. The download depends on the network release:
 
 | Case | What the call downloads |
 |---|---|
-| The cache holds the whole network file | Nothing |
-| The network release has a zones file, such as `europe.zones` | The zones of the area that the cache does not hold. A zone is a range of nodes that are near each other |
+| The cache holds the whole network file, for the same `load_shapes` | Nothing |
+| The network release has a zones file, such as `europe.zones` | The zones of the area that the cache does not hold |
 | The network release has no zones file | The whole network file. The cache keeps it for a later call |
 
 - The network releases up to `networks-2026.12.22` have no zones file.
 - The call reads the area from the file, without a geograph of the whole network. For a small area of a large network, it takes less time and less memory than a load and a `select`. For an area that holds most of the network, the difference is small.
-- The other arguments of `select` apply to the result: `paris_area.select(travel_profiles=["car"])`.
+- The area keeps the nodes inside the box, and the edges between two kept nodes. So a route can be longer than in the whole network, where it may leave the box.
+- The box also cuts the road of a port or of an airport near its border. Add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48.
+- The travel profiles apply to the result: `paris_area.select(travel_profiles=["car"])`. To keep some classes only, load the whole network, and give `bbox` and `classes` in one `select`: the two calls can keep fewer roads near a port or a ferry.
+- For several areas that hold most of a network together, load the network once, then call `select` for each area.
 
 **The hubs of a part of some classes.** A port, an airport or a rail terminal often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport. The connectors, the sea lanes, the flights and the railways have classes too. So start from `network.classes`, and leave out the roads that you do not want, as in the example below. A list of road classes alone cuts the hubs from the roads, and `select` gives a warning when `road_connector` is missing. To keep the roads without the hubs, add `node_modes=["road"]`.
 
@@ -300,7 +303,7 @@ main_europe = europe.select(
 **`select` or a metric.** `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops the edges of another class, also the connectors between a rail terminal and its line. To route a freight train on the main lines only, close the other classes in a metric:
 
 ```py
-rail = GeoGraph.load_geograph("world_rail").select(bbox=(43.0, -2.0, 54.0, 12.0))
+rail = GeoGraph.load_geograph("world_rail", bbox=(43.0, -2.0, 54.0, 12.0))
 rail.create_metric(
     "freight_hours",
     weight_per_km={"rail": 1 / 80},
@@ -317,13 +320,13 @@ route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hour
 
 `select(travel_profiles=[name])` gives the network of one travel profile. [*The Travel Profiles*](#the-travel-profiles) below gives the rules of a network of several travel profiles.
 
-**A part for each start of a program.** A selection can take several seconds on a large network, and a program that starts again repeats it. Save the part once, and load the file at each start:
+**Saving a part for the next start of a program.** A selection can take several seconds on a large network, and a program that starts again repeats it. Save the part once, and load the file at each start:
 
 ```py
 from pathlib import Path
 
 if not Path("france.scgraph").exists():
-    france = GeoGraph.load_geograph("europe").select(bbox=(41.0, -6.0, 52.0, 10.0))
+    france = GeoGraph.load_geograph("europe", bbox=(41.0, -6.0, 52.0, 10.0))
     france.save_as_scgraph("france.scgraph")
 france = GeoGraph.load_from_scgraph("france.scgraph")
 ```

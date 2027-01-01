@@ -27,7 +27,7 @@ scgraph/               # One folder for each domain; the map of imports is in AR
   utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
   geographs/           # GeoGraph and its mixins: geograph.py, geograph_arrays.py (the one constructor), geograph_io.py (loaders and savers), geograph_networks.py, geograph_metrics.py, ...
   search/              # Graph (graph.py, graph_backend.py), graph_reducer.py, reduction_rules.py, contraction_hierarchies.py, transit_node_routing.py, grid.py, pareto_paths.py, bmssp_search.py
-  network_model/       # network_file.py (.scgraph I/O), node_modes.py, edge_classes.py, elevations.py (the rules of the elevations), turn_restrictions.py, array_views.py
+  network_model/       # network_file.py (.scgraph I/O), node_modes.py, edge_classes.py, elevations.py (the rules of the elevations), turn_restrictions.py, array_views.py, network_zones.py (the zones file)
   network_assembly/    # assembly.py (pieces to arrays, node order), network_selection.py (select), paths_to_hubs_and_ferries.py (the hubs and the ferries of a part), network_joining.py (join), zone_joining.py (the zones of an area), edge_selection.py, polylines.py
   sources/             # osm/ (reader, classes, travel profiles, way filter), geojson.py, osmnx.py, elevation_tiles.py
   metrics/, snapping/  # metric.py, metric_weights.py; node_snapping.py, snap_index.py

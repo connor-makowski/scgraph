@@ -94,6 +94,7 @@ def _load_network(
             "offline": offline,
         }
         zones = None
+        source_file = get_released_file_name(name, load_shapes)
         # `content_sha256` is the digest of the whole file, so its check needs this file
         if bbox is not None and content_sha256 is None:
             zones = fetch_zones_of_area(
@@ -102,27 +103,30 @@ def _load_network(
                 node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             )
         if zones is None:
-            released_file = fetch_released_file(
+            source_file = fetch_released_file(
                 **file_of_release, content_sha256=content_sha256
             )
             if bbox is None:
-                return GeoGraph.load_from_scgraph(str(released_file))
+                return GeoGraph.load_from_scgraph(str(source_file))
         # The arrays are views of the file, or the zones of the area. So the call
         # builds no graph of the whole network. The download checked the content
-        arrays, metadata = (
-            network_file.read(released_file, mapped=True)
-            if zones is None
-            else join_zones(*zones)
-        )
-        return GeoGraph._from_network_arrays(
-            *network_selection.select_part(
-                arrays,
-                metadata,
-                bbox=bbox,
-                node_modes_cut_by_bbox=node_modes_cut_by_bbox,
-                parent_file=get_released_file_name(name, load_shapes),
+        try:
+            arrays, metadata = (
+                network_file.read(source_file, mapped=True)
+                if zones is None
+                else join_zones(*zones)
             )
-        )
+            return GeoGraph._from_network_arrays(
+                *network_selection.select_part(
+                    arrays,
+                    metadata,
+                    bbox=bbox,
+                    node_modes_cut_by_bbox=node_modes_cut_by_bbox,
+                    parent_file=source_file,
+                )
+            )
+        except ValueError as error:
+            raise ValueError(f"{source_file}: {error}") from error
     if (network_release, content_sha256, load_shapes) != (None, None, True):
         raise ValueError(
             f"'{name}' is not loaded from a network release: its name is not in "
@@ -208,7 +212,7 @@ class GeoGraphNetworks:
         - Load a built-in GeoGraph by name, using a local cache.
         - A network release is a set of networks that the maintainers of scgraph build from open sources and publish together under one tag. A network of a network release is a released network. The name of a released network, such as `europe`, `world_sea` or `world_multimodal`, loads that network. `list_geographs` gives every name, and `guides/networks.md` describes each network (section *Released Networks*).
         - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256` and `load_shapes` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
-        - With `bbox`, the call returns an area of the network: the same geograph as `load_geograph(name).select(bbox=..., node_modes_cut_by_bbox=...)`. When the network release has a zones file for the network, the call downloads only the zones of the area: ranges of nodes that are near each other. The cache keeps them, and a later call downloads the missing zones only. Otherwise, or with `content_sha256`, the first call downloads the whole network file. A whole file that is already in the cache is always used. For a released network, the call builds no graph of the whole network, so it takes less time and memory than the two calls
+        - With `bbox`, the call returns an area of the network: the same geograph as `load_geograph(name).select(bbox=..., node_modes_cut_by_bbox=...)`. When the network release has a zones file for the network, the call downloads only the zones of the area: ranges of nodes that are near each other. The cache keeps them, and a later call downloads the missing zones only. Otherwise, or with `content_sha256`, the first call downloads the whole network file. A whole file that is already in the cache, for the same `load_shapes`, is always used. For a released network, the call builds no graph of the whole network, so it takes less time and memory than the two calls
         - The geograph records the default reduction of `create_reduction`, which its first query builds. A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to call `remove_reduction()`.
         - The points below apply to the seven networks of scgraph 3.6.0 (`marnet`, `us_freeway`, ...), which are published as `.graphjson` files.
         - On first call for a given name, downloads the .graphjson file from GitHub into the cache directory.
@@ -237,9 +241,10 @@ class GeoGraphNetworks:
         - `bbox`
             - Type: Sequence[float] | None
             - What: The bounding box of the area to load, `(south, west, north, east)` in degrees, as in `select`: a west larger than the east crosses longitude 180
-            - Note: The box also cuts the roads that lead to a port or an airport near its border. Give a box with a margin of 20 km around your area
+            - Note: The area keeps the nodes inside the box, and the edges between two kept nodes. So a route can be longer than in the whole network, where it may leave the box
+            - Note: The box also cuts the roads that lead to a port or an airport near its border. Add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48
             - Note: As `select` does by default, the load drops each strongly connected component of fewer than 10 nodes. To keep them, load the whole network and call `select` with `min_node_count_of_component`
-            - Note: For some classes or some travel profiles of the area, call `select` on the result: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8)).select(travel_profiles=["car"])`. The two calls keep the same nodes and edges as one `select` with all these arguments. `metadata["selection"]` then records the arguments of the last call only
+            - Note: For some classes or some travel profiles of the area, call `select` on the result: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8)).select(travel_profiles=["car"])`. With `travel_profiles`, the two calls keep the same nodes and edges as one `select` with all these arguments. With `classes`, they can keep fewer roads near a port or a ferry: for the same part, load the whole network and call `select` once. `metadata["selection"]` then records the arguments of the last call only
             - Default: None (the whole network)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None
@@ -270,7 +275,8 @@ class GeoGraphNetworks:
 
         - `TypeError` if `load_shapes`, `offline` or `lazy` is not a bool (`offline` may also be None)
         - `TypeError` if `node_modes_cut_by_bbox` is a string (give a list of names)
-        - `ValueError` before any download if the south of the bbox is above its north, or if `node_modes_cut_by_bbox` is given without `bbox`
+        - `ValueError` before any download if the bbox is not four numbers, if its south is above its north, or if its west or its east is outside -180 to 180
+        - `ValueError` before any download if `node_modes_cut_by_bbox` is given without `bbox`
         - `ValueError` after the download if the area holds no node, or if a name of `node_modes_cut_by_bbox` is not a node mode of the network
         - `ValueError` if `name` is not the name of a network that `list_geographs()` lists, also with `lazy=True`
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.

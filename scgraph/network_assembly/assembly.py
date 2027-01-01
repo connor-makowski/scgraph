@@ -128,7 +128,8 @@ THE C++ VERSION
 
 `build_csr_from_edges`, `find_strongly_connected_components`, `keep_junctions_whole`,
 `flag_nodes_where_values_change` and `contract_chains` have a C++ version
-(`cpp/src/network_assembly.hpp`), which a network of the planet needs. This module uses
+(`cpp/src/network_assembly.hpp`), which a network of the planet needs.
+`flag_edges_between_flagged_nodes` has one in `cpp/src/edge_selection.hpp`. This module uses
 them when the extension is built, and they take `array` or `memoryview` buffers. The
 pure-Python versions give the same results. The namespace `python` of this module gives
 them, for example `assembly.python.contract_chains`. The C++ version returns
@@ -1180,8 +1181,8 @@ def keep_components_of_each_travel_profile(
         with the access of each edge (uint8), and one byte for each node and for
         each edge, 1 for a kept one. A dropped edge has the access 0.
     """
-    # Each step below is a pass in C, without a loop over the nodes or the edges in
-    # Python.
+    # With the C++ extension, each step below is a pass in C, without a loop over the
+    # nodes or the edges in Python.
     access = bytes(edge_travel_profile_access)
     # As one large integer, an array of bytes takes one `|` or one `&`
     is_node_in_kept_component = 0
@@ -1215,8 +1216,9 @@ def keep_components_of_each_travel_profile(
                 for value in range(256)
             )
         )
-        # An access holds every bit of its value without the bit. With the bit 1, the
-        # access 3 becomes 2 | (3 & 255) = 3 when the edge keeps the bit, else
+        # `access_without_bit` holds the bits of the other travel profiles. An edge
+        # that keeps the bit gets its whole access back. With the bit 1, the access 3
+        # becomes 2 | (3 & 255) = 3 when the edge keeps the bit, else
         # 2 | (3 & 0) = 2. An edge that the profile may not take has no bit to lose.
         access = (
             int.from_bytes(access_without_bit)

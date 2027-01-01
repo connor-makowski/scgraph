@@ -6,8 +6,8 @@ WHAT IT ANSWERS
 A network can hold more than a use needs. An example is the roads, the railways and
 the sea lanes of a continent, when a study needs the roads of one country.
 `select_part` takes the network arrays and the header of a network. It returns the
-arrays and the header of a part of the network, in the same form. `GeoGraph.select`
-and `derive_network_file` call it. A part keeps:
+arrays and the header of a part of the network, in the same form. `GeoGraph.select`,
+`GeoGraph.load_geograph` and `derive_network_file` call it. A part keeps:
 
 - the nodes of the node modes of `node_modes`. The node mode of a node is the kind
   of place where the node is, such as `road` or `port`;
@@ -41,11 +41,12 @@ edge of the network. Step 4 then takes the part in one pass.
 
 1. Keep the node modes. A node of a kept node mode is flagged.
 2. Cut by the bbox, by the classes and by the travel profiles. A node of a node mode
-   that the bbox cuts stays flagged when it is inside the bbox. The order of the
-   nodes makes this short: `find_curve_ranges_that_cover` gives the ranges of the curve
-   that hold the bbox, and a binary search in the points of a node mode turns each one
-   into a range of nodes. Only the points of these nodes are compared with the bbox
-   (`find_nodes_inside_bbox`, which `GeoGraph.get_nodes` also calls).
+   that the bbox cuts stays flagged when it is inside the bbox. The search
+   does not read every point, because the nodes of a node mode follow the Hilbert curve.
+   `find_curve_ranges_that_cover` gives the ranges of the curve that hold the bbox. A
+   binary search turns each one into a range of node ids. `find_nodes_inside_bbox`
+   compares only the points of these nodes with the bbox. `GeoGraph.get_nodes` calls it
+   too.
    An edge is flagged when its class is one of `classes`, and a travel profile of
    `travel_profiles` may take it. The access of each edge then names the kept travel
    profiles only. When the classes drop roads, `keep_paths_to_hubs_and_ferries` also
@@ -537,9 +538,14 @@ def find_nodes_inside_bbox(
 
 
 def _find_node_ranges(node_points, node_ids, curve_ranges):
-    """The ranges of the nodes of `node_ids` whose points are in one of
+    """The ranges of the nodes of `node_ids` whose points can be in one of
     `curve_ranges`. `node_ids` is the range of the ids of one node mode, whose nodes
     are in the order of the Hilbert curve."""
+    # The two binary searches of a range compute about 30 positions on the curve. This
+    # takes as long as the test of about 500 nodes against the bbox
+    if len(node_ids) < 500 * len(curve_ranges):
+        yield node_ids
+        return
     find_position = partial(get_key_of_node, node_points)
     for first_position, end_position in curve_ranges:
         first = bisect_left(node_ids, first_position, key=find_position)
@@ -665,8 +671,8 @@ def _warn_when_classes_drop_the_road_connectors(
             "`classes` has no 'road_connector', so no road joins the hubs "
             f"({', '.join(hub_node_modes)}). Start from all the classes, and leave "
             "out the roads that you do not want: classes=[name for name in "
-            "network.classes if name not in (...)]. For a part without hubs, add "
-            "node_modes=['road'].",
+            "network.classes if name not in (...)]. For a part without hubs, give "
+            "`node_modes` without them, such as node_modes=['road'].",
             stacklevel=4,
         )
 

@@ -1,5 +1,5 @@
-"""Write and read a zones file: a network cut into zones, so that a load of one area
-downloads the zones of this area only.
+"""Write and read a zones file: a network cut into zones. A load of one area then downloads
+only the zones that it needs.
 
 WHAT IT ANSWERS
 
@@ -37,10 +37,13 @@ HOW THE FILE IS STORED
 
 A "block" is a part of the arrays of one zone, compressed with zlib. The graph block
 holds the arrays of the nodes and of the edges. The shapes block holds the three arrays
-of the shapes. A load without shapes reads the graph blocks only. Before the
-compression, a block is the values of its arrays, one array after the other, in
-little-endian order. The values are those of the network file: an edge keeps the id of
-its destination in the whole network.
+of the shapes. A load without shapes reads the graph blocks only.
+
+Before the compression, a block is the values of its arrays, one array after the other, in
+little-endian order. The values are those of the network file: an edge keeps the id of its
+destination in the whole network. `node_first_edge_ids` has one value for each node, and
+`edge_first_shape_point_ids` one for each edge. The network file has one value more, which a
+block does not hold.
 
 The keys of the index:
 
@@ -65,8 +68,9 @@ third zone can hold a node of the bbox. The search of `select_part` uses the sam
 
 WHY A READER CAN TRUST A BLOCK
 
-scgraph records the digest of the index of each released network. The index holds the
-digest of each block, which the reader checks before it decompresses the block. The
+For the pinned network release, scgraph records the digest of the index of each network. For
+another release, the digest at the start of the file only finds a damaged download. The index
+holds the digest of each block, which the reader checks before it decompresses the block. The
 counts of the row also give the size of the decompressed block, so the
 decompression stops at this size.
 """
