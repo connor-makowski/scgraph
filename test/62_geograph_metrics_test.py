@@ -594,10 +594,10 @@ def test_the_hours_of_speeds_are_the_weights_per_km_of_these_speeds(network):
     # metrics
     network.create_hours_metric(
         "hours",
-        speed_kmh={"road": 30, "rail": 240, "sea": 30},
-        class_speed_kmh={"primary": 40, "motorway": 120},
+        speed_in_km_per_hour={"road": 30, "rail": 240, "sea": 30},
+        class_speed_in_km_per_hour={"primary": 40, "motorway": 120},
         hours_at_hub={"rail_terminal": {"rail": 0.25}},
-        max_vehicle_speed_kmh=120,  # the train at 240 km/h keeps its speed
+        max_vehicle_speed_in_km_per_hour=120,  # the train at 240 km/h keeps its speed
     )
     network.create_metric(
         "minutes", **MINUTES, weight_at_hub={"rail_terminal": {"rail": 15.0}}
@@ -640,7 +640,7 @@ def test_the_reference_tables_give_the_hours_and_the_co2_of_freight():
     )
     places_in_a_line.create_hours_metric(
         "hours",
-        speed_kmh={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},
+        speed_in_km_per_hour={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},
         hours_at_hub=HOURS_PER_HUB_OF_FREIGHT_2022,
     )
     kg_co2e_per_tonne_km = KG_CO2E_PER_TONNE_KM_DESNZ_2026

@@ -196,7 +196,7 @@ def build_csr_from_edges_python(
     weights: Sequence[int | float],
     edge_class_ids: Sequence[int] | None = None,
     edge_travel_profile_access: Sequence[int] | None = None,
-    edge_speed_limits_in_hundredths_of_kmh: Sequence[int] | None = None,
+    edge_speed_limits_in_hundredths_of_km_per_hour: Sequence[int] | None = None,
 ) -> tuple[array, array, array, array, array, array]:
     """Store edges by origin, in CSR arrays.
 
@@ -208,7 +208,7 @@ def build_csr_from_edges_python(
             without classes.
         edge_travel_profile_access: The travel profile access of each edge (uint8),
             or None for edges without access.
-        edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge
+        edge_speed_limits_in_hundredths_of_km_per_hour: The speed limit of each edge
             (uint16), 0 for an edge with no known speed limit. None when the source was
             read without the speed limits.
 
@@ -231,7 +231,7 @@ def build_csr_from_edges_python(
     arrays_that_make_the_kind = (
         edge_class_ids,
         edge_travel_profile_access,
-        edge_speed_limits_in_hundredths_of_kmh,
+        edge_speed_limits_in_hundredths_of_km_per_hour,
     )
     if not len(origins) == len(destinations) == len(weights) or any(
         values is not None and len(values) != len(origins)
@@ -712,7 +712,7 @@ def build_graph_from_pieces(
         of each edge. It is not an array of a network file: the caller removes it
         when the turn restrictions are applied. `edge_is_bridge_or_tunnel` gives
         the flag of the piece of each edge, when the pieces come from ways.
-        `edge_speed_limits_in_hundredths_of_kmh` gives the speed limit of each edge
+        `edge_speed_limits_in_hundredths_of_km_per_hour` gives the speed limit of each edge
         in its direction, when the pieces have speed limits.
         `metric_<name>` gives the weight of each edge in each metric of the
         `metrics` of the pieces.
@@ -815,7 +815,7 @@ def build_graph_from_pieces(
             "B", (columns[4][i] for i in kept)
         )
     if columns[5] is not None:
-        graph["edge_speed_limits_in_hundredths_of_kmh"] = array(
+        graph["edge_speed_limits_in_hundredths_of_km_per_hour"] = array(
             "H", (columns[5][i] for i in kept)
         )
     if edge_way_ids:
