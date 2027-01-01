@@ -74,15 +74,23 @@ def write_atomically(
     """Give the path of a temporary file, and move it onto `filename` when the block
     ends without an error.
 
-    A block that fails removes the temporary file, so that a failed write leaves the
-    previous `filename` whole and never leaves a part of a file under the name that a
-    later read uses. The block creates the temporary file itself. A previous file keeps
-    its permissions.
+    A program that writes directly to `filename` empties the previous file first. If
+    the disk is full a moment later, the user has lost the previous file, and the new
+    one is not complete. Here, `filename` changes only at the end, in one move:
+
+        with write_atomically("lines.json", "saving") as temporary:
+            # `temporary` is a path such as .lines.json.4021.9f3a01bc.saving
+            temporary.write_text("[]")
+        # Now lines.json holds the new content
+
+    When the block fails, the function removes the temporary file, and `filename` stays
+    as it was. The block creates the temporary file itself. The new file gets the
+    permissions of the previous one.
 
     Args:
         filename: The path of the file to write. Its folder is created if it is
-            missing when the block ends.
-            A pipe or a device, such as `/dev/stdout`, receives the content.
+            missing when the block ends. `filename` can also be a pipe or a device,
+            such as `/dev/stdout`. It then receives a copy of the temporary file.
         suffix: The end of the name of the temporary file, such as `saving`.
         folder: The folder of the temporary file. The default is the folder of
             `filename`.
@@ -94,18 +102,23 @@ def write_atomically(
         PermissionError: `filename` is protected against writing. Or, on Windows, a
             process has mapped `filename`, so the move cannot replace it.
     """
-    # A write through a symbolic link replaces the file that the link names, not the link
+    # When `filename` is a symbolic link, the target is the file that the link names.
+    # Otherwise, the move would put the new file in place of the link.
     target = Path(os.path.realpath(filename))
-    # A pipe or a device, such as /dev/stdout, holds no previous file, and a move would
-    # replace it. It receives the content of the temporary file instead.
-    is_stream = os.path.exists(filename) and not (
+    # A pipe or a device passes the bytes to a reader and keeps none. So it has no
+    # previous content to protect, and a move would put a file in its place. The function
+    # copies the temporary file into it instead.
+    is_pipe_or_device = os.path.exists(filename) and not (
         os.path.isfile(filename) or os.path.isdir(filename)
     )
-    if is_stream:
+    if is_pipe_or_device:
+        # A user may not create a file beside a device, in /dev
         folder = tempfile.gettempdir()
     elif target.exists():
-        # The move below replaces a protected file without an error. This raises one,
-        # and changes nothing in the file.
+        # The user can protect a file against writing, for example with `chmod 444`. The
+        # move below would replace this file without an error. So the function first opens
+        # the file in append mode and writes nothing. This changes no byte, and raises a
+        # PermissionError when the file is protected.
         open(target, "ab").close()
     folder = target.parent if folder is None else Path(folder)
     temporary = folder.joinpath(
@@ -113,9 +126,12 @@ def write_atomically(
     )
     try:
         yield temporary
-        if is_stream:
-            with open(temporary, "rb") as written, open(filename, "wb") as to:
-                shutil.copyfileobj(written, to)
+        if is_pipe_or_device:
+            with (
+                open(temporary, "rb") as temporary_file,
+                open(filename, "wb") as pipe_or_device,
+            ):
+                shutil.copyfileobj(temporary_file, pipe_or_device)
             temporary.unlink()
             return
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -125,13 +141,14 @@ def write_atomically(
     except BaseException as error:
         temporary.unlink(missing_ok=True)
         if isinstance(error, OSError) and error.filename == str(temporary):
-            # The caller knows this name, and not the one of the temporary file
+            # The user does not know the temporary file. Name the file of the user
             error.filename = os.fspath(filename)
         raise
 
 
 def write_json(filename: str | os.PathLike, value: object) -> None:
-    """Write a value to a JSON file. A write that fails leaves the previous file whole.
+    """Write a value to a JSON file. A write that fails leaves the previous file as it
+    was, because the function writes with `write_atomically`.
 
     Args:
         filename: The path of the file to write.
