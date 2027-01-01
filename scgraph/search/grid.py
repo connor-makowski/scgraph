@@ -10,6 +10,7 @@ default). Users reach it through `scgraph.GridGraph`.
 from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Literal
+from scgraph.infrastructure.files import write_atomically, write_json
 from scgraph.search.graph_backend import Graph
 from scgraph.search.graph_utils import (
     check_search_result_has_weight,
@@ -18,7 +19,6 @@ from scgraph.search.graph_utils import (
 )
 from math import ceil, floor
 import io
-import json
 import operator
 import os
 import pickle
@@ -804,7 +804,10 @@ class GridGraph:
 
         # A file name without a folder goes to the current folder
         os.makedirs(os.path.dirname(filename) or ".", exist_ok=True)
-        with open(filename, "wb") as f:
+        with (
+            write_atomically(filename, "saving") as temporary,
+            open(temporary, "xb") as f,
+        ):
             f.write(zlib.compress(pickle.dumps(export_data)))
 
     def save_as_geojson(self, filename: str | os.PathLike) -> None:
@@ -845,8 +848,9 @@ class GridGraph:
             for origin_id, destinations in enumerate(self.graph)
             for destination_id, distance in destinations.items()
         ]
-        with open(filename, "w") as f:
-            json.dump({"type": "FeatureCollection", "features": features}, f)
+        write_json(
+            filename, {"type": "FeatureCollection", "features": features}
+        )
 
     @staticmethod
     def load_from_gridgraph(filename: str = "") -> "GridGraph":

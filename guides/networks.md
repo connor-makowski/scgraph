@@ -607,6 +607,12 @@ railways = GeoGraph.load_from_geojson("company_railways.geojson", node_mode="rai
 
 A geograph loaded from a file keeps this metadata (`geograph.metadata`) and the path of the file (`geograph.scgraph_file`). `save_as_scgraph` writes this metadata again, unless you give other `metadata`. A geograph that comes from `select` or from `join` has no `scgraph_file`. It is a new network, not the content of a file. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#7-network-file-format) describes the format.
 
+**A save that fails.** Suppose that you save a network again under the same name, and the disk becomes full before the end of the save. You keep the previous file. scgraph first writes a temporary file in the same folder. Only a complete temporary file takes the place of the previous file. The other saves follow the same rule: a grid, a hierarchy (`CHGraph`, `TNRGraph`) and a route. This rule has three consequences:
+
+- The folder must allow new files, and the disk must have room for both files.
+- In a container, such as a Docker container, mount the folder of the file. scgraph cannot replace a file that is mounted alone.
+- A process that is killed during a save leaves the temporary file. Its name starts with a dot and ends with `.saving`. You can delete it.
+
 **Where a file may be saved.** `save_as_scgraph` and `save_as_graphjson` raise a `ValueError` for a file under `networks/` of the cache directory. Save an edited network in another folder.
 
 **Coordinates.** A file stores its coordinates as float64, or as int32 in 1e-7 degree (about 1 cm). The `coordinate_dtype` parameter of `save_as_scgraph` chooses the form: `"float64"`, `"int32"` or `"auto"`, the default. With `"auto"`, a geograph keeps its own `coordinate_dtype`:

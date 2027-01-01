@@ -10,6 +10,7 @@ from scgraph.infrastructure.argument_checks import (
     check_is_not_string,
     check_node_latitudes,
 )
+from scgraph.infrastructure.files import write_atomically, write_json
 from scgraph.infrastructure.read_only_values import build_read_only_table
 from scgraph.metrics.metric import check_weights
 from scgraph.infrastructure.step_logs import log_step
@@ -161,8 +162,7 @@ def get_line_path(
     geometry = _build_route_geometry(coordinates)
     if filename:
         check_save_path(filename)
-        with open(filename, "w") as f:
-            f.write(json.dumps(geometry))
+        write_json(filename, geometry)
     return geometry
 
 
@@ -186,6 +186,7 @@ class GeoGraphIO:
         - The file holds the lines of the edges only: a geograph loaded from it follows no turn restriction
         - To save a part of a network, select it with `select`, then save it
         - The file is written one edge at a time, so a large network does not need the whole file in memory
+        - A save that fails, for example on a full disk, keeps the previous file. The method first writes a temporary file in the folder of `filename`, so this folder must allow new files. The temporary file takes the place of the previous file only when it is complete
         - Returns None
 
         Required Arguments:
@@ -253,7 +254,10 @@ class GeoGraphIO:
         # separators are those of `json.dump`, so a geograph without classes
         # and metrics gives the same file as scgraph 3.6.
         intermediate_nodes = self.intermediate_nodes if save_shapes else None
-        with open(filename, "w") as f:
+        with (
+            write_atomically(filename, "saving") as temporary,
+            open(temporary, "x") as f,
+        ):
             f.write(head)
             separator = ""
             if compact:
@@ -319,6 +323,7 @@ class GeoGraphIO:
 
         - Save the current geograph as a JSON file that can be used to recreate the geograph later
         - This is particularly useful for larger geographs that you want to save and load later without having to recreate them from scratch
+        - A save that fails, for example on a full disk, keeps the previous file. The method first writes a temporary file in the folder of `filename`, so this folder must allow new files. The temporary file takes the place of the previous file only when it is complete
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
         - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
@@ -366,19 +371,18 @@ class GeoGraphIO:
             extra_kwargs["external_node_ids"] = list(self.external_node_ids)
             extra_kwargs["node_mode_ids"] = list(self.node_mode_ids)
             extra_kwargs["node_mode_table"] = self.node_mode_table
-        with open(filename, "w") as f:
-            json.dump(
-                {
-                    "type": "GeoGraph",
-                    "graph": list(self.graph_object.graph),
-                    "nodes": list(self.nodes),
-                    "default_off_graph_circuity": self.default_off_graph_circuity,
-                    _GRAPHJSON_SNAP_CIRCUITY_KEY: self.default_snap_circuity,
-                    "geograph_units": self.geograph_units,
-                    **extra_kwargs,
-                },
-                f,
-            )
+        write_json(
+            filename,
+            {
+                "type": "GeoGraph",
+                "graph": list(self.graph_object.graph),
+                "nodes": list(self.nodes),
+                "default_off_graph_circuity": self.default_off_graph_circuity,
+                _GRAPHJSON_SNAP_CIRCUITY_KEY: self.default_snap_circuity,
+                "geograph_units": self.geograph_units,
+                **extra_kwargs,
+            },
+        )
 
     def save_as_scgraph(
         self,
@@ -392,6 +396,7 @@ class GeoGraphIO:
         Function:
 
         - Save the current geograph as a binary network file, much faster to load than graphjson
+        - A save that fails, for example on a full disk, keeps the previous file. The method first writes a temporary file in the folder of `filename`, so this folder must allow new files. The temporary file takes the place of the previous file only when it is complete
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
         - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics and the GeoGraph defaults are saved; `default_metric` and `default_travel_profile` are not saved. A metric has its weights in the file, and a metric by travel profile has its definition (see `create_metric`)
         - The elevations of the nodes and of the edges are saved, if the geograph has them (see `add_elevations`)
@@ -407,6 +412,7 @@ class GeoGraphIO:
             - Note: The filename must end with .scgraph
             - Note: The file keeps `default_snap_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
             - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
+            - Note: A file that is protected against writing raises a PermissionError. When `filename` is a symbolic link, the method replaces the file that the link names, and the link stays
             - Note: On Windows (C++ build), a file that a live GeoGraph (or its `snap_index`) was loaded from raises a PermissionError: save to another name
 
         Optional Arguments, which are keyword-only:
@@ -1334,7 +1340,7 @@ class GeoGraphIO:
             if (idx + 1) * 10 // len_routes > idx * 10 // len_routes:
                 logger.info("Routed %d of %d routes", idx + 1, len_routes)
         if filename is not None:
-            json.dump(output, open(filename, "w"))
+            write_json(filename, output)
         return output
 
 

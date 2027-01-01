@@ -24,6 +24,15 @@ needs_the_cpp_extension = pytest.mark.skipif(
     CppGraph is None, reason="The C++ extension is not built"
 )
 
+# The mark of a test that makes a file or a folder read-only, then expects that a write
+# fails. This write succeeds for the user root, who can write everywhere. The tests of the
+# Linux wheels run as root, so they skip such a test. Windows skips it too, because a
+# folder has no such protection there.
+needs_a_user_other_than_root = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="Only POSIX has folders that their owner cannot write, except root",
+)
+
 
 def assert_result(realized, expected):
     # Every route has `metric_weights`, and the expected results of release
