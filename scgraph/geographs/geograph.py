@@ -412,7 +412,7 @@ class GeoGraph(
         Optional Arguments:
 
         - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
-        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north, or with a longitude outside -180 to 180, raises a ValueError; an infinite value sets no limit on its side. On a network file, the bbox is rounded to 1e-7 degree, as the points of the file
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north, or with a longitude outside -180 to 180, raises a ValueError; an infinite value sets no limit on its side. A network file stores its points with a precision of 1e-7 degree (about 1 cm). On a geograph loaded from such a file, the sides of the bbox are rounded to this precision too, so that a node on a side of the bbox is returned
 
         Returns:
 
@@ -492,13 +492,13 @@ class GeoGraph(
             - Type: Iterable[str] | None
             - What: The names of the classes of the edges to keep (see `class_table`). An edge of another class, or without a class, is dropped, with one exception
             - Exception: A port, an airport, a rail terminal or a ferry often joins a small road. When its own class is kept, the part also keeps a path from it to the kept roads and a path back, on roads of any class. For a port or an airport, its own class is `road_connector`. `scgraph.network_assembly.paths_to_hubs_and_ferries` gives the rule. A `UserWarning` tells that the kept roads are too far from many of these places to find every path
-            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. Without `road_connector`, the ports are cut from the roads, and `select` gives a `UserWarning`
+            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. `road_connector` is the class of the edge between a port, or an airport, and a road. Without it, no route can go from a road to a port, and `select` gives a `UserWarning`
             - Note: The sea lanes, the flights and the railways have classes too. Start from all the classes, and leave out the roads that you do not want: `select(classes=[name for name in network.classes if name not in ("secondary", "secondary_link")])`
             - Default: None (every edge)
         - `bbox`
             - Type: Sequence[float] | None
             - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`: a west larger than the east crosses longitude 180. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
-            - Note: The box also cuts the roads that lead to a port or an airport near its border. A connector from a port to a road is at most 20 km long, in a straight line. So add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48
+            - Note: Add a margin to your area. Without it, a port near the border of the box can lose its road, when this road is outside the box. The edge from a port to its road is at most 20 km long, in a straight line. So a good margin is 20 km, which is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris, and less near the equator
             - Default: None (no node is cut)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None
