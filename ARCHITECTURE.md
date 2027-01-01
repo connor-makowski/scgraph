@@ -435,7 +435,7 @@ The code, the tests and the documents use these words for a reduction, each with
 | Reduced node, kept node | A node that the reduction rule marked, and a node that it did not mark. A search visits kept nodes only |
 | Chain | A group of reduced nodes joined by edges |
 | Boundary node of a chain | A kept node with an edge to or from the chain. An inbound node has an edge into the chain, and an outbound node has an edge from it |
-| Contracted edge | An edge between two kept nodes that stands for the shortest route between them through reduced nodes |
+| Contracted edge | An edge between two kept nodes that stands for the shortest route between them through reduced nodes. In the zones of a network (section 7, *Zones File*), its weight in a metric is at most the weight of this route |
 | Hidden nodes of an edge | The reduced nodes of the route that a contracted edge stands for |
 | Route to the boundary | A route that joins a reduced node to a boundary node of its chain, through reduced nodes only |
 | Extra edges | The edges that the reduction of a node adds to the reduced graph: its missing edges between neighbors minus its own edges |
@@ -853,7 +853,7 @@ A mapped read does not check the values; the C++ graph checks node_first_edge_id
 
 ### Zones File
 
-A user needs the roads around Paris. Without a zones file, `load_geograph("europe", bbox=...)` downloads the whole network of Europe, then keeps a small part of it. So a network release may publish a second file for each network, such as `europe.zones`. It holds the values of the network file, cut into small areas, the **zones**. The call then downloads only the zones of its area. With `load_geograph("europe", load_zones_when_needed=True)`, each route downloads only the zones that it needs.
+A user needs the roads around Paris. Without a zones file, `load_geograph("europe", bbox=...)` downloads the whole network of Europe, then keeps a small part of it. So a network release may publish a second file for each network, such as `europe.zones`. It holds the values of the network file, cut into small pieces, the **zones**. The call then downloads only the zones of its area. With `load_geograph("europe", load_zones_when_needed=True)`, each route downloads only the zones that it needs.
 
 A zone is a range of consecutive nodes of one node mode, with the edges that leave them and the shape points of these edges. The nodes of a network file follow a Hilbert curve, so the nodes of a zone are near each other on the map. The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file, with a small example.
 

@@ -121,7 +121,7 @@ GeoGraph.list_geographs()
 # [..., {"name": "europe", "cached": True, "kind": "released", "description": "...", "nodes": ..., ...},
 #  {"name": "marnet", "cached": False, "kind": "built-in", "description": "...", "superseded_by": "world_sea"}, ...]
 
-# What the cache holds: one dict per file, with its kind, name, regions, file and bytes
+# What the cache holds: one dict per file or folder, with its kind, name, regions, file and bytes
 GeoGraph.list_geograph_cache()
 ```
 
@@ -284,7 +284,7 @@ The first and the last call give the same routes. With `bbox`, a route stays ins
 paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 ```
 
-- You do not download the whole of Europe. scgraph cuts a released network into small areas, the **zones**. A zone holds some thousands of nodes that are near each other, with their roads. The call downloads only the zones that touch your box:
+- You do not download the whole of Europe. scgraph cuts a released network into small pieces, the **zones**. A zone holds some thousands of nodes that are near each other, with their roads. The call downloads only the zones that touch your box:
 
 | Case | What the call downloads |
 |---|---|
@@ -301,7 +301,7 @@ paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
 - To keep some classes of roads, load the whole network, and give `bbox` and `classes` in one call of `select`. The reason is the ports: `select(classes=...)` keeps a path from each port to the kept roads. But a load with `bbox` has already dropped some small pieces of roads at the border of the box, and the path can need one of them.
 - For several areas that hold most of a network together, load the network once, then call `select` for each area.
 
-**A few routes anywhere in a released network.** You need the route of a truck from Lyon to Berlin. The whole network of Europe is a large download for one route, and you do not know which area the route crosses. Use `load_zones_when_needed=True`. `load_geograph` then downloads only an index. `get_route` downloads the zones that the route needs. The route has the same length and the same weights as on the whole network:
+**A few routes anywhere in a released network.** You need the route of a truck from Lyon to Berlin. The whole network of Europe is a large download for one route, and you do not know which area the route crosses. Use `load_zones_when_needed=True`. `load_geograph` then downloads only an index, which tells where each zone is. `get_route` downloads the zones that the route needs. The route has the same length and the same weights as on the whole network:
 
 ```py
 europe = GeoGraph.load_geograph("europe", load_zones_when_needed=True)
@@ -320,7 +320,7 @@ route = europe.get_route(  # Lyon to Berlin
 - To find the way between two cities, the search must cross zones that are not loaded. For this, the first call of `create_metric` or of `get_route` downloads a small graph for each zone. It gives the length to cross the zone, but not the roads. This first call also downloads the zones of the ports, the airports and the rail terminals.
 - The cache keeps the downloaded zones. With `offline=True`, a route works when earlier calls downloaded what it needs.
 - The object has two methods, `create_metric` and `get_route`, with some limits. Each point snaps to its closest node (the snap type `closest`). A metric takes weights per km, weights at the hubs and sums of metrics, but not a function that gives the weight of an edge. For anything else, such as a weight matrix, load an area or the whole network.
-- A route that needs new zones is slower than a route on a loaded network, because the object builds its graph again. The object keeps every zone that it loaded, so its memory only grows. For many routes in one region, choose `bbox`.
+- A route that needs new zones is slower than a route on a loaded network, because the object builds its graph again. The object keeps every zone that it loaded, so its memory only grows. For many routes in one area, choose `bbox`.
 - Give each point as `(latitude, longitude)`. With the two values exchanged, a point can be far from every road, in the middle of an ocean. The object then loads all the zones between this point and its closest node, which can be many.
 - Show the INFO messages to see each download and each new graph (`guides/routing.md`, *Logging*).
 - The call always returns a `GeoGraphByZones`, also when the cache holds the whole network file. The network releases up to `networks-2026.12.22` have no zones file: with them, it raises `FileNotFoundError`. Load an area or the whole network instead.
@@ -376,7 +376,7 @@ The file keeps the data of the day when you saved it. A new version of scgraph c
 ```py
 from scgraph.pipelines import derive_network_file
 
-# Pass the path of a network file on disk, such as one from list_geograph_cache()
+# Pass the path of a network file on disk, such as a .scgraph file from list_geograph_cache()
 derive_network_file(
     "europe.scgraph",
     "iberia.scgraph",

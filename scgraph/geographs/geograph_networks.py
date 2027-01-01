@@ -251,7 +251,7 @@ class GeoGraphNetworks:
         - A network release is a set of networks that the maintainers of scgraph build from open sources and publish together under one tag. A network of a network release is a released network. The name of a released network, such as `europe`, `world_sea` or `world_multimodal`, loads that network. `list_geographs` gives every name, and `guides/networks.md` describes each network (section *Released Networks*).
         - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256` and `load_shapes` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
         - With `bbox`, the call returns one area of the network, such as the roads around Paris. The result is the same geograph as `load_geograph(name).select(bbox=...)`. For a released network, the call builds no graph of the whole network, so it takes less time and less memory than these two calls
-        - With `bbox`, the call does not download the whole network when the network release has a zones file. This file holds the network cut into small areas, the "zones". The call downloads only the zones that the box needs. The cache keeps them, and a later call downloads only the missing ones. The call uses the whole network file in two cases: the cache already holds it for the same `load_shapes`, or you give `content_sha256`, which is the digest of this file
+        - With `bbox`, the call does not download the whole network when the network release has a zones file. This file holds the network cut into small pieces, the "zones". The call downloads only the zones that the box needs. The cache keeps them, and a later call downloads only the missing ones. The call uses the whole network file in two cases: the cache already holds it for the same `load_shapes`, or you give `content_sha256`, which is the digest of this file
         - The geograph records the default reduction of `create_reduction`, which its first query builds. A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to call `remove_reduction()`.
         - The points below apply to the seven networks of scgraph 3.6.0 (`marnet`, `us_freeway`, ...), which are published as `.graphjson` files.
         - On first call for a given name, downloads the .graphjson file from GitHub into the cache directory.
@@ -294,7 +294,7 @@ class GeoGraphNetworks:
             - Default: None (the bbox cuts every node mode)
         - `load_zones_when_needed`
             - Type: bool
-            - What: Whether to download only the parts of the network that each route needs. The file of the network is cut into small areas, the zones, and each call of `get_route` downloads the zones of its route. Choose it for a few routes anywhere in a large network. For many routes in one region, `bbox` is faster
+            - What: Whether to download only the parts of the network that each route needs. The file of the network is cut into small pieces, the zones, and each call of `get_route` downloads the zones of its route. Choose it for a few routes anywhere in a large network. For many routes in one area, `bbox` is faster
             - The call then returns a `GeoGraphByZones`, also when the cache holds the whole network file. It answers `get_route`, with the metrics of `create_metric`. For anything else, load an area with `bbox`, or the whole network
             - Default: False
         - `load_shapes`
@@ -343,8 +343,7 @@ class GeoGraphNetworks:
         if load_zones_when_needed and (bbox or content_sha256 or lazy):
             raise ValueError(
                 "load_zones_when_needed=True takes no bbox, no content_sha256 and no "
-                "lazy=True: it loads the parts of the whole network that each route "
-                "needs"
+                "lazy=True: it loads the zones that each route needs"
             )
         offline = resolve_offline(offline)
         # The name becomes a part of a path and of a URL, so no other name may pass

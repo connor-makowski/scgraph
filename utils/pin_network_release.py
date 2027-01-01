@@ -51,7 +51,7 @@ TAG = "{tag}"
 CONTENT_SHA256 = {{
 {rows}
 }}
-# A zones file holds a network cut into small areas, the "zones", so that a user downloads
+# A zones file holds a network cut into small pieces, the "zones", so that a user downloads
 # only the area that a program needs (`scgraph.network_model.network_zones`). It starts with an
 # index. This table gives the digest of the index for each network of this release:
 # `load_geograph` checks the index that it downloads against this value. A network without a

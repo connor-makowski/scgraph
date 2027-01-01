@@ -1,7 +1,7 @@
 """`GeoGraph.load_geograph` with a `bbox` or with `load_zones_when_needed`, for a network
 release with zones files.
 
-A zones file holds a network cut into small areas, the "zones"
+A zones file holds a network cut into small pieces, the "zones"
 (`scgraph.network_model.network_zones`). A user who loads one area downloads only the zones
 of this area. With `load_zones_when_needed`, each route downloads the zones that it needs.
 The tests replace the download: the fixture `server` stands for a network release. It holds
@@ -441,7 +441,7 @@ def test_a_route_by_zones_gives_its_weight_only(
 
 
 def test_a_network_by_zones_gives_the_sources_to_cite(server, load_by_zones):
-    assert load_by_zones().metadata["sources"] == [SOURCE]
+    assert load_by_zones().metadata == {"sources": [SOURCE]}
 
 
 def _write_zones_of_two_ways(folder, access_of_direct_road=1):
