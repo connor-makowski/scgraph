@@ -191,7 +191,7 @@ paris_to_le_havre = GeoGraph.build_geograph(
 | `classes` | Yes. Default: `ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES` (every road, street, cycleway, footway and ferry) | Yes, classes of roads and of ferries. Default: `MAIN_ROADS + FERRIES` (`motorway` to `secondary`, their links, and ferries) | As `osm_region_multimodal` |
 | `max_km_between_nodes`, `min_node_count_of_component` | Yes | Yes | Yes, with defaults of its own |
 | `load_shapes` | Yes | No | No |
-| `load_speed_limits` | Yes | Yes. An edge has one speed limit, so the build then adds a node where the limit of a road changes. The network has more nodes and more edges. A point of a query can then have another nearest node, so the length of a route can change | No |
+| `load_speed_limits` | Yes | Yes. An edge holds one speed limit, so the build then adds a node where the limit of a road changes. The network has more nodes and more edges. A point of a query can then have another nearest node, so the length of a route can change | No |
 | `add_elevations` | Yes | Yes | No: the network always has the elevations |
 
 `eurostat_sea_lanes` has no option. `list_buildable_geographs()` gives the options of each network with their defaults, and `list_geograph_cache()` gives the builds that the cache holds with their options. With `add_elevations: True`, the build reads the elevation tiles once, and the network file in the cache keeps the elevations ([Routes on Slopes](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-on-slopes)).
