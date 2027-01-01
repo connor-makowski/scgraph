@@ -172,7 +172,7 @@ def forbid_u_turns_in_streets(
     edge_destination_node_ids: Sequence[int],
     forbidden_turns: Mapping[tuple[int, ...], int],
     edge_travel_profile_access: Sequence[int] | None = None,
-    start_node_ids: Iterable[int] | None = None,
+    street_start_node_ids: Iterable[int] | None = None,
 ) -> dict[tuple[int, ...], int]:
     """Forbid to turn back in the middle of the streets that leave a junction with a
     forbidden turn (module docstring, *Where a route turns back after a forbidden
@@ -183,8 +183,10 @@ def forbid_u_turns_in_streets(
             edge_travel_profile_access: The graph and its forbidden turns, as
             `add_junction_nodes` takes them. The graph holds the roads only. With
             a hub, the function would follow its connectors as streets.
-        start_node_ids: The nodes whose streets the function follows, for every travel
-            profile. None: the junctions with a forbidden turn.
+        street_start_node_ids: The nodes where the streets to follow start, for every
+            travel profile. None takes the junctions with a forbidden turn. The build of
+            one region gives the nodes where the border of the region cuts a street. The
+            forbidden turn can be in the other region, which this build does not see.
 
     Returns:
         `forbidden_turns` and the turns that the function adds. The closed access
@@ -205,7 +207,7 @@ def forbid_u_turns_in_streets(
         ]
 
     for bit in (1 << travel_profile_id for travel_profile_id in range(8)):
-        junction_ids = start_node_ids
+        junction_ids = street_start_node_ids
         if junction_ids is None:
             junction_ids = {
                 node_id

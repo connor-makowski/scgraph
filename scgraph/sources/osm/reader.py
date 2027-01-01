@@ -569,9 +569,12 @@ def build_way_pieces(
     The pieces of a ferry have the value 0: a vehicle does not drive there. The shape of a
     piece is
     simplified to within `shape_tolerance_meters`, and None keeps every shape
-    point. With `region_cut`, the function keeps the parts of the ways that are in one
-    region (`scgraph.sources.osm.region_cut`). A ferry that crosses the border of the
-    region ends at a border node, and joins no road there. With `work_dir`, the
+    point. With `region_cut`, the function keeps the roads of one region of a larger
+    network. It cuts each way at the border of the region, and keeps the parts inside
+    (`scgraph.sources.osm.region_cut`). A "border node" is a node that the build adds
+    where a road crosses the border of a region. A ferry that crosses the border ends at
+    a border node too, and joins no road there, because it goes on in the other region.
+    With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
     later call reuses them. A folder serves one set of arguments: the caller empties it
     before a call with other arguments. Each step logs its counts at DEBUG.
@@ -671,8 +674,10 @@ def build_way_pieces(
             latitudes = mode_pieces.ends[0::2]
             longitudes = mode_pieces.ends[1::2]
             near = NearNodes(latitudes, longitudes)
-            # The id and the point of each border node where a ferry ends. A border node
-            # is the end of no piece, so it gets a negative number: -1, -2...
+            # In a build of one region, a ferry that crosses the border ends at a border
+            # node (`scgraph.sources.osm.region_cut`). No road has an end there, so the
+            # numbers above do not name this place. It gets a negative number: -1, then
+            # -2... The dict gives the (id, point) of each of them
             border_nodes = {}
             # A ferry is cut at its junctions only. Each piece gives edges of its class.
             edges = []
@@ -696,10 +701,12 @@ def build_way_pieces(
                                 near, mode_pieces, end
                             )
                         else:
-                            # The ferry goes on in the other region
-                            number = -1 - len(border_nodes)
-                            border_nodes[number] = end_id, end
-                            nodes = [(0, number, 255, 255)]
+                            # The ferry goes on in the other region, so it joins the
+                            # border node itself: at 0 km, and open to every travel
+                            # profile (255) in both directions
+                            number_of_border_node = -1 - len(border_nodes)
+                            border_nodes[number_of_border_node] = end_id, end
+                            nodes = [(0, number_of_border_node, 255, 255)]
                         road_nodes_near_ends[tuple(end)] = nodes
                     nodes_near_origin, nodes_near_destination = (
                         road_nodes_near_ends[tuple(point)] for point in ends
@@ -776,8 +783,10 @@ def build_way_pieces(
 
 
 def _get_id_and_point(pieces: PieceArrays, end: int) -> tuple[int, list[float]]:
-    """Return the id and the point of the node at `end`, numbered as in
-    `build_way_pieces`."""
+    """Return the id and the `[latitude, longitude]` of the node at one end of a piece.
+    The ends are numbered in a row, as in `build_way_pieces`: the piece `i` starts at the
+    end `2 * i` and stops at the end `2 * i + 1`. Example: the end 7 is the
+    destination of the piece 3."""
     ids = (pieces.origins, pieces.destinations)[end % 2]
     return ids[end // 2], [
         decode_coordinate(x) for x in pieces.ends[2 * end : 2 * end + 2]

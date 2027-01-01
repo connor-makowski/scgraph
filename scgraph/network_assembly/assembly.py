@@ -198,8 +198,10 @@ logger = logging.getLogger(__name__)
 
 # The translation of a flag: 0 stays 0, and 1 becomes a byte with its eight bits at 1
 _ALL_BITS_OF_FLAG = bytes([0, 255]) + bytes(254)
-# The ids of the border nodes of a region (`scgraph.sources.osm.region_cut`) start here,
-# above every node id of OpenStreetMap (about 2**34)
+# A large network can be built region by region. A "border node" is a node that the build adds
+# where a road crosses the border of a region (`scgraph.sources.osm.region_cut`). Its id must not
+# be the id of a node of OpenStreetMap. Those ids are below 2**34 today, so the ids of
+# the border nodes start far above them. An id of this value or more is always a border node
 FIRST_BORDER_NODE_ID = 2**50
 
 
@@ -364,10 +366,8 @@ def contract_chains_python(
             can be longer than this value, by less than the length of one input edge.
         edge_class_ids: The class of each edge (uint8), or None.
         kept_node_flags: One byte for each node, or None. A node with a byte other
-            than 0 is never removed. `contract_chains_of_graph` gives 1 to each node of a
-            junction with several nodes (`scgraph.network_model.turn_restrictions`),
-            to each node where an array of the edges changes, and to each node of a
-            node mode to keep (`_flag_nodes_to_keep`).
+            than 0 is never removed. `contract_chains_of_graph` computes these bytes
+            with `_flag_nodes_to_keep`, which lists the nodes that must stay.
 
     Returns:
         A `ContractedGraph`.
@@ -887,15 +887,28 @@ def contract_chains_of_graph(
     max_km_between_nodes: float,
     node_mode_ids_to_keep: Collection[int] = (),
 ) -> dict[str, array | memoryview]:
-    """Contract the chains of a graph, and give each contracted edge its values
-    (stages 3 and 4 of the module docstring). The function logs its counts at DEBUG.
+    """Remove the nodes where a route has no choice, such as a node in the middle of a
+    road. One contracted edge replaces the edges on both sides of these nodes.
+
+    `contract_chains` finds the nodes to remove and sums the lengths. This function calls
+    it, then gives each contracted edge its other values: the shape, the class, the
+    elevations, and the weight in each other metric. These are the stages 3 and 4 of the
+    module docstring, with examples. A build calls the function
+    (`assemble_network`). `derive_network_file` calls it too, for the junctions that
+    lost their streets. The function logs its counts at DEBUG.
+
+    Example: the road A-B-C has the edges A-B, of 1 km and 0.25 h, and B-C, of 2 km and
+    0.5 h. The function removes B. The contracted edge A-C has 3 km and 0.75 h, and its
+    shape passes through the point of B.
 
     Args:
         graph: The graph, with `node_mode_ids` if it has several node modes. The
             edges of each node are sorted by destination id, and no edge has a
             reversed shape. The function empties this dict, to free it.
         max_km_between_nodes: The length in km at which `contract_chains` cuts a chain.
-        node_mode_ids_to_keep: The node modes whose nodes all stay, such as the hubs.
+        node_mode_ids_to_keep: The ids of the node modes whose nodes all stay, such as
+            the node mode of the airports. An airport with two flights has two neighbors,
+            but it is not a point in the middle of one long flight.
 
     Returns:
         The graph of the kept nodes, in the same order.
@@ -932,30 +945,35 @@ def contract_chains_of_graph(
                 graph, arrays_equal_along_chain, node_mode_ids_to_keep
             ),
         )
-        given, graph = graph, {
+        uncontracted_graph, graph = graph, {
             "node_first_edge_ids": node_first_edge_ids,
             "edge_destination_node_ids": edge_destination_node_ids,
             "metric_length": weights,
             **_select_nodes(graph, kept),
         }
-        if "shape_points" in given:
+        if "shape_points" in uncontracted_graph:
             graph["shape_points"], graph["edge_first_shape_point_ids"] = (
-                build_chain_shapes(given, member_offsets, members)
+                build_chain_shapes(uncontracted_graph, member_offsets, members)
             )
-        # The weight of a contracted edge in another metric is the sum of the
-        # weights of its members, as its length
-        for name in given:
+        # The members of a contracted edge are the edges that it replaces. A route through
+        # the contracted edge takes them all, so its hours are the sum of their hours. The
+        # same holds for each metric. `contract_chains` already summed the lengths
+        for name in uncontracted_graph:
             if name.startswith("metric_") and name != "metric_length":
                 graph[name] = array(
                     "d",
                     (
-                        math.fsum(given[name][m] for m in members[first:last])
+                        math.fsum(
+                            uncontracted_graph[name][m]
+                            for m in members[first:last]
+                        )
                         for first, last in zip(
                             member_offsets, member_offsets[1:]
                         )
                     ),
                 )
-        given.clear()  # freed now, not when the caller lets it go
+        # The caller still holds this dict. Empty it here, to free its arrays now
+        uncontracted_graph.clear()
         # The members of a contracted edge have one value in each of these
         # arrays, so the first member gives it
         for name, values in arrays_equal_along_chain.items():
@@ -1062,12 +1080,18 @@ def forbid_turns(
 
 
 def _flag_nodes_to_keep(graph, arrays_equal_along_chain, node_mode_ids_to_keep):
-    """Return one byte for each node of `graph`, or None when every byte is 0.
-    The byte is 1 for a node of a junction with several nodes
-    (`scgraph.network_model.turn_restrictions`). It is also 1 for a node where a
-    route can change its value in one of `arrays_equal_along_chain`, other than
-    the classes (`flag_nodes_where_values_change`), and for a node of a node mode of
-    `node_mode_ids_to_keep`.
+    """Find the nodes that must stay, even when they have two neighbors only. Return one
+    byte for each node of `graph`, 1 for such a node, or None when every byte is 0.
+
+    The byte is 1 for:
+
+    - a node of a junction with several nodes, which a turn restriction needs
+      (`scgraph.network_model.turn_restrictions`);
+    - a node where a route can change its value in one of `arrays_equal_along_chain`
+      (`flag_nodes_where_values_change`). Example: a road is open to trucks up to this
+      node, and closed to them after it. One edge could not say both. The classes are not
+      in this test, because `contract_chains` compares them;
+    - a node of a node mode of `node_mode_ids_to_keep`, such as an airport.
     """
     flags = bytearray(len(graph["external_node_ids"]))
     if node_mode_ids_to_keep:

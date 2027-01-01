@@ -1,56 +1,81 @@
 """Cut the ways of OpenStreetMap at the borders of regions.
 
-WHAT IT ANSWERS
+WHICH PROBLEM IT SOLVES
 
-A network that is too large for one build is built region by region, then merged
-(`scgraph.pipelines.region_files`). Each region has an extract: an OpenStreetMap file with
-every way that has a node in the region. A way that crosses a border is whole in the
-extracts of both regions. `RegionCut.cut_ways` gives each part of such a way to one region,
-so that the merge holds each part once.
+`scgraph.pipelines.region_files` builds a large network region by region, then merges the
+networks of the regions. A region is a part of the world that has its own OpenStreetMap file,
+such as a country, and a polygon that gives its border. The file of a region is its "extract".
+It holds each way that has a node in the region. A road that crosses the border of two regions
+is whole in both extracts. If both builds kept it, the merged network would have this road
+twice.
 
-WHAT IT READS
-
-A "region" has a polygon, which Geofabrik publishes beside each extract as a `.poly` file.
-All the regions of a merge are cut with the same list of polygons, in the same order.
+So `RegionCut.cut_ways` cuts such a way at the border, and gives each half to one region.
 
 THE RULE OF THE CUT
 
-1. A node of OpenStreetMap is in the first region of the list whose polygon contains it. So
-   two polygons may overlap. A node that no polygon contains, such as a node of a ferry in the
-   middle of the sea, is in the region of the node before it on the way. The nodes at the start
-   of a way take the region of the first node that a polygon contains.
-2. Where two consecutive nodes of a way are in two regions, the way is cut in the middle of the
-   great circle between them, not on the border itself. So the two parts have the length of the whole. The cut adds a
-   "border node" there. The parts of the way on both sides end at this node. It is not the
-   "boundary node" of a chain (`scgraph.search.graph_reducer`).
-3. The id of a border node is made of the id of its way and of the place of the cut on the
-   way (`FIRST_BORDER_NODE_ID`). So the two regions give it the same id, and the merge finds
-   it in both files.
+All the regions of a merge take the same list of polygons, in the same order. Geofabrik publishes
+a polygon beside each of its extracts, as a `.poly` file.
 
-Example: the way 7 has the nodes 1, 2 and 3. The nodes 1 and 2 are in the region A, and the
-node 3 is in the region B. The border node has the id 2**50 + 7 * 4096 + 2, because the node 3
-has the index 2 in the list of the nodes of the way, counted from 0. The region A has the nodes 1 and 2 and the border node. The
-region B has the border node and the node 3.
+A "border node" is a node that the build adds where a road crosses the border of a region. A
+railway and a ferry get border nodes too.
+
+1. Each node of a way goes to one region. It is the first region of the list whose polygon
+   contains the node. So two polygons may overlap.
+2. Where a node and the next one are in two regions, the way is cut between them. The cut is not
+   on the border itself. It is in the middle of the line between the two nodes, which is simpler
+   to find. The cut adds a border node there. One half ends at the border node, and the other
+   half starts there.
+3. The id of the border node comes from the id of the way, and from the place of the cut in the
+   list of its nodes. So both builds compute the same id, and the merge recognizes the node in
+   the two files.
+
+Example: a road is the way 7, with the nodes 2 and 3. The node 2 is in the region `west`, and the
+node 3 in the region `east`.
+
+        west              |              east
+          2 ------------- b7 ------------- 3
+
+- The border node b7 is halfway between the nodes 2 and 3.
+- In the list [2, 3] of the nodes of the way, the node after the cut is 3. Its index is 1. So
+  the id of b7 is `FIRST_BORDER_NODE_ID` + 7 * 4096 + 1, which is 2**50 + 28673.
+- The build of `west` keeps the half 2-b7. The build of `east` keeps the half b7-3.
+
+A node can be in no polygon, such as a node of a ferry in the middle of the sea. It then goes to
+the region of the node before it on the way. At the start of a way, it goes to the region of the
+first node that is in a polygon. Example, for a ferry of five nodes:
+
+| Node                  | 1       | 2      | 3       | 4       | 5      |
+|-----------------------|---------|--------|---------|---------|--------|
+| Polygon around it     | none    | `west` | none    | none    | `east` |
+| Region that it goes to| `west`  | `west` | `west`  | `west`  | `east` |
+
+The ferry has one cut, between the nodes 4 and 5.
 
 WHY THE RESULT IS RIGHT
 
-The rule reads the way and the polygons only, and both extracts hold the whole way. So the two
-regions find the same cuts. A border node is on one line of one way, so it is never a
-junction. A junction in a polygon is in one region, whose extract holds all its ways. So this
-region alone applies its turn restrictions.
+- Both builds find the same cuts. The rule reads only the way and the polygons, and both extracts
+  hold the whole way.
+- The two halves together have the length of the way, because the border node is on the line
+  between its two nodes.
+- A junction in a polygon goes to one region, and the extract of this region holds all its ways.
+  So the build of this region can apply its turn restrictions, such as "no left turn". A border
+  node is never a junction, because it is on one way only.
 
 There are four exceptions:
-- A junction that no polygon contains. Two of its ways can give it two regions, and the merged
-  network does not join these two ways there. The polygons of neighbouring regions leave few
-  such places between them.
-- A turn restriction between two ways that a third way joins, when this third way crosses a
-  border. No region holds the whole restriction, so the merged network allows the turn.
-- An extract without some nodes of its ways. The reader splits a way at a missing node, and the
-  two parts can then give one id to two cuts. An extract made with the strategy
-  `complete_ways` of osmium holds every node.
-- Two extracts of different days. When a way gets one more node between the two days, its border
-  node can have two ids, one in each region. The merged network then does not join the road at
-  the border. Use extracts of the same day, or cut them from one file.
+
+- A junction that no polygon contains. The rule takes the region from the other nodes of each
+  way, so two ways can give the junction to two regions. The merged network then does not join
+  these two ways. The polygons of neighbouring regions leave few such places between them.
+- A turn restriction that goes through a way that crosses the border. Example: "from the way 10
+  to the way 12, through the way 11", where the border cuts the way 11. No region has the three
+  ways, so the merged network allows this turn.
+- An extract without some nodes of its ways. The reader splits a way at a missing node, and
+  counts the nodes of each part from 0. So two cuts of one way can get the same id. An extract
+  made with the strategy `complete_ways` of the tool osmium holds every node.
+- Two extracts of different days. Example: on Tuesday, a mapper adds a node at the start of the
+  way 7. The index of the node 3 becomes 2, so b7 has another id than on Monday. The merge does
+  not recognize it, and the road stays cut. Use extracts of the same day, or cut them from
+  one file.
 """
 
 import math
@@ -60,9 +85,13 @@ from collections.abc import Iterable, Iterator, Sequence
 from scgraph.geometry.coordinates import decode_coordinate, encode_coordinate
 from scgraph.network_assembly.assembly import FIRST_BORDER_NODE_ID
 
-# A way of OpenStreetMap has 2,000 nodes at most, so each way has 4,096 ids for its cuts
+# The id of a border node is FIRST_BORDER_NODE_ID + way id * 4096 + index of a node in the way.
+# A way of OpenStreetMap has 2,000 nodes at most, so the index is always below 4,096. Two ways
+# then never give the same id
 _BORDER_NODE_IDS_FOR_EACH_WAY = 4096
-# The bands of latitude of a polygon. A point is compared with the lines of its band only.
+# The border of a country can have many thousands of lines, and a build tests millions of points.
+# So `RegionPolygon` divides the polygon into this many horizontal bands. It compares a point with
+# the lines of its own band only
 _BAND_COUNT = 1000
 
 
@@ -71,6 +100,8 @@ class RegionPolygon:
     another one is a hole."""
 
     def __init__(self, rings: Iterable[Sequence[Sequence[float]]]) -> None:
+        # Each line of the border, as (latitude, longitude, latitude, longitude). The last point
+        # of a ring joins the first one
         lines = [
             (*start, *end)
             for ring in rings
@@ -86,16 +117,30 @@ class RegionPolygon:
                 self._lines_of_band[band].append(line)
 
     def _find_band(self, latitude):
+        """Return the index of the band of a latitude. The band 0 is the southernmost one."""
         return int((latitude - self._south) * self._bands_per_degree)
 
     def contains(self, point: Sequence[float]) -> bool:
-        """Return whether the polygon contains a point: a line from the point to the west
-        crosses the rings an odd number of times."""
+        """Return whether the polygon contains a point.
+
+        The function follows a line from the point to the west, and counts how many times it
+        crosses the border. Each crossing goes in or out of the polygon, and the far west is
+        outside. So the point is inside when the count is odd. Example: a square goes from the
+        longitude 0 to the longitude 10.
+
+        | Longitude of the point | Crossings         | Count | Inside |
+        |------------------------|-------------------|-------|--------|
+        | 5                      | 0                 | 1     | yes    |
+        | 15                     | 10, then 0        | 2     | no     |
+        """
         latitude, longitude = point
         if not self._south <= latitude <= self._north:
             return False
         is_inside = False
+        # (y1, x1) and (y2, x2) are the two ends of a line: y is a latitude, x a longitude
         for y1, x1, y2, x2 in self._lines_of_band[self._find_band(latitude)]:
+            # The line has one end above the point and one end below it, and it passes to the
+            # west of the point
             if (y1 > latitude) != (y2 > latitude) and longitude > x1 + (
                 latitude - y1
             ) * (x2 - x1) / (y2 - y1):
@@ -106,17 +151,27 @@ class RegionPolygon:
 def read_region_polygon(filename: str | os.PathLike) -> RegionPolygon:
     """Read the polygon of a region from a `.poly` file.
 
-    The first line of the file is a name. Each ring is a line with its name, one line with the
-    longitude and the latitude of each point, then the line `END`. A last `END` ends the file.
+    Example of a file with one ring, a square. The first line is the name of the file, and `1` is
+    the name of the ring. Each point is a longitude, then a latitude. An `END` ends the ring, and
+    another one ends the file:
+
+        luxembourg
+        1
+           0.0 0.0
+           0.1 0.0
+           0.1 0.1
+           0.0 0.1
+        END
+        END
     """
     rings = []
     with open(filename, encoding="utf-8") as file:
         for line in list(file)[1:]:
             words = line.split()
-            if len(words) == 2:
+            if len(words) == 2:  # a point of the present ring
                 longitude, latitude = map(float, words)
                 rings[-1].append((latitude, longitude))
-            elif words and words != ["END"]:
+            elif words and words != ["END"]:  # the name of the next ring
                 rings.append([])
     return RegionPolygon(rings)
 
@@ -131,7 +186,7 @@ class RegionCut:
         Args:
             polygons: The polygon of each region of the merge. Every region of the merge takes
                 the same list.
-            region_id: The position in `polygons` of the region to keep.
+            region_id: The region to keep, as the index of its polygon in `polygons`.
         """
         self._polygons, self._region_id = polygons, region_id
 
@@ -142,9 +197,11 @@ class RegionCut:
             ways: The located ways, as `scgraph.sources.osm.reader.locate_ways` gives them.
 
         Yields:
-            The same tuples, with the vertices of one part in place of the vertices of the way.
-            A way that leaves the region and comes back gives several parts.
+            The same tuples, with the nodes of one part in place of the nodes of the way. A way
+            inside the region gives one part, itself. A way that leaves the region and comes
+            back gives several parts, and a way outside the region gives none.
         """
+        # `vertices` lists the nodes of a way, each as (node id, [latitude, longitude])
         for mode, kind, selection, vertices, way_id, *others in ways:
             region_ids = self._find_region_ids(point for _, point in vertices)
             part = []
@@ -156,6 +213,8 @@ class RegionCut:
                         + i,
                         _find_middle(vertices[i - 1][1], vertex[1]),
                     )
+                    # The part before the cut ends at the border node, and the next part
+                    # starts there. A part is given only when it is in the region to keep
                     if region_ids[i - 1] == self._region_id:
                         part.append(border_node)
                         yield mode, kind, selection, part, way_id, *others
@@ -165,31 +224,48 @@ class RegionCut:
                 yield mode, kind, selection, part, way_id, *others
 
     def _find_region_ids(self, points):
-        """Return the id of the region of each point of a way (rule 1)."""
+        """Return the region of each point of a way, as an index in the list of the polygons
+        (module docstring, rule 1). None for every point when no polygon contains one of them.
+        """
         region_ids = []
         for point in points:
-            containing = (
-                i for i, p in enumerate(self._polygons) if p.contains(point)
+            ids_of_regions_around_point = (
+                region_id
+                for region_id, polygon in enumerate(self._polygons)
+                if polygon.contains(point)
             )
-            region_ids.append(next(containing, None))
-        region_id = next((i for i in region_ids if i is not None), None)
-        for i, own_region_id in enumerate(region_ids):
-            if own_region_id is not None:
-                region_id = own_region_id
-            region_ids[i] = region_id
+            region_ids.append(next(ids_of_regions_around_point, None))
+        # A point in no polygon takes the region of the point before it. The points at the start
+        # of the way take the first region that is known
+        last_region_id = next(
+            (region_id for region_id in region_ids if region_id is not None),
+            None,
+        )
+        for i, region_id_of_point in enumerate(region_ids):
+            if region_id_of_point is not None:
+                last_region_id = region_id_of_point
+            region_ids[i] = last_region_id
         return region_ids
 
 
 def _find_middle(point, other_point):
-    """Return the point of the great circle between two points at their mean longitude. The
-    mean of the latitudes is beside the great circle, and would make the line longer: by 0.5 m
-    for 64 km between two nodes of a ferry (Frederikshavn to Goteborg), and by 21 m for 288 km
-    (Copenhagen to Oslo)."""
+    """Return the point between two points, on the shortest line between them, at their mean
+    longitude.
+
+    The shortest line on the Earth is an arc of a "great circle". It does not pass through the
+    mean of the two latitudes. A cut at this mean would make the road longer. Example: two nodes
+    of a ferry are at (60, 10) and (60, 12), 111.2 km apart. The arc passes at the latitude
+    60.0038 in the middle. With a cut at the latitude 60, the two halves would be 3.2 m longer
+    than the ferry."""
+    # y is a latitude and x a longitude, in radians
     (y1, x1), (y2, x2) = (map(math.radians, p) for p in (point, other_point))
-    # The short way round: from 179.9 to -179.9, the difference is 0.2 degree
+    # A road can cross the longitude 180. From 179.9 to -179.9, the difference is 0.2 degree, not
+    # -359.8 degrees
     x2 = x1 + math.remainder(x2 - x1, math.tau)
+    # The latitude of the great circle at the mean longitude
     y = math.atan((math.tan(y1) + math.tan(y2)) / 2 / math.cos((x2 - x1) / 2))
-    # Rounded as a network file stores a point, so that both regions store the same one
+    # A network file stores a point in units of 1e-7 degree. The point is rounded to these units
+    # here, so the cut is the same point in the build and in the files
     return [
         decode_coordinate(encode_coordinate(math.degrees(x)))
         for x in (y, math.remainder((x1 + x2) / 2, math.tau))
