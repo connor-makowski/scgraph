@@ -100,12 +100,14 @@ The read takes the first of these steps that gives an answer:
    starts with `opposite`. This value is deprecated, and older data holds it.
 3. A profile without `follows_one_way` goes both ways.
 4. The tag `oneway` gives the direction, with the values of step 1. A motorway and
-   a roundabout are one way without this tag. The value `reversible` excludes the
-   way from the network, as in OSRM, because its direction changes with the time of
-   day.
-5. The way goes both ways. This includes a way with `oneway=alternating`, such as a
-   bridge of one lane with traffic lights: its direction changes often. A real trip
-   can wait there, and scgraph does not count this time.
+   a roundabout are one way without this tag. A way with the value `reversible`
+   changes its direction with the time of day, such as into the city in the morning
+   and out of it in the evening. A route of scgraph has no time of day, so the read
+   leaves this way out of the network, as OSRM does.
+5. The way goes both ways. This is also the rule for `oneway=alternating`: a road with
+   one lane for the two directions, such as a narrow bridge with traffic lights. The
+   cars of each direction pass in turn, so a trip can always pass after a wait.
+   scgraph does not count this wait.
 
 Examples: a street with `oneway=yes` is one way for a car and for a bike, and
 two-way for a person on foot. A street with `oneway=yes, oneway:bicycle=no` is
@@ -551,13 +553,19 @@ def _has_limit_below(
 def read_number_with_unit(
     value: str | None, factor_of_unit: dict[str, float]
 ) -> float | None:
-    """Return the number of a tag value such as `7.5 t`, times the factor of its
-    unit. Return None for a value without a number or with another unit.
+    """Return the number of a tag value, converted to one unit. OpenStreetMap writes a
+    number with its unit in one text, such as `7.5 t` or `30 mph`.
+
+    Return None for a value without a number, such as `none`, or with a unit that
+    `factor_of_unit` does not have.
+
+    Example: `read_number_with_unit("30 mph", {"": 1, "mph": 1.609344})` gives
+    30 x 1.609344 = 48.28, in km/h.
 
     Args:
         value: The value of the tag, or None for a way without the tag.
-        factor_of_unit: The factor of each unit that the value may have. The key
-            `""` is the unit of a number alone.
+        factor_of_unit: For each unit that the value may have, the number that
+            multiplies it. The key `""` is for a number without a unit.
     """
     match = _NUMBER_AND_UNIT.fullmatch(value or "")
     if match is None or match[2] not in factor_of_unit:

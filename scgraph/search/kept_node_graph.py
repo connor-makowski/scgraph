@@ -126,7 +126,8 @@ def find_pareto_paths_on_reduction(
 
     Returns:
         The paths and `first_key_at_stop`, as `find_pareto_paths_gap_by_gap`
-        returns them. Each path is a list of node ids of the network.
+        returns them. Each path is a list of node ids of the network. It has no
+        edge ids.
 
     The ends of a query are its origin nodes and its destination nodes. The
     caller gives the ends as nodes of the network. It checks that no origin

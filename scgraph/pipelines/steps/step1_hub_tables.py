@@ -105,12 +105,18 @@ def _get_point(row: dict) -> list[float]:
 def read_ports(filename: str | os.PathLike) -> list[Hub]:
     """The ports of a ports table; a port served by rail also joins the rail network.
 
-    The World Port Index has one port on two rows, with two spellings of its name. The
-    first row counts. Two rows with one number and two places are two ports."""
-    first_rows = {}
+    Two rows of the table can have the same number. The place then tells whether they are
+    the same port:
+
+    | Number | Names of the two rows           | Places    | The function returns  |
+    |--------|---------------------------------|-----------|-----------------------|
+    | 400    | Seydhisfjordhur, Seydisfjordur  | the same  | one port, the 1st row |
+    | 46135  | Escravos Oil Terminal, Lekki    | different | two ports             |
+    """
+    first_row_of_each_port = {}
     for row in _read_rows(filename):
         port = row["id"], row["latitude"], row["longitude"]
-        first_rows.setdefault(port, row)
+        first_row_of_each_port.setdefault(port, row)
     return [
         Hub(
             "port",
@@ -120,7 +126,7 @@ def read_ports(filename: str | os.PathLike) -> list[Hub]:
             + (("rail",) if row["rail"] == "1" else ()),
             row["harbor_type"] == "Open Roadstead",
         )
-        for row in first_rows.values()
+        for row in first_row_of_each_port.values()
     ]
 
 

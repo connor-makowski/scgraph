@@ -22,6 +22,25 @@ This version differs in two ways:
   stores the totals in the label arrays.
 - With two metrics, the C++ version keeps one second total for each node. This version
   keeps the list of the second totals of each node, and reads its last item.
+
+With a `dominance_tolerance` above 0, the search also merges the labels of one node that
+have nearly the same totals. The part THE TOLERANCE of `pareto_paths.hpp` explains why no
+good path is lost. Here is its example, with a tolerance of 0.1. Two roads, X and Y, join
+node 0 to node 1, and the search needs only one label at node 1:
+
+| label at node 1           | hours | euros | its path             |
+|---------------------------|-------|-------|----------------------|
+| the label of X, pending   | 10    | 23    | X                    |
+| the new label of Y        | 11    | 20    | Y                    |
+| the label that stays      | 10    | 20    | Y, with (11, 20)     |
+
+1. The "merged totals" are the smaller total in each metric: 10 hours and 20 euros.
+2. A path can stand for both labels when each of its totals is at most 1.1 times the
+   merged total. The limits are 11 hours and 22 euros. X has 23 euros, which is too much.
+   Y has 11 hours and 20 euros.
+3. So one label stays, with two rows of totals: the merged totals, and the totals of Y.
+   The merged totals order the queue, and they remember the 10 hours of X. The next merge
+   compares a path with these 10 hours, so several errors of 10 % do not add up.
 """
 
 from array import array
@@ -34,13 +53,19 @@ from typing import NamedTuple
 
 
 class GapLimits(NamedTuple):
-    """The limits of a gap, and its weighted sum (`scgraph/cpp/src/pareto_gaps.hpp`).
-    `smallest_sums` holds the smallest sum from each node to a destination node.
-    """
+    """Tell `find_pareto_paths` to look for the paths of one gap only. A "gap" is a
+    small piece of the front, such as the paths with less than 9 hours and less than
+    9 euros (`pareto_gaps.py`).
+
+    A path of the gap has a total below `total_limits` in each of the two metrics. Its
+    "weighted sum", `coefficients[0]` * first total + `coefficients[1]` * second
+    total, is below the weighted sum of the two limits.
+    `smallest_sums_to_destination` holds, by node id, the smallest weighted sum of a
+    path from this node to a destination node."""
 
     total_limits: tuple[float, float]
     coefficients: tuple[float, float]
-    smallest_sums: list[float]
+    smallest_sums_to_destination: list[float]
 
 
 def find_pareto_paths(
@@ -76,8 +101,9 @@ def find_pareto_paths(
         max_search_labels: The search stops before it takes its next label when
             it has made more than `max_search_labels` labels, 0 for no limit. A
             label is a path from an origin node to one node.
-        limits: The limits of a gap (`pareto_gaps.py`), for a search with two
-            metrics. The search then looks only for the paths of this gap.
+        limits: With `limits`, the search looks only for the paths of one gap,
+            a small piece of the front (`GapLimits`). The query then has two
+            metrics.
 
     Returns:
         The paths and `first_key_at_stop`. The paths are one pair (node ids,
@@ -105,11 +131,14 @@ def find_pareto_paths(
     # 2. One label at each origin node, with zero totals
     label_node_ids, label_predecessor_ids = array("i"), array("i")
     label_edge_ids = array("i")
-    # With a tolerance above 0, the mergeable labels of each node: by node id,
-    # then by label id, the parts (merged totals, totals of the path,
-    # predecessor id, edge id) of each label
+    # With a tolerance above 0, two labels of one node with nearly the same
+    # totals merge into one. This dict holds the labels that a new label can
+    # merge with: the pending labels that no other label replaced. They are in
+    # the dict by node id, then by label id. Each label is a tuple of four parts:
+    # its merged totals, the totals of its path, the id of its predecessor and
+    # the id of its last edge
     tolerance_factor = 1.0 + dominance_tolerance
-    merges_labels = tolerance_factor > 1.0
+    merges_close_labels = tolerance_factor > 1.0
     mergeable_labels = defaultdict(dict)
     zero_totals = (0.0,) * len(weights_of_metrics)
     queue = []
@@ -119,8 +148,8 @@ def find_pareto_paths(
         )
         if inf not in key:
             queue.append((key, len(label_node_ids), zero_totals))
-            label = (zero_totals, zero_totals, -1, -1)
-            mergeable_labels[node_id][len(label_node_ids)] = label
+            parts_of_label = (zero_totals, zero_totals, -1, -1)
+            mergeable_labels[node_id][len(label_node_ids)] = parts_of_label
             label_node_ids.append(node_id)
             label_predecessor_ids.append(-1)
             label_edge_ids.append(-1)
@@ -132,9 +161,9 @@ def find_pareto_paths(
         is_destination[node_id] = 1
     # The last totals of the permanent labels of each node, by node id
     permanent_totals = {}
-    # The totals of the path and the label id of each path found, and the last
-    # totals of the paths found
-    found_labels, found_totals = [], []
+    # For each path found, the pair (totals of the path, id of its label), and
+    # the same totals without the first one
+    labels_of_found_paths, found_totals = [], []
     first_key_at_stop = inf
     while queue:
         # The stop of step 5, between two labels: every pending label is in the
@@ -145,11 +174,11 @@ def find_pareto_paths(
         key, label_id, totals = heappop(queue)
         node_id = label_node_ids[label_id]
         path_totals = totals
-        if merges_labels:
-            label = mergeable_labels[node_id].pop(label_id, None)
-            if label is None:  # Another label replaced this one
+        if merges_close_labels:
+            parts_of_label = mergeable_labels[node_id].pop(label_id, None)
+            if parts_of_label is None:  # Another label replaced this one
                 continue
-            path_totals = label[1]
+            path_totals = parts_of_label[1]
         node_totals = permanent_totals.get(node_id)
         if node_totals and _is_dominated(node_totals, totals[1:], 1.0):
             continue
@@ -159,16 +188,18 @@ def find_pareto_paths(
             continue
         permanent_totals.setdefault(node_id, []).append(totals[1:])
         if is_destination[node_id]:
-            if merges_labels:
-                # The path of a merged label can dominate a path found before it
-                found_labels = [
-                    label
-                    for label in found_labels
-                    if not all(map(le, path_totals, label[0]))
+            if merges_close_labels:
+                # The queue compares the merged totals, and not the totals of
+                # the paths. So the path of this label can dominate a path found
+                # before it
+                labels_of_found_paths = [
+                    found_path
+                    for found_path in labels_of_found_paths
+                    if not all(map(le, path_totals, found_path[0]))
                 ]
-            found_labels.append((path_totals, label_id))
+            labels_of_found_paths.append((path_totals, label_id))
             found_totals.append(path_totals[1:])
-            if len(found_labels) == max_paths:
+            if len(labels_of_found_paths) == max_paths:
                 break
             continue
         for edge_id in range(
@@ -182,10 +213,11 @@ def find_pareto_paths(
                 for lower_bounds in lower_bounds_of_metrics
             ]
             next_key = tuple(map(add, next_totals, next_lower_bounds))
-            # A closed edge, or a node from which no path reaches a destination
+            # A closed edge, a node from which no path reaches a destination, or a
+            # label that no path of the gap can continue
             if inf in next_key or (
                 limits is not None
-                and not _is_below_limits(
+                and not _can_end_below_limits(
                     limits, next_node_id, next_totals, next_key
                 )
             ):
@@ -200,7 +232,7 @@ def find_pareto_paths(
             ):
                 continue
             next_predecessor_id, next_edge_id = label_id, edge_id
-            if merges_labels:
+            if merges_close_labels:
                 next_path_totals = tuple(map(add, path_totals, edge_weights))
                 new_label = _merge_into_new_label(
                     (next_totals, next_path_totals, label_id, edge_id),
@@ -218,10 +250,10 @@ def find_pareto_paths(
             label_edge_ids.append(next_edge_id)
 
     # 6. The node ids and the edge ids of each path, from its predecessor
-    # labels. The sort is for merged labels: the queue returns them in the order
-    # of their merged totals.
+    # labels. The queue returned the merged labels in the order of their merged
+    # totals, so sort them by the totals of their paths.
     paths = []
-    for _, label_id in sorted(found_labels):
+    for _, label_id in sorted(labels_of_found_paths):
         node_ids, edge_ids = [], []
         while label_id != -1:
             node_ids.append(label_node_ids[label_id])
@@ -235,21 +267,25 @@ def find_pareto_paths(
 
 
 def _merge_into_new_label(
-    new_label: tuple, labels: dict[int, tuple], tolerance_factor: float
+    new_label: tuple, labels_at_node: dict[int, tuple], tolerance_factor: float
 ) -> tuple | None:
-    # Merge mergeable labels of `labels` into `new_label`, a label of the same
-    # node, and remove them from the dict. Return the parts of the merged label,
-    # or None when the search needs no new label: the merged totals of a
-    # mergeable label are not above the totals of `new_label`.
-    for label_id, label in list(labels.items()):
-        merged_totals = tuple(map(min, new_label[0], label[0]))
-        if merged_totals == label[0]:
+    # Before the search creates `new_label`, merge into it each label of
+    # `labels_at_node` that is close to it, and remove this label from the dict.
+    # Each label is a tuple of four parts, as in `mergeable_labels`. Return the
+    # four parts of the label to create. Return None when the new label adds
+    # nothing: the merged totals of a label of the node are not above its own.
+    # The docstring of this file gives an example.
+    for label_id, pending_label in list(labels_at_node.items()):
+        merged_totals = tuple(map(min, new_label[0], pending_label[0]))
+        if merged_totals == pending_label[0]:
             return None
-        limits = [total * tolerance_factor for total in merged_totals]
-        for _, path_totals, *last_edge in (new_label, label):
-            if all(map(le, path_totals, limits)):
-                new_label = (merged_totals, path_totals, *last_edge)
-                del labels[label_id]
+        highest_accepted_totals = [
+            total * tolerance_factor for total in merged_totals
+        ]
+        for _, path_totals, *predecessor_and_edge in (new_label, pending_label):
+            if all(map(le, path_totals, highest_accepted_totals)):
+                new_label = (merged_totals, path_totals, *predecessor_and_edge)
+                del labels_at_node[label_id]
                 break
     return new_label
 
@@ -268,19 +304,23 @@ def _is_dominated(
     return any(all(map(le, point, limits)) for point in kept_totals)
 
 
-def _is_below_limits(
+def _can_end_below_limits(
     limits: GapLimits, node_id: int, totals: tuple, key: tuple
 ) -> bool:
-    # Whether a path can continue from a label of the node to a total below the
-    # limits of the gap
-    (first_limit, second_limit), coefficients, smallest_sums = limits
+    # Whether a path through a label of the node can end below the limits of the gap,
+    # in each metric and for the weighted sum. Without this test, the search of a
+    # small gap would make the labels of the whole front. `totals` and `key` are
+    # those of the label.
+    (first_limit, second_limit), coefficients, smallest_sums_to_destination = (
+        limits
+    )
     first_coefficient, second_coefficient = coefficients
     return (
         key[0] < first_limit
         and key[1] < second_limit
         and first_coefficient * totals[0]
         + second_coefficient * totals[1]
-        + smallest_sums[node_id]
+        + smallest_sums_to_destination[node_id]
         < first_coefficient * first_limit + second_coefficient * second_limit
     )
 
@@ -289,10 +329,16 @@ def reverse_edges(
     node_first_edge_ids: array | memoryview,
     edge_destination_node_ids: array | memoryview,
 ) -> tuple[list[int], array, array]:
-    """Return the edges sorted by the node that they go to, then by edge id, as
-    `find_smallest_totals` takes them: the index of the first edge of each node,
-    the edge ids in this order, and the node where each edge starts, by edge
-    id."""
+    """Return the edges sorted by the node that they go to, then by edge id. A
+    search that starts at the destination needs this order: at each node, it reads
+    the edges that arrive there. `find_smallest_totals` takes the three results:
+
+    - For each node, the index of its first edge in this order.
+    - The edge ids in this order.
+    - By edge id, the node where the edge starts.
+
+    Example: the edges 0 (0 -> 2), 1 (1 -> 2) and 2 (2 -> 1). In this order, they are
+    2, 0, 1. The result is [0, 0, 1, 3], [2, 0, 1] and [0, 1, 2]."""
     node_count = len(node_first_edge_ids) - 1
     edge_origin_node_ids = array("i")
     for node_id in range(node_count):
@@ -323,14 +369,20 @@ def find_smallest_totals(
     reverse_edge_ids: array | range,
     edge_origin_node_ids: array | memoryview,
 ) -> tuple[list[float], list[int]]:
-    """Return, for each node, the smallest total of the paths from this node to a
-    node of `destination_node_ids`, or infinity, and the first edge of a path
-    with this total, or -1. This is Dijkstra's algorithm on the edges that
-    `reverse_edges` returns, from every destination node at 0. With the edges of
-    the network as they are, and origin nodes as `destination_node_ids`, it
-    returns the smallest total from an origin node to each node."""
+    """Return the best way from each node to a destination node, in one metric, as
+    two lists by node id:
+
+    - The smallest total of a path from the node to a node of
+      `destination_node_ids`, or infinity when there is no path.
+    - The edge that this path takes at the node, or -1 at a destination node and at
+      a node without a path. To read the whole path, follow these edges until -1.
+
+    This is Dijkstra's algorithm on the edges that `reverse_edges` returns, from
+    every destination node at 0. The same function also gives the smallest total
+    from an origin node to each node. For this, give the origin nodes as
+    `destination_node_ids`, and the edges in their own direction."""
     totals = [inf] * (len(reverse_first_edge_ids) - 1)
-    edge_ids = [-1] * len(totals)
+    next_edge_ids = [-1] * len(totals)
     queue = []
     for node_id in destination_node_ids:
         totals[node_id] = 0.0
@@ -348,6 +400,6 @@ def find_smallest_totals(
             next_total = total + weights[edge_id]
             if next_total < totals[origin_id]:
                 totals[origin_id] = next_total
-                edge_ids[origin_id] = edge_id
+                next_edge_ids[origin_id] = edge_id
                 heappush(queue, (next_total, origin_id))
-    return totals, edge_ids
+    return totals, next_edge_ids

@@ -27,8 +27,8 @@ route["metric_weights"]  # {'length': ..., 'hours': ...}: its km and its hours
 A **metric** gives each edge a weight under a name, such as its hours. The **weight** of a route in a metric is the sum of the weights of its edges. A query with `metric="hours"` returns the route with the smallest weight in hours.
 
 - A **geograph** is a `GeoGraph` object, such as `europe`.
-- A **weight per km** is the weight of 1 km of an edge. One number as `weight_per_km` gives this weight to every edge and to the off-graph legs. The numbers above are examples. scgraph has [published values](#published-values-for-goods) for the speed of a train, a ship and a plane, for the hours at a hub, and for CO2. It gives no speed on a road and no cost.
-- The **edge mode** of an edge is its kind of transport: `road`, `rail`, `sea` or `air`.
+- A **weight per km** is the weight of 1 km of an edge. One number as `weight_per_km` gives this weight to every edge and to the off-graph legs. The numbers above are examples. scgraph has tables of [published values](#published-values-for-freight) for the speed of a train, a ship and a plane, for the hours at a hub, and for CO2. It gives no speed on a road and no cost.
+- An **edge** is a link between two nodes of the network, such as a piece of motorway. Its **edge mode** is its kind of transport: `road`, `rail`, `sea` or `air`. A ferry that carries trucks has the edge mode `road`, because the truck stays the vehicle of the trip.
 - The **class** of an edge is its category in the source, such as `motorway`, `suez` or `flight`. Each class has one edge mode.
 - The **node mode** of a node is the kind of place where the node is. A **hub** is a node of the node mode `port`, `airport` or `rail_terminal`.
 - A **query point** is the origin or the destination of a query. An **off-graph leg** is the straight line from a query point to its node. The weight of a route includes its two off-graph legs.
@@ -50,14 +50,14 @@ Metrics created by `create_metric()` keep their definition across edits and reco
 
 ## The Legs of a Route
 
-A **leg** is a part of a route on one edge mode. The `edge_mode` of the leg is this edge mode. A **transfer** is a node where a route goes from a leg of one edge mode to a leg of another. `output_legs=True` returns the legs of a route, their edge modes and its transfers:
+A **leg** is a part of a route on one edge mode. The `edge_mode` of the leg is this edge mode. A **transfer** is a node where a route goes from a leg of one edge mode to a leg of another. `output_legs=True` returns the legs of a route, its edge modes and its transfers:
 
 ```py
 route = europe.get_route(origin=paris, destination=berlin, metric="hours", output_legs=True)
 for leg in route["legs"]:
     print(leg["edge_mode"], round(leg["length"]), "km", round(leg["metric_weights"]["hours"], 1), "h")
 # One line for each leg: mode, km, hours
-route["edge_modes"]  # ['road', 'air', 'road']: the edge mode of each leg, without the off-graph legs
+route["edge_modes"]  # ['road', 'air']: each edge mode of the route, once
 route["transfers"]  # [{'node_id': ..., 'node_mode': 'airport'}, ...]: each transfer with its node mode
 ```
 
@@ -72,7 +72,7 @@ On a network of two travel profiles or more, a leg of the mode `road`, `off_grap
 
 | Way | Argument | Use it when |
 |---|---|---|
-| Weights per km | `weight_per_km`, with `class_weight_per_km` and `weight_at_hub` | Each edge mode or each class has a weight per km, as in `hours` above. For hours, [`create_hours_metric`](#hours-from-the-speed-limits) takes speeds in km/h, and the speed limits of the roads |
+| Weights per km | `weight_per_km`, with `class_weight_per_km` and `weight_at_hub` | Each edge mode or each class has a weight per km, as in `hours` above. For hours, [`create_hours_metric`](#hours-from-the-speed-limits) takes speeds in km/h in place of weights per km, and can read the speed limit of each road |
 | A weighted sum | `weighted_sum_of` | A metric combines other metrics, for example a cost of the hours and of the km |
 | A function of an edge | `edge_weight_fn`, with `off_graph_weight_per_km` | The weight of an edge is not its km times a weight per km |
 
@@ -85,9 +85,12 @@ europe.create_metric("euros", weighted_sum_of={"hours": 30, "length": 0.5}, unit
 # A function of an edge: a short flight emits more CO2 for each km than a long flight
 from scgraph.metrics.reference_tables import KG_CO2E_PER_TONNE_KM_DESNZ_2026 as KG_PER_KM
 
+# The result is the kg of CO2 of 1 tonne of freight on this edge
 def get_co2(edge):
     if edge["edge_mode"] == "air" and edge["length"] < 1000:
-        return edge["length"] * 0.96  # a short flight, from the same source as the table. The limit of 1,000 km is an example
+        # The table has the value of a long flight, 0.666. Its source gives 0.96 for a short flight.
+        # This example counts a flight of less than 1,000 km as short
+        return edge["length"] * 0.96
     # None is the edge mode of an edge without a class, such as an edge that you add
     return edge["length"] * KG_PER_KM[edge["edge_mode"] or "road"]
 
@@ -126,7 +129,14 @@ The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scg
 
 ## Hours from the Speed Limits
 
-`create_hours_metric` creates a metric of hours from speeds in km/h. It can also read the speed limit of each road. A primary road at 110 km/h can be faster than a shorter primary road at 30 km/h. A speed by class does not see the difference, because the two roads have one class. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it, and `share_of_speed_limit` gives the speed of the vehicle as a share of this limit:
+The hours on a road are its km divided by the speed of the vehicle. So a metric of hours needs a speed for each road. One speed for each class is often not enough. For example, two primary roads join the same two towns:
+
+| Road | Length | Speed limit | Duration at the limit |
+|---|---|---|---|
+| Through the villages | 10 km | 30 km/h | 10 / 30 = 0.33 hours, 20 minutes |
+| Around the villages | 22 km | 110 km/h | 22 / 110 = 0.2 hours, 12 minutes |
+
+With one speed for the class `primary`, the shorter road always wins. With the speed limits, the longer road wins. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it. `create_hours_metric` creates a metric of hours from these limits, and from speeds in km/h for the other roads:
 
 ```py
 monaco = GeoGraph.build_geograph(
@@ -134,7 +144,9 @@ monaco = GeoGraph.build_geograph(
     pipeline_options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "load_speed_limits": True},
 )
 
-# A car at 80 % of the speed limit, and at 25 km/h on a road without a known limit
+# The junctions and the traffic lights make a car slower than the limit. This example supposes that
+# its mean speed is 80 % of the limit, and 25 km/h on a road with no known speed limit.
+# 1 km with a limit of 50 km/h takes 1 / (0.8 * 50) = 0.025 hours, 90 seconds
 monaco.create_hours_metric("hours", speed_kmh=25, share_of_speed_limit=0.8)
 
 palace = {"latitude": 43.7314, "longitude": 7.4202}
@@ -142,30 +154,33 @@ beach = {"latitude": 43.7475, "longitude": 7.4349}
 route = monaco.get_route(origin=palace, destination=beach, metric="hours", output_legs=True)
 route["metric_weights"]  # {'length': ..., 'hours': ...}
 
-# The km of the route on the roads with a known limit
-sum(leg["length_with_speed_limit"] for leg in route["legs"])
+# The km of the route on the roads with a known speed limit
+sum(leg["length_with_known_speed_limit"] for leg in route["legs"])
 ```
 
-The speed on a road is the first of these that is known:
+**Where the speed on a road comes from.** scgraph gives no speed of its own. The speed comes from the speed limit of the road or from your call. For each road, scgraph takes the first line of this table that applies. The last column is the speed of a truck, in a call with `speed_kmh=50`, `class_speed_kmh={"residential": 25}`, `share_of_speed_limit=0.8` and `max_vehicle_speed_kmh=85`:
 
-| The road | Its speed |
-|---|---|
-| It has a known speed limit | `share_of_speed_limit` times this limit |
-| Its class is in `class_speed_kmh` | The speed of its class |
-| Every other road | The speed of the edge mode `road` in `speed_kmh`, or `speed_kmh` when it is a number |
+| The road | Its speed | Example |
+|---|---|---|
+| It has a known speed limit | `share_of_speed_limit` times the limit | A limit of 50 km/h: 0.8 x 50 = 40 km/h |
+| It has no known speed limit, and its class is in `class_speed_kmh` | The speed of its class | A residential street: 25 km/h |
+| It has no known speed limit, and its class is not in `class_speed_kmh` | The speed of the roads in `speed_kmh`: the number, or the value of the key `road` | A primary road: 50 km/h |
 
-`max_vehicle_speed_kmh` is the highest speed of the vehicle in the three cases. Between a point and its node, the speed is `off_graph_speed_kmh`. By default, it is the speed of the roads in `speed_kmh`.
+`max_vehicle_speed_kmh` then lowers the speeds that the vehicle cannot reach. With a limit of 130 km/h, the first line gives 0.8 x 130 = 104 km/h, and the truck has 85 km/h. Without `share_of_speed_limit`, the first line never applies: the metric ignores the limits.
 
-- **Hours of driving.** The hours hold no break of the driver and no traffic jam. Only `hours_at_hub` adds a wait, at a port, an airport or a rail terminal.
-- **The share of the limit.** A vehicle is slower than the limit on average, because of the crossings and the lights. Two routing programs have a fixed share: 0.8 in OSRM and 0.9 in GraphHopper. These shares are conventions. Measured speeds show that one share does not fit every road. For example, on the main roads of Japan, the mean speed of cars was a little under 90 % of the limit outside towns, and about half of it in dense towns (computed from the [road census of 2021](https://www.mlit.go.jp/road/census/r3/index.html), outside the peak hours, without the motorways). So choose the share that gives the duration of some trips that you know.
-- **How far to trust the hours.** Compare the km with a known limit with the km by road: `sum(leg["length"] for leg in route["legs"] if leg["edge_mode"] == "road")`. This sum also holds the ferries, which have no limit. The hours of the known km rest on your share of the limit. The hours of the other km rest on the speeds that you gave. A matrix has no legs. For a matrix, a metric gives these km: `create_metric("known_km", edge_weight_fn=lambda edge: edge["length"] if edge["speed_limit_kmh"] else 0, off_graph_weight_per_km=0)`.
-- **A road without a known limit.** Many roads have no `maxspeed` in OpenStreetMap, or a value such as `none` or `FR:urban`. Their speed can change the routes, so give each class its usual speed on your network: `class_speed_kmh={"residential": 25, "living_street": 10, "primary": 50, "motorway_link": 50}`. A class that you leave out has the speed of `speed_kmh`: a living street (`living_street`) can then be faster than a street at 30 km/h. A German motorway with `maxspeed=none` is also such a road, so give a speed to the class `motorway`, such as 110.
-- **A ferry.** A ferry that carries vehicles has the edge mode `road`. Without a speed of its own, it has the speed of the roads. Give the speed of its class: `class_speed_kmh={"ferry": 30}`.
-- **A truck** is slower than the limit of a motorway. `max_vehicle_speed_kmh=85` gives its highest speed on every road, with or without a known limit. It does not apply to the classes `ferry` and `shuttle_train` and to the other edge modes, because something carries the truck there. scgraph does not read the limits of trucks (`maxspeed:hgv`).
-- **Minutes or a cost.** Create the hours first, then a sum: `weighted_sum_of={"hours": 60}` gives minutes, and `weighted_sum_of={"hours": 30, "length": 0.5}` gives a cost.
-- **The networks.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. `geograph.has_speed_limits` tells whether a network has them. Among the released networks, those of a network release after `networks-2026.12.22` have them. A network that you build with `osm_region_multimodal` has them with the option `load_speed_limits` ([Building Networks from Their Sources](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#building-networks-from-their-sources)).
+A point of a query is often at some distance from its node, where the network has no road. The speed there is `off_graph_speed_kmh`. By default, it is the speed of the roads in `speed_kmh`.
 
-**One metric for each vehicle.** On a network of two travel profiles or more, name the vehicle of the metric in `travel_profile`. A query by this metric then takes the roads of this vehicle ([A Metric for One Travel Profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-for-one-travel-profile)):
+- **The share of the limit.** A vehicle is slower than the limit on average, because of the junctions and the traffic lights. Two routing programs have a fixed share: 0.8 in OSRM and 0.9 in GraphHopper. These shares are conventions. Measured speeds show that one share does not fit every road. For example, on the main roads of Japan, the mean speed of cars was a little under 90 % of the limit outside towns, and about half of it in dense towns (computed from the [road census of 2021](https://www.mlit.go.jp/road/census/r3/index.html), outside the peak hours, without the motorways). So choose the share with trips whose duration you know. For example, the metric gives 2 hours with a share of 0.8, and the real trip takes 2.3 hours. Then 0.8 x 2 / 2.3 = 0.7 is a better share, if most roads of the trip have a known speed limit.
+- **How far to trust the hours.** On a road with a known speed limit, the hours come from this limit and from your share. On the other roads, they come from the speeds that you gave, which can be far from the truth. So look at the part of the route with a known speed limit. Each leg gives its km in `length_with_known_speed_limit`. For example, the legs by road have 120 km, and 90 of them have a known speed limit: 90 / 120 = 75 %. Your own speeds then decide the hours of the last 25 %. `sum(leg["length"] for leg in route["legs"] if leg["edge_mode"] == "road")` gives the 120 km. This sum also counts the ferries that carry vehicles, and a ferry has no known speed limit.
+- **The same km for a matrix.** A matrix gives no legs. Create a metric of these km, and ask for its matrix: `create_metric("known_km", edge_weight_fn=lambda edge: edge["length"] if edge["speed_limit_kmh"] else 0, off_graph_weight_per_km=0)`.
+- **A road with no known speed limit.** Many roads have no `maxspeed` in OpenStreetMap, or a value that is not a number, such as `none` or `FR:urban`. Their speed can change the routes, so give each class its usual speed on your network: `class_speed_kmh={"residential": 25, "living_street": 10, "primary": 50, "motorway_link": 50}`. A class that you leave out has the speed of `speed_kmh`. With `speed_kmh=25`, a living street (`living_street`) has 25 km/h. It is then faster than a street with a limit of 30 km/h, which has 0.8 x 30 = 24 km/h. On a German motorway, the law can set no limit at all. OpenStreetMap then has `maxspeed=none`, and scgraph treats it as a road with no known speed limit. So give a speed to the class `motorway` too, such as 110.
+- **A ferry.** A ferry that carries vehicles has the edge mode `road`. When you give it no speed, it has the speed of the roads, which is too fast for a ship. Give the speed of its class: `class_speed_kmh={"ferry": 30}`.
+- **A truck.** The limit of a motorway is above the speed of a truck. `max_vehicle_speed_kmh=85` gives the highest speed of the truck on every road, with a known speed limit or not. It does not apply to the classes `ferry` and `shuttle_train`, nor to the other edge modes, because something else carries the truck there. scgraph does not read the limits of trucks (`maxspeed:hgv`).
+- **What the hours leave out.** They count no break of the driver and no traffic jam. Only `hours_at_hub` adds a wait, at a port, an airport or a rail terminal.
+- **Minutes or a cost.** Create the hours first, then a weighted sum. `weighted_sum_of={"hours": 60}` gives minutes. `weighted_sum_of={"hours": 30, "length": 0.5}` gives a cost of 30 euros for each hour and 0.5 euro for each km.
+- **The networks with speed limits.** `GeoGraph.load_from_osm(file, load_speed_limits=True)` reads the limits of a file on your disk. `save_as_scgraph`, `select` and `join` keep them, and so does an edit of the network. Of the networks that `load_geograph` downloads, those of a network release after `networks-2026.12.22` have speed limits. `geograph.has_speed_limits` is True when a network has them. A network that you build with the pipeline `osm_region_multimodal` has them with the option `load_speed_limits` ([Building Networks from Their Sources](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#building-networks-from-their-sources)).
+
+**One metric for each vehicle.** A truck and a bike do not have the same speeds, and they may not take the same roads. A network can hold the roads of several vehicles, its travel profiles. On such a network, create one metric for each vehicle, and name the vehicle in `travel_profile`. A query by this metric then takes the roads of this vehicle ([A Metric for One Travel Profile](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#a-metric-for-one-travel-profile)):
 
 ```py
 streets = GeoGraph.build_geograph(
@@ -179,8 +194,8 @@ streets = GeoGraph.build_geograph(
 streets.create_hours_metric(
     "truck_hours",
     travel_profile="truck",
-    speed_kmh=20,
-    share_of_speed_limit=0.8,
+    speed_kmh=20,  # on a road with no known speed limit
+    share_of_speed_limit=0.8,  # on a road with a known speed limit
     max_vehicle_speed_kmh=85,
 )
 streets.create_hours_metric("bike_hours", travel_profile="bike", speed_kmh=15)
@@ -188,7 +203,7 @@ streets.create_metric("euros", weighted_sum_of={"truck_hours": 30, "length": 0.5
 streets.get_route(origin=palace, destination=beach, metric="euros")  # the cheapest route of the truck
 ```
 
-**Several modes.** Give a speed for each edge mode of the network. A network without speed limits takes no `share_of_speed_limit`. The hours are then those of the goods. They may take a train, a ship or a plane, and `travel_profile` is the vehicle of the road legs:
+**Freight that takes a train, a ship or a plane.** Give a speed for each edge mode of the network. The hours are then those of the freight, and `travel_profile` is the vehicle that carries it on the roads. If `europe.has_speed_limits` is True, you can add `share_of_speed_limit` for the roads. Without speed limits, `share_of_speed_limit` raises an error:
 
 ```py
 from scgraph.metrics.reference_tables import HOURS_PER_HUB_OF_FREIGHT_2022, KM_PER_HOUR_OF_FREIGHT_2026
@@ -196,15 +211,17 @@ from scgraph.metrics.reference_tables import HOURS_PER_HUB_OF_FREIGHT_2022, KM_P
 europe.create_hours_metric(
     "freight_hours",
     travel_profile="truck",
-    speed_kmh={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},  # 60 for a trip of one day, 22.5 for a longer one
+    # The table gives the speeds of a train, a ship and a plane. You add the speed of your trucks:
+    # 60 km/h here, for a trip of one day. A longer trip has the rests of the driver, hence 22.5 km/h
+    speed_kmh={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},
     class_speed_kmh={"ferry": 30},
     hours_at_hub=HOURS_PER_HUB_OF_FREIGHT_2022,
 )
 ```
 
-[Published Values for Goods](#published-values-for-goods) explains the two tables. None closes an edge mode. With `{"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026, "air": None}`, no route takes a plane.
+[Published Values for Freight](#published-values-for-freight) explains the two tables and the 22.5 km/h. None in place of a speed closes an edge mode. With `{"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026, "air": None}`, no route takes a plane. None in `class_speed_kmh` closes a class, also on the roads with a known speed limit.
 
-**A rule of your own.** `get_edges` and the function of a metric give the speed limit of an edge in its direction, in km/h, under the key `speed_limit_kmh`: `30 mph` is 48.28. It is None without a known limit. For example, a car drives at 90 % of a limit above 80 km/h, and at 70 % of a lower limit:
+**A rule of your own.** One share for every road can be too simple for you. Then write a function that computes the hours of one edge, and give it to `create_metric`. The function finds the speed limit of the edge, in its direction and in km/h, under the key `speed_limit_kmh`. A limit of `30 mph` is 48.28, and None is an edge with no known speed limit. `get_edges` gives the same key. In this example, a car drives at 90 % of a limit above 80 km/h, and at 70 % of a lower limit:
 
 ```py
 def get_car_hours(edge):
@@ -216,9 +233,9 @@ def get_car_hours(edge):
 monaco.create_metric("car_hours", edge_weight_fn=get_car_hours, off_graph_weight_per_km=1 / 20, units="h")
 ```
 
-## Published Values for Goods
+## Published Values for Freight
 
-`scgraph.metrics.reference_tables` has three tables of published values. No metric uses them on its own: you give a table to the call. This code creates the kg of CO2 of 1 tonne of goods:
+To compare a truck, a train, a ship and a plane, you need the speed of each one, the hours of each change at a hub, and the CO2 of each km. `scgraph.metrics.reference_tables` has three tables of such values, each with its source. No metric uses a table on its own: you give the table to the call. This code creates a metric of the kg of CO2 of 1 tonne of freight:
 
 ```py
 from scgraph.metrics.reference_tables import KG_CO2E_PER_TONNE_KM_DESNZ_2026
@@ -226,29 +243,31 @@ from scgraph.metrics.reference_tables import KG_CO2E_PER_TONNE_KM_DESNZ_2026
 europe.create_metric(
     "kg_co2e_per_tonne",
     weight_per_km=KG_CO2E_PER_TONNE_KM_DESNZ_2026,
-    class_weight_per_km={"ferry": 0.063},  # a ferry for trucks only. With passengers, the same source gives 0.46
+    # A ferry has the edge mode "road", so without this line it has the CO2 of a truck. The same source
+    # gives 0.063 for a ferry that takes trucks only, and 0.46 for a ferry that also takes passengers
+    class_weight_per_km={"ferry": 0.063},
     off_graph_weight_per_km=KG_CO2E_PER_TONNE_KM_DESNZ_2026["road"],
     travel_profile="truck",
     units="kg CO2e/t",
 )
 ```
 
-| Table | Its argument | Its values | Its source |
+| Table | The argument that takes it | Its values | Its source |
 |---|---|---|---|
 | `KM_PER_HOUR_OF_FREIGHT_2026` | `speed_kmh` | A train 38 km/h, a ship 30, a plane 750 | [Surface Transportation Board](https://www.stb.gov/reports-data/rail-service-data/) of the United States for the train. [Verschuur, Koks and Hall (2022)](https://doi.org/10.1038/s41467-022-32070-0) for the ship and the plane |
-| `HOURS_PER_HUB_OF_FREIGHT_2022` | `hours_at_hub` | Between a truck or a train and a ship 50 hours, between a truck and a train 32, between a truck and a plane 40, between two planes 18 | [Verschuur, Koks and Hall (2022)](https://doi.org/10.1038/s41467-022-32070-0), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| `HOURS_PER_HUB_OF_FREIGHT_2022` | `hours_at_hub` | The hours to unload the freight and to load it again: from a truck or a train to a ship 50 hours, from a truck to a train 32, from a truck to a plane 40, from a plane to another plane 18. The other direction has the same hours | [Verschuur, Koks and Hall (2022)](https://doi.org/10.1038/s41467-022-32070-0), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `KG_CO2E_PER_TONNE_KM_DESNZ_2026` | `weight_per_km` | For 1 tonne over 1 km: a truck 0.096 kg, a train 0.033, a ship 0.020, a plane on a long flight 0.666 | [Conversion factors 2026](https://www.gov.uk/government/publications/greenhouse-gas-reporting-conversion-factors-2026) of the British government. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) |
 
 - **The year.** A name ends with the year of the newest source of the table. The values of a table never change, so your results stay the same after an upgrade.
-- **No speed on a road.** The speed on a road depends on the country, on the vehicle and on the rests of the driver. Give the speed of your trucks. On a trip of more than one day, count the rests of the driver. One driver may drive 9 hours a day in the European Union, so 60 km/h of driving is 22.5 km/h over the day: `{"road": 22.5, **KM_PER_HOUR_OF_FREIGHT_2026}`. This number can decide between a truck and a plane. A ferry has the edge mode `road`, so give its speed too: `class_speed_kmh={"ferry": 30}`.
+- **No speed on a road.** The speed on a road depends on the country, on the vehicle and on the rests of the driver. So you give the speed of your trucks. On a trip of more than one day, count the rests of the driver. In the European Union, one driver may drive 9 hours a day. At 60 km/h, the truck makes 9 x 60 = 540 km in a day of 24 hours, and 540 / 24 is 22.5 km/h: `{"road": 22.5, **KM_PER_HOUR_OF_FREIGHT_2026}`. This number can decide between a truck and a plane. A ferry has the edge mode `road`, so give its speed too: `class_speed_kmh={"ferry": 30}`.
 - **The speeds are not measures of your network.** The ship and the plane are settings of the model of the article. The train is the median of the six large railroads of the United States. Many international freight trains of the European Union have about 18 km/h ([European Court of Auditors](https://www.eca.europa.eu/Lists/ECADocuments/INSR16_08/INSR_RAIL_FREIGHT_EN.pdf)).
 - **Trains are slow in these tables.** A train has 38 km/h and waits 32 hours at each end. So the fastest route takes a train only on a very long trip. A train emits less CO2 than a truck: [compare the hours and the CO2](#every-best-trade-off-pareto-routes) to see the routes by train.
-- **The hours at a hub are settings of a model.** The article took them from earlier studies, for its model of world trade. It did not measure them. They can be too long for a trip inside one country. For a shorter wait, give your own hours, such as `{"port": {"sea": 12, "rail": 4}}`. A port needs hours for `rail` too, because goods can change there from a truck to a train.
-- **Each value of a hub has two parts**, one for each of the two legs. scgraph chose the parts, so that their sums are the values of the article. At an airport, 31 hours are in the leg by road and 9 in the leg by air.
-- **The stay at a hub is not in the table.** The article adds it apart. In Europe, the United States, Canada, Japan and Australia, it is 3 days for a container at a port and 4 hours at an airport. In the other countries, it is 6 days and 48 hours.
-- **A trip from port to port** has no change of mode, so no published value fits it. Leave out `hours_at_hub`: the table would add 34 hours at each port.
+- **The hours at a hub are settings of a model.** The article took them from earlier studies, for its model of world trade. It did not measure them, and it does not say how much of these hours is a wait. They can be too long for a trip inside one country. For a shorter wait, give your own hours, such as `{"port": {"sea": 12, "rail": 4}}`. A port needs hours for `rail` too, because freight can change there from a truck to a train.
+- **The hours of a change are in two parts.** A metric adds hours on the edge that enters the hub and on the edge that leaves it. So the table divides each value of the article between the two edge modes of the change. For example, the table has 31 hours for the road and 9 for the air at an airport. From a truck to a plane, the sum is 31 + 9 = 40 hours. From a plane to another plane, it is 9 + 9 = 18 hours. With 40 hours for the air alone, two planes would count 40 + 40 = 80 hours in place of 18.
+- **The stay at a hub is not in the table.** The article also counts a stay of the freight at the hub, and adds it apart. In Europe, the United States, Canada, Japan and Australia, it is 3 days for a container at a port and 4 hours at an airport. In the other countries, it is 6 days and 48 hours.
+- **A trip from port to port** has no change of edge mode, so no published value fits it. Leave out `hours_at_hub`. The table would add 34 hours at each port, the part of the ship in a change.
 - **The CO2 is British.** British trains are almost all diesel, so an electric train emits less. The value of a plane is that of a long flight. It omits the other effects of a plane on the climate, such as its condensation trails. The source advises to count them, and says that their size is uncertain. To count them, write `{**KG_CO2E_PER_TONNE_KM_DESNZ_2026, "air": 1.03}`.
-- **A network without one of the hubs or of the edge modes**, such as a part without a port, refuses the whole table. The error names what is missing. Take the values that you need: `{"rail_terminal": HOURS_PER_HUB_OF_FREIGHT_2022["rail_terminal"]}`.
+- **A network without one of the hubs or of the edge modes.** A part of a network can have no port, for example. `create_hours_metric` then refuses the whole table, and the error names what is missing. Take the values that you need from the table: `{"rail_terminal": HOURS_PER_HUB_OF_FREIGHT_2022["rail_terminal"]}`.
 
 ## Routes on Slopes
 
@@ -280,7 +299,7 @@ After `add_elevations`, the dict of each edge has three more keys. `get_edges` g
 |---|---|
 | `elevation_gain` | The metres that the edge climbs along its line. The line of an edge goes from its origin node through its shape points to its destination node. The shape points are the points of the drawing of the road between its two nodes. The call reads the elevation every 30 m along the line |
 | `elevation_loss` | The metres that the edge descends along its line |
-| `steepest_grade_percent` | The steepest grade of the edge in its direction, in percent. This metric counts an edge steeper than 8 % as 3 times longer, so a route takes it only when the way around is much longer: `edge_weight_fn=lambda edge: edge["length"] * (3 if edge["steepest_grade_percent"] > 8 else 1)` |
+| `steepest_grade_percent` | The steepest grade of the edge in its direction, in percent. This metric counts an edge steeper than 8 % as 3 times longer. So a route takes a steep street of 200 m only when the way around has more than 600 m: `edge_weight_fn=lambda edge: edge["length"] * (3 if edge["steepest_grade_percent"] > 8 else 1)` |
 
 The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: `off_graph_weight_per_km` gives its litres. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Delivery rounds that save fuel on the slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/22_elevation_and_fuel_routing.ipynb) uses a published fuel model of a truck, with its load, to plan a delivery round.
 
@@ -293,7 +312,7 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 | A geograph loaded with `load_from_scgraph` from a file that `save_as_scgraph` wrote after `add_elevations` | The save writes them |
 | A part of one of these geographs, from `select` | `select` keeps them |
 
-A file that scgraph 4.0 saved keeps the elevations of 4.0, which climb more on flat streets. To get the new values, call `add_elevations` on the network without elevations, then save it again.
+A file that scgraph 4.0 saved with elevations keeps the values of 4.0. They have more false climbs on flat streets (see **The limits** below), and `add_elevations` does not replace them. To get the new values, load the network without elevations, call `add_elevations`, then save it again.
 
 **The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2367]`. With these values, you can close the roads above 2,000 m in winter, or find the depots below the level of a flood.
 
@@ -301,8 +320,8 @@ A file that scgraph 4.0 saved keeps the elevations of 4.0, which climb more on f
 
 **The limits.**
 
-- The tiles often give the top of the buildings and of the trees, on a grid of about 30 m, with an error of a few metres. `add_elevations` reads the mean of 5 x 5 grid points, which lowers the false climb of flat streets and does not remove it. In the five cities that were measured, the streets on flat ground still climb 5 to 10 m for each km.
-- The mean hides some short steep streets. In five hilly cities, `steepest_grade_percent` finds 64 to 79 % of the km that are steeper than 8 %. It also gives a value above 8 % to streets that are less steep. They are 3 to 8 % of all the km. So do not close a street with this value alone: a street that is closed by error can leave a place without a route. The metric of the table above makes it longer instead.
+- A flat street can have a false climb. The tiles give one elevation every 30 m or so. It is often the elevation of a roof or of a tree, with an error of a few metres. A flat street then seems to go up and down, and each false rise counts in its `elevation_gain`. To lower these false climbs, `add_elevations` reads each elevation of the grid as the mean of the 5 x 5 elevations around it. The mean does not remove them all: in the five cities that were measured, the streets on flat ground still climb 5 to 10 m for each km.
+- The mean hides some short steep streets. In five hilly cities, `steepest_grade_percent` finds 64 to 79 % of the km that are steeper than 8 %. It also gives a value above 8 % to some streets that are less steep: 3 to 8 % of all the km. So do not close a street with this value alone. A street that is closed by error can leave a place without a route. The metric of the table above counts the street as longer instead.
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
 - A bridge, a tunnel and an edge of the class `shuttle_train` climb in a straight line from one end to the other. A shuttle train carries cars through a long tunnel.
 - The tiles give the bed of the sea under water, so a value below sea level reads 0 m. A road beside a fjord does not dive to its bed, and the few roads below sea level, such as at the Dead Sea, read 0 m.
@@ -323,7 +342,7 @@ for route in routes:
 # One line for each route, from the fastest to the one with the least CO2
 ```
 
-Each route has the keys of a result of `get_route`. For example, `"sea" in route["edge_modes"]` tells whether a route takes a sea lane. A car ferry is an edge of the edge mode `road`, with the class `ferry`. For the best routes without a flight, do not filter the routes of the front: a route without a flight can be missing, because a route with a flight dominates it. Close the flights in the metrics, as in [*Closing an Edge Mode, a Class or an Edge*](#closing-an-edge-mode-a-class-or-an-edge) below. The routes are sorted by the weight in the first metric, then in the next ones.
+Each route has the keys of a result of `get_route`. With `output_legs=True`, `"sea" in route["edge_modes"]` tells whether a route takes a sea lane. A ferry that carries trucks is not a sea lane: it has the edge mode `road` and the class `ferry`. For the best routes without a flight, do not filter the routes of the front: a route without a flight can be missing, because a route with a flight dominates it. Close the flights in the metrics, as in [*Closing an Edge Mode, a Class or an Edge*](#closing-an-edge-mode-a-class-or-an-edge) below. The routes are sorted by the weight in the first metric, then in the next ones.
 
 A weighted sum such as `weighted_sum_of={"hours": 10, "co2": 1}` finds one route of the front, and several coefficients find more. But draw the front on a chart of the two weights. Its **convex hull** is the line of straight segments that joins some of its points and has every other point above it. A weighted sum finds only the routes on the convex hull, whatever its coefficient. `get_pareto_routes` also finds the routes above it. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/13_pareto_front_time_cost_co2.ipynb) draws the Pareto routes on a chart of two weights, and on a map.
 
@@ -332,14 +351,20 @@ The search keeps several routes at each node, so it takes longer than `get_route
 | Argument | What it does | Default |
 |---|---|---|
 | `max_routes` | The result holds the `max_routes` Pareto routes with the smallest weights in the first metric. The search stops when it has found them. These routes are often small variants of the fastest route | Every Pareto route |
-| `dominance_tolerance` | With `0.01`, each Pareto route has a returned route within 1 % of it in every metric. The search makes fewer labels, so it ends on longer trips, and it returns fewer routes. A returned route is then not always a Pareto route, and the first route can have up to 1 % more hours than the fastest route | `0`: every Pareto route |
-| `max_search_labels` | A **label** is a route from the origin to one node that the search keeps. A search stops when it has made `max_search_labels` labels. It returns the routes that it found, and warns. The warning gives a weight in the first metric. Below this weight, the front is complete. Above it, routes can be missing. A search that stops before it finds a route raises a `MemoryError` | 30,000,000 labels |
+| `dominance_tolerance` | The error that you accept, to get fewer routes and a search that ends on longer trips. With `0.01`, the result leaves out a Pareto route only when it holds another route that is at most 1 % worse in every metric. So the first route can have up to 1 % more hours than the fastest route, and a returned route is not always a Pareto route | `0`: every Pareto route |
+| `max_search_labels` | A **label** is a route from the origin to one node that the search keeps. This argument limits the count of labels, and so the memory. A search that reaches it stops, returns the routes that it found, and warns. The warning gives a weight in the first metric, such as 79 hours. Below this weight, the front is complete. Above it, routes can be missing. A search that stops before it finds a route raises a `MemoryError`. With two metrics, a `dominance_tolerance` above 0 and no `max_routes`, the call does not stop at this limit: it goes on with other searches, and each of them has the same limit | 30,000,000 labels |
 
 On `europe`, each road node keeps the routes of many combinations of road, rail, sea and air. So the search makes many labels at each road node. The count of labels grows with the length of the route.
 
-For a trip between continents, give two metrics and `dominance_tolerance=0.01`, without `max_routes`. A search that reaches `max_search_labels` then goes on. It divides the front between the routes found, and searches each part with about `max_search_labels` labels at most. Such a trip takes minutes with the C++ extension, and no argument limits this time. Ctrl+C stops the call. The search can still stop in a part that is too small to divide. It then warns. Before the search, select the travel profile of the trip only, without the secondary roads ([Selecting a Part of a Network](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#selecting-a-part-of-a-network)). The search then takes less time and less memory. The first `get_route` in a metric keeps a graph of the network in memory. So on a small machine, call `get_pareto_routes` before `get_route`.
+A trip between continents makes more labels than the limit. The search finds the fast routes first, such as those by plane, and stops before the slow and cheap ones, such as those by ship. To find these too, give two metrics and `dominance_tolerance=0.01`, without `max_routes`. When the search reaches the limit, `get_pareto_routes` then goes on: it divides the rest of the front into parts, and makes one search for each part.
 
-To choose between a few routes, give a larger `dominance_tolerance`. With `0.2`, each Pareto route has a returned route within 20 % of it in every metric. So the first route can have up to 20 % more hours than the fastest route. The routes still go from one end of the front to the other, and the search takes less time. Start with a large value, then give a smaller one. With three metrics, a search that reaches `max_search_labels` stops. Give two metrics, or add two of them into one with `weighted_sum_of`.
+- Such a trip takes minutes with the C++ extension, and no argument limits this time. Ctrl+C stops the call.
+- The call can still end before the front is complete, when a part is too small to divide. It then warns.
+- To take less time and less memory, first select the travel profile of the trip only, without the secondary roads ([Selecting a Part of a Network](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#selecting-a-part-of-a-network)).
+- On a small machine, call `get_pareto_routes` before `get_route`. The first `get_route` in a metric keeps a graph of the network in memory.
+- With three metrics, a search that reaches the limit stops. Give two metrics, or add two of them into one with `weighted_sum_of`.
+
+To choose between a few routes, give a larger `dominance_tolerance`. With `0.2`, the result leaves out a Pareto route when it holds another route that is at most 20 % worse in every metric. So the first route can have up to 20 % more hours than the fastest route. The routes still go from the fast ones to the cheap ones, and the search takes less time. Start with a large value, then give a smaller one.
 
 A loaded network needs no call for its reduction, because its first query builds it ([Graph Reduction](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction)). To make fewer labels, load the network without the roads: `GeoGraph.load_geograph("europe").select(node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a route that starts on a railway or at sea takes no flight. A place that snaps to an airport still gets a route by air: give `snap_to_node_modes` to start on a railway or at a port.
 

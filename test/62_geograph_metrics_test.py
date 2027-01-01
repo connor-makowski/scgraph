@@ -589,13 +589,15 @@ def test_the_hub_weight_is_added_to_an_edge_that_enters_or_leaves_it(network):
 
 
 def test_the_hours_of_speeds_are_the_weights_per_km_of_these_speeds(network):
-    # The weights per km of MINUTES as speeds: 2 minutes for 1 km is 30 km/h
+    # The speeds are the weights per km of MINUTES, converted: 2 minutes for 1 km is
+    # 30 km/h, and 0.25 minute is 240 km/h. So each edge has the same duration in the two
+    # metrics
     network.create_hours_metric(
         "hours",
         speed_kmh={"road": 30, "rail": 240, "sea": 30},
         class_speed_kmh={"primary": 40, "motorway": 120},
         hours_at_hub={"rail_terminal": {"rail": 0.25}},
-        max_vehicle_speed_kmh=120,  # on the roads, and not on the railway
+        max_vehicle_speed_kmh=120,  # the train at 240 km/h keeps its speed
     )
     network.create_metric(
         "minutes", **MINUTES, weight_at_hub={"rail_terminal": {"rail": 15.0}}
@@ -607,33 +609,54 @@ def test_the_hours_of_speeds_are_the_weights_per_km_of_these_speeds(network):
     assert network.metric_table[1]["units"] == "h"
 
 
-def test_the_reference_tables_give_the_hours_and_the_co2_of_goods():
-    # A line of places with each change of mode of the table
-    hubs = ["port"] * 3 + ["rail_terminal"] * 2 + ["airport"] * 3
-    truck, train = (6.0, "road_connector"), (190.0, "rail_main")
-    legs = [truck, train, (600.0, "open_sea"), truck, train, truck]
-    legs += [(1500.0, "flight"), (1500.0, "flight"), truck]
-    line = _build_network(
-        [(m, 0.0, k / 100) for k, m in enumerate(["road", *hubs, "road"])],
-        [(k, k + 1, *leg) for k, leg in enumerate(legs)],
+def test_the_reference_tables_give_the_hours_and_the_co2_of_freight():
+    # Ten places in a line, and one leg from each place to the next. The one route takes
+    # every leg, with each change of edge mode of the table:
+    #
+    #   road -truck- port -train- port -ship- port -truck- rail terminal -train-
+    #   rail terminal -truck- airport -plane- airport -plane- airport -truck- road
+    node_mode_of_each_hub = (
+        ["port"] * 3 + ["rail_terminal"] * 2 + ["airport"] * 3
+    )
+    truck_leg, train_leg = (6.0, "road_connector"), (190.0, "rail_main")
+    legs = [
+        truck_leg,
+        train_leg,
+        (600.0, "open_sea"),
+        truck_leg,
+        train_leg,
+        truck_leg,
+    ]
+    legs += [(1500.0, "flight"), (1500.0, "flight"), truck_leg]
+    places_in_a_line = _build_network(
+        [
+            (node_mode, 0.0, node_id / 100)
+            for node_id, node_mode in enumerate(
+                ["road", *node_mode_of_each_hub, "road"]
+            )
+        ],
+        [(node_id, node_id + 1, *leg) for node_id, leg in enumerate(legs)],
         {**CLASSES, "flight": "air"},
     )
-    line.create_hours_metric(
+    places_in_a_line.create_hours_metric(
         "hours",
         speed_kmh={"road": 60, **KM_PER_HOUR_OF_FREIGHT_2026},
         hours_at_hub=HOURS_PER_HUB_OF_FREIGHT_2022,
     )
-    co2 = KG_CO2E_PER_TONNE_KM_DESNZ_2026
-    line.create_metric(
-        "co2", weight_per_km=co2, off_graph_weight_per_km=co2["road"]
+    kg_co2e_per_tonne_km = KG_CO2E_PER_TONNE_KM_DESNZ_2026
+    places_in_a_line.create_metric(
+        "co2",
+        weight_per_km=kg_co2e_per_tonne_km,
+        off_graph_weight_per_km=kg_co2e_per_tonne_km["road"],
     )
 
-    route = line.get_route((0.0, 0.0), (0.0, 0.09), metric="hours")
+    route = places_in_a_line.get_route((0.0, 0.0), (0.0, 0.09), metric="hours")
 
-    # Truck to train at a port, train to ship, ship to truck, truck to train and
-    # train to truck at two rail terminals, truck to plane, plane to plane, plane
-    # to truck
+    # Ports: truck to train, train to ship, ship to truck. Rail terminals: truck to train,
+    # train to truck. Airports: truck to plane, plane to plane, plane to truck
     hours_at_hubs = 32 + 50 + 50 + 32 + 32 + 40 + 18 + 40
+    # The km of each edge mode: 4 x 6 by truck, 2 x 190 by train, 600 by ship and
+    # 2 x 1500 by plane. The numbers are those of the tables
     hours_of_travel = 24 / 60 + 380 / 38 + 600 / 30 + 3000 / 750
     co2_of_legs = 24 * 0.09634 + 380 * 0.03274 + 600 * 0.01977 + 3000 * 0.66646
     weights = route["metric_weights"]
@@ -1668,7 +1691,7 @@ def test_weight_matrices_returns_only_the_requested_output_metrics(
     matrices = network_with_minutes.get_weight_matrices(
         [WEST_POINT, EAST_POINT],
         metric="length",
-        output_metrics=iter(["minutes"]),
+        output_metrics=iter(["minutes"]),  # it can be read only once
     )
 
     expected_minutes = 120 + 2 * OFF_GRAPH_LEG_KM * 4.0
@@ -1803,7 +1826,7 @@ def test_the_legs_of_a_route_are_its_parts_on_one_mode(network_with_minutes):
         (leg["edge_mode"], leg["length"], leg["class_lengths"])
         for leg in route["legs"]
     ] == [off_graph_leg, road_leg, rail_leg, road_leg, off_graph_leg]
-    assert route["edge_modes"] == ["road", "rail", "road"]
+    assert route["edge_modes"] == ["road", "rail"]
     assert route["transfers"] == [
         {"node_id": WEST_TERMINAL, "node_mode": "rail_terminal"},
         {"node_id": EAST_TERMINAL, "node_mode": "rail_terminal"},
@@ -1854,11 +1877,11 @@ def test_the_legs_of_a_route_add_up_to_its_length_and_to_its_weights(
     } == pytest.approx(route["metric_weights"])
 
 
-# Each case gives a destination whose route from the west point is direct, and
-# the points of this route: it has no edge. The first destination is 0.05
-# degree east of the west town: both points of the query snap to this town.
-# The second one is 0.01 degree from the origin: the straight line is shorter
-# than the way to the town.
+# The origin is the west point, 0.1 degree west of the west town. Each case gives a
+# destination, and the points of its route. This route is a straight line without an edge.
+# The first destination is 0.05 degree east of the west town: both points of the query
+# snap to this town. The second one is 0.01 degree from the origin: the straight line is
+# shorter than the way to the town.
 DIRECT_ROUTES = {
     "both points snap to one node": (
         (0.0, 0.05),

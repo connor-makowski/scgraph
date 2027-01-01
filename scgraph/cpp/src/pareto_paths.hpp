@@ -97,8 +97,9 @@ struct ReversedEdges;  // csr_graph.hpp
 //   4. A permanent label at a destination node is a Pareto path. Stop when max_paths paths
 //      are found.
 //   5. Otherwise, extend the label along each edge of its node, in the order of the edge
-//      ids. Drop a new label at once with the rules of step 3. Merge each other label with
-//      the close labels of its node, only with a tolerance above 0. Put it in the queue.
+//      ids. Drop a new label at once with the rules of step 3. With a tolerance above 0,
+//      merge a label that is left with the pending labels of its node that are close to it
+//      (THE TOLERANCE). Put the label in the queue.
 //      When the search has made more than max_search_labels labels, it stops before it
 //      takes the next label. It then returns the first key of this next label, beside the
 //      paths found so far.
@@ -185,71 +186,117 @@ struct ReversedEdges;  // csr_graph.hpp
 //     the result holds every Pareto path of less than 6 hours.
 //
 // THE TOLERANCE
-//   dominance_tolerance is a parameter of find_pareto_paths. The "tolerance factor" is
-//   1 + dominance_tolerance. Each Pareto path has a returned path whose total, in every
-//   metric, is at most the tolerance factor times the total of the Pareto path. With a
-//   dominance_tolerance above 0, the kernel makes fewer labels in two ways.
-//   - It drops a label that is close to a path found. In every metric, the total of this
-//     path is at most the tolerance factor times the key of the label.
-//     Example: in round 4, the label (3, 3) with the keys (6, 6) is tested against A (1, 10).
-//     With a dominance_tolerance of 0.5, A has 10 euros, above 1.5 * 6 = 9 euros. So the
-//     label is kept, and B is returned. With a dominance_tolerance of 1, 10 euros is not
-//     above 2 * 6 = 12 euros. So the label is dropped, and the result is A and C.
-//   - It merges a new label with a pending label of the same node, when one path can stand
-//     for the two paths. The rest of this part explains the merge.
+//   The problem. On a long trip, many routes differ by a few minutes and a few cents. Each of
+//   them can be a Pareto path, so the search keeps one label for each of them at each node on
+//   the way. Across Europe, the search then reaches max_search_labels before its end, and
+//   misses whole kinds of routes, such as the routes by rail.
+//   A user does not need two routes that are nearly the same. So the caller can give
+//   dominance_tolerance, the error that it accepts: 0.1 accepts 10 %. The "tolerance factor"
+//   is 1 + dominance_tolerance, here 1.1.
 //
-//   How two labels merge. The "merged totals" of two labels hold, for each metric, the
-//   smaller of their two totals. The labels merge when the path of one of them has, in every
-//   metric, a total at most the tolerance factor times the merged total. One label then
-//   replaces the two labels. It has the merged totals, and this path.
-//     Example: dominance_tolerance is 0.01. The label X has 100 hours and 205 euros, and the
-//     label Y has 101 hours and 203 euros. The merged totals are (100, 203). The path of Y
-//     has at most 1.01 * 100 = 101 hours and at most 1.01 * 203 = 205.03 euros. So one label
-//     replaces X and Y. It has the merged totals (100, 203) and the path of Y.
-//   The label then has two rows of totals, and an edge adds its weights to both. The merged
-//   totals give the keys, and the test at a node compares them. The totals of the path
-//   have two uses. The next merge compares them with the new merged totals, and a later
-//   label is tested against them when the path is found.
-//   A replaced label stays in the queue. The kernel drops it when the queue returns it. The
-//   other pending labels of a node are its "mergeable labels". When one of them has totals
-//   not above the totals of a new label, the kernel does not add the new label.
+//   The promise. A path "stands for" another path when, in every metric, its total is at most
+//   the tolerance factor times the total of the other path. For each Pareto path, the result
+//   holds a path that stands for it.
+//   Example, used in the rest of this part: a trip from node 0 to node 2, with a
+//   dominance_tolerance of 0.1. Two roads, X and Y, join node 0 to node 1 and have nearly the
+//   same totals. One ferry, Z, goes from node 0 to node 2.
+//     edge        hours  euros        path             hours  euros
+//     X: 0 -> 1   10     23           X, then 1 -> 2   20     33
+//     Y: 0 -> 1   11     20           Y, then 1 -> 2   21     30
+//     1 -> 2      10     10           Z                23     27
+//     Z: 0 -> 2   23     27
+//   The three paths are Pareto paths. The result holds the path by Y and the path by Z. The
+//   path by Y stands for the path by X: 21 hours is at most 1.1 * 20 = 22 hours, and 30 euros
+//   is at most 1.1 * 33 = 36.3 euros. The path by Y does not stand for Z: 30 euros is above
+//   1.1 * 27 = 29.7 euros.
+//   With a dominance_tolerance above 0, the search makes fewer labels in two ways.
 //
-//   Why the error does not add up from node to node. A merge compares a path with the
-//   merged totals, and never with the path of the other label. The merged totals hold
-//   the best total of every path that the label replaced.
-//     Example: the merged label above takes an edge of 50 hours and 40 euros. Its merged
-//     totals become (150, 243), and the totals of its path (151, 243). A label Z with 152.4
-//     hours and 240 euros is pending at this node. The merged totals would be (150, 240),
-//     and the limits 151.5 hours and 242.4 euros. Z has too many hours, and the path of Y
-//     has too many euros. So the two labels stay. A comparison of the two paths alone would
-//     accept Z for Y, because 152.4 is less than 1.01 * 151 = 152.51. But Y already replaces
-//     X, which has 150 hours here. Z has 1.6 % more hours than X.
+//   First way: it drops a label that is close to a path found. The keys of a label are the
+//   best totals that a path through this label can have. When a path found stands for a path
+//   with these totals, it stands for every path through the label. So step 3 multiplies the
+//   keys by the tolerance factor before it compares them with the paths found.
+//     Example: the run of HOW A RUN GOES, in round 4. The label (3, 3) has the keys (6, 6), and
+//     the path A (1, 10) is found. With a dominance_tolerance of 1, the limits are 2 * 6 = 12
+//     hours and 12 euros. A is below both, so the label is dropped, and the result is A and C.
+//     With a dominance_tolerance of 0.5, the limits are 1.5 * 6 = 9 hours and 9 euros. A has
+//     10 euros, so the label is kept, and the result also holds B.
+//   This test needs a path found. It drops no label while the search looks for the first path.
 //
-//   Why each Pareto path has a returned path within the tolerance factor.
-//   - The merged totals of a label are not above the totals of any path that it replaced.
-//     An edge adds the same weights to all of them. So follow a Pareto path from its origin
-//     node. At each of its nodes, a label has merged totals not above the totals of the
-//     Pareto path. This holds up to the destination, or until a path found drops the label.
-//   - The totals of the path of a label are at most the tolerance factor times its merged
-//     totals. The merge tests it. An edge adds the same weight, zero or more, to both.
-//     So the path of the label at the destination is within the factor of the Pareto path.
-//   - A path found that drops a label has totals within the factor of the keys of the
-//     label. These keys are not above the totals of the Pareto path. The first total needs
-//     no test: the label of the path found was taken before, so its first merged total is not
-//     above the first key of the dropped label.
-//   - Merged labels leave the queue in the order of their first keys. So a search that stops
-//     at max_search_labels or at max_paths keeps this promise for each Pareto path whose
-//     first total is below the first key where it stops.
-//   The path of a merged label can come back to a node. The merged totals of the label are
-//   then below those of its first visit, so the test at the node keeps it.
-//   GeoGraph.get_pareto_routes removes the part between the two visits.
-//   The path of a merged label can be dominated. The kernel removes it from the result when
-//   a path found later dominates it. A path that is not returned can still dominate a
-//   returned path. No path is better than a returned path by more than the tolerance factor
-//   in every metric.
-//   So with a tolerance above 0, a permanent label at a destination node is not always a
-//   Pareto path. The queue returns merged labels in the order of their merged totals. The
-//   kernel sorts the paths found by their own totals at the end of the run.
+//   Second way: it merges two labels of one node into one label. The label then has two rows
+//   of totals:
+//   - The "merged totals": in each metric, the smaller total of the two labels.
+//   - The totals of its path. This is the path of one of the two labels. It must stand for the
+//     merged totals: each of its totals is at most the tolerance factor times the merged one.
+//   When neither of the two paths stands for the merged totals, the two labels stay.
+//     Example: at node 1, the label of X waits with (10, 23), and the search makes the label of
+//     Y, with (11, 20). The merged totals are (10, 20), so the limits are 1.1 * 10 = 11 hours
+//     and 1.1 * 20 = 22 euros. The path by X has 23 euros, which is too much. The path by Y has
+//     11 hours and 20 euros. So one label replaces the two. It has the merged totals (10, 20)
+//     and the path by Y.
+//   An edge adds its weights to both rows. The merged totals give the keys of the label, and
+//   the test at a node compares them. The totals of the path are for the next merge and, when
+//   the path is found, for the test against the paths found.
+//   A new label can merge with the pending labels of its node, except those that another label
+//   replaced. They are the "mergeable labels" of the node. A replaced label stays in the queue,
+//   and the search drops it when the queue returns it. When the merged totals of a mergeable
+//   label are not above those of the new label, the new label adds nothing: the search does not
+//   create it.
+//
+//   Example: the whole run. Each row gives the label that the queue returns.
+//     round label taken                keys      result
+//     1     node 0, (0, 0)             (20, 27)  permanent; adds X at node 1 (10, 23), merges it
+//                                                with Y, and adds Z at node 2 (23, 27)
+//     2     node 1, merged (10, 20),   (20, 30)  permanent; adds node 2, merged (20, 30), path
+//           path (11, 20)                        (21, 30). It does not merge with Z (see below)
+//     3     node 2, merged (20, 30),   (20, 30)  path found: Y, then 1 -> 2, with (21, 30)
+//           path (21, 30)
+//     4     node 1, X, (10, 23)        (20, 33)  dropped, because the merged label replaced it
+//     5     node 2, Z, (23, 27)        (23, 27)  path found: Z. The last path found has 30
+//                                                euros, above 1.1 * 27 = 29.7
+//
+//   Why the errors of several merges do not add up. Suppose that a merge compared the two paths
+//   only. Y could replace X with 10 % more hours. Later, Z could replace Y with 10 % more hours
+//   again. The result would then be up to 21 % above X. The merged totals prevent this, because
+//   they remember the best total of every path that the label replaced.
+//     Example: in round 2, the new label of node 2 has the merged totals (20, 30), where 20 is
+//     the hours of the path by X. Z waits there with (23, 27). The totals of a merge would be
+//     (20, 27), with the limits 22 hours and 29.7 euros. Z has 23 hours, and the path by Y has
+//     30 euros. So the two labels stay. Compared with the path by Y only, Z would be accepted:
+//     23 hours is at most 1.1 * 21 = 23.1. But Z has 15 % more hours than the path by X.
+//
+//   Why no good route is lost. Take any Pareto path P, and follow it from its origin node.
+//   Example: P is the path by X, with (10, 23) at node 1 and (20, 33) at node 2.
+//   - At each node of P, one label has merged totals that are not above the totals of P. A
+//     merge takes the smaller totals, so it keeps this true. An edge adds the same weights to
+//     the label and to P. The test at a node drops a label only when another label has merged
+//     totals that are not above its own. In the example, the merged totals are (10, 20), then
+//     (20, 30). This holds up to the destination, or until a path found drops the label.
+//   - The path of a label stands for its merged totals. The merge checks it, and an edge adds
+//     the same weight, zero or more, to both rows. So at the destination, the path of the label
+//     stands for P. In the example, (21, 30) is at most 1.1 * (20, 30).
+//   - A path found that drops a label stands for the keys of this label, and these keys are not
+//     above the totals of P. So it stands for P. The test does not read the first total. The
+//     label of the path found left the queue first, so its first merged total is not above the
+//     first key of the dropped label.
+//   - Labels leave the queue in the order of their first keys, with or without merges. So a
+//     search that stops at max_search_labels or at max_paths keeps the promise for each Pareto
+//     path whose first total is below the first key where it stops.
+//
+//   What a merge changes in the result.
+//   - A path can come back to a node. Example: nodes 1 and 2 are close to each other, 0.1 hour
+//     and 0.1 euro apart. The path 0-1 has (100, 100), and the path 0-2 has (100.5, 99.5). With
+//     a dominance_tolerance of 0.01, the label 0-1-2 (100.1, 100.1) replaces the label 0-2 at
+//     node 2. Its merged totals are (100.1, 99.5). Its edge back to node 1 gives the merged
+//     totals (100.2, 99.6). 99.6 euros is below the 100 euros of the first visit, so the test
+//     at the node keeps the label, with the path 0-1-2-1. GeoGraph.get_pareto_routes removes
+//     the part between the two visits.
+//   - A returned path is not always a Pareto path. Its label can have merged totals that are
+//     better than its own totals, and so stay beside a better path. The search removes a path
+//     found when a later path found dominates it. But it can have left out the path that
+//     dominates it. No path is better than a returned path by more than the tolerance factor in
+//     every metric.
+//   - The paths are not found in the order of their own totals, because the queue compares the
+//     merged totals. So the search sorts the paths at the end of the run.
 //
 // THE COST
 //   The search first runs Dijkstra's algorithm once for each metric, to find the lower
@@ -262,9 +309,10 @@ struct ReversedEdges;  // csr_graph.hpp
 //   queue, for its first key and its id. With two metrics, a node takes 8 bytes for its
 //   last second total. With more metrics, a permanent label adds 8 bytes for each metric
 //   after the first to the list of its node.
-//   With a tolerance above 0, each node also has a list of its mergeable labels. Each label
-//   of this list has the totals of its path, until it leaves the queue. A new label is
-//   compared with each label of the list of its node.
+//   With a tolerance above 0, each node also has a list of its mergeable labels (THE
+//   TOLERANCE), and each label of a list also has the totals of its path. The list loses a label
+//   when the queue returns it or when another label replaces it. The search compares a new label
+//   with each label of the list of its node.
 //   The count of labels sets the cost, not the count of Pareto paths. A network with many
 //   paths of nearly the same totals keeps many labels at its inner nodes. On a network of
 //   roads and of other edge modes, each road node keeps the labels of many combinations of
@@ -273,8 +321,8 @@ struct ReversedEdges;  // csr_graph.hpp
 //   checks the limit before it takes a label. Then this label adds a new label for each
 //   edge of its node. So the count of labels can pass the limit by the edge count of one
 //   node.
-//   With two metrics and a tolerance above 0, find_pareto_paths_gap_by_gap (pareto_gaps.hpp)
-//   finds the paths that a stopped search did not find.
+//   A search that stops misses paths. With two metrics and a tolerance above 0,
+//   find_pareto_paths_gap_by_gap (pareto_gaps.hpp) finds them with several smaller searches.
 //
 // THE SOURCES
 //   The search is the label-setting algorithm of E. Q. V. Martins, "On a multicriteria
@@ -300,11 +348,15 @@ struct ReversedEdges;  // csr_graph.hpp
 // edges can join the same two nodes: the edge ids say which one the path takes.
 using ParetoPath = std::pair<std::vector<int32_t>, std::vector<int32_t>>;
 
-// The limits of a gap, and its weighted sum (pareto_gaps.hpp). smallest_sums holds the smallest
-// sum from each node to a destination node.
+// A "gap" is a small piece of the front, such as the paths with less than 9 hours and less than 9
+// euros (pareto_gaps.hpp). GapLimits tells a search to look for the paths of one gap only. A path of
+// the gap has a total below total_limits in each of the two metrics. Its "weighted sum",
+// coefficients[0] * first total + coefficients[1] * second total, is below the weighted sum of the
+// two limits. smallest_sums_to_destination holds, by node id, the smallest weighted sum of a path
+// from this node to a destination node.
 struct GapLimits {
     std::array<double, 2> total_limits, coefficients;
-    std::span<const double> smallest_sums;
+    std::span<const double> smallest_sums_to_destination;
 };
 
 // Returns the Pareto paths found, and first_key_at_stop: the first key of the next label
@@ -313,10 +365,11 @@ struct GapLimits {
 // made more than max_search_labels labels; 0 means no limit for each. The caller gives two
 // metrics or more, one weight of each metric for each edge, and origin and destination nodes
 // of the graph, and checks max_paths, dominance_tolerance and max_search_labels.
-// With `limits`, the search looks only for the paths of one gap, and creates no label that no
-// path of the gap can continue. The query then has two metrics.
-// The search calls raise_if_interrupted from time to time, on its own thread. A search takes
-// minutes, so the caller can stop it there with an exception. The paths found are then lost.
+// With `limits`, the search looks only for the paths of one gap. It does not create a label when
+// no path through this label can be in the gap. The query then has two metrics.
+// A search can take minutes, and a user must be able to stop it with Ctrl+C. So the search calls
+// raise_if_interrupted from time to time, on its own thread. This function throws an exception to
+// stop the search, and the paths found are then lost. A caller that never stops a search gives [] {}.
 std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
                                                              std::span<const int32_t> edge_destination_node_ids,
                                                              const std::vector<std::span<const double>>& weights_of_metrics,
@@ -327,17 +380,20 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
                                                              const std::function<void()>& raise_if_interrupted,
                                                              const GapLimits* limits = nullptr);
 
-// For each node, the smallest total of the paths from this node to a destination node, or
-// infinity. edge_ids holds the first edge of a path with this total, or -1 at a destination node
-// and at a node without a path.
+// The best way from each node to a destination node, in one metric. Both arrays are by node id.
+// `totals` holds the smallest total of a path from the node to a destination node, or infinity when
+// there is no path. next_edge_ids holds the edge that this path takes at the node. It is -1 at a
+// destination node, and at a node without a path. To read the whole path, follow the edges from node
+// to node until -1.
 struct SmallestTotals {
     std::vector<double> totals;
-    std::vector<int32_t> edge_ids;
+    std::vector<int32_t> next_edge_ids;
 };
 
 // Runs Dijkstra's algorithm on the reversed edges, from every destination node at 0. `weights`
-// holds the weight of each edge in one metric. With the edges of the network as they are in place of
-// the reversed ones, and origin nodes in place of destination nodes, it returns the smallest total
-// from an origin node to each node.
+// holds the weight of each edge, by edge id.
+// The same function also gives the smallest total from an origin node to each node. For this, give
+// the origin nodes in place of the destination nodes, and the edges in their own direction in place
+// of the reversed ones.
 SmallestTotals find_smallest_totals(const std::vector<int64_t>& destination_node_ids, std::span<const double> weights,
                                     const ReversedEdges& reversed);

@@ -211,16 +211,16 @@ class GeoGraph(
             - Default: 'float64'
         - `class_table`
             - Type: list of dicts | None
-            - What: The classes of the edges, each a dict with its `name` (str) and the `edge_mode` of its edges; read back as `class_table`. The attribute `classes` is the list of their names
+            - What: The classes of the edges, each a dict with its `name` (str) and the `edge_mode` of its edges: their kind of transport, `road`, `rail`, `sea` or `air`; read back as `class_table`. The attribute `classes` is the list of their names
             - Note: At most 255 classes; more raise a ValueError
-            - Example: `[{"name": "motorway", "edge_mode": "road"}, {"name": "ferry", "edge_mode": "sea"}]`
+            - Example: `[{"name": "motorway", "edge_mode": "road"}, {"name": "suez", "edge_mode": "sea"}]`
             - Default: None (a geograph without classes)
         - `edge_classes`
             - Type: list of dicts | None
             - What: One dict per node, {destination: name of a class}: the class of each edge, as a name of `class_table`; `get_edges` reads it back as `edge_class`
             - Note: An edge that is not in its dict has no class
             - Note: A name that is not in `class_table`, a destination that is no edge of `graph`, a list that has not one dict per node, or `edge_classes` without `class_table` raises a ValueError
-            - Example: `[{1: "motorway"}, {0: "motorway", 2: "ferry"}, {1: "ferry"}]`
+            - Example: `[{1: "motorway"}, {0: "motorway", 2: "suez"}, {1: "suez"}]`
             - Default: None (no edge has a class)
         - `default_off_graph_circuity`
             - Type: float | int
@@ -330,8 +330,10 @@ class GeoGraph(
         self._edge_arrays = None
         self._edge_arrays_graph = self.graph_object
         self._edge_arrays_edit_count = self.graph_object._edit_count
-        # The arrays of these edges that `EdgeClasses` keeps across an edit, by name
-        # (`_read_values_of_edges`). An edit empties it.
+        # The class id, the travel profile access and the speed limit of each of these
+        # edges, by the name of the array. An edit changes the ids of the edges, so it
+        # empties this dict. The next read computes an array again from `_edge_classes`,
+        # which finds an edge by its two nodes (`_read_values_of_edges`).
         self._values_of_edges = {}
         # The arrays of the loaded edges that the geograph passes on, by name, or
         # None (`_set_edge_arrays`)
@@ -412,7 +414,7 @@ class GeoGraph(
         Optional Arguments:
 
         - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
-        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north, or with a longitude outside -180 to 180, raises a ValueError; an infinite value sets no limit on its side. On a network file, the bbox is rounded to 1e-7 degree, as the points of the file
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north, or with a longitude outside -180 to 180, raises a ValueError; an infinite value sets no limit on its side. A network file stores its points with a precision of 1e-7 degree (about 1 cm). On a geograph loaded from such a file, the sides of the bbox are rounded to this precision too, so that a node on a side of the bbox is returned
 
         Returns:
 
@@ -475,9 +477,9 @@ class GeoGraph(
 
         - Return a new geograph of a part of this geograph: some node modes, some classes, the nodes inside a bounding box, and the strongly connected components of a minimum size
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
-        - The part keeps every metric, except a metric for a travel profile that the part does not have (`travel_profile` of `create_metric`). A part without roads has no travel profiles. It keeps a metric for one travel profile, such as the hours of a truck, and leaves out a metric with one weight for each travel profile. The part keeps the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
+        - The part keeps every metric, with two exceptions. It leaves out a metric for a travel profile that it does not have. For example, a part with the travel profile `car` only leaves out the hours of a truck (`travel_profile` of `create_metric`). A part without roads, such as the sea lanes, has no travel profiles: it leaves out a metric with one weight for each travel profile, and keeps every other metric. The part keeps the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
         - The part is not the network file of this geograph: its `scgraph_file` is None
-        - With `classes` or `travel_profiles`, a crossing that lost its streets stays a node of the part. `scgraph.pipelines.derived_networks.derive_network_file` writes the part into a file without most of these crossings
+        - With `classes` or `travel_profiles`, a kept road can lose the streets that cross it. Each junction stays a node of the part, because each node of the part is a node of this geograph. `scgraph.pipelines.derived_networks.derive_network_file` writes a smaller file, without most of these junctions
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
         - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", weight_per_km=1, class_weight_per_km={"rail_branch": None})`
@@ -493,13 +495,13 @@ class GeoGraph(
             - Type: Iterable[str] | None
             - What: The names of the classes of the edges to keep (see `class_table`). An edge of another class, or without a class, is dropped, with one exception
             - Exception: A port, an airport, a rail terminal or a ferry often joins a small road. When its own class is kept, the part also keeps a path from it to the kept roads and a path back, on roads of any class. For a port or an airport, its own class is `road_connector`. `scgraph.network_assembly.paths_to_hubs_and_ferries` gives the rule. A `UserWarning` tells that the kept roads are too far from many of these places to find every path
-            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. Without `road_connector`, the ports are cut from the roads, and `select` gives a `UserWarning`
+            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. `road_connector` is the class of the edge between a port, or an airport, and a road. Without it, no route can go from a road to a port, and `select` gives a `UserWarning`
             - Note: The sea lanes, the flights and the railways have classes too. Start from all the classes, and leave out the roads that you do not want: `select(classes=[name for name in network.classes if name not in ("secondary", "secondary_link")])`
             - Default: None (every edge)
         - `bbox`
             - Type: Sequence[float] | None
             - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`: a west larger than the east crosses longitude 180. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
-            - Note: The box also cuts the roads that lead to a port or an airport near its border. A connector from a port to a road is at most 20 km long, in a straight line. So add a margin of 20 km to your area: 0.18 degrees of latitude, and 0.27 degrees of longitude at latitude 48
+            - Note: Add a margin to your area. Without it, a port near the border of the box can lose its road, when this road is outside the box. The edge from a port to its road is at most 20 km long, in a straight line. So a good margin is 20 km, which is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris, and less near the equator
             - Default: None (no node is cut)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None
@@ -763,7 +765,7 @@ class GeoGraph(
             - Default: None
         - `travel_profiles`:
             - Type: Iterable[str] | None
-            - What: The names of the travel profiles to prepare. Each one takes its own memory. None prepares the travel profile that a query by each metric takes: the one of the metric, else the `default_travel_profile`
+            - What: The names of the travel profiles to prepare. Each one takes its own memory. None prepares each travel profile that a query takes when its call names none: the travel profile of each metric that has one, and the `default_travel_profile`
             - Default: None
             - Example: `geograph.prepare(travel_profiles=["car", "foot"])` makes the first query by car and the first query on foot as fast as the next ones
 
