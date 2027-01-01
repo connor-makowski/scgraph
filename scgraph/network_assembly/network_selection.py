@@ -6,8 +6,8 @@ WHAT IT ANSWERS
 A network can hold more than a use needs. An example is the roads, the railways and
 the sea lanes of a continent, when a study needs the roads of one country.
 `select_part` takes the network arrays and the header of a network. It returns the
-arrays and the header of a part of the network, in the same form. `GeoGraph.select`
-and `derive_network_file` call it. A part keeps:
+arrays and the header of a part of the network, in the same form. `GeoGraph.select`,
+`GeoGraph.load_geograph` and `derive_network_file` call it. A part keeps:
 
 - the nodes of the node modes of `node_modes`. The node mode of a node is the kind
   of place where the node is, such as `road` or `port`;
@@ -119,20 +119,22 @@ WHAT THE HEADER OF A PART RECORDS
   of the connectors uses Natural Earth;
 - `selection`: the `node_modes`, the `classes`, the `bbox`, the
   `node_modes_cut_by_bbox` and the `min_node_count_of_component` of the call, and
-  the `travel_profiles` when the call gives them. The selection of a part of a part
+  the `travel_profiles` when the call gives them. For a network of a file, it also
+  gives `parent_file_name`, the name of this file. The selection of a part of a part
   records the last selection only;
 - the other keys of the header of the network, except `description`. The description
   of a network names things that the part may not hold.
 """
 
 import logging
+import os
 import warnings
 from array import array
 from bisect import bisect_left
 from collections.abc import Iterable, Iterator, Sequence
 from functools import partial
 from itertools import compress, repeat
-from math import isnan
+from math import inf, isnan
 from operator import add, and_
 
 from scgraph.geometry.coordinates import (
@@ -174,24 +176,61 @@ MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART = 10
 
 
 def check_bbox(bbox: Sequence[float]) -> None:
-    """Refuse a bbox whose south is above its north, or whose west or east is NaN.
+    """Refuse a bbox that is not four numbers, whose south is above its north, or with a
+    longitude outside -180 to 180.
 
-    A bbox whose west is larger than its east crosses longitude 180 (RFC 7946,
-    section 5.2). Example: Fiji is `(-20, 177, -16, -178)`.
+    Why the longitudes have limits: Fiji is on both sides of longitude 180. A web map can
+    give a box from 177 to 182 for it. But the nodes at 182 have the longitude -178 in a
+    network. So this box would lose the islands on the other side of 180, without an error.
+    The right box is `(-20, 177, -16, -178)`. Its west is larger than its east, which means
+    that it crosses longitude 180 (RFC 7946, section 5.2).
 
     Args:
         bbox: `(south, west, north, east)`, in degrees.
 
     Raises:
-        ValueError: The south is above the north, or a value is not a number (NaN).
+        ValueError: The bbox has not four values, or a value is not a number (NaN). Or
+            its south is above its north. Or its west or its east is outside -180 to
+            180. An infinite value is accepted: it sets no limit on its side.
     """
-    south, west, north, east = bbox
-    # A NaN south fails the comparison. A NaN west or east would make every
-    # longitude fall outside the bbox, so the test names them.
-    if not south <= north or isnan(west) or isnan(east):
+    # A NaN west or east would make every longitude fall outside the bbox
+    if len(bbox) != 4 or any(map(isnan, bbox)) or bbox[0] > bbox[2]:
         raise ValueError(
-            f"bbox {bbox} has its south above its north, or a value that is not "
-            "a number: a bbox is (south, west, north, east)"
+            f"bbox {bbox} is not four numbers, or has its south above its north: "
+            "a bbox is (south, west, north, east)"
+        )
+    # An infinite west or east sets no limit
+    if any(180 < abs(longitude) < inf for longitude in (bbox[1], bbox[3])):
+        raise ValueError(
+            f"bbox {bbox} has a west or an east outside -180 to 180. A bbox is (south, "
+            "west, north, east). Its west is larger than its east when it crosses "
+            "longitude 180, such as (-20, 177, -16, -178) for Fiji"
+        )
+
+
+def check_bbox_and_node_modes_cut_by_bbox(
+    bbox: Sequence[float] | None, node_modes_cut_by_bbox: list[str] | None
+) -> None:
+    """Check these two arguments before the load of a network. So a user who makes a
+    mistake gets the error at once, and not after the download of a large file.
+
+    Args:
+        bbox: `(south, west, north, east)`, in degrees, or None.
+        node_modes_cut_by_bbox: The names of the node modes that the bbox cuts, or
+            None.
+
+    Raises:
+        TypeError: `node_modes_cut_by_bbox` is a string.
+        ValueError: The bbox is not valid (`check_bbox`), or
+            `node_modes_cut_by_bbox` is given without a bbox.
+    """
+    check_is_not_string(node_modes_cut_by_bbox, "node_modes_cut_by_bbox")
+    if bbox is not None:
+        check_bbox(bbox)
+    elif node_modes_cut_by_bbox is not None:
+        raise ValueError(
+            "node_modes_cut_by_bbox names the node modes that a bbox cuts: pass a "
+            "bbox with it"
         )
 
 
@@ -226,6 +265,7 @@ def select_part(
         MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART
     ),
     travel_profiles: list[str] | None = None,
+    parent_file: str | os.PathLike | None = None,
 ) -> tuple[dict[str, array | memoryview], dict]:
     """Return the network arrays and the header of a part of a network. The module
     docstring gives the steps.
@@ -248,6 +288,9 @@ def select_part(
             node and every edge.
         travel_profiles: The names of the travel profiles to keep. None keeps every
             travel profile.
+        parent_file: The path of the network file that the arrays come from, or None
+            when they come from no file. The header of the part records the name of this
+            file, so that a reader of the part knows which network it was cut from.
 
     Returns:
         `(arrays, metadata)` of the part, as `network_file.write` and
@@ -273,13 +316,7 @@ def select_part(
         travel_profile_table, access_translation = select_travel_profiles(
             travel_profile_table, travel_profiles
         )
-    if bbox is not None:
-        check_bbox(bbox)
-    elif node_modes_cut_by_bbox is not None:
-        raise ValueError(
-            "node_modes_cut_by_bbox names the node modes that a bbox cuts: pass a "
-            "bbox with it"
-        )
+    check_bbox_and_node_modes_cut_by_bbox(bbox, node_modes_cut_by_bbox)
     node_count = len(arrays["node_first_edge_ids"]) - 1
     node_mode_table, node_mode_ids = network_file.read_node_mode_table_and_ids(
         metadata, node_count
@@ -383,7 +420,9 @@ def select_part(
         raise ValueError(
             f"The part holds no node: no component of "
             f"{min_node_count_of_component} nodes or more has these node modes "
-            "and classes inside the bbox"
+            "and classes"
+            + (f" inside the bbox {bbox}" if bbox is not None else "")
+            + ". A bbox is (south, west, north, east)"
         )
     # 5. Build the header
     if travel_profile_table and _has_no_road(
@@ -422,6 +461,10 @@ def select_part(
     # without travel profiles gives, so its part has the same file
     if travel_profiles is not None:
         build_metadata["selection"]["travel_profiles"] = list(travel_profiles)
+    if parent_file is not None:
+        build_metadata["selection"]["parent_file_name"] = os.path.basename(
+            parent_file
+        )
     return part, network_file.build_header_metadata(
         build_metadata,
         node_mode_table=kept_node_mode_table,

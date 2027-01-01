@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Literal
 
 
 from scgraph.infrastructure import files
+from scgraph.network_assembly import network_selection
 from scgraph.network_model import network_file
 from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
@@ -72,6 +73,8 @@ def _load_network(
     network_release: str | None,
     content_sha256: str | None,
     load_shapes: bool,
+    bbox: Sequence[float] | None,
+    node_modes_cut_by_bbox: list[str] | None,
 ) -> "GeoGraph":
     """Load the network of `GeoGraph.load_geograph` now. The arguments are those of
     that method, with `offline` resolved."""
@@ -87,13 +90,37 @@ def _load_network(
             cache_path=cache_path,
             offline=offline,
         )
-        return GeoGraph.load_from_scgraph(str(released_file))
+        if bbox is None:
+            return GeoGraph.load_from_scgraph(str(released_file))
+        # `read` with `mapped=True` does not copy the file into the memory: each array reads
+        # the file when the code uses it. So the selection builds no graph of the whole
+        # network. The download has already checked the content of the file
+        try:
+            return GeoGraph._from_network_arrays(
+                *network_selection.select_part(
+                    *network_file.read(released_file, mapped=True),
+                    bbox=bbox,
+                    node_modes_cut_by_bbox=node_modes_cut_by_bbox,
+                    parent_file=released_file,
+                )
+            )
+        except ValueError as error:
+            raise ValueError(f"{released_file}: {error}") from error
     if (network_release, content_sha256, load_shapes) != (None, None, True):
         raise ValueError(
             f"'{name}' is not loaded from a network release: its name is not in "
             "the network release that this scgraph loads "
             f"({pinned_network_release.TAG}). `network_release`, "
             "`content_sha256` and `load_shapes` do not apply to it"
+        )
+    # The name is now one of the networks of scgraph 3.6.0, such as `marnet`. They are small,
+    # so the area is a part of the whole network in memory
+    if bbox is not None:
+        whole_network = _load_network(
+            name, cache_dir, offline, None, None, True, None, None
+        )
+        return whole_network.select(
+            bbox=bbox, node_modes_cut_by_bbox=node_modes_cut_by_bbox
         )
     cache_path.mkdir(parents=True, exist_ok=True)
     cached_file = cache_path.joinpath(f"{name}.graphjson")
@@ -153,6 +180,8 @@ class GeoGraphNetworks:
         *,
         network_release: str | None = None,
         content_sha256: str | None = None,
+        bbox: Sequence[float] | None = None,
+        node_modes_cut_by_bbox: list[str] | None = None,
         load_shapes: bool = True,
         cache_dir: str | os.PathLike | None = None,
         offline: bool | None = None,
@@ -164,6 +193,7 @@ class GeoGraphNetworks:
         - Load a built-in GeoGraph by name, using a local cache.
         - A network release is a set of networks that the maintainers of scgraph build from open sources and publish together under one tag. A network of a network release is a released network. The name of a released network, such as `europe`, `world_sea` or `world_multimodal`, loads that network. `list_geographs` gives every name, and `guides/networks.md` describes each network (section *Released Networks*).
         - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256` and `load_shapes` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
+        - With `bbox`, the call returns one area of the network, such as the roads around Paris. The result is the same geograph as `load_geograph(name).select(bbox=...)`. The first call still downloads the whole network file. For a released network, the call reads the area from this file, without a graph of the whole network in the memory.
         - The geograph records the default reduction of `create_reduction`, which its first query builds. A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to call `remove_reduction()`.
         - The points below apply to the seven networks of scgraph 3.6.0 (`marnet`, `us_freeway`, ...), which are published as `.graphjson` files.
         - On first call for a given name, downloads the .graphjson file from GitHub into the cache directory.
@@ -179,7 +209,7 @@ class GeoGraphNetworks:
             - What: The name of the released or built-in geograph to load
             - Examples: 'europe', 'world_sea', 'north_america', 'world_multimodal'
 
-        Optional Arguments, which are keyword-only. They come in the order of the questions that they answer: which file, how, where, when.
+        Optional Arguments, which are keyword-only. They come in the order of the questions that they answer: which file, what to load from it, where, when.
 
         - `network_release`
             - Type: str | None
@@ -189,6 +219,21 @@ class GeoGraphNetworks:
             - Type: str | None
             - What: The `content_sha256` that the network file must have. It is the SHA-256 digest of the content of the file, and `get_scgraph_info` gives it. A file with another digest raises a ValueError. Pass it with `network_release` to load exactly the network of an earlier computation.
             - Default: None
+        - `bbox`
+            - Type: Sequence[float] | None
+            - What: The bounding box of the area to load, `(south, west, north, east)` in degrees, as in `select`: a west larger than the east crosses longitude 180
+            - Example: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))` loads the roads, the railways and the airports around Paris
+            - Note: A route stays inside the box. So it can be longer than in the whole network, where the best road may leave the box for a few kilometers
+            - Note: Add a margin of 20 km to your area. Without it, a port or an airport near the border of the box can lose its road, when this road is outside the box. This margin is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris
+            - Note: The box cuts some roads at its border into small pieces, which no route can leave. The load drops each piece of fewer than 10 nodes, as `select` does by default. To keep them, load the whole network and call `select` with `min_node_count_of_component`
+            - Note: To keep one travel profile, call `select` on the result: `load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8)).select(travel_profiles=["car"])`. The result has the same nodes and edges as one `select` of the whole network with all these arguments. `metadata["selection"]` records the arguments of the last call only
+            - Note: To keep some classes of roads, load the whole network, and give `bbox` and `classes` in one call of `select`. `select` keeps a path from each port and each ferry to the kept roads, and this path can need one of the small pieces that the load has dropped. So with two calls, the result can have fewer roads near a port or a ferry
+            - Default: None (the whole network)
+        - `node_modes_cut_by_bbox`
+            - Type: list[str] | None
+            - What: The names of the node modes that the bbox cuts, as in `select`. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air
+            - Example: `load_geograph("europe", bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` loads the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of the world
+            - Default: None (the bbox cuts every node mode)
         - `load_shapes`
             - Type: bool
             - What: Whether to load the shapes of the edges. The shape of an edge is the list of points that draw it on a map between its two nodes. False downloads a file of about half the size. The route lengths are the same, and a `coordinate_path` then goes in a straight line from node to node.
@@ -212,6 +257,10 @@ class GeoGraphNetworks:
         Raises:
 
         - `TypeError` if `load_shapes`, `offline` or `lazy` is not a bool (`offline` may also be None)
+        - `TypeError` if `node_modes_cut_by_bbox` is a string (give a list of names)
+        - `ValueError` before any download if the bbox is not four numbers, if its south is above its north, or if its west or its east is outside -180 to 180
+        - `ValueError` before any download if `node_modes_cut_by_bbox` is given without `bbox`
+        - `ValueError` after the download if the area holds no node, or if a name of `node_modes_cut_by_bbox` is not a node mode of the network
         - `ValueError` if `name` is not the name of a network that `list_geographs()` lists, also with `lazy=True`
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
         - `ValueError` if the file does not have the digest of `content_sha256`, or if `network_release` is not a tag
@@ -223,6 +272,9 @@ class GeoGraphNetworks:
 
         check_is_bool(load_shapes, "load_shapes")
         check_is_bool(lazy, "lazy")
+        network_selection.check_bbox_and_node_modes_cut_by_bbox(
+            bbox, node_modes_cut_by_bbox
+        )
         offline = resolve_offline(offline)
         # The name becomes a part of a path and of a URL, so no other name may pass
         known_names = (
@@ -246,6 +298,10 @@ class GeoGraphNetworks:
             network_release,
             content_sha256,
             load_shapes,
+            # With `lazy=True`, the load reads these two lists later, at the first use of
+            # the geograph. The caller may change its lists before. So keep a copy
+            None if bbox is None else tuple(bbox),
+            node_modes_cut_by_bbox and tuple(node_modes_cut_by_bbox),
         )
         return LazyGeoGraph(load_now) if lazy else load_now()
 

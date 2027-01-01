@@ -167,10 +167,9 @@ def derive_network_file(
         TypeError: `node_modes`, `classes`, `node_modes_cut_by_bbox` or
             `travel_profiles` is a string.
         ValueError: The parent file has no `pipeline` in its header, so no
-            validation case applies to the derived file. Or the bbox has its south
-            above its north. Or a name of the
-            arguments is not in the parent file, or the derived file would hold no
-            node.
+            validation case applies to the derived file. Or the bbox is not valid,
+            as in `GeoGraph.select`. Or a name of the arguments is not in the
+            parent file, or the derived file would hold no node.
     """
     parent_arrays, parent_metadata = network_file.read(parent_file, mapped=True)
     if parent_metadata.get("pipeline") is None:
@@ -188,14 +187,15 @@ def derive_network_file(
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
             travel_profiles=travel_profiles,
+            # The header records the name of the parent file, for a human reader. The
+            # digest that the code adds below identifies its exact content
+            parent_file=parent_file,
         )
     except ValueError as error:
         raise ValueError(f"{parent_file}: {error}") from error
     metadata["selection"]["parent_content_sha256"] = parent_metadata[
         "content_sha256"
     ]
-    # The digest identifies the parent file, and its name tells a reader which one it is
-    metadata["selection"]["parent_file_name"] = os.path.basename(parent_file)
     if not save_shapes:
         for name in network_file.SHAPE_ARRAYS:
             arrays.pop(name, None)

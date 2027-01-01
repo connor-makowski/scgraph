@@ -29,8 +29,6 @@ Users reach this module through `scgraph.GeoGraph`. `scgraph/network_distributio
 holds the seven networks of scgraph 3.6.0.
 """
 
-import os
-
 from scgraph.network_model.edge_classes import EdgeClasses
 from scgraph.snapping.node_snapping import (
     SnapIndexes,
@@ -414,7 +412,7 @@ class GeoGraph(
         Optional Arguments:
 
         - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
-        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north raises a ValueError. A network file stores its points with a precision of 1e-7 degree (about 1 cm). On a geograph loaded from such a file, the sides of the bbox are rounded to this precision too, so that a node on a side of the bbox is returned
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its west larger than its east crosses longitude 180 (RFC 7946, section 5.2), so `(-20, 177, -16, -178)` holds Fiji; a bbox with its south above its north, or with a longitude outside -180 to 180, raises a ValueError; an infinite value sets no limit on its side. A network file stores its points with a precision of 1e-7 degree (about 1 cm). On a geograph loaded from such a file, the sides of the bbox are rounded to this precision too, so that a node on a side of the bbox is returned
 
         Returns:
 
@@ -524,7 +522,7 @@ class GeoGraph(
 
         - `TypeError` if `node_modes`, `classes`, `node_modes_cut_by_bbox` or `travel_profiles` is a string (give a list of names)
         - `ValueError` if a name is not a node mode, a class or a travel profile of this geograph, or `travel_profiles` is empty
-        - `ValueError` if the south of the bbox is above its north
+        - `ValueError` if the south of the bbox is above its north, or if its west or its east is outside -180 to 180. An infinite value is accepted, and sets no limit on its side
         - `ValueError` if `node_modes_cut_by_bbox` is given without `bbox`
         - `ValueError` if the part holds no node
         """
@@ -536,13 +534,10 @@ class GeoGraph(
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
             travel_profiles=travel_profiles,
-        )
-        if self.scgraph_file is not None:
             # The name of the file that the geograph was opened from stays true after
             # an edit, so a part records this name and not the digest of the file
-            metadata["selection"]["parent_file_name"] = os.path.basename(
-                self.scgraph_file
-            )
+            parent_file=self.scgraph_file,
+        )
         part = GeoGraph._from_network_arrays(arrays, metadata)
         if self.default_travel_profile in part.travel_profiles:
             part.default_travel_profile = self.default_travel_profile

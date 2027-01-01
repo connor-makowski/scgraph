@@ -9,6 +9,7 @@ This guide shows three ways to get a network: load one that scgraph publishes, b
 | You have | Call | Section |
 |---|---|---|
 | The name of a released network | `GeoGraph.load_geograph(name)` | [Released Networks](#released-networks) |
+| The name of a released network, and you need one area of it | `GeoGraph.load_geograph(name, bbox=...)` | [Selecting a Part of a Network](#selecting-a-part-of-a-network) |
 | One region or several, and you need their current data | `GeoGraph.build_geograph(name, regions=[...])` | [Building Networks from Their Sources](#building-networks-from-their-sources) |
 | A network that is too large, and you need a part of it | `geograph.select(bbox=..., node_modes=...)` | [Selecting a Part of a Network](#selecting-a-part-of-a-network) |
 | Several geographs, such as the streets of two cities and the sea lanes between them | `GeoGraph.join(geographs)` | [Joining Networks](#joining-networks) |
@@ -266,6 +267,22 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 
 The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
+**An area of a released network.** You need the roads around Paris, and not the whole of Europe. Give the box of this area to `load_geograph`. The result is the same geograph as `load_geograph("europe").select(bbox=...)`, but the memory never holds a graph of the whole network:
+
+```py
+# The roads, the railways and the hubs around Paris
+paris_area = GeoGraph.load_geograph("europe", bbox=(48.6, 1.9, 49.1, 2.8))
+```
+
+- The first call still downloads the whole network file. The cache keeps it, and a later call for another area makes no request.
+- For a small area of a large network, the call takes less time and less memory than a load and a `select`. For an area that holds most of the network, the difference is small.
+- A route stays inside the box. So it can be longer than in the whole network, where the best road may leave the box for a few kilometers.
+- Add a margin of 20 km to your area. Without it, a port or an airport near the border of the box can lose its road, when this road is outside the box. This margin is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris.
+- `node_modes_cut_by_bbox` has the same meaning as in `select`.
+- To keep one travel profile, call `select` on the result: `paris_area.select(travel_profiles=["car"])`.
+- To keep some classes of roads, load the whole network, and give `bbox` and `classes` in one call of `select`. The reason is the ports: `select(classes=...)` keeps a path from each port to the kept roads. But a load with `bbox` has already dropped some small pieces of roads at the border of the box, and the path can need one of them.
+- For several areas of one network, load the network once, then call `select` for each area.
+
 **The hubs of a part of some classes.** A "hub" is a port, an airport or a rail terminal. It often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport.
 
 The edge between a hub and a road also has a class: `road_connector`. With `classes=["motorway", "primary"]`, the part has no such edge, so no route can go from a road to a port. `select` then gives a warning. The sea lanes, the flights and the railways have classes too. So start from the list of all the classes, `network.classes`, and leave out the roads that you do not want, as in the example below. If you want the roads only, without the hubs, add `node_modes=["road"]`.
@@ -282,7 +299,7 @@ main_europe = europe.select(
 **`select` or a metric.** `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops the edges of another class, also the connectors between a rail terminal and its line. To route a freight train on the main lines only, close the other classes in a metric:
 
 ```py
-rail = GeoGraph.load_geograph("world_rail").select(bbox=(43.0, -2.0, 54.0, 12.0))
+rail = GeoGraph.load_geograph("world_rail", bbox=(43.0, -2.0, 54.0, 12.0))
 rail.create_metric(
     "freight_hours",
     weight_per_km={"rail": 1 / 80},
@@ -305,7 +322,7 @@ route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hour
 from pathlib import Path
 
 if not Path("france.scgraph").exists():
-    france = GeoGraph.load_geograph("europe").select(bbox=(41.0, -6.0, 52.0, 10.0))
+    france = GeoGraph.load_geograph("europe", bbox=(41.0, -6.0, 52.0, 10.0))
     france.save_as_scgraph("france.scgraph")
 france = GeoGraph.load_from_scgraph("france.scgraph")
 ```
