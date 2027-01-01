@@ -378,7 +378,9 @@ Example: the metric `hours` gives 1 / 30 hour to 1 km of an off-graph leg. The w
 ### 3. Shortest Path Search
 `scgraph` returns the straight line from origin to destination in two cases:
 * **The network is far.** The straight line is not longer than the shortest connection of either point to the network. Both lengths include `snap_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
-* **The path has one node.** The way through this node is two off-graph legs. By the triangle inequality, they are never shorter than the straight line. With the snap type `"closest"`, on a network without turn restrictions, `scgraph` compares the two nodes and runs no search. In the other cases, the search chooses the nodes, and `scgraph` reads the path that it returns.
+* **The path has one node.** Example: one node is 5 km north of the origin and 5 km east of the destination, and both points snap to it. The way through this node takes no edge: it is two off-graph legs, 10 km in all. The straight line has 7.1 km. It is the third side of a triangle, so it is never longer than the two others together.
+  * With the snap type `"closest"`, on a network without turn restrictions, `scgraph` knows the node of each point before the search. It compares the two nodes and runs no search.
+  * In the other cases, a point has several candidate nodes, and the search chooses between them. `scgraph` then counts the nodes of the path that the search returns.
 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
 * The search runs on the graph of the metric and of the travel profile of the query: `get_graph_object(metric, travel_profile)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.

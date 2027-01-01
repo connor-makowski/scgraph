@@ -391,6 +391,7 @@ def test_length_is_a_metric_of_the_pareto_routes():
 
 
 def test_two_points_of_one_node_have_one_pareto_route_the_straight_line():
+    # Each point is 0.045 degree (5 km) from node 0, and snaps to it
     north_of_node_0, east_of_node_0 = (0.045, 0), (0, 0.045)
 
     results = _example_geograph().get_pareto_routes(

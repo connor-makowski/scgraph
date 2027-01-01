@@ -1795,11 +1795,11 @@ def test_the_legs_of_a_route_add_up_to_its_length_and_to_its_weights(
     } == pytest.approx(route["metric_weights"])
 
 
-# Each case gives a destination whose route from the west point is direct, and
-# the points of this route: it has no edge. The first destination is 0.05
-# degree east of the west town: both points of the query snap to this town.
-# The second one is 0.01 degree from the origin: the straight line is shorter
-# than the way to the town.
+# The origin is the west point, 0.1 degree west of the west town. Each case gives a
+# destination, and the points of its route. This route is a straight line without an edge.
+# The first destination is 0.05 degree east of the west town: both points of the query
+# snap to this town. The second one is 0.01 degree from the origin: the straight line is
+# shorter than the way to the town.
 DIRECT_ROUTES = {
     "both points snap to one node": (
         (0.0, 0.05),
