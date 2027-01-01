@@ -124,7 +124,14 @@ The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scg
 
 ## Hours from the Speed Limits
 
-`create_hours_metric` creates a metric of hours from speeds in km/h. It can also read the speed limit of each road. A primary road at 110 km/h can be faster than a shorter primary road at 30 km/h. A speed by class does not see the difference, because the two roads have one class. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it, and `share_of_speed_limit` gives the speed of the vehicle as a share of this limit:
+The hours on a road are its km divided by the speed of the vehicle. So a metric of hours needs a speed for each road. One speed for each class is often not enough. For example, two primary roads join the same two towns:
+
+| Road | Length | Speed limit | Duration at the limit |
+|---|---|---|---|
+| Through the villages | 10 km | 30 km/h | 10 / 30 = 0.33 hours, 20 minutes |
+| Around the villages | 22 km | 110 km/h | 22 / 110 = 0.2 hours, 12 minutes |
+
+With one speed for the class `primary`, the shorter road always wins. With the speed limits, the longer road wins. OpenStreetMap gives the **speed limit** of a road in its tag `maxspeed`. `load_speed_limits=True` reads it. `create_hours_metric` creates a metric of hours from these limits, and from speeds in km/h for the other roads:
 
 ```py
 monaco = GeoGraph.build_geograph(
@@ -132,7 +139,9 @@ monaco = GeoGraph.build_geograph(
     pipeline_options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "load_speed_limits": True},
 )
 
-# A car at 80 % of the speed limit, and at 25 km/h on a road without a known limit
+# The crossings and the lights make a car slower than the limit. This example supposes that
+# its mean speed is 80 % of the limit, and 25 km/h on a road without a known limit.
+# 1 km with a limit of 50 km/h takes 1 / (0.8 * 50) = 0.025 hours, 90 seconds
 monaco.create_hours_metric("hours", speed_kmh=25, share_of_speed_limit=0.8)
 
 palace = {"latitude": 43.7314, "longitude": 7.4202}

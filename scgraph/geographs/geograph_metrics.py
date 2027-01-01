@@ -348,8 +348,8 @@ class GeoGraphMetrics:
         # by name, `length` first. With the id None, they are the records of the
         # geograph. A call first syncs the edits of `graph_object`. It then
         # builds every record that is missing: so the routes of a query do not
-        # depend on the queries before it. The id of a travel profile leaves out the
-        # metrics for another one: they say nothing of its routes.
+        # depend on the queries before it. A metric for another travel profile is left
+        # out: the hours of a truck have no meaning on the route of a car.
         self._sync_graph_edits()
         metrics = {
             "length": self._read_metric("length"),
@@ -430,7 +430,7 @@ class GeoGraphMetrics:
         its `name`, its `units` and `description` if it has them, and
         `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg. A metric by
         travel profile has its `definition` in place of this weight. A metric for one
-        travel profile also has its `travel_profile`. The list and its
+        travel profile also has the name of this profile, `travel_profile`. The list and its
         rows are read-only: `create_metric` takes the arguments of a `definition`.
         """
         length = {"name": "length", "units": self.geograph_units}
@@ -502,7 +502,10 @@ class GeoGraphMetrics:
             - `edge_weight_fn` and a dict of `weight_per_km` need it
             - When it is None, a number of `weight_per_km` gives this weight, and a sum adds the weights per km of the off-graph legs of its metrics
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
-        - `travel_profile`: The travel profile that the metric is for, such as `"truck"` for the CO2 of a truck. A query by this metric takes this travel profile, and refuses another one. The `metric_weights` of a route of another travel profile leave the metric out. A sum takes the travel profile of the metrics that it names. A metric of `edge_weight_fn` takes none from the metrics that the function reads: name it here. None gives a metric for every travel profile
+        - `travel_profile`: The travel profile that the metric is for, such as `"truck"` for the hours or the CO2 of a truck. None gives a metric for every travel profile, such as a length
+            - A query by this metric then takes the roads of a truck without naming it. A query by this metric with another travel profile raises a ValueError
+            - The route of a car leaves this metric out of its `metric_weights`
+            - A weighted sum takes the travel profile of the metrics that it names. So a cost computed from the hours of a truck is also for the truck. An `edge_weight_fn` can read the hours of a truck too, but scgraph does not see it: give `travel_profile` in this case
         - `units`: The units of the weights, as free text
         - `description`: Where the weights come from, as free text; the text of this call when None
         - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
@@ -608,8 +611,9 @@ class GeoGraphMetrics:
         } - {None}
         if len(travel_profiles_of_metric) > 1:
             raise ValueError(
-                f"A metric is for one travel profile: {name!r} would be for "
-                f"{sorted(travel_profiles_of_metric)}, with the metrics that it sums"
+                f"A metric is for one travel profile at most: {name!r} would be for "
+                f"{sorted(travel_profiles_of_metric)}, the travel profiles of this "
+                "call and of the metrics in weighted_sum_of"
             )
         is_by_travel_profile = len(definitions) > 1 and (
             definitions[0] != definition

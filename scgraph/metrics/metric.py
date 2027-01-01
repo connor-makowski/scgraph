@@ -37,7 +37,17 @@ HOW THE WEIGHTS ARE COMPUTED
 names. A "kernel" is a loop over all the edges, in C++ and in pure Python.
 `scgraph/cpp/src/metric_weights.hpp` explains the kernels of the metrics.
 
-METRICS BY TRAVEL PROFILE
+METRICS AND TRAVEL PROFILES
+
+A "travel profile" is the rules of one kind of vehicle: which roads it may take, and in
+which direction. A network can have several, such as `car`, `truck` and `bike`. A metric
+then has one of three forms:
+
+| Form of the metric | Example | The travel profile of a query by it |
+|---|---|---|
+| For every travel profile | `length` | The one of the call, else the default |
+| For one travel profile | The hours of a truck | The one of the metric: `truck` |
+| By travel profile | Hours with one speed for each vehicle | The one of the call, else the default |
 
 On a geograph of two travel profiles or more, a metric is "by travel profile" when a
 weight is a dictionary `{travel profile: weight}`, or when it sums such a metric. The
@@ -45,10 +55,10 @@ geograph keeps its definition, and no weights. For a query by car, the weight of
 replaces each dictionary: `{"road": {"car": 0.02, "bike": 0.07}}` gives `{"road": 0.02}`.
 The `TravelProfileNetwork` of the car keeps the weights that this definition gives.
 
-A metric can also be "for" one travel profile, `Metric.travel_profile`, such as the hours
-of a truck. It has weights as any other metric. A query by this metric takes this travel
-profile (`GeoGraph._find_travel_profile_id_of_query`), and the routes of another travel
-profile leave the metric out.
+A metric for one travel profile has the name of this profile in `Metric.travel_profile`.
+Without it, a query by the hours of a truck would take the default travel profile, such as
+`car`, and could give a road that is closed to trucks. `_find_travel_profile_id_of_query`
+of `GeoGraph` applies this rule. The result of a route by car leaves the metric out.
 
 THE RULE: RECOMPUTABLE AND RAW METRICS
 
@@ -205,8 +215,9 @@ class Metric:
     travel_profile_id: int | None = None
     # True for a metric by travel profile (module docstring)
     is_by_travel_profile: bool = False
-    # The travel profile that a query by this metric takes, or None for a metric that
-    # serves every travel profile
+    # The only travel profile that the metric is for, such as "truck" for the hours of a
+    # truck, or None for a metric that serves every travel profile. A query by this metric
+    # takes the roads of this travel profile
     travel_profile: str | None = None
 
     def get_info(self, for_header: bool = False) -> dict:
