@@ -662,19 +662,18 @@ def _sample_line(
         part_m = haversine(start, end, "m")
         parts = max(1, math.ceil(part_m / SAMPLE_SPACING_M))
         # A part that crosses the meridian 180 goes the short way round, and its
-        # samples come back into the longitudes from -180 to 180. The points of
-        # the line keep their longitude: a line whose points are all in one tile
-        # is read in this tile only, and a point at 180 E moved to 180 W would
-        # read a wrong grid point there.
+        # samples come back into the longitudes from -180 to 180. A point at 180 E
+        # keeps its longitude: a line whose points are all in one tile is read in
+        # this tile only, and a point moved to 180 W would be outside it.
         east = (end[1] - start[1] + 180) % 360 - 180
         samples.append(start)
-        samples += (
-            [
-                start[0] + (end[0] - start[0]) * part / parts,
-                (start[1] + east * part / parts + 180) % 360 - 180,
-            ]
-            for part in range(1, parts)
-        )
+        for part in range(1, parts):
+            longitude = start[1] + east * part / parts
+            if abs(longitude) > 180:
+                longitude -= math.copysign(360, longitude)
+            samples.append(
+                [start[0] + (end[0] - start[0]) * part / parts, longitude]
+            )
         distances_m.append(start_m)
         distances_m += (
             start_m + part_m * part / parts for part in range(1, parts)

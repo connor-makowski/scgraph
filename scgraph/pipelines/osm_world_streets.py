@@ -14,9 +14,11 @@ streets, and built box by box.
   bike rules of the other networks also open a path without such a tag. This network leaves
   out these paths: 62 % of their km in Luxembourg and 59 % in Saarland.
 - `scgraph.pipelines.region_files` says what differs from one build. Near the border of a box,
-  a port, an airport or a rail terminal can join another road or railway. On two regions cut
-  like a checkerboard, 62 of 1,280 trips to a rail terminal differed, by 20.3 km at most.
-  Nobody measured this difference on the boxes of the world.
+  a port, an airport or a rail terminal can join another road or railway, and a dead end that
+  crosses the border can disappear. In two windows of Europe, 67 hubs of 67 had the
+  connectors of one build, and 23 of them were within 20 km of the border of a box. On two
+  regions cut like a checkerboard, 68 of 1,280 trips to a rail terminal differed, by 38.6 km
+  at most.
 
 HOW IT IS BUILT
 

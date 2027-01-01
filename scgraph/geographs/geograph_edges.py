@@ -91,8 +91,8 @@ class GeoGraphEdges:
                 else f"Unknown travel profile {name!r}"
             )
             + f": the travel profiles of this geograph are {travel_profiles}. "
-            f"Set geograph.default_travel_profile = {travel_profiles[0]!r}, or "
-            "name a travel profile in the call"
+            f"Name one in the call, such as travel_profile={travel_profiles[0]!r}. Or "
+            "set the default_travel_profile of a GeoGraph"
         )
 
     def _find_travel_profile_id(self, travel_profile: str | None) -> int | None:

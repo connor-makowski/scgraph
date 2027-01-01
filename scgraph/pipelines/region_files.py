@@ -34,15 +34,22 @@ WHAT DIFFERS FROM ONE BUILD
   a road can stay in the middle of this road, so a place can snap to another node.
 - A dead end whose only road crosses a border can disappear with this road: the contraction
   removes a chain that comes back to its own start.
+- A ferry near a border can join another road, or lose its road. Its closest road can be across
+  the border. And the rule of a quay whose roads lead nowhere (`scgraph.sources.osm.reader`)
+  reads the length of the part of the ferry in the region, not of the whole ferry.
+- The merged network allows a turn that OpenStreetMap forbids when the restriction goes through a
+  way that crosses a border (`scgraph.sources.osm.region_cut`).
 - A border node on the ground is one more sample of the elevations, so the climb of a road that
   crosses a border can change by a few metres.
 """
 
+import hashlib
 import os
 import tempfile
 from array import array
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from scgraph.network_assembly.region_merging import merge_networks
 from scgraph.network_model import network_file
@@ -93,6 +100,9 @@ def build_region_file(
     record = {
         "region": region,
         "regions_of_merge": regions,
+        "sha256_of_polygons": hashlib.sha256(
+            b"".join(Path(polygon_files[name]).read_bytes() for name in regions)
+        ).hexdigest(),
         "pipeline_version": osm_region_multimodal.PIPELINE_VERSION,
         # Without the folders and `offline`, which do not change the network
         "build_options": {
@@ -127,11 +137,15 @@ def merge_region_files(
         The `content_sha256` of the merged file.
 
     Raises:
-        ValueError: The region files do not have the same options and the same version of the
-            pipeline, or they are not the files of all the regions of one merge.
+        ValueError: A file is not a region file, or the files are not those of all the regions
+            of one merge. Or two files have different options, polygons or versions of the
+            pipeline. The merge does not compare the sources of the regions.
     """
     # 1. The regions, in one order
     regions = [network_file.read(path, mapped=True) for path in region_files]
+    for path, (_, own_header) in zip(region_files, regions):
+        if "region" not in own_header:
+            raise ValueError(f"{path} is not a region file")
     regions.sort(key=lambda region: region[1]["region"])
     networks, headers = zip(*regions)
     header = headers[0]
@@ -161,22 +175,28 @@ def merge_region_files(
 
 
 def _check_regions_of_one_merge(headers):
+    first = headers[0]
     names = [header["region"] for header in headers]
-    regions = sorted(headers[0]["regions_of_merge"])
-    keys = (
-        "regions_of_merge",
-        "classes",
-        "travel_profiles",
-        "pipeline_version",
-        "build_options",
-    )
-    if names != regions or any(
-        header[key] != headers[0][key] for header in headers for key in keys
-    ):
+    regions = sorted(first["regions_of_merge"])
+    if names != regions:
         raise ValueError(
-            f"The merge needs one file for each of the regions {regions}, all built with the "
-            f"same options and the same version of the pipeline: got the files of {names}"
+            f"The merge needs one file for each of the regions {regions}: got the files of "
+            f"{names}"
         )
+    for header in headers:
+        for key in (
+            "regions_of_merge",
+            "sha256_of_polygons",
+            "classes",
+            "travel_profiles",
+            "pipeline_version",
+            "build_options",
+        ):
+            if header[key] != first[key]:
+                raise ValueError(
+                    f"The files of a merge need the same {key}: {first['region']!r} has "
+                    f"{first[key]}, and {header['region']!r} has {header[key]}"
+                )
 
 
 def _join_sea_lanes_at_hubs(networks, headers, files):

@@ -92,7 +92,8 @@ class ReleasedZones:
         tag = resolve_tag(tag)
         if is_pinned and recorded is None:
             raise FileNotFoundError(f"{tag} has no zones file of {name!r}")
-        self._folder = cache_path.joinpath(
+        # Absolute: the object reads it again after a change of the current folder
+        self._folder = cache_path.absolute().joinpath(
             RELEASES_FOLDER, tag, get_zones_file_name(name)
         )
         self._url = f"{RELEASE_URL}/{tag}/{self._folder.name}"
@@ -212,7 +213,7 @@ def _fetch_blocks(zones_url, index, index_bytes, blocks, offline):
         )
         sizes = [block["bytes"] for _, block in run]
         counts = {"url": url, "blocks": len(run), "bytes": sum(sizes)}
-        with log_step(logger, "download the zones", counts):
+        with log_step(logger, "download the zones", counts, logging.INFO):
             pieces = _download_pieces(url, start, sizes)
             for content, (file, block) in zip(pieces, run):
                 if not _has_digest(content, block["sha256"]):
