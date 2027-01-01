@@ -100,12 +100,14 @@ The read takes the first of these steps that gives an answer:
    starts with `opposite`. This value is deprecated, and older data holds it.
 3. A profile without `follows_one_way` goes both ways.
 4. The tag `oneway` gives the direction, with the values of step 1. A motorway and
-   a roundabout are one way without this tag. The value `reversible` excludes the
-   way from the network, as in OSRM, because its direction changes with the time of
-   day.
-5. The way goes both ways. This includes a way with `oneway=alternating`, such as a
-   bridge of one lane with traffic lights: its direction changes often. A real trip
-   can wait there, and scgraph does not count this time.
+   a roundabout are one way without this tag. A way with the value `reversible`
+   changes its direction with the time of day, such as into the city in the morning
+   and out of it in the evening. A route of scgraph has no time of day, so the read
+   leaves this way out of the network, as OSRM does.
+5. The way goes both ways. This is also the rule for `oneway=alternating`: a road with
+   one lane for the two directions, such as a narrow bridge with traffic lights. The
+   cars of each direction pass in turn, so a trip can always pass after a wait.
+   scgraph does not count this wait.
 
 Examples: a street with `oneway=yes` is one way for a car and for a bike, and
 two-way for a person on foot. A street with `oneway=yes, oneway:bicycle=no` is

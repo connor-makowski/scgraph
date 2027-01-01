@@ -768,9 +768,12 @@ def test_a_general_access_tag_does_not_open_a_class_closed_by_default(tmp_path):
     assert edges == {(2, 3), (3, 2)}
 
 
-# The direction of a reversible way changes with the time of day, so a car leaves it
-# out, as in OSRM. The direction of an alternating way, such as a bridge of one lane
-# with traffic lights, changes often. A car then takes it in both directions.
+# A reversible way is open in one direction in the morning and in the other one in the
+# evening. A route has no time of day, so the network of a car leaves this way out.
+# An alternating way has one lane for the two directions, such as a bridge with traffic
+# lights. The cars of each direction pass in turn, so a car takes it in both directions.
+# In the test, this street goes from node 1 to node 2. An open street follows it, from
+# node 2 to node 3.
 @pytest.mark.parametrize(
     "oneway, edges_of_the_changing_street",
     [("reversible", set()), ("alternating", {(1, 2), (2, 1)})],
