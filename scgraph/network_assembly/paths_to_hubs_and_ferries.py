@@ -106,7 +106,8 @@ except ImportError:
 # limit, all together. A million nodes take a few seconds in Python.
 MAX_NODE_COUNT_BEYOND_LIMIT = 1_000_000
 
-# The translation of a flag to its opposite: 1 for 0, and 0 for 1
+# A table for `bytes.translate`, which changes each flag into its opposite: 0 becomes 1, and 1
+# becomes 0. Example: from "is a road node", it gives "is not a road node"
 _OPPOSITE_FLAG = bytes([1, 0]) + bytes(254)
 
 
@@ -151,9 +152,9 @@ def keep_paths_to_hubs_and_ferries(
             )
         ),
     )
-    edges = node_first_edge_ids, destination_node_ids
+    edges_by_origin = node_first_edge_ids, destination_node_ids
     is_between_kept_nodes = flag_edges_between_flagged_nodes(
-        *edges, is_node_kept
+        *edges_by_origin, is_node_kept
     )
     ferry_class_ids = {
         class_id
@@ -172,17 +173,17 @@ def keep_paths_to_hubs_and_ferries(
             bytes(value == node_mode_id for value in range(256))
         )
         # The roads of any class: the edges between two road nodes, without the ferries
-        is_road = flag_all(
-            flag_edges_between_flagged_nodes(*edges, is_road_node),
+        is_road = intersect_flags(
+            flag_edges_between_flagged_nodes(*edges_by_origin, is_road_node),
             is_not_ferry,
             is_between_kept_nodes,
         )
-        if is_road == flag_all(is_road, is_edge_kept):
+        if is_road == intersect_flags(is_road, is_edge_kept):
             continue  # every road is kept, so no hub and no ferry lost its road
         has_no_road_node = flag_edges_between_flagged_nodes(
-            *edges, is_road_node.translate(_OPPOSITE_FLAG)
+            *edges_by_origin, is_road_node.translate(_OPPOSITE_FLAG)
         )
-        is_kept_connector_or_ferry = flag_all(
+        is_kept_connector_or_ferry = intersect_flags(
             bytes(has_no_road_node).translate(_OPPOSITE_FLAG),
             is_road.translate(_OPPOSITE_FLAG),
             is_between_kept_nodes,
@@ -200,11 +201,11 @@ def keep_paths_to_hubs_and_ferries(
                 if travel_profile_count
                 else bytes([1]) * len(is_edge_kept)
             )
-            is_open_road = flag_all(is_road, is_open)
+            is_open_road = intersect_flags(is_road, is_open)
             components = _ComponentsOfRoads(
                 arrays,
                 is_open_road,
-                flag_all(is_open_road, is_edge_kept),
+                intersect_flags(is_open_road, is_edge_kept),
                 MAX_KM_OF_LAND_CONNECTOR[row["name"]] * units_per_km,
                 # None keeps the largest component only
                 (
@@ -226,7 +227,7 @@ def keep_paths_to_hubs_and_ferries(
                         origin_node_ids,
                         destination_node_ids,
                         is_road_node,
-                        flag_all(is_kept_connector_or_ferry, is_open),
+                        intersect_flags(is_kept_connector_or_ferry, is_open),
                     ),
                 )
             )
@@ -477,7 +478,14 @@ def _reach_nodes(
                 )
 
 
-def flag_all(*flags: bytes) -> bytes:
-    """One byte for each position of several arrays of flags: 1 where all have 1."""
-    # As one large integer, an array takes one `&` in place of one step for each edge
+def intersect_flags(*flags: bytes) -> bytes:
+    """Find the edges that have several properties at the same time.
+
+    Each argument holds one byte for each edge: 1 when the edge has one property. The
+    result has 1 where all the arguments have 1. Example: an edge is a road, and a car may
+    take it. With `is_road = bytes([1, 1, 0])` and `is_open = bytes([1, 0, 0])`, the result
+    is `bytes([1, 0, 0])`: only the first edge is an open road.
+    """
+    # Python reads the whole array as one large integer. Then one `&` does the work for
+    # every edge, which is faster than a loop over the edges
     return reduce(and_, map(int.from_bytes, flags)).to_bytes(len(flags[0]))

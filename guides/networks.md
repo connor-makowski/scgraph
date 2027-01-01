@@ -308,7 +308,7 @@ if not Path("france.scgraph").exists():
 france = GeoGraph.load_from_scgraph("france.scgraph")
 ```
 
-The file holds the data of one network release. After an upgrade of scgraph, delete it to get a part of the new release.
+The file keeps the data of the day when you saved it. A new version of scgraph can use newer network data. So delete the file after an upgrade of scgraph, and the next start creates it again with the new data.
 
 **A part of a file on disk.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
