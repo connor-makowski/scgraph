@@ -515,8 +515,7 @@ class GeoGraphByZones:
         travel_profile: str | None,
     ) -> None:
         """Load zones around each point, until the closest node of the point is in a loaded
-        zone. The module docstring gives the steps (*How the closest node is found*). Only
-        the
+        zone. The module docstring gives the steps (*How the closest node is found*). Only the
         nodes of `node_modes` that are open to the travel profile count."""
         index = self._zones.index
         list_node_mode_names(
@@ -581,8 +580,7 @@ class GeoGraphByZones:
         0.0125})`. The function adds "contracted_road": 0.0125 to `class_weight_per_km`.
 
         A weight can depend on the travel profile. The function then adds the smallest
-        weight of
-        each one, such as {"car": 0.0125, "bike": 0.05}."""
+        weight of each one, such as {"car": 0.0125, "bike": 0.05}."""
         if arguments.get("weight_per_km") is None:
             # The metric is a sum of other metrics (`weighted_sum_of`). Each of them already
             # has the weight of its contracted edges, so the sum has it too
@@ -652,9 +650,8 @@ def _build_bbox_around(
     point: tuple[float, float], km: float
 ) -> tuple[float, float, float, float]:
     """Return a bbox `(south, west, north, east)` that holds every point within `km` of a
-    point. Example: 111 km around the point (0, 10) give (-1, 9, 1, 11), with a little more
-    to
-    the west and to the east."""
+    point. Example: 111 km around the point (0, 10) give (-1, 9, 1, 11), with a little
+    more to the west and to the east."""
     latitude, longitude = point
     south = max(-90.0, latitude - km / _KM_PER_DEGREE)
     north = min(90.0, latitude + km / _KM_PER_DEGREE)
