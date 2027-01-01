@@ -31,7 +31,7 @@ from operator import add, itemgetter, le
 from decimal import ROUND_FLOOR, Context
 from math import cos, inf, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from scgraph.search.errors import PathNotFoundError
 from scgraph.search.graph_utils import (
     BUILTIN_WEIGHT_ONLY_ALGORITHMS,
@@ -233,6 +233,11 @@ def _is_direct_route(
 ) -> bool:
     """Return True when the straight line between two query points is not
     longer than the shorter off-graph access leg (ARCHITECTURE.md, section 3).
+
+    A route also takes the straight line in a second case, which this function does
+    not test: the two points snap to the same node. Each caller compares the two nodes
+    itself. Example: the node is 5 km north of one point and 5 km east of the other.
+    The way through the node has 10 km, and the straight line has 7.1 km.
     """
     return direct_distance <= (
         origin_snap_distance
@@ -244,12 +249,14 @@ def _is_direct_route(
 def _find_direct_pairs(
     snapped_origins: list[_SnappedPoint],
     snapped_destinations: list[_SnappedPoint],
-) -> list[tuple[int, int, float]]:
-    """Return `(origin_index, destination_index, direct_km)` for every pair of
+) -> Iterator[tuple[int, int, float]]:
+    """Yield `(origin_index, destination_index, direct_km)` for every pair of
     points where `get_route` takes the direct straight line instead of the
-    network."""
-    if not snapped_origins or not snapped_destinations:
-        return []
+    network.
+
+    The function yields the pairs one by one and keeps no list of them. In the worst
+    case, all the points snap to one node, and every pair is direct. A list of every
+    pair would then take more memory than the matrix of the weights."""
     ordered_destinations = sorted(
         enumerate(snapped_destinations),
         key=lambda item: item[1].coordinates[0],
@@ -257,19 +264,32 @@ def _find_direct_pairs(
     sorted_latitudes = [
         destination.coordinates[0] for _, destination in ordered_destinations
     ]
-    direct_pairs: list[tuple[int, int, float]] = []
+    destination_indexes_by_node_id: dict[int, list[int]] = {}
+    for destination_index, destination in enumerate(snapped_destinations):
+        destination_indexes_by_node_id.setdefault(
+            destination.node_id, []
+        ).append(destination_index)
     for origin_index, origin in enumerate(snapped_origins):
         origin_latitude, origin_longitude = origin.coordinates
         origin_off_graph_km = origin.off_graph_km
+        # The origin and these destinations snap to the same node. The way through this
+        # node is never shorter than the straight line, so every pair is direct.
+        for destination_index in destination_indexes_by_node_id.get(
+            origin.node_id, ()
+        ):
+            direct_km = haversine(
+                origin.coordinates,
+                snapped_destinations[destination_index].coordinates,
+            )
+            yield origin_index, destination_index, direct_km
         # A meridian arc is over 111 km per degree, so only destinations inside
         # this latitude band can be within `origin_off_graph_km`.
         latitude_bound = origin_off_graph_km / 111.0 + 1e-12
         first = bisect_left(sorted_latitudes, origin_latitude - latitude_bound)
         last = bisect_right(sorted_latitudes, origin_latitude + latitude_bound)
         for destination_index, destination in ordered_destinations[first:last]:
-            if destination.coordinates == origin.coordinates:
-                direct_pairs.append((origin_index, destination_index, 0.0))
-                continue
+            if destination.node_id == origin.node_id:
+                continue  # the loop above already gave this pair
             shorter_off_graph_km = (
                 origin_off_graph_km
                 if origin_off_graph_km < destination.off_graph_km
@@ -302,10 +322,7 @@ def _find_direct_pairs(
             if _is_direct_route(
                 direct_km, origin_off_graph_km, destination.off_graph_km
             ):
-                direct_pairs.append(
-                    (origin_index, destination_index, direct_km)
-                )
-    return direct_pairs
+                yield origin_index, destination_index, direct_km
 
 
 class GeoGraphUtils:
@@ -812,6 +829,9 @@ class GeoGraphRouting:
         - Find the shortest route between two points. A route is the way through the network from the origin to the destination, with its length and its weights. `path` lists the node ids of the route
         - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping. The parameters `origin_snap_type`, `destination_snap_type`, `snap_circuity`, `snap_lat_lon_bound`, `max_auto_snap_lat_lon_bound` and `snap_to_node_modes` set it
         - On a geograph of two travel profiles or more, a route takes only the edges that its travel profile may take (`travel_profile`)
+        - The route is the straight line between the two points, without a node of the network, in two cases. `path` is then empty:
+            - The straight line is not longer than the line from one of the points to its closest node
+            - The two points snap to the same node. The way through this node is never shorter than the straight line
 
         - Return a dictionary that describes the route, with the keys:
             - `path`: With `output_path=True`, the list of the node ids of the route, in the order that the route visits them
@@ -1111,8 +1131,13 @@ class GeoGraphRouting:
                 circuity=snap_circuity,
                 units=units,
             )
-            is_direct = _is_direct_route(
-                direct_length, origin_distance, destination_distance
+            # When the two points snap to the same node, the way through this node is never
+            # shorter than the straight line
+            is_direct = (
+                origin_node_id == destination_node_id
+                or _is_direct_route(
+                    direct_length, origin_distance, destination_distance
+                )
             )
             if metric != "length":
                 off_graph_weight_per_unit = self._read_metric(
@@ -1224,6 +1249,10 @@ class GeoGraphRouting:
                         circuity_ratio == 1.0
                         or (len(origin_id) == 1 and len(destination_id) == 1)
                     )
+                    # When the two points have a candidate node in common, the best
+                    # path can be this node alone. The code after the search finds this
+                    # case in the path, so the search must return more than a weight.
+                    and origin_id.keys().isdisjoint(destination_id)
                     and supports_weight_only(algorithm_fn, search_function)
                 )
                 try:
@@ -1240,8 +1269,15 @@ class GeoGraphRouting:
                         metric, graph_object, had_ch_settings, had_tnr_settings
                     )
                 check_search_result_has_weight(output)
-                if circuity_ratio != 1.0:
-                    path = output.get("path")
+                path = output.get("path")
+                if path and len(path) == 1:
+                    # The best way goes from the origin to one node, then to the
+                    # destination, without an edge. The straight line is never longer.
+                    output = {
+                        "path": [],
+                        "weight": direct_length * circuity_ratio,
+                    }
+                elif circuity_ratio != 1.0:
                     entry_node = path[0] if path else next(iter(origin_id))
                     exit_node = path[-1] if path else next(iter(destination_id))
                     output["weight"] += (
@@ -1275,6 +1311,7 @@ class GeoGraphRouting:
                 origin_coordinates,
                 destination_coordinates,
                 travel_profile_id,
+                snap_index.closest_idx,
             )
         return self._build_route_result(
             output,
@@ -1297,6 +1334,7 @@ class GeoGraphRouting:
         origin: Sequence[float],
         destination: Sequence[float],
         travel_profile_id: int | None,
+        get_closest_node_id: Callable,
     ) -> None:
         """Warn when a hub is closer to a point than the end of its off-graph leg, by
         more than the longest connector between a hub and a road. The leg ends at the
@@ -1328,7 +1366,15 @@ class GeoGraphRouting:
                 return
             hub_id = hub_index.closest_idx(point)
             hub_km = haversine(point, self.nodes[hub_id])
-            if leg_km > hub_km + max_connector_km:
+            km_to_road = leg_km
+            if not path:
+                # `leg_km` is now the distance to the other point, not to a road.
+                # Example: two points are 111 km apart, and a road passes 56 km from
+                # each of them. A port beside this road is no reason for a warning. So
+                # the test below must read the 56 km.
+                closest_node = self.nodes[get_closest_node_id(point)]
+                km_to_road = min(leg_km, haversine(point, closest_node))
+            if km_to_road > hub_km + max_connector_km:
                 hub_mode = names[self.node_mode_ids[hub_id]]
                 hub_modes.add(hub_mode)
                 lines.append(
@@ -1486,7 +1532,8 @@ class GeoGraphRouting:
             - Of several routes with the same weights in the metrics of `metrics`, one is returned
             - Each query point snaps to its closest node.
               Sometimes the straight line between the two points is not longer than the line from one of the points to its closest node.
-              The result is then this straight line alone, as in `get_route`
+              Sometimes the two points snap to the same node.
+              In these two cases, the result is the straight line between the two points alone, as in `get_route`
             - The search keeps several routes at each node, so it takes longer than `get_route` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. `max_routes` and `dominance_tolerance` bound a large front. A call without `max_routes` that returns more than 1,000 routes warns. `max_search_labels` bounds the memory of the search
             - On a network of roads and of other edge modes, each road node keeps the routes of many combinations of edge modes.
               A label is a route from the origin to one node that the search keeps.
@@ -1612,8 +1659,12 @@ class GeoGraphRouting:
             )
             for point in (origin_coordinates, destination_coordinates)
         )
-        # The test of `get_route` for the straight line
-        if _is_direct_route(
+        # The two cases where `get_route` takes the straight line. With turn
+        # restrictions, a junction has several nodes at one place, and a point joins all
+        # of them. So two points of one junction have the same set of nodes.
+        if (
+            origin_node_distances.keys() == destination_node_distances.keys()
+        ) or _is_direct_route(
             haversine(
                 origin_coordinates,
                 destination_coordinates,
