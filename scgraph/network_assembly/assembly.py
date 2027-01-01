@@ -69,8 +69,10 @@ HOW A RUN GOES
    steepest of their steepest grades. A node of a junction with several nodes is never
    removed. A node is also kept where a route through it changes its value in
    another array of the edges whose format in `network_file.ARRAYS` has
-   `is_equal_along_chain`, such as the travel profile access or the speed limits.
-   This rule compares the values in each direction (`flag_nodes_where_values_change`).
+   `is_equal_along_chain`, such as the travel profile access or the speed limits. For
+   example, a road has a limit of 50 km/h before a node and 90 km/h after it: one
+   contracted edge could not hold the two limits. This rule compares the values in each
+   direction (`flag_nodes_where_values_change`).
 4. `build_chain_shapes` gives each contracted edge the shape points of its members,
    with the removed nodes between them.
 5. `assemble_network` numbers the nodes by node mode, then along a Hilbert curve. A
@@ -1022,8 +1024,17 @@ def _flag_nodes_to_keep(graph, arrays_equal_along_chain):
     for name, values in arrays_equal_along_chain.items():
         if name == "edge_class_ids":
             continue  # `contract_chains` compares the classes itself
-        # The kernel compares values of one byte. Two speed limits of two bytes
-        # differ when their first bytes or their second bytes differ.
+        # `flag_nodes_where_values_change` compares values of one byte, and a speed
+        # limit has two bytes. Two limits differ when at least one of their two bytes
+        # differs. So this loop calls the function once for each byte, and keeps a
+        # node that one of the calls flags. Example, for the limits of two edges that
+        # meet at a node, in hundredths of km/h:
+        #
+        # | Limits      | High bytes   | Low bytes    | The node         |
+        # |-------------|--------------|--------------|------------------|
+        # | 5000, 5000  | 0x13, 0x13   | 0x88, 0x88   | can be removed   |
+        # | 5000, 5256  | 0x13, 0x14   | 0x88, 0x88   | is kept          |
+        # | 5256, 5257  | 0x14, 0x14   | 0x88, 0x89   | is kept          |
         for byte_index in range(values.itemsize):
             bytes_of_values = values.cast("B")[byte_index :: values.itemsize]
             flags = bytearray(

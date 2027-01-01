@@ -157,7 +157,7 @@ ARRAYS = {
         "edge",
         ("uint16",),
         is_equal_along_chain=True,
-        value_without_data=0,
+        value_without_data=0,  # the limit is not known
     ),
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
     "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),
