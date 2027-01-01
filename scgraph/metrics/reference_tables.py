@@ -68,8 +68,9 @@ KM_PER_HOUR_OF_FREIGHT_2026 = ReadOnlyDict(
 # rail terminal there is one change only, and the train has its 32 hours.
 #
 # The values are settings of a model of world trade. Its authors took them from earlier
-# studies, and did not measure them. They add the stay of the freight at the hub apart, and
-# this table omits it.
+# studies, and did not measure them. They do not say how much of these hours is a wait
+# between the two vehicles. They also count a stay of the freight at the hub, in a table of
+# its own. This stay is not in the values here.
 # Source: Verschuur, Koks and Hall, "Ports' criticality in international trade and
 # global supply-chains", Nature Communications 13, 4351 (2022),
 # https://doi.org/10.1038/s41467-022-32070-0, supplementary tables 4 and 5, licence
