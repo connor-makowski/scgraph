@@ -764,10 +764,10 @@ class GeoGraphMetrics:
             )
             if not self.has_speed_limits:
                 raise ValueError(
-                    "share_of_speed_limit needs a network with speed limits. Load "
-                    "the roads with load_from_osm(..., load_speed_limits=True), load "
-                    "a newer network release (has_speed_limits tells), or "
-                    "leave out share_of_speed_limit"
+                    "share_of_speed_limit needs a network with speed limits, and "
+                    "has_speed_limits is False for this one. Read the roads with "
+                    "load_from_osm(..., load_speed_limits=True), load a newer "
+                    "network release, or leave out share_of_speed_limit"
                 )
         if max_vehicle_speed_kmh is not None:
             check_speed_or_share("max_vehicle_speed_kmh", max_vehicle_speed_kmh)
@@ -1021,7 +1021,9 @@ class GeoGraphMetrics:
     @property
     def has_speed_limits(self) -> bool:
         """
-        True when the geograph has the speed limits of its roads: from a network file that holds them, or from `load_speed_limits=True` of a read or of a build. `get_edges` then gives `speed_limit_kmh`, which is None for an edge without a known limit.
+        True when the geograph keeps a speed limit for each edge. `create_hours_metric` can then compute the hours from the limits, with `share_of_speed_limit`. The limits come from `load_speed_limits=True` of `load_from_osm` or of `build_geograph`, or from a network file that holds them.
+
+        True does not say that every road has a known limit. `get_edges` gives the limit of each edge in `speed_limit_kmh`, and None when OpenStreetMap does not give it.
         """
         return self._edge_classes.has_array(
             "edge_speed_limits_in_hundredths_of_kmh"
