@@ -297,7 +297,7 @@ route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hour
 
 `select(travel_profiles=[name])` gives the network of one travel profile. [*The Travel Profiles*](#the-travel-profiles) below gives the rules of a network of several travel profiles.
 
-**A part for each start of a program.** A selection can take several seconds on a large network, and a program that starts again repeats it. Save the part once, and load the file at each start:
+**Saving a part for the next start of a program.** A selection can take several seconds on a large network, and a program that starts again repeats it. Save the part once, and load the file at each start:
 
 ```py
 from pathlib import Path
