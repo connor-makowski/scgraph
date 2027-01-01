@@ -247,7 +247,7 @@ jobs:
           df -h .
       - name: Write the zones
         run: uv run python utils/draft_network_release.py files previous release "$TAG" "$GITHUB_SHA"
-      - name: Check routes by road on each continent
+      - name: Check routes by road, by rail and by sea
         run: |
           set -o pipefail
           uv run python utils/check_world_streets.py release | tee -a "$GITHUB_STEP_SUMMARY"

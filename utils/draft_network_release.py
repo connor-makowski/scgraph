@@ -310,9 +310,17 @@ def write_release_draft(
             }
         )
     for draft in sorted(Path(files).glob("*/networks.json")):
-        networks += json.loads(draft.read_text())["networks"]
-        for zones_file in draft.parent.glob("*.zones*"):
-            zones_file.rename(Path(release, zones_file.name))
+        for network in json.loads(draft.read_text())["networks"]:
+            zones_files = list(draft.parent.glob(f"{network['file']}*"))
+            size = sum(zones_file.stat().st_size for zones_file in zones_files)
+            if size != network["compressed_bytes"]:
+                raise ValueError(
+                    f"{network['file']}: its parts in {draft.parent} have {size} bytes, "
+                    f"and the draft gives {network['compressed_bytes']}"
+                )
+            for zones_file in zones_files:
+                zones_file.rename(Path(release, zones_file.name))
+            networks.append(network)
     index = {"tag": tag, "networks": networks}
     Path(release, "networks.json").write_text(
         json.dumps(index, indent=1) + "\n"

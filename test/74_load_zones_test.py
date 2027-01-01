@@ -250,6 +250,17 @@ def test_a_network_release_without_the_whole_file_names_the_loads_by_zones(
     assert "bbox=(south, west, north, east)" in str(error.value)
 
 
+def test_an_offline_load_from_an_empty_cache_advises_no_load_by_zones(
+    server, tmp_path
+):
+    with pytest.raises(FileNotFoundError, match="offline") as error:
+        GeoGraph.load_geograph(
+            "world_sea", cache_dir=tmp_path, network_release=TAG, offline=True
+        )
+
+    assert "load_zones_when_needed" not in str(error.value)
+
+
 def test_a_load_after_a_stopped_download_downloads_the_missing_blocks_only(
     server, load_area, tmp_path
 ):

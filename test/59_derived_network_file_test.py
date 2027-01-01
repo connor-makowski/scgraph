@@ -883,10 +883,10 @@ def test_the_pinned_module_records_the_zones_file_of_each_network(
     assert module["ZONES_INDEX_SHA256"] == digests
 
 
-# One job drafts the zones of `world_streets`, and the job of the release adds this draft
-def test_a_network_release_publishes_the_streets_of_the_world_as_zones_only(
-    small_world_file, tmp_path
-):
+@pytest.fixture
+def files_with_streets(small_world_file, tmp_path):
+    """The files of a network release. One job drafts the zones of `world_streets`, and
+    the job of the release adds this draft."""
     streets_folder, files = tmp_path / "streets", tmp_path / "files"
     streets_folder.mkdir()
     files.mkdir()
@@ -897,8 +897,24 @@ def test_a_network_release_publishes_the_streets_of_the_world_as_zones_only(
     (streets_folder / "release").rename(files / "world_streets")
     shutil.copy(small_world_file, files)
     derived_networks.derive_network_release_files(small_world_file, files)
+    return files
 
-    draft = _draft_network_release(files, tmp_path)
+
+def test_no_network_release_is_drafted_without_the_zones_of_the_streets(
+    files_with_streets, tmp_path
+):
+    (files_with_streets / "world_streets" / "world_streets.zones").unlink()
+
+    draft = _draft_network_release(files_with_streets, tmp_path)
+
+    assert draft.returncode != 0
+    assert "world_streets.zones: its parts" in draft.stderr
+
+
+def test_a_network_release_publishes_the_streets_of_the_world_as_zones_only(
+    files_with_streets, tmp_path
+):
+    draft = _draft_network_release(files_with_streets, tmp_path)
 
     assert draft.returncode == 0, draft.stderr
     release = tmp_path / "release"

@@ -144,7 +144,10 @@ def _load_network(
                     offline=offline,
                 )
             except FileNotFoundError as error:
-                if bbox is not None:
+                # Offline, the cache may hold no zone of the network either
+                if bbox is not None or (
+                    offline and not is_published_as_zones_only(name)
+                ):
                     raise
                 raise FileNotFoundError(
                     f"{error}. Load the zones that each route needs with "
