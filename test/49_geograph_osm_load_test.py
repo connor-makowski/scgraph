@@ -1949,26 +1949,26 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
 
 
 @pytest.fixture
-def copy_of_primary_roads(planet_url, tmp_path):
-    """A copy of the primary roads of the PBF, with their nodes."""
+def copy_of_some_ways(planet_url, tmp_path):
+    """A copy of the primary roads and of the ferry of the PBF, with their nodes."""
     layout = str(tmp_path / "layout.json")
     step1_osm_sources.PLANET["download"](planet_url, layout)
-    select_roads, _, tag_keys = build_way_filter(
-        ["primary"], read_travel_profile_table(["car"])
+    *selects, tag_keys = build_way_filter(
+        ["primary", "ferry"], read_travel_profile_table(["car"])
     )
     copy = str(tmp_path / "copy.osm.pbf")
     osm.copy_ways_with_their_nodes(
-        step1_osm_sources.get_source(layout), copy, [select_roads], tag_keys
+        step1_osm_sources.get_source(layout), copy, selects, tag_keys
     )
     return copy
 
 
 def test_the_copy_of_some_ways_gives_the_network_of_these_ways(
-    copy_of_primary_roads, osm_file
+    copy_of_some_ways, osm_file
 ):
     copy, whole = (
         GeoGraph.load_from_osm(file, classes=["primary"])
-        for file in (copy_of_primary_roads, osm_file)
+        for file in (copy_of_some_ways, osm_file)
     )
 
     assert copy.nodes == whole.nodes
@@ -1976,28 +1976,30 @@ def test_the_copy_of_some_ways_gives_the_network_of_these_ways(
 
 
 def test_the_copy_of_some_ways_holds_their_turn_restrictions(
-    copy_of_primary_roads,
+    copy_of_some_ways,
 ):
     restrictions = read_turn_restrictions(
-        copy_of_primary_roads, read_travel_profile_table(["car"])
+        copy_of_some_ways, read_travel_profile_table(["car"])
     )
 
     assert [r.via_node_id for r in restrictions] == [2]
 
 
 def test_the_copy_of_some_ways_holds_no_other_way_and_no_other_node(
-    copy_of_primary_roads,
+    copy_of_some_ways,
 ):
     ids = {"n": set(), "w": set(), "r": set()}
-    for item in osmium.FileProcessor(copy_of_primary_roads):
+    for item in osmium.FileProcessor(copy_of_some_ways):
         ids[item.type_str()].add(item.id)
 
-    primary_roads = [way for way in _WAYS if way[2].get("highway") == "primary"]
-    assert ids["w"] == {way_id for way_id, _, _ in primary_roads}
+    ways = [
+        way
+        for way in _WAYS
+        if way[2].get("highway") == "primary" or "route" in way[2]
+    ]
+    assert ids["w"] == {way_id for way_id, _, _ in ways}
     # The node 99 is missing from the file
-    assert ids["n"] == {n for _, nodes, _ in primary_roads for n in nodes} - {
-        99
-    }
+    assert ids["n"] == {n for _, nodes, _ in ways for n in nodes} - {99}
 
 
 # Each case writes a file of the mirror: a new ETag makes the PBF a new file,
