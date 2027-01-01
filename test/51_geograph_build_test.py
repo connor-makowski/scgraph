@@ -1203,8 +1203,15 @@ def test_build_command_builds_the_file_build_geograph_loads(
 
 
 def test_build_command_with_validate_stops_when_a_case_fails(
-    tmp_path, sea_lanes_are_the_local_lines, capsys
+    tmp_path, sea_lanes_are_the_local_lines, capsys, source, monkeypatch
 ):
+    # The case `every_sea_lane` downloads three maps
+    for name in ("land", "lakes", "rivers"):
+        monkeypatch.setitem(
+            find_source(osm_region_multimodal, name),
+            "url",
+            source + _LOCAL_SOURCES[name],
+        )
     # The two lines of the local source join no port of the cases of the pipeline
     with pytest.raises(SystemExit) as stop:
         command_line.main(
@@ -2213,6 +2220,20 @@ _FILES["/t-junction.osm"] = b"""<osm version="0.6">
 <way id="3" version="1"><nd ref="1"/><nd ref="7"/><tag k="highway" v="primary"/></way>
 <relation id="1" version="1"><member type="way" ref="1" role="from"/><member type="node" ref="1" role="via"/><member type="way" ref="3" role="to"/><tag k="type" v="restriction"/><tag k="restriction" v="no_left_turn"/></relation>
 </osm>"""
+
+
+def test_a_route_to_a_port_goes_by_the_junction_of_a_forbidden_turn(tmp_path):
+    network = _build_coast_network(tmp_path, "t-junction")
+
+    route = network.get_route(
+        (-0.01, 0), (0, 0.02), snap_to_node_modes=["road", "port"]
+    )
+
+    # From node 2 to node 1, then the connector to the port "Near"
+    assert route["length"] == pytest.approx(
+        great_circle_km([-0.01, 0], [0, 0])
+        + 1.2 * great_circle_km([0, 0], [0, 0.02])
+    )
 
 
 def test_a_route_makes_no_turn_that_a_turn_restriction_forbids(tmp_path):
