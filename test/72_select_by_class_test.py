@@ -86,20 +86,22 @@ def test_a_part_of_the_main_roads_keeps_the_secondary_road_to_a_port():
 
 
 def test_a_part_of_roads_without_the_connectors_of_its_port_gives_a_warning():
-    port_on_a_road = _two_way(0, 1, 3, "primary") + _two_way(
+    # A primary road joins the nodes 0 and 1. A connector joins node 1 to the port, node 2
+    road_and_connector = _two_way(0, 1, 3, "primary") + _two_way(
         1, 2, 1, "road_connector"
     )
-    network = _network(port_on_a_road, ["road", "road", "port"])
+    network = _network(road_and_connector, ["road", "road", "port"])
 
     with pytest.warns(UserWarning, match="road_connector"):
         network.select(classes=["primary"], min_node_count_of_component=2)
 
 
 def test_a_part_of_roads_without_hubs_gives_no_warning(recwarn):
-    port_on_a_road = _two_way(0, 1, 3, "primary") + _two_way(
+    # A primary road joins the nodes 0 and 1. A connector joins node 1 to the port, node 2
+    road_and_connector = _two_way(0, 1, 3, "primary") + _two_way(
         1, 2, 1, "road_connector"
     )
-    network = _network(port_on_a_road, ["road", "road", "port"])
+    network = _network(road_and_connector, ["road", "road", "port"])
 
     network.select(
         classes=["primary"], node_modes=["road"], min_node_count_of_component=2

@@ -344,7 +344,10 @@ def select_part(
             _warn_when_classes_drop_the_road_connectors(
                 metadata["classes"],
                 classes,
-                [node_mode_names[i] for i in sorted(kept_node_mode_ids)],
+                [
+                    node_mode_names[node_mode_id]
+                    for node_mode_id in sorted(kept_node_mode_ids)
+                ],
             )
             is_edge_kept = keep_paths_to_hubs_and_ferries(
                 part,
@@ -634,25 +637,42 @@ def _flag_kept_classes(metadata, classes):
 
 
 def _warn_when_classes_drop_the_road_connectors(
-    class_table, classes, node_modes
+    class_table, classes, node_mode_names_of_part
 ):
-    """Warn when the part has roads and hubs, but `classes` drops the connectors between
-    them. `node_modes` names the node modes of the part."""
-    hub_node_modes = [name for name in node_modes if name in HUB_NODE_MODES]
-    edge_modes = {row["name"]: row["edge_mode"] for row in class_table}
+    """Warn a user who lists the classes of roads to keep, and forgets the class
+    `road_connector`.
+
+    A "hub" is a port, an airport or a rail terminal. The edges between the hubs and the
+    roads have the class `road_connector`. With `classes=["motorway", "primary"]`, the part
+    has its roads and its ports, but no edge between them. A route from a road to a port
+    would then fail, far from the mistake.
+
+    Args:
+        class_table: The row of each class of the network.
+        classes: The names of the classes to keep, from the call of the user.
+        node_mode_names_of_part: The names of the node modes that the part has. Without a
+            hub among them, the part needs no connector, and there is no warning.
+    """
+    hub_node_modes = [
+        name for name in node_mode_names_of_part if name in HUB_NODE_MODES
+    ]
+    edge_mode_of_each_class = {
+        row["name"]: row["edge_mode"] for row in class_table
+    }
     if (
         hub_node_modes
-        and "road_connector" in edge_modes
+        and "road_connector" in edge_mode_of_each_class
         and "road_connector" not in classes
-        and any(edge_modes[name] == "road" for name in classes)
+        and any(edge_mode_of_each_class[name] == "road" for name in classes)
     ):
         warnings.warn(
-            "`classes` has no 'road_connector', so no road joins the hubs "
-            f"({', '.join(hub_node_modes)}). Start from all the classes, and leave "
+            "`classes` has no 'road_connector', the class of the edges between the "
+            f"roads and the hubs ({', '.join(hub_node_modes)}). So no route can go from "
+            "a road to a hub. Start from all the classes, and leave "
             "out the roads that you do not want: classes=[name for name in "
             "network.classes if name not in (...)]. For a part without hubs, give "
             "`node_modes` without them, such as node_modes=['road'].",
-            stacklevel=4,
+            stacklevel=4,  # the line where the user calls `select`
         )
 
 
