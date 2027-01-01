@@ -594,13 +594,17 @@ def test_get_edges_and_get_path_edges_refuse_a_travel_profile_without_profiles(
         getattr(geograph, method)(**arguments)
 
 
+# The hours of a person on foot from corner 0 to corner 1, at 5 km/h. A car may not take
+# this street in this direction. So a result with these hours is a result for a person on
+# foot.
 _WALK_HOURS = _STRAIGHT_KM / 5
 
 
 @pytest.fixture
 def square_with_foot_hours(square):
-    """The square of streets, with the hours of a person on foot at 5 km/h. A query
-    that names no travel profile is for a car, the default of the geograph."""
+    """The square of streets, with the metric `foot_hours` for a person on foot. The
+    default travel profile is `car`: a query that did not read the travel profile of the
+    metric would go around the square."""
     square.create_metric(
         "foot_hours", weight_per_km=1 / 5, travel_profile="foot"
     )
@@ -614,7 +618,7 @@ def test_a_route_by_a_metric_for_one_travel_profile_is_a_route_of_this_travel_pr
         _CORNER_0, _CORNER_1, metric="foot_hours"
     )
 
-    # The one-way street, and not the way of a car around the square
+    # A person on foot takes the one-way street. A car would go around the square
     assert route["travel_profile"] == "foot"
     assert route["length"] == pytest.approx(_STRAIGHT_KM)
 
@@ -764,6 +768,7 @@ def test_prepare_builds_what_a_query_by_each_metric_reads(
             _CORNER_0, _CORNER_1, metric="foot_hours"
         )
 
+    # The query would log these steps if `prepare` had not done them
     assert "reduce the graph" not in caplog.text
     assert "build the snapping index" not in caplog.text
 
@@ -792,7 +797,9 @@ def test_a_part_leaves_out_the_metrics_for_a_travel_profile_that_it_does_not_hav
 def test_a_part_without_roads_leaves_out_a_metric_with_a_weight_for_each_travel_profile(
     tmp_path,
 ):
-    # Every edge is a railway, so the part has no travel profiles
+    # Every edge is a railway, so the part has no travel profiles. `euros` has one weight
+    # for every vehicle. `hours` has one for a car and one for a person on foot, and the
+    # part cannot choose between them.
     railways = GeoGraph.load_from_scgraph(
         write_network_of_points_and_edges(
             tmp_path / "railways.scgraph",

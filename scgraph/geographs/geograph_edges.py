@@ -55,8 +55,18 @@ class GeoGraphEdges:
     ) -> int | None:
         # The id of the travel profile whose closed edges a search skips. None
         # when every edge is open to the query: the geograph has fewer than two
-        # travel profiles. A query that names no travel profile takes the one of its
-        # `metrics`, else `default_travel_profile`. None stands for `default_metric`.
+        # travel profiles.
+        #
+        # The travel profile is the first of these that exists:
+        # 1. `travel_profile`, the name that the caller gave;
+        # 2. the travel profile of a metric of the query. A metric with the hours of a
+        #    truck gives "truck". `metrics` names the metrics that the query reads: one
+        #    for a route, several for a Pareto front. The name None, or no name, stands
+        #    for `default_metric`;
+        # 3. `default_travel_profile`.
+        #
+        # Two different names are an error: the hours of a truck do not hold on the
+        # route of a car.
         travel_profiles = self.travel_profiles
         if travel_profile is None and not metrics:
             metrics = (None,)
