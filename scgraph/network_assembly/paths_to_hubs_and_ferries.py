@@ -87,20 +87,28 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import reduce
 from heapq import heappop, heappush
 from itertools import chain, compress, repeat
-from operator import and_, or_, sub
+from operator import and_, sub
 
 from scgraph.geometry.distances import get_units_per_km
 from scgraph.network_assembly.network_joining import MAX_KM_OF_LAND_CONNECTOR
 from scgraph.network_model.edge_classes import FERRIES
 from scgraph.network_model.travel_profile_access import flag_edges_open_to
-from scgraph.search.components import (
-    build_graph_of_flagged_edges,
-    find_strongly_connected_components,
-)
+from scgraph.search.components import find_strongly_connected_components
+
+try:
+    from scgraph.cpp import flag_edges_between_flagged_nodes
+except ImportError:
+    from scgraph.network_assembly.edge_selection import (
+        flag_edges_between_flagged_nodes,
+    )
 
 # The largest count of nodes that the searches of one travel profile reach beyond the
 # limit, all together. A million nodes take a few seconds in Python.
 MAX_NODE_COUNT_BEYOND_LIMIT = 1_000_000
+
+# A table for `bytes.translate`, which changes each flag into its opposite: 0 becomes 1, and 1
+# becomes 0. Example: from "is a road node", it gives "is not a road node"
+_OPPOSITE_FLAG = bytes([1, 0]) + bytes(254)
 
 
 def keep_paths_to_hubs_and_ferries(
@@ -144,15 +152,9 @@ def keep_paths_to_hubs_and_ferries(
             )
         ),
     )
-    is_between_kept_nodes = _flag_all(
-        bytes(map(is_node_kept.__getitem__, origin_node_ids)),
-        bytes(map(is_node_kept.__getitem__, destination_node_ids)),
-    )
-    origin_node_mode_ids = bytes(
-        map(node_mode_ids.__getitem__, origin_node_ids)
-    )
-    destination_node_mode_ids = bytes(
-        map(node_mode_ids.__getitem__, destination_node_ids)
+    edges_by_origin = node_first_edge_ids, destination_node_ids
+    is_between_kept_nodes = flag_edges_between_flagged_nodes(
+        *edges_by_origin, is_node_kept
     )
     ferry_class_ids = {
         class_id
@@ -167,22 +169,23 @@ def keep_paths_to_hubs_and_ferries(
     for node_mode_id, row in enumerate(node_mode_table):
         if row["name"] not in MAX_KM_OF_LAND_CONNECTOR:
             continue
-        is_road_mode = bytes(value == node_mode_id for value in range(256))
-        is_road_node = node_mode_ids.translate(is_road_mode)
-        is_from_road_node = origin_node_mode_ids.translate(is_road_mode)
-        is_to_road_node = destination_node_mode_ids.translate(is_road_mode)
+        is_road_node = node_mode_ids.translate(
+            bytes(value == node_mode_id for value in range(256))
+        )
         # The roads of any class: the edges between two road nodes, without the ferries
-        is_road = _flag_all(
-            is_from_road_node,
-            is_to_road_node,
+        is_road = intersect_flags(
+            flag_edges_between_flagged_nodes(*edges_by_origin, is_road_node),
             is_not_ferry,
             is_between_kept_nodes,
         )
-        if is_road == _flag_all(is_road, is_edge_kept):
+        if is_road == intersect_flags(is_road, is_edge_kept):
             continue  # every road is kept, so no hub and no ferry lost its road
-        is_kept_connector_or_ferry = _flag_all(
-            bytes(map(or_, is_from_road_node, is_to_road_node)),
-            is_road.translate(bytes([1, 0]) + bytes(254)),
+        has_no_road_node = flag_edges_between_flagged_nodes(
+            *edges_by_origin, is_road_node.translate(_OPPOSITE_FLAG)
+        )
+        is_kept_connector_or_ferry = intersect_flags(
+            bytes(has_no_road_node).translate(_OPPOSITE_FLAG),
+            is_road.translate(_OPPOSITE_FLAG),
             is_between_kept_nodes,
             is_edge_kept,
         )
@@ -198,11 +201,11 @@ def keep_paths_to_hubs_and_ferries(
                 if travel_profile_count
                 else bytes([1]) * len(is_edge_kept)
             )
-            is_open_road = _flag_all(is_road, is_open)
+            is_open_road = intersect_flags(is_road, is_open)
             components = _ComponentsOfRoads(
                 arrays,
                 is_open_road,
-                _flag_all(is_open_road, is_edge_kept),
+                intersect_flags(is_open_road, is_edge_kept),
                 MAX_KM_OF_LAND_CONNECTOR[row["name"]] * units_per_km,
                 # None keeps the largest component only
                 (
@@ -224,7 +227,7 @@ def keep_paths_to_hubs_and_ferries(
                         origin_node_ids,
                         destination_node_ids,
                         is_road_node,
-                        _flag_all(is_kept_connector_or_ferry, is_open),
+                        intersect_flags(is_kept_connector_or_ferry, is_open),
                     ),
                 )
             )
@@ -412,11 +415,9 @@ def _find_components(arrays, is_edge_flagged):
     flagged edges: `(id of the component of each node, node count of each
     component)`."""
     return find_strongly_connected_components(
-        *build_graph_of_flagged_edges(
-            arrays["node_first_edge_ids"],
-            arrays["edge_destination_node_ids"],
-            is_edge_flagged,
-        )
+        arrays["node_first_edge_ids"],
+        arrays["edge_destination_node_ids"],
+        is_edge_flagged,
     )
 
 
@@ -477,7 +478,14 @@ def _reach_nodes(
                 )
 
 
-def _flag_all(*flags: bytes) -> bytes:
-    """One byte for each position of several arrays of flags: 1 where all have 1."""
-    # As one large integer, an array takes one `&` in place of one step for each edge
+def intersect_flags(*flags: bytes) -> bytes:
+    """Find the edges that have several properties at the same time.
+
+    Each argument holds one byte for each edge: 1 when the edge has one property. The
+    result has 1 where all the arguments have 1. Example: an edge is a road, and a car may
+    take it. With `is_road = bytes([1, 1, 0])` and `is_open = bytes([1, 0, 0])`, the result
+    is `bytes([1, 0, 0])`: only the first edge is an open road.
+    """
+    # Python reads the whole array as one large integer. Then one `&` does the work for
+    # every edge, which is faster than a loop over the edges
     return reduce(and_, map(int.from_bytes, flags)).to_bytes(len(flags[0]))

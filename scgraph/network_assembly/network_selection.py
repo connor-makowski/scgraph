@@ -129,6 +129,7 @@ from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
 from scgraph.network_assembly.paths_to_hubs_and_ferries import (
+    intersect_flags,
     keep_paths_to_hubs_and_ferries,
 )
 from scgraph.network_model import network_file
@@ -281,7 +282,8 @@ def select_part(
     part = dict(arrays)
     # The id of a node in the network, which the node keeps in the part. The
     # junctions of step 3 also read it.
-    part.setdefault("external_node_ids", array("q", range(node_count)))
+    if "external_node_ids" not in part:
+        part["external_node_ids"] = array("q", range(node_count))
     # The id of the node mode of each node, in the rows of `node_mode_table`
     part["node_mode_ids"] = node_mode_ids
     with log_step(
@@ -315,7 +317,7 @@ def select_part(
             is_edge_kept = (
                 is_open
                 if is_edge_kept is None
-                else bytes(map(and_, is_edge_kept, is_open))
+                else intersect_flags(is_edge_kept, is_open)
             )
         travel_profile_count = len(travel_profile_table or ())
         if is_class_kept is not None:
