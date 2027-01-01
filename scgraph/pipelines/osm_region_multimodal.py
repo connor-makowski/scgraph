@@ -58,11 +58,10 @@ WHAT THE NETWORK HOLDS
   2 km of the end of the ferry, and a road joins it to the closest node inside this
   distance, so it is on the same bank. So a ferry that ends beside the start of a
   one-way road still goes both ways. Without such a node, the travel profile does not
-  get the ferry edge. A ferry can land on a quay that only service roads join to the
-  town, and the network has no service road. So when no road leads farther than 2 km from
-  the end of the ferry, the ferry also joins the closest node from which a road does.
-  The ends of this ferry must be more than 4 km apart: no node near one end is then on
-  the other bank. A ferry whose two ends have the same closest road node is left
+  get the ferry edge. A ferry of more than 4 km can land on a quay that only service
+  roads join to the town, and the network has no service road. This ferry also joins the
+  closest road that leads away from the quay (`scgraph.sources.osm.reader`, *How a
+  ferry joins the roads*). A ferry whose two ends have the same closest road node is left
   out. A ferry drawn as several ways that meet at sea is left out too, because each
   of its parts has an end at sea.
 - Railways. The network holds the lines tagged `railway=rail`, without sidings,
@@ -132,8 +131,8 @@ NODES AND SHAPES
   loss and its steepest grade (`step3_elevation`), read every 30 m along its
   simplified shape from the AWS Terrain Tiles.
 - One edge at most goes from a node to another. Of several roads from one junction
-  to another, the build keeps the shortest of each class and travel profile access
-  (`scgraph.network_assembly.assembly`). The shortest of all joins
+  to another, the build keeps the shortest of each class, travel profile access and
+  speed limit (`scgraph.network_assembly.assembly`). The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
   middle, with a negative id. The same rule holds for ferries and railways.
 

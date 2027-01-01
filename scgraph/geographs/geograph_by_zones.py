@@ -27,17 +27,18 @@ classes (`scgraph.metrics.metric.set_weights_of_contracted_edges`).
 3. If the route goes through a node of a reduced graph, read the zone of this node, and go
    back to step 2. Otherwise, return the route.
 
-Example: a route goes from Lyon to Berlin in the network `europe`, which has 126 zones.
-Step 1 reads the zone of each city. The first route goes through a node of the reduced
-graph of one other zone. The object reads this zone. The next route stays in the read
-zones, so it is the answer. The object read 3 zones for this route.
+Example: a truck goes from a city in the zone 1 to a city in the zone 9. Step 1 reads
+these two zones. The first route goes through a node of the reduced graph of the zone 5.
+The object reads this zone. The next route stays in the zones 1, 5 and 9, so it is the
+answer.
 
 HOW THE CLOSEST NODE IS KNOWN
 
 The object reads the zones that can hold a node within 100 m of the point. The closest node
 of the geograph is then at a distance d. If d is 100 m or less, no other zone can hold a
 closer node. If not, the object reads the zones that can hold a node within d. When the
-geograph has no node that the point may snap to, the distance is multiplied by 4.
+geograph has no node that the point may snap to, the distance grows by half. So a point
+far from every road reads few zones that are farther than its closest node.
 
 WHY THE ROUTE IS THE BEST ONE
 
@@ -52,6 +53,7 @@ import logging
 from array import array
 from bisect import bisect_right
 from collections.abc import Sequence
+from copy import deepcopy
 from itertools import chain
 from math import cos, inf, radians
 from operator import le
@@ -86,20 +88,33 @@ logger = logging.getLogger(__name__)
 # The first search of the closest node of a point reads the zones within this distance
 _FIRST_KM_AROUND_A_POINT = 0.1
 _KM_PER_DEGREE = 111  # a little less than the shortest degree of latitude
-# The arguments of `GeoGraph.create_metric` that give a lower bound of the weight of a
+# The arguments of two methods of `GeoGraph` that give a lower bound of the weight of a
 # contracted edge. With any other argument, a contracted edge could weigh more than its
 # route, and the best route could be missed.
-_ARGUMENTS_WITH_A_LOWER_BOUND = (
-    "weight_per_km",
-    "class_weight_per_km",
-    "weight_at_hub",
-    "off_graph_weight_per_km",
-    "weighted_sum_of",
-    "travel_profile",
-    "units",
-    "description",
-    "lazy",
-)
+_ARGUMENTS_WITH_A_LOWER_BOUND = {
+    "create_metric": (
+        "weight_per_km",
+        "class_weight_per_km",
+        "weight_at_hub",
+        "off_graph_weight_per_km",
+        "weighted_sum_of",
+        "travel_profile",
+        "units",
+        "description",
+        "lazy",
+    ),
+    "create_hours_metric": (
+        "speed_kmh",
+        "class_speed_kmh",
+        "hours_at_hub",
+        "off_graph_speed_kmh",
+        "share_of_speed_limit",
+        "max_vehicle_speed_kmh",
+        "travel_profile",
+        "description",
+        "lazy",
+    ),
+}
 
 
 class GeoGraphByZones:
@@ -209,16 +224,6 @@ class GeoGraphByZones:
         - `ValueError`: Another argument is given, or the metric to replace is in the sum of another metric. Or an argument breaks a rule of `GeoGraph.create_metric`
         - `TypeError`: An argument has a type that `GeoGraph.create_metric` refuses
         """
-        for argument, value in arguments.items():
-            if (
-                argument not in _ARGUMENTS_WITH_A_LOWER_BOUND
-                and value is not None
-            ):
-                raise ValueError(
-                    "A network loaded with load_zones_when_needed=True takes the "
-                    f"arguments {', '.join(_ARGUMENTS_WITH_A_LOWER_BOUND)}: got "
-                    f"{argument}. {describe_other_loads(self._name)}"
-                )
         self._create_metric("create_metric", name, arguments)
 
     @run_under_build_lock
@@ -247,7 +252,21 @@ class GeoGraphByZones:
     def _create_metric(self, method_name, name, arguments):
         """Create a metric with a method of `GeoGraph`, and keep the call for the next
         geographs."""
-        for other_name, (_, other) in self._calls_of_metrics.items():
+        for argument, value in arguments.items():
+            if (
+                argument not in _ARGUMENTS_WITH_A_LOWER_BOUND[method_name]
+                and value is not None
+            ):
+                raise ValueError(
+                    f"For a network loaded with load_zones_when_needed=True, {method_name} "
+                    "takes the arguments "
+                    f"{', '.join(_ARGUMENTS_WITH_A_LOWER_BOUND[method_name])}: got "
+                    f"{argument}. {describe_other_loads(self._name)}"
+                )
+        for other_name, (_, other) in (
+            *self._calls_of_metrics.items(),
+            (name, (method_name, arguments)),
+        ):
             if name in (other.get("weighted_sum_of") or {}):
                 raise ValueError(
                     f"The metric {other_name!r} sums {name!r}: create the new "
@@ -256,7 +275,11 @@ class GeoGraphByZones:
         # The geograph checks the arguments. It does so before it changes a metric
         getattr(self._get_or_build_geograph(), method_name)(name, **arguments)
         self._calls_of_metrics.pop(name, None)
-        self._calls_of_metrics[name] = method_name, {**arguments, "lazy": True}
+        # A copy: the caller may change a dictionary before the next geograph
+        self._calls_of_metrics[name] = (
+            method_name,
+            {**deepcopy(arguments), "lazy": True},
+        )
 
     @run_under_build_lock
     def get_route(
@@ -287,7 +310,7 @@ class GeoGraphByZones:
 
         - `ValueError`: An option breaks one of the three limits. Or a downloaded block is damaged
         - `FileNotFoundError`: The call may not download (`offline`), and the cache does not hold a zone that the route needs
-        - `ConnectionError`: A download fails. The cache keeps the zones received, and the same call continues with the missing ones
+        - `ConnectionError`, `requests.RequestException`: A download fails. The cache keeps the zones received, and the same call continues with the missing ones
         - The errors of `GeoGraph.get_route`
         """
         for argument, needs_the_whole_network in (
@@ -375,6 +398,7 @@ class GeoGraphByZones:
             logger,
             "build the geograph of the read zones",
             {"name": self._name, "zones": len(read_zone_ids)},
+            logging.INFO,
         ):
             reduced_graphs = list(zones.read(reduced_graph_ids, reduced=True))
             geograph = GeoGraph._from_network_arrays(
@@ -393,7 +417,6 @@ class GeoGraphByZones:
             # A route that needs a zone replaces the geograph. The build of the default
             # reduction takes more time than the few searches before that
             geograph.remove_reduction()
-        self._geograph = geograph
         self._node_ids = array(
             "i",
             chain(
@@ -404,6 +427,8 @@ class GeoGraphByZones:
                 *(graph["kept_node_ids"] for graph in reduced_graphs),
             ),
         )
+        # Last, so that an interrupted call never leaves a geograph with other ids
+        self._geograph = geograph
         return geograph
 
     def _choose_reduced_graphs(self) -> list[int]:
@@ -463,7 +488,7 @@ class GeoGraphByZones:
                     f"profile {travel_profile!r}"
                 )
             km_around_points = [
-                max(km, min(closest_km * 1.001, km * 4))
+                max(km, min(closest_km * 1.001, km * 1.5))
                 for km, closest_km in zip(km_around_points, closest_kms)
             ]
 

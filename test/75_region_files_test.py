@@ -18,6 +18,7 @@ from scgraph.pipelines import osm_region_multimodal
 from scgraph.pipelines.network_builder import write_network
 from scgraph.pipelines.osm_world_streets import read_boxes
 from scgraph.pipelines.region_files import build_region_file, merge_region_files
+from scgraph.sources.osm.region_cut import RegionCut, RegionPolygon
 
 pytest.importorskip("osmium")
 
@@ -270,7 +271,7 @@ def test_a_merge_refuses_regions_built_with_different_options(
     options |= option
     build_region_file(files, polygon_files, "east", other, _METADATA, **options)
 
-    with pytest.raises(ValueError, match="built with the same options"):
+    with pytest.raises(ValueError, match="same build_options: 'east' has"):
         _merge(folder, [region_files[0], other, region_files[2]])
 
 
@@ -283,3 +284,40 @@ def test_the_regions_of_world_streets_cover_the_world_without_an_overlap():
     assert sum(areas) == 180 * 360
     for (s1, w1, n1, e1), (s2, w2, n2, e2) in itertools.combinations(boxes, 2):
         assert n1 <= s2 or n2 <= s1 or e1 <= w2 or e2 <= w1
+
+
+def test_a_merge_refuses_regions_cut_with_different_polygons(
+    folder, region_files
+):
+    files, options = _list_build_arguments(folder)
+    polygon_files = {region: folder / f"{region}.poly" for region in _REGIONS}
+    larger = folder / "larger_west.poly"
+    text = polygon_files["west"].read_text()
+    larger.write_text(text.replace("-1 ", "-2 "))
+    polygon_files["west"] = larger
+    other = folder / "other_polygons"
+    build_region_file(files, polygon_files, "east", other, _METADATA, **options)
+
+    with pytest.raises(ValueError, match="same sha256_of_polygons"):
+        _merge(folder, [region_files[0], other, region_files[2]])
+
+
+def test_a_merge_names_a_file_that_is_not_a_region_file(
+    folder, region_files, networks
+):
+    with pytest.raises(ValueError, match="one.scgraph is not a region file"):
+        _merge(folder, [*region_files, folder / "one.scgraph"])
+
+
+def test_a_road_across_longitude_180_is_cut_at_this_longitude():
+    west = RegionPolygon([[(-20, 170), (-20, 180), (-10, 180), (-10, 170)]])
+    east = RegionPolygon([[(-20, -180), (-20, -170), (-10, -170), (-10, -180)]])
+    road = [(1, (-16.8, 179.9)), (2, (-16.8, -179.9))]
+
+    [part] = RegionCut([west, east], 0).cut_ways(
+        [("road", None, None, road, 7)]
+    )
+
+    _, (latitude, longitude) = part[3][-1]
+    assert latitude == pytest.approx(-16.8, abs=1e-3)
+    assert abs(longitude) == pytest.approx(180)

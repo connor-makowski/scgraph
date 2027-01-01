@@ -186,6 +186,7 @@ class GeoGraphIO:
         - The file holds the lines of the edges only: a geograph loaded from it follows no turn restriction
         - To save a part of a network, select it with `select`, then save it
         - The file is written one edge at a time, so a large network does not need the whole file in memory
+        - The method writes a new file in the folder of `filename`, then replaces the previous file with it. So the folder must allow new files, and a save that fails keeps the previous file
         - Returns None
 
         Required Arguments:
@@ -322,6 +323,7 @@ class GeoGraphIO:
 
         - Save the current geograph as a JSON file that can be used to recreate the geograph later
         - This is particularly useful for larger geographs that you want to save and load later without having to recreate them from scratch
+        - The method writes a new file in the folder of `filename`, then replaces the previous file with it. So the folder must allow new files, and a save that fails keeps the previous file
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
         - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
@@ -624,10 +626,10 @@ class GeoGraphIO:
         - A **travel profile** says which of these ways are open, in which directions, and which turns are forbidden (`travel_profiles`). A way closed to every profile is left out. Each edge keeps the travel profiles that may take it in its direction: `get_edges` gives them, and `travel_profile_table` lists the profiles of the network
         - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name of `classes` (its attribute `classes` gives the names). With a `way_filter_fn` that gives classes, it has one row for each class that `way_filter_fn` gives. The rows are in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class
         - A railway line and a ferry go both ways
-        - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A ferry is the exception: each end of a ferry joins the closest road node within 2 km (`scgraph.sources.osm.reader.FERRY_END_KM`). A travel profile that cannot arrive at this node to board, or leave it after the ferry, takes the closest node where it can, among the nodes that a road joins to it within 2 km. When no road leads from these nodes farther than 2 km from the end of the ferry, the ferry also joins the closest node from which a road does, if its two ends are more than 4 km apart. Example: a ferry lands on a quay, and only service roads, which the load leaves out, join the quay to the town
+        - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A ferry is the exception: each end of a ferry joins the closest road node within 2 km (`scgraph.sources.osm.reader.FERRY_END_KM`). A travel profile that cannot arrive at this node to board, or leave it after the ferry, takes the closest node where it can, among the nodes that a road joins to it within 2 km. A ferry of more than 4 km that lands on an isolated quay also joins the closest road that leads away from it (`scgraph.sources.osm.reader`, *How a ferry joins the roads*). Example: only service roads, which the load leaves out, join the quay to the town
         - Each edge has the length of the line through its nodes and its shape points, in kilometers. This length is never shorter than the straight line between its ends
         - The edge of a ferry goes from one road node to the other. Its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
-        - Two nodes have at most one edge from the first to the second. Of the ways between them, the shortest stays an edge. The shortest way of each other class stays too, with a new node at its middle. This new node has an id below zero in `external_node_ids`
+        - Two nodes have at most one edge from the first to the second. Of the ways between them, the shortest stays an edge. The shortest way of each other class stays too, and with `load_speed_limits` the shortest way of each other speed limit. Such a way has a new node at its middle. This new node has an id below zero in `external_node_ids`
         - The nodes are the OSM nodes where kept ways meet or end. A way is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`. A bridge or a tunnel is cut only where it meets another way
         - Nodes are numbered along a Hilbert curve (nodes close on the globe get close ids), and `external_node_ids[i]` is node i's OSM id
         - A route makes no turn that a turn restriction of the file forbids for its travel profile
