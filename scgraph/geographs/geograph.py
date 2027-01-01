@@ -481,7 +481,7 @@ class GeoGraph(
         - The part is not the network file of this geograph: its `scgraph_file` is None
         - The part has the `default_travel_profile` and the `default_metric` of this geograph, when it has this travel profile and this metric
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
-        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
+        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` keeps the edges of these classes, and the paths that join the hubs and the ferries to them. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", weight_per_km=1, class_weight_per_km={"rail_branch": None})`
         - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of the world
 
         Optional Arguments:
@@ -494,11 +494,13 @@ class GeoGraph(
             - Type: Iterable[str] | None
             - What: The names of the classes of the edges to keep (see `class_table`). An edge of another class, or without a class, is dropped, with one exception
             - Exception: A port, an airport, a rail terminal or a ferry often joins a small road. When its own class is kept, the part also keeps a path from it to the kept roads and a path back, on roads of any class. For a port or an airport, its own class is `road_connector`. `scgraph.network_assembly.paths_to_hubs_and_ferries` gives the rule. A `UserWarning` tells that the kept roads are too far from many of these places to find every path
-            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. Without `road_connector`, the ports are cut from the roads
+            - Example: `select(classes=["primary", "road_connector"])` keeps the primary roads, and a secondary road that joins a port to them. `road_connector` is the class of the edge between a port, or an airport, and a road. Without it, no route can go from a road to a port, and `select` gives a `UserWarning`
+            - Note: The sea lanes, the flights and the railways have classes too. Start from all the classes, and leave out the roads that you do not want: `select(classes=[name for name in network.classes if name not in ("secondary", "secondary_link")])`
             - Default: None (every edge)
         - `bbox`
             - Type: Sequence[float] | None
             - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`: a west larger than the east crosses longitude 180. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
+            - Note: Add a margin to your area. Without it, a port near the border of the box can lose its road, when this road is outside the box. The edge from a port to its road is at most 20 km long, in a straight line. So a good margin is 20 km, which is 0.18 degrees of latitude. In longitude, it is 0.27 degrees at latitude 48, such as in Paris, and less near the equator
             - Default: None (no node is cut)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None

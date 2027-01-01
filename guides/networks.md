@@ -266,7 +266,9 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 
 The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
-**The hubs of a part of some classes.** A port, an airport or a rail terminal often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport. The connectors have the class `road_connector` or `rail_connector`. Give these names too: without them, the hubs are cut from the roads.
+**The hubs of a part of some classes.** A "hub" is a port, an airport or a rail terminal. It often joins a small road, and so does the end of a ferry. When `classes` drops the small roads, the part keeps a path from each of these places to the kept roads, and a path back. An island where `classes` keeps no road loses its roads, also those between its port and its airport.
+
+The edge between a hub and a road also has a class: `road_connector`. With `classes=["motorway", "primary"]`, the part has no such edge, so no route can go from a road to a port. `select` then gives a warning. The sea lanes, the flights and the railways have classes too. So start from the list of all the classes, `network.classes`, and leave out the roads that you do not want, as in the example below. If you want the roads only, without the hubs, add `node_modes=["road"]`.
 
 ```py
 # The motorways, the trunk roads and the primary roads of Europe, with its ports,
