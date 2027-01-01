@@ -176,8 +176,10 @@ from scgraph.network_model.turn_restrictions import (
 
 logger = logging.getLogger(__name__)
 
-# The ids of the border nodes of a region (`scgraph.sources.osm.region_cut`) start here,
-# above every node id of OpenStreetMap (about 2**34)
+# A large network can be built region by region. A road that crosses the border of two regions is
+# then cut, and the point of the cut is a "border node" (`scgraph.sources.osm.region_cut`). Its id
+# must not be the id of a node of OpenStreetMap. Those ids are below 2**34 today, so the ids of
+# the border nodes start far above them. An id of this value or more is always a border node
 FIRST_BORDER_NODE_ID = 2**50
 
 
