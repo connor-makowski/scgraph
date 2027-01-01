@@ -22,9 +22,11 @@ THE OPTIONS
 - `min_node_count_of_component`: the smallest number of nodes of a kept strongly
   connected component. None by default: the network keeps its largest component.
 - `load_speed_limits`: whether each road edge keeps its speed limit, as the argument of
-  `GeoGraph.load_from_osm`. False by default. With true, an edge ends where the speed
-  limit changes, so the network has more edges. The cuts of `max_km_between_nodes` can
-  then be at other nodes.
+  `GeoGraph.load_from_osm`. `GeoGraph.create_hours_metric` can then compute the hours
+  from the limits. False by default. An edge holds one limit, so with true the build keeps
+  a node where the limit of a road changes, and the network has more edges. The cuts of
+  `max_km_between_nodes` start again at each of these nodes, so they can be at other
+  places.
 - `add_elevations`: whether the build adds the elevation of each node, and the gain,
   the loss and the steepest grade of each edge. False by default. With true, the
   build reads the elevation tiles of the area, and warns before it downloads more
@@ -115,8 +117,8 @@ NODES AND SHAPES
 - The network of a region keeps its strongly connected components of at least
   `min_node_count_of_component` nodes, or its largest one by default.
 - A chain is a run of nodes without a junction. The build contracts a chain into one
-  edge. A chain is never contracted across two node modes, two classes, or two
-  speed limits with `load_speed_limits`.
+  edge. The chain ends where the node mode or the class changes. With
+  `load_speed_limits`, it also ends where the speed limit changes.
 - A road or a railway is cut every `max_km_between_nodes`, and a contracted edge
   ends at the first node where it reaches this length. Two nodes along a road or a
   railway are then at most about twice this length apart. A sea lane is not cut,
@@ -247,9 +249,9 @@ def resolve_options(options: dict) -> dict:
         ValueError: A travel profile or a rule is unknown, or a travel profile is
             named twice. A class is not a class of roads or of ferries.
     """
-    for flag in ("load_speed_limits", "add_elevations"):
-        if flag in options:
-            check_is_bool(options[flag], flag)
+    for option_name in ("load_speed_limits", "add_elevations"):
+        if option_name in options:
+            check_is_bool(options[option_name], option_name)
     travel_profile_table = read_travel_profile_table(
         options.get("travel_profiles", TRAVEL_PROFILES_OF_RELEASED_NETWORKS),
         options.get("travel_profile_rules"),
@@ -335,7 +337,8 @@ def build(
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
         cache_dir: The cache directory, which keeps the elevation tiles.
-        load_speed_limits: Whether each road edge keeps its speed limit.
+        load_speed_limits: Whether each road edge keeps its speed limit. An edge then ends
+            where the limit changes.
         add_elevations: Whether the build adds the elevations of the nodes and of
             the edges.
         keep_tiles: False deletes each elevation tile that the build downloaded, after
@@ -345,11 +348,14 @@ def build(
         regions: The regions of the extracts of `files["osm"]`, which the runner
             passes. With several regions, the build warns for each region that keeps
             no node. None checks nothing.
-        region_cut: The cut of the ways at the borders of one region, for a build by
-            regions (`scgraph.pipelines.region_files`). The network then holds the
-            roads and the railways inside the region, each hub that joins them, and no
-            sea lane and no flight. It keeps every component: the other regions can
-            join a small one to the rest. None builds a whole network.
+        region_cut: None builds a whole network. Another value builds one region of a
+            larger network, which a merge completes later
+            (`scgraph.pipelines.region_files`, which also says what a region is
+            there). It cuts the ways at the border of the
+            region. The network then holds the roads and the railways inside the
+            region, and each hub that joins them. It holds no sea lane and no flight:
+            the merge adds them. It keeps a road that nothing joins to the others,
+            because another region can join it to the rest.
 
     Returns:
         `(arrays, node_mode_table, class_table, travel_profile_table)`: the arrays
@@ -397,8 +403,9 @@ def build(
     if len(pieces["rail"].km):
         layers["rail"] = assembly.build_graph_from_pieces(pieces["rail"])
     del pieces  # the graphs hold their own arrays
-    # 2. Forbid the turns of the roads. It comes before the hubs: the connector of a hub
-    # then goes to a junction that the turn restrictions do not cut from the roads.
+    # 2. Forbid the turns of the roads. A forbidden turn can leave a junction without a way
+    # out. A hub that joins such a junction can be reached by road, and not left. So this
+    # step comes before the join of the hubs (6), which then takes another junction.
     with log_step(logger, "read the turn restrictions", {}) as counts:
         restrictions = read_turn_restrictions(
             step1_osm_sources.get_source(files["osm"]), travel_profile_table
@@ -421,12 +428,14 @@ def build(
         hub for hub in read_hubs(files) if mask.get_cell(*hub.point) is not None
     ]
     flights = step1_hub_tables.read_flights(files["flights"])
-    network_counts_elsewhere = None
+    network_count_of_each_hub_elsewhere = None
     if region_cut is not None:
-        # A region keeps each hub that joins its roads: the merge adds the sea lanes, the
-        # flights and the roads of the other regions
+        # A hub stays in the network when it reaches two networks. In one region, a port can
+        # reach a road only, because the merge adds the sea lanes later. So each hub counts one
+        # network more. For the same reason, every small component stays (0 as its smallest
+        # count of nodes): a road of another region can join it to the rest
         flights = ()
-        network_counts_elsewhere = [1] * len(region_hubs)
+        network_count_of_each_hub_elsewhere = [1] * len(region_hubs)
         min_node_count_of_component = 0
     # 6. Join the networks at the hubs, and the airports by their flights
     with log_step(
@@ -440,7 +449,7 @@ def build(
             class_table,
             len(travel_profile_table),
             flights=flights,
-            network_counts_elsewhere=network_counts_elsewhere,
+            network_count_of_each_hub_elsewhere=network_count_of_each_hub_elsewhere,
         )
         counts.update(joined)
     # 7. The elevations of the nodes and of the edges, before the contraction.
@@ -481,36 +490,67 @@ def _forbid_turns_back_at_borders(
     classes: Sequence[str],
     forbidden_turns: dict[tuple[int, ...], int],
 ) -> dict[tuple[int, ...], int]:
-    """Return `forbidden_turns` and the turns back at the border nodes of a region, closed
-    to every travel profile. A border node is in the middle of a road, where no route may
-    turn back after a forbidden turn (`scgraph.network_model.turn_restrictions`). In a network
-    with streets, the function adds the turns back in the middle of the streets that leave a
-    border node: the forbidden turn may be in the other region."""
+    """Forbid to turn back at the places where the border of a region cuts a road.
+
+    Situation: a network is built region by region. A "border node" is a node that
+    the build adds where a road crosses the border of a region
+    (`scgraph.sources.osm.region_cut`). Here, a road goes from the node 2 to the node 3, and b7
+    is its border node. In one build of everything,
+    b7 does not exist, and a car cannot turn back between 2 and 3.
+
+    Without this function, a car that may not turn left at 2 could go to b7, turn back, and come
+    to 2 from the other side. There, the turn restriction does not hold. The route would be
+    shorter than in one build. So the function adds the forbidden turn `[2, b7, 2]`, for every
+    travel profile.
+
+    In a network with the local streets, a street has other nodes in its middle, such as the
+    crossing of a footway. After a junction with a forbidden turn, a route may not turn back at
+    these nodes either (`scgraph.network_model.turn_restrictions`, *Where a route turns back
+    after a forbidden turn*). The junction can be in the other region, which this build does not
+    see. So the function also forbids to turn back along each street that leaves a border node.
+
+    Args:
+        roads: The graph of the roads and of the ferries of the region.
+        classes: The names of the classes of the roads.
+        forbidden_turns: The forbidden turns of the turn restrictions, each as a tuple of node
+            ids with the travel profiles that it closes, one bit for each.
+
+    Returns:
+        `forbidden_turns` with the turns that the function adds.
+    """
     external_node_ids = roads["external_node_ids"]
     node_first_edge_ids = roads["node_first_edge_ids"]
-    # The ids are sorted, and those of the border nodes are the largest
+    # The nodes are sorted by external id, and the border nodes have the largest ones. So they
+    # are the last nodes
     border_node_ids = range(
         bisect_left(external_node_ids, FIRST_BORDER_NODE_ID),
         len(external_node_ids),
     )
-    turns = dict(forbidden_turns)
+    all_forbidden_turns = dict(forbidden_turns)
     for node_id in border_node_ids:
         first, last = node_first_edge_ids[node_id : node_id + 2]
         for neighbor_id in roads["edge_destination_node_ids"][first:last]:
-            turns[neighbor_id, node_id, neighbor_id] = 255
+            # 255 sets the eight bits: the turn is closed to every travel profile
+            all_forbidden_turns[neighbor_id, node_id, neighbor_id] = 255
     if "residential" in classes:
-        turns = forbid_u_turns_in_streets(
+        all_forbidden_turns = forbid_u_turns_in_streets(
             node_first_edge_ids,
             roads["edge_destination_node_ids"],
-            turns,
+            all_forbidden_turns,
             roads["edge_travel_profile_access"],
             border_node_ids,
         )
-    return turns
+    return all_forbidden_turns
 
 
 def read_sea_lanes(files: dict[str, str], class_ids: dict[str, int]) -> dict:
-    """Return the network of the sea lanes. The class of a lane is its passage."""
+    """Return the network of the sea lanes. The class of a lane says which passage it takes,
+    such as the Suez Canal.
+
+    Args:
+        files: The path of each source of `SOURCE_TABLE`. The function reads `sea`.
+        class_ids: The id of each class, by its name.
+    """
     with log_step(logger, "read the sea lanes", {}) as counts:
         sea = eurostat_sea_lanes.build_sea_lane_arrays(
             {"sea_lanes": files["sea"]}, class_ids
@@ -522,15 +562,35 @@ def read_sea_lanes(files: dict[str, str], class_ids: dict[str, int]) -> dict:
 def build_land_mask(
     files: dict[str, str], node_points_of_networks: Iterable[array | memoryview]
 ) -> LandMask:
-    """Return the land and the water around the nodes of some networks, with a margin
-    of MARGIN_DEGREES. The points are in units of 1e-7 degree."""
-    points = [memoryview(points) for points in node_points_of_networks]
+    """Return a raster that tells the land from the water around some networks. The build
+    reads it to check that the connector of a hub does not cross a wide water, and to find the
+    path of a port to a sea lane.
+
+    Args:
+        files: The path of each source of `SOURCE_TABLE`. The function reads `land`, `lakes`
+            and `rivers`.
+        node_points_of_networks: For each network, the latitude and the longitude of each of
+            its nodes, one after the other, in units of 1e-7 degree. The raster covers all
+            these nodes, with a margin of MARGIN_DEGREES.
+    """
+    points_of_networks = [
+        memoryview(points) for points in node_points_of_networks
+    ]
+    # The axis 0 reads the latitudes, and the axis 1 the longitudes
     south, west = (
-        min(decode_coordinate(min(p[axis::2])) for p in points) - MARGIN_DEGREES
+        min(
+            decode_coordinate(min(points[axis::2]))
+            for points in points_of_networks
+        )
+        - MARGIN_DEGREES
         for axis in (0, 1)
     )
     north, east = (
-        max(decode_coordinate(max(p[axis::2])) for p in points) + MARGIN_DEGREES
+        max(
+            decode_coordinate(max(points[axis::2]))
+            for points in points_of_networks
+        )
+        + MARGIN_DEGREES
         for axis in (0, 1)
     )
     return LandMask.from_natural_earth(

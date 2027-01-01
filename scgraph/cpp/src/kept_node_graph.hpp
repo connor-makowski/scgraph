@@ -85,8 +85,8 @@
 //      reduced_graph, or of reduced_inverse_graph for an edge to a reduced destination.
 //      With no reduced end, the query reads the arrays of the edges of the graph of the kept
 //      nodes as they are.
-//   3. Run find_pareto_paths_gap_by_gap (pareto_gaps.hpp). It calls find_pareto_paths one or
-//      more times.
+//   3. Run find_pareto_paths_gap_by_gap (pareto_gaps.hpp). It calls find_pareto_paths once, or
+//      several times when the first search makes too many labels.
 //   4. Give each path its nodes of the network. Each edge of the path stands for an edge of
 //      the reduction, which gives its hidden nodes, with edge_nearest_hidden_node_ids and
 //      edge_next_expanded_edge_ids. The hidden nodes of an edge of reduced_inverse_graph are
@@ -187,9 +187,12 @@
 //     the reduction hold each such route that no other route dominates, in every metric of
 //     the reduction. So for each path of the network, the query has a path that is not above
 //     it in any metric. Each path of the query is a path of the network with the same totals,
-//     up to the rounding of the sums. So both have the same Pareto paths. With a tolerance
-//     above 0, labels merge at other nodes, so the two searches can return different paths.
-//     Both keep the promise of THE TOLERANCE (pareto_paths.hpp).
+//     up to the rounding of the sums. So both have the same Pareto paths.
+//     This holds with a dominance_tolerance of 0. With a value above 0, a search merges the
+//     labels of a node that have nearly the same totals (THE TOLERANCE in pareto_paths.hpp).
+//     The two graphs do not have the same nodes, so the two searches merge other labels, and
+//     can return other paths. In both results, each Pareto path has a returned path within the
+//     tolerance.
 //   - A metric of the query is a metric of the reduction, or a plain sum of them. A route that
 //     is not above another one in every metric of the reduction is not above it in a plain sum
 //     either.
@@ -219,7 +222,8 @@ struct KeptNodeGraph {
 
 // Returns every Pareto path from a node of origin_node_ids to a node of destination_node_ids,
 // as node ids of the network, and first_key_at_stop, as find_pareto_paths_gap_by_gap does.
-// raise_if_interrupted is the one of find_pareto_paths. weights_of_metrics and
+// The search calls raise_if_interrupted from time to time, so that the caller can stop it with an
+// exception (find_pareto_paths). weights_of_metrics and
 // inverse_weights_of_metrics give, for each metric of the query, the weight of each edge of
 // reduced_graph and of reduced_inverse_graph.
 // `network_edges` gives the edges of the network by origin, with their weights in each metric

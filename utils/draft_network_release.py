@@ -9,8 +9,10 @@ previous network release, or nothing. The script writes the draft into RELEASE:
 
 - each network file, compressed with gzip. A user decompresses a file before loading
   it;
-- the zones file of each network, such as `europe.zones`, in parts of about 2 GB at
-  most. `load_geograph` downloads one area from it
+- the zones file of each network, such as `europe.zones`. It holds the network cut into small
+  pieces, the "zones". A user who needs one area downloads only some of them. GitHub accepts a
+  file of less than 2 GiB in a release, so a large zones file has several parts, such as
+  `world_streets.zones` and `world_streets.zones.1`
   (`scgraph.network_model.network_zones`);
 - `networks.json`, the index of the release: its tag, and one entry per file. An entry
   gives the `content_sha256` of the file once decompressed, and the commit of the run
@@ -55,6 +57,7 @@ from scgraph.pipelines.derived_networks import (
 from scgraph.pipelines.osm_world_multimodal import MIN_NODE_COUNT_OF_COMPONENT
 from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 
+# The networks that are too large to load whole (module docstring)
 NAMES_OF_NETWORKS_WITH_ZONES_ONLY = ("world_streets",)
 # The name of a class of railway lines is not a value of OpenStreetMap.
 # `way_filter.select_rail_with_class` gives these classes from these tags.
@@ -226,9 +229,10 @@ def format_contents_of_networks(world_info: dict, commit: str) -> list[str]:
         f"{MIN_NODE_COUNT_OF_COMPONENT:,} nodes when no ferry, port, airport or rail "
         "terminal joins the group to the rest of the network. So a road that is open to "
         "a bike can be missing for a bike only.",
-        "- A road has its speed limit when OpenStreetMap gives one (`maxspeed`). Many "
-        "roads have none. The networks do not hold the lower limits of trucks "
-        "(`maxspeed:hgv`).",
+        "- A road has a known speed limit when OpenStreetMap gives one in the tag "
+        "`maxspeed`. Many roads have no such tag: for them, `speed_limit_kmh` is None. "
+        "On some roads, a truck has a lower limit than a car (`maxspeed:hgv`). The "
+        "networks do not hold it.",
         "- The networks do not hold the limits of height, width or weight of the "
         "roads.",
         "- The sea lanes, the ports, the airports, the rail terminals and the flights do "
@@ -276,12 +280,14 @@ def write_release_draft(
                     f"{file.name}: the license of the source "
                     f"'{source['name']}' is not established"
                 )
-        # A network has one zones file, for a load with the shapes and without them
+        # A network has two files: one with the shapes of its edges, and one without them. One
+        # zones file, made from the first one, serves both kinds of loads
         zones_file = Path(release, get_zones_file_name(file.stem))
         zones_index_sha256 = None
         if info["has_shapes"]:
             zones_index_sha256 = write_zones_file(file, zones_file)
         if file.stem in NAMES_OF_NETWORKS_WITH_ZONES_ONLY:
+            # All the parts: `world_streets.zones`, `world_streets.zones.1`, and so on
             published_files = sorted(Path(release).glob(f"{zones_file.name}*"))
         else:
             published_files = [Path(release, file.name + ".gz")]
@@ -315,6 +321,7 @@ def write_release_draft(
                 "zones_index_sha256": zones_index_sha256,
             }
         )
+    # Add the networks that another job drafted (module docstring)
     for draft in sorted(Path(files).glob("*/networks.json")):
         for network in json.loads(draft.read_text())["networks"]:
             zones_files = list(draft.parent.glob(f"{network['file']}*"))
@@ -331,6 +338,8 @@ def write_release_draft(
     Path(release, "networks.json").write_text(
         json.dumps(index, indent=1) + "\n"
     )
+    # The notes describe the whole release. The job that drafts only `world_streets` does not
+    # have the world network, and writes no notes
     world_file = Path(files, "world_multimodal.scgraph")
     if world_file.is_file():
         world_info = GeoGraph.get_scgraph_info(world_file)
@@ -380,8 +389,9 @@ def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
             "the rectangle on land, so it can be longer than in the world file. A "
             "file with `no_shapes` in its name holds the same network without the "
             "shapes of its edges. The lengths of its routes are the same. A "
-            "`.zones` file holds a network cut by place. scgraph downloads one area "
-            "from it (`bbox=...`), or the zones that each route needs "
+            "`.zones` file holds a network cut into small pieces, the zones. scgraph "
+            "downloads from it the zones of one area (`bbox=...`), or those that "
+            "each route needs "
             "(`load_zones_when_needed=True`). It is not a file to load by hand. "
             "A name that ends with `.zones.1` is its next part.",
             "",

@@ -63,6 +63,7 @@ from scgraph.infrastructure.files import download_file
 
 
 def _describe_map(name, layer):
+    """Return the row of one map of Natural Earth, for the `SOURCE_TABLE` of a pipeline."""
     return {
         "name": name,
         "url": f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_10m_{layer}.geojson",
@@ -311,16 +312,29 @@ class LandMask:
         max_km: float,
         targets: Sequence[int] = (),
     ) -> Iterator[tuple[float, int]]:
-        """Yield `(km, cell)` for each cell that is water, or one of the sorted cells
-        `targets`, and whose centre is within `max_km` of `point`."""
+        """Yield `(km, cell)` for each water cell whose centre is within `max_km` of
+        `point`. `km` is the distance from the point to this centre.
+
+        A cell of `targets` counts as water, even when the mask shows land there.
+        `targets` holds the cells where a search for a path ends, in ascending order.
+        """
         row = math.floor((point[0] - self.south) / self.size)
         column = math.floor((point[1] - self.west) / self.size)
-        rows = 1 + int(max_km / self.north_km)
-        for r in range(max(0, row - rows), min(self.height, row + rows + 1)):
-            columns = 1 + int(max_km / self.east_km[r])
-            for c in range(column - columns, column + columns + 1):
-                cell = r * self.width + c % self.width
-                if (self.wrap or 0 <= c < self.width) and (
+        # Read the cells in a rectangle around the point that holds every cell within
+        # `max_km`. A cell is narrower near the poles, so a row there has more columns.
+        rows_on_each_side = 1 + int(max_km / self.north_km)
+        for near_row in range(
+            max(0, row - rows_on_each_side),
+            min(self.height, row + rows_on_each_side + 1),
+        ):
+            columns_on_each_side = 1 + int(max_km / self.east_km[near_row])
+            for near_column in range(
+                column - columns_on_each_side, column + columns_on_each_side + 1
+            ):
+                # In a mask of the whole world (`wrap`), the column after the last one
+                # is the first one
+                cell = near_row * self.width + near_column % self.width
+                if (self.wrap or 0 <= near_column < self.width) and (
                     not _is_land(self.bits, cell)
                     or _contains_cell(targets, cell)
                 ):
@@ -349,9 +363,10 @@ class LandMask:
         """
         if self.get_cell(*start) is None:
             return None
-        km = min(start_on_land_km, max_km)
+        max_km_to_water = min(start_on_land_km, max_km)
         first = min(
-            self.find_water_cells_near(start, km, targets), default=None
+            self.find_water_cells_near(start, max_km_to_water, targets),
+            default=None,
         )
         if first is None:
             return None
@@ -368,8 +383,11 @@ def download_land_mask(
     bbox: tuple[float, float, float, float] | None = None,
 ) -> LandMask:
     """Download the three maps of Natural Earth (7.5 MB) into a temporary folder, and
-    build the land mask of `bbox`, as `LandMask.from_natural_earth` does. The mask of
-    the world takes 470 MB.
+    build a land mask from them, as `LandMask.from_natural_earth` does.
+
+    Args:
+        bbox: The area of the mask, as `(south, west, north, east)` in degrees. None is
+            the whole world, and its mask takes 470 MB of memory.
 
     Raises:
         requests.RequestException: A download fails.

@@ -32,10 +32,12 @@ RELEASE_URL = "https://github.com/connor-makowski/scgraph/releases/download"
 
 
 def resolve_tag(tag: str | None) -> str:
-    """Return the tag of a network release: `tag`, or the pinned one when it is None.
+    """Return the tag of the network release to load: the one that the user gives, or the
+    release that this version of scgraph loads by default when `tag` is None.
 
     Raises:
-        ValueError: `tag` is not a tag. It becomes a part of a path and of a URL.
+        ValueError: `tag` is not a valid tag. The tag becomes a part of a path and of a URL,
+            so a text such as `../other` must not pass.
     """
     tag = pinned_network_release.TAG if tag is None else tag
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
@@ -47,9 +49,9 @@ def resolve_tag(tag: str | None) -> str:
 
 
 def is_published_as_zones_only(name: str) -> bool:
-    """Return whether the pinned network release has a zones file of a network, and no
-    network file: the whole network is too large to load. Example: `world_streets`.
-    """
+    """Return whether the pinned network release holds only the zones file of a network.
+    Example: `world_streets` is too large to load whole, so the release does not hold a file of
+    the whole network."""
     return (
         name in pinned_network_release.ZONES_INDEX_SHA256
         and name not in pinned_network_release.CONTENT_SHA256

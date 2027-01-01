@@ -214,7 +214,8 @@ def test_route_between_two_points_of_one_node_is_as_long_as_the_straight_line(
 ):
     geograph = GeoGraph(nodes=[[0, 0], [0, 1]], graph=[{1: 111.2}, {0: 111.2}])
 
-    # The points are 0.045 degree north and 0.045 degree east of node 0
+    # Both points snap to node 0. One is 0.045 degree (5 km) north of it, and the other is
+    # 0.045 degree east of it. So the way through node 0 has 10 km.
     route = geograph.get_route(
         origin=(0.045, 0),
         destination=(0, 0.045),
@@ -223,7 +224,8 @@ def test_route_between_two_points_of_one_node_is_as_long_as_the_straight_line(
         weight_only=weight_only,
     )
 
-    # The third side of a right triangle whose two other sides meet at node 0
+    # The two points and node 0 make a right triangle, with two sides of 0.045 degree. The
+    # straight line is its third side: 0.045 x sqrt(2) degree, or 7.1 km.
     expected_km = 6371 * math.radians(0.045 * math.sqrt(2))
     assert route["metric_weights"] == {"length": pytest.approx(expected_km)}
 

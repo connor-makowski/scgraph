@@ -102,7 +102,8 @@ class ArrayFormat(NamedTuple):
     # array with its own rule (the lengths, the elevations), or that no later
     # step reads.
     value_without_data: int | None = None
-    # The count of the values of one entity: a point has a latitude and a longitude
+    # How many values the array holds for each thing. A length of an edge is 1 value. The
+    # point of a node is 2 values: its latitude and its longitude
     value_count: int = 1
 
 
@@ -122,8 +123,9 @@ NO_CLASS_ID = 255
 # edge_travel_profile_access (optional, with metadata["travel_profiles"]): for each
 # edge, the bits of the travel profiles that may take it, or 255 for every travel
 # profile (`scgraph.network_model.travel_profile_access`).
-# edge_speed_limits_in_hundredths_of_kmh (optional): for each edge, its speed limit in
-# its direction in hundredths of km/h, or 0 for an edge without a limit.
+# edge_speed_limits_in_hundredths_of_kmh (optional): for each edge, the speed limit of the
+# road in the direction of the edge, in hundredths of km/h: 5000 is 50 km/h, and 0 is an
+# edge with no known speed limit. Hundredths keep a limit in miles per hour: 30 mph is 4828.
 # edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
 # together): the elevation gain and loss of each edge in decimetres, and the
 # elevation of each node in metres (`GeoGraph.add_elevations`).
@@ -159,7 +161,7 @@ ARRAYS = {
         "edge",
         ("uint16",),
         is_equal_along_chain=True,
-        value_without_data=0,
+        value_without_data=0,  # no known speed limit
     ),
     "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
     "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),
@@ -372,12 +374,14 @@ def build_header_metadata(
                 f"that name in its 'sources'"
             )
     node_mode_ids = bytes(node_mode_ids)
-    rows = [
+    node_mode_table_with_counts = [
         {**row, "node_count": node_mode_ids.count(node_mode_id)}
         for node_mode_id, row in enumerate(node_mode_table)
     ]
-    # Sorted ids of rows are the ids that the counts give
-    if node_mode_ids != bytes(build_node_mode_ids(rows)):
+    # The counts describe the nodes only when the nodes are sorted by node mode. To check it,
+    # build the ids again from the counts, and compare. Example: the ids [0, 1, 0] have the
+    # counts 2 and 1. These counts give [0, 0, 1], so the nodes are not sorted
+    if node_mode_ids != bytes(build_node_mode_ids(node_mode_table_with_counts)):
         raise ValueError(
             "node_mode_ids must give each node a row of node_mode_table, and the nodes "
             "must be sorted by node mode"
@@ -386,7 +390,7 @@ def build_header_metadata(
         "crs": CRS,
         "metrics": metric_table or [{"name": "length", "units": "km"}],
         **(
-            {"node_modes": rows}
+            {"node_modes": node_mode_table_with_counts}
             if node_mode_table != get_default_node_mode_table()
             else {}
         ),
@@ -838,9 +842,16 @@ def _check(filename, arrays, metadata, should_check_values=True):
         == weights_array_names,
         "one array of weights per metric expected",
     )
-    # The first ids have one value more, and a point has two values: see below
-    other_sizes = {"node_first_edge_ids", "edge_first_shape_point_ids"}
-    for name in sorted(arrays.keys() - other_sizes - {*POINT_ARRAYS}):
+    # Almost every array has one value for each node, or one for each edge. Two arrays have
+    # one value more: the count that follows their last id. The arrays of points have two
+    # values for each point. Other checks of this function read the sizes of these arrays
+    arrays_with_one_more_value = {
+        "node_first_edge_ids",
+        "edge_first_shape_point_ids",
+    }
+    for name in sorted(
+        arrays.keys() - arrays_with_one_more_value - {*POINT_ARRAYS}
+    ):
         entity = get_array_format(name).entity
         require(
             len(arrays[name]) == {"node": n, "edge": m}[entity],
@@ -1018,9 +1029,10 @@ def _align(position):
 
 
 def to_little_endian(values: array) -> array:
-    """Return the values of an array in the byte order of a file, or the values of a
-    file in the byte order of the computer. The array itself changes, on a big-endian
-    computer only."""
+    """Change the byte order of an array between the one of the computer and the one of a
+    file, which is always little-endian. The same call works in both directions. On most
+    computers, the two orders are the same, and the array does not change. On a big-endian
+    computer, the function swaps the bytes of the array itself."""
     if sys.byteorder == "big":
         values.byteswap()
     return values

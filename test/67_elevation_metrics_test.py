@@ -7,8 +7,10 @@ place of the 3,601 x 3,601 grid points of a real tile. Row 0 of a tile is its
 north edge, and column 0 its west edge. A point at 0.5 N and 0.2 E is in row 5
 and column 2 of the tile `N00E000`.
 
-A grid point is read as the mean of the 5 x 5 grid points around it. So a test with a
-valley or a ridge has a finer tile, whose nodes are 3 grid points or more from a wall.
+`add_elevations` reads each grid point as the mean of the 5 x 5 grid points around it.
+Beside the wall of a valley, this square holds grid points of the valley and grid points
+of the ground above it. Their mean is neither of the two elevations. So a test with a
+valley or a ridge has a finer tile, and its nodes are 3 grid points or more from a wall.
 """
 
 import io
@@ -95,8 +97,10 @@ def test_add_elevations_gives_the_gain_the_loss_and_the_steepest_grade(
 
 
 def _write_noisy_plain_beside_a_slope(tmp_path):
-    # 41 x 41 grid points. West of 0.5 E, a plain at 100 m where every second
-    # grid point reads 10 m too much. East of it, a slope of 10 m for each column.
+    # 41 x 41 grid points, 0.025 degree apart:
+    # - West of 0.5 E, a flat plain at 100 m. Every second grid point reads 110 m, as
+    #   the tiles do on the roof of a building.
+    # - East of 0.5 E, a slope that rises 10 m at each column.
     write_elevation_tile(
         tmp_path,
         "N00E000",
@@ -116,8 +120,9 @@ def test_a_street_on_a_noisy_plain_climbs_little(tmp_path):
 
     street.add_elevations(cache_dir=tmp_path)
 
-    # The street crosses 14 steps of the grid. The grid points alone give 7
-    # climbs of 10 m.
+    # The street crosses 14 steps of the grid, at 100 m and 110 m in turn. Without the
+    # mean, it climbs 10 m at every second step: 7 x 10 = 70 m. With the mean, it must
+    # climb less than a tenth of this.
     assert _elevation_changes(street)[0, 1][0] < 70 / 10
 
 
@@ -127,7 +132,8 @@ def test_a_street_on_a_slope_beside_a_noisy_plain_keeps_its_climb(tmp_path):
 
     street.add_elevations(cache_dir=tmp_path)
 
-    # From column 24 to column 36, 10 m for each column
+    # The mean keeps the climb of a real slope. The street goes from column 24 to column
+    # 36, and climbs 10 m at each column: 12 x 10 = 120 m.
     assert _elevation_changes(street)[0, 1] == (pytest.approx(120), 0)
 
 
@@ -340,7 +346,8 @@ def test_a_road_beside_the_water_does_not_dive_to_the_sea_floor(tmp_path):
 
 def test_a_sea_node_is_at_0_m_and_a_node_on_a_void_has_no_elevation(tmp_path):
     # Ground at 50 m, with a void at row 5 and column 3, under the first node.
-    # The third node is 2 grid points from the void.
+    # The third node is 2 grid points from the void, so the void is among the 5 x 5
+    # grid points of its mean. The mean leaves the void out.
     ground_with_a_void = [[50] * 11 for _ in range(11)]
     ground_with_a_void[5][3] = VOID
     write_elevation_tile(tmp_path, "N00E000", ground_with_a_void)

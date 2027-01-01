@@ -228,7 +228,8 @@ OPENSTREETMAP_CREDIT = {
     "license": "ODbL-1.0",
     "license_url": "https://www.openstreetmap.org/copyright",
 }
-# The km/h in each unit of a speed limit. OpenStreetMap writes no unit for km/h.
+# The km/h in each unit that the tag `maxspeed` can have. A number alone is in km/h:
+# `maxspeed=50` is 50 km/h, and `maxspeed=30 mph` is 48.28 km/h.
 _KMH_IN_UNIT = {"": 1, "mph": 1.609344}
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
@@ -310,43 +311,52 @@ def copy_ways_with_their_nodes(
     select_ways_to_ferries: Callable,
     tag_keys: tuple[str, ...],
 ) -> None:
-    """Write an OpenStreetMap file that holds only the ways that a build may read, the nodes
-    of these ways, and the turn restrictions.
+    """Write an OpenStreetMap file that holds only some ways of `source`, with the nodes of these
+    ways and the turn restrictions.
 
-    A build that keeps some of these ways reads the same ways from the copy as from `source`.
-    Example: the streets, the railways and the ferries of the planet take about a fifth of
-    the planet file, and each region of `scgraph.pipelines.osm_world_streets` is cut out of
-    this copy.
+    The build of a network of all the streets reads each region of the world in turn
+    (`scgraph.pipelines.osm_world_streets`). The file of the planet is too large to read once for
+    each region. So this function reads it once, and writes the streets, the railways and the
+    ferries into a file about five times smaller. A build of these ways gives the same network
+    from the copy as from `source`.
 
-    Python tests the tags of the ways that have one of `tag_keys`. osmium copies the other
-    objects without a step in Python, because the planet has more than ten billion nodes.
-    The memory follows the largest id of a node: about 4 GB, whatever the count of the ways.
+    The ways to the ferries. The planet has very many service ways, such as private drives and
+    car parks, and the copy leaves them out. But some ferries land on a quay that only service
+    ways join to the town, as in Devonport, in Tasmania. So the copy keeps the service ways that
+    lead from a ferry to a street. They are the ways of `select_ways_to_ferries` that
+    `_find_ways_to_ferries` finds.
 
-    Some ferries land on a quay that none of these ways joins to the town. So the copy also
-    holds the ways of `select_ways_to_ferries` that `_find_ways_to_ferries` reaches from a
-    ferry. Example: only service ways join the quay of Devonport, in Tasmania, to the town.
-    The copy omits the other service ways, because the world has too many of them.
+    Speed and memory. The planet has more than ten billion nodes, so Python must not look at each
+    of them. Python tests only the ways that have one of `tag_keys`. osmium, a library in C++,
+    copies the nodes and the turn restrictions. The function keeps one bit for each possible node
+    id, so its memory depends on the largest id, not on the count of the ways. For the planet, it
+    takes about 4 GB.
 
     Args:
         source: The path of a sorted OSM file, or a source object, as `locate_ways` takes.
-        filename: The path of the copy, which ends with `.osm.pbf`. The function writes the
-            ways in two files beside it first, because the nodes come before them.
-        selects: The way filters of the roads and of the railways. A way stays when one of
-            them keeps it.
-        select_ferries: The way filter of the ferries, which all stay.
-        select_ways_to_ferries: The way filter of the ways that stay only when they lead to a
-            ferry.
+        filename: The path of the copy, which ends with `.osm.pbf`. The function also writes two
+            temporary files beside it, because the nodes come before the ways in such a file.
+        selects: The way filters of the roads and of the railways. The copy holds each way that
+            one of them keeps.
+        select_ferries: The way filter of the ferries. The copy holds all of them.
+        select_ways_to_ferries: The way filter of the service ways. The copy holds only those
+            that lead to a ferry.
         tag_keys: The tag keys of all these ways, as `locate_ways` takes.
     """
     osmium = require_osmium()
-    kinds = osmium.osm
+    kinds = (
+        osmium.osm
+    )  # NODE, WAY and RELATION, the three kinds of objects of a file
     ways_file = f"{filename}.ways.osm.pbf"
-    other_ways_file = f"{filename}.other_ways.osm.pbf"
-    # The ways and the nodes of the copy, and the nodes where a way to a ferry can start
-    copied, reached = osmium.IdTracker(), osmium.IdTracker()
+    service_ways_file = f"{filename}.service_ways.osm.pbf"
+    # An `IdTracker` is a set of ids of nodes, of ways and of relations. The first one holds the
+    # ids of the copy. The second one holds the nodes where a way to a ferry can start
+    ids_of_the_copy, start_nodes = osmium.IdTracker(), osmium.IdTracker()
     with (
         osmium.SimpleWriter(ways_file, overwrite=True) as writer,
-        osmium.SimpleWriter(other_ways_file, overwrite=True) as other_writer,
+        osmium.SimpleWriter(
+            service_ways_file, overwrite=True
+        ) as writer_of_service_ways,
     ):
         with _open_source(source, kinds.WAY) as file:
             for way in osmium.FileProcessor(file, kinds.WAY).with_filter(
@@ -354,17 +364,20 @@ def copy_ways_with_their_nodes(
             ):
                 is_ferry = select_ferries(way.tags) is not None
                 if is_ferry:
-                    reached.add_references(way)
+                    start_nodes.add_references(way)
                 if is_ferry or any(
                     select(way.tags) is not None for select in selects
                 ):
-                    copied.add_way(way.id)
-                    copied.add_references(way)
+                    ids_of_the_copy.add_way(way.id)
+                    ids_of_the_copy.add_references(way)
                 elif select_ways_to_ferries(way.tags) is not None:
-                    other_writer.add(way)
+                    writer_of_service_ways.add(way)
                 else:
                     continue
-                writer.add(way)  # in the order of the ids, as the copy needs
+                # The copy needs its ways in the order of their ids. So `ways_file` gets every
+                # service way too, at its place. The last step below leaves out those that lead
+                # to no ferry
+                writer.add(way)
         with _open_source(source, kinds.RELATION) as file:
             osmium.apply(
                 osmium.io.Reader(file, kinds.RELATION),
@@ -372,14 +385,15 @@ def copy_ways_with_their_nodes(
                 writer,
             )
     with log_step(logger, "find the ways to the ferries", {}) as counts:
-        ways_to_ferries = _find_ways_to_ferries(
-            osmium, ways_file, other_ways_file, copied, reached
+        node_ids_of_ways_to_ferries = _find_ways_to_ferries(
+            osmium, ways_file, service_ways_file, ids_of_the_copy, start_nodes
         )
-        counts["ways"] = len(ways_to_ferries)
-    for way_id, node_ids in ways_to_ferries.items():
-        copied.add_way(way_id)
+        counts["ways"] = len(node_ids_of_ways_to_ferries)
+    for way_id, node_ids in node_ids_of_ways_to_ferries.items():
+        ids_of_the_copy.add_way(way_id)
         for node_id in node_ids:
-            copied.add_node(node_id)
+            ids_of_the_copy.add_node(node_id)
+    # Write the nodes, then the ways and the turn restrictions
     header = osmium.io.Header()
     header.set("sorting", "Type_then_ID")
     with osmium.SimpleWriter(
@@ -387,62 +401,77 @@ def copy_ways_with_their_nodes(
     ) as writer:
         with _open_source(source, kinds.NODE) as file:
             osmium.apply(
-                osmium.io.Reader(file, kinds.NODE), copied.id_filter(), writer
+                osmium.io.Reader(file, kinds.NODE),
+                ids_of_the_copy.id_filter(),
+                writer,
             )
         osmium.apply(
             osmium.io.Reader(ways_file),
-            copied.id_filter().enable_for(kinds.WAY),
+            ids_of_the_copy.id_filter().enable_for(kinds.WAY),
             writer,
         )
     os.remove(ways_file)
-    os.remove(other_ways_file)
+    os.remove(service_ways_file)
 
 
-def _find_ways_to_ferries(osmium, ways_file, other_ways_file, copied, reached):
-    """Return the ways of `other_ways_file` that one reaches from a ferry without crossing a
-    copied way, as `{way id: node ids}`.
+def _find_ways_to_ferries(
+    osmium, ways_file, service_ways_file, ids_of_the_copy, start_nodes
+):
+    """Return the service ways that lead from a ferry to a road, as `{way id: node ids}`.
 
-    The search starts at the nodes of `reached`, which holds the nodes of each ferry: one way
-    of OpenStreetMap can pass through several ports. It follows the ways of `other_ways_file`
-    from one shared node to the next, and stops at each node of a copied way. So it follows
-    the ways of OpenStreetMap only, and never joins a quay to a road across the water.
+    `start_nodes` holds the nodes of each ferry. All of them count, and not only the two ends,
+    because one way of OpenStreetMap can pass through several ports. `ids_of_the_copy` holds the
+    ferries, the roads and the railways. They are in `ways_file`, with all the service ways. The
+    file `service_ways_file` holds the service ways only, so it is faster to read.
 
-    A boarding bridge is often a street in OpenStreetMap, so the copy holds it. The search
-    also starts at the nodes of the copied ways that touch a ferry, and so passes this bridge.
+    The search goes from one service way to the next by the nodes that they share. It never uses
+    a distance. So it cannot join a quay to a road on the other side of the water.
 
-    Example: a ferry ends at node 1. The street 1-2 is the boarding bridge. The service ways
-    2-3 and 3-4 join it to the street 4-5. The search starts at the nodes 1 and 2, and finds
-    the two service ways. It stops at node 4.
-    """
+    Example: a ferry ends at the node 1. The boarding bridge 1-2 is a street in OpenStreetMap.
+    The service ways 2-3 and 3-4 join it to the street 4-5.
+
+    | Step | What happens | Start nodes |
+    |---|---|---|
+    | | The caller gives the node of the ferry | 1 |
+    | 1 | The street 1-2 touches the ferry. Add its nodes, to pass the bridge | 1, 2 |
+    | 2 | The service way 2-3 has the start node 2. Keep it, and add the node 3 | 1, 2, 3 |
+    | 2 | The service way 3-4 has the start node 3. Keep it. The node 4 is on a street, so the search stops there | 1, 2, 3 |
+
+    The result has the ways 2-3 and 3-4."""
     way_kind = osmium.osm.WAY
-    copied_way_ids, copied_node_ids = copied.way_ids(), copied.node_ids()
-    # A list first: a filter sees at once each node that `reached` gets, and would then follow
-    # the streets one after the other
+    way_ids_of_the_copy = ids_of_the_copy.way_ids()
+    node_ids_of_the_copy = ids_of_the_copy.node_ids()
+    # 1. Find the nodes of each way of the copy that touches a ferry. Put them in a list first.
+    # The filter reads `start_nodes` again for each way. With a node added during this loop, it
+    # would also take the next street, then the one after it, and so on through the town
     bridge_node_ids = [
         node.ref
         for way in osmium.FileProcessor(ways_file, way_kind).with_filter(
-            reached.contains_filter()
+            start_nodes.contains_filter()
         )
-        if copied_way_ids.get(way.id)
+        if way_ids_of_the_copy.get(way.id)
         for node in way.nodes
     ]
     for node_id in bridge_node_ids:
-        reached.add_node(node_id)
-    found, is_done = {}, False
-    while not is_done:
-        # One read is not enough: a way can have a lower id than the way that leads to it
-        is_done = True
-        for way in osmium.FileProcessor(other_ways_file, way_kind).with_filter(
-            reached.contains_filter()
-        ):
-            if way.id in found:
+        start_nodes.add_node(node_id)
+    # 2. Read the service ways again and again, until a read finds no new way. One read is not
+    # enough. Example: the way 20 starts where the way 21 ends. The file gives the way 20 first,
+    # before the way 21 has added its nodes
+    node_ids_of_ways_to_ferries, has_new_way = {}, True
+    while has_new_way:
+        has_new_way = False
+        for way in osmium.FileProcessor(
+            service_ways_file, way_kind
+        ).with_filter(start_nodes.contains_filter()):
+            if way.id in node_ids_of_ways_to_ferries:
                 continue
-            found[way.id] = [node.ref for node in way.nodes]
-            for node_id in found[way.id]:
-                if not copied_node_ids.get(node_id):
-                    reached.add_node(node_id)
-            is_done = False
-    return found
+            has_new_way = True
+            node_ids = [node.ref for node in way.nodes]
+            node_ids_of_ways_to_ferries[way.id] = node_ids
+            for node_id in node_ids:
+                if not node_ids_of_the_copy.get(node_id):
+                    start_nodes.add_node(node_id)
+    return node_ids_of_ways_to_ferries
 
 
 def _is_bridge_or_tunnel(tags):
@@ -451,16 +480,24 @@ def _is_bridge_or_tunnel(tags):
 
 
 def _read_speed_limits(tags):
-    """Return the speed limits of a way forward, then backward, in hundredths of
-    km/h, as a network file holds them. 0 says that the direction has no known limit.
+    """Return the speed limit of a way in each of its two directions: forward, which is
+    the order of its nodes in OpenStreetMap, then backward.
 
-    `maxspeed:forward` and `maxspeed:backward` replace `maxspeed` in their direction.
-    A value that is not a number, such as `none`, `signals` or `FR:urban`, gives no
-    limit. Neither does a number above 655.35 km/h, the largest that two bytes hold.
-    A railway line has no limit, also on a street: its `maxspeed` can be a limit for
-    trains. Neither has another way without the tag `highway`.
+    The two limits are in hundredths of km/h, as a network file holds them: 5000 is
+    50 km/h. 0 is a road with no known speed limit: the user then gives the speed.
 
-    Example: `maxspeed=30 mph` and `maxspeed:backward=50` give `(4828, 5000)`.
+    | Tags of the road                          | Result       | Reason                   |
+    |-------------------------------------------|--------------|--------------------------|
+    | `maxspeed=50`                             | (5000, 5000) | One tag, two directions  |
+    | `maxspeed=30 mph`, `maxspeed:backward=50` | (4828, 5000) | The tag of a direction   |
+    |                                           |              | replaces `maxspeed`      |
+    | `maxspeed=none`, `signals` or `FR:urban`  | (0, 0)       | The value has no number  |
+    | `maxspeed=700`                            | (0, 0)       | Two bytes hold 655.35 at |
+    |                                           |              | most                     |
+
+    A way without the tag `highway`, such as a ferry, is not a road, so the result is
+    (0, 0). A railway line in a street has the tag `highway` too. Its `maxspeed` can be the
+    limit of the trains, so the result is (0, 0) too.
     """
     if "highway" not in tags or tags.get("railway") == "rail":
         return 0, 0
@@ -469,7 +506,9 @@ def _read_speed_limits(tags):
         kmh = read_number_with_unit(
             tags.get(key, tags.get("maxspeed")), _KMH_IN_UNIT
         )
-        # `min` first: a number too long for a float is infinity
+        # A limit of two bytes is below 1 << 16, which is 65536. A wrong tag can hold a
+        # number of 400 digits, which Python reads as infinity. `round` refuses infinity,
+        # so `min` comes first
         limit = round(min(100 * (kmh or 0), 1 << 16))
         limits.append(limit if limit < 1 << 16 else 0)
     return limits[0], limits[1]
@@ -533,7 +572,8 @@ def locate_ways(
             of a way. A pipeline gives the names of
             `scgraph.network_model.edge_classes.CLASS_TABLE`. Empty
             by default: a select function then gives the direction alone.
-        load_speed_limits: Whether to read the speed limits of each way.
+        load_speed_limits: Whether to read the speed limits of each way, from its tag
+            `maxspeed`.
 
     Returns:
         `(junctions, polylines)`. `junctions[mode]` holds the OSM ids of the nodes
@@ -696,12 +736,16 @@ def build_way_pieces(
     a select function may give, as `{name: id}`. None takes the ids of
     `scgraph.network_model.edge_classes.CLASS_TABLE`. A piece keeps the access of its way forward
     and backward, if the select function gave it. With `load_speed_limits`, a piece
-    also keeps the speed limits of its way (`_read_speed_limits`), and a ferry has
-    none. The shape of a piece is
+    also keeps the speed limits of its way forward and backward (`_read_speed_limits`).
+    The pieces of a ferry have the value 0: a vehicle does not drive there. The shape of a
+    piece is
     simplified to within `shape_tolerance_meters`, and None keeps every shape
-    point. With `region_cut`, the function keeps the parts of the ways that are in one
-    region (`scgraph.sources.osm.region_cut`). A ferry that crosses the border of the
-    region ends at a border node, and joins no road there. With `work_dir`, the
+    point. With `region_cut`, the function keeps the roads of one region of a larger
+    network. It cuts each way at the border of the region, and keeps the parts inside
+    (`scgraph.sources.osm.region_cut`). A "border node" is a node that the build adds
+    where a road crosses the border of a region. A ferry that crosses the border ends at
+    a border node too, and joins no road there, because it goes on in the other region.
+    With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
     later call reuses them. A folder serves one set of arguments: the caller empties it
     before a call with other arguments. Each step logs its counts at DEBUG.
@@ -801,8 +845,10 @@ def build_way_pieces(
             latitudes = mode_pieces.ends[0::2]
             longitudes = mode_pieces.ends[1::2]
             near = NearNodes(latitudes, longitudes)
-            # The id and the point of each border node where a ferry ends. A border node
-            # is the end of no piece, so it gets a negative number: -1, -2...
+            # In a build of one region, a ferry that crosses the border ends at a border
+            # node (`scgraph.sources.osm.region_cut`). No road has an end there, so the
+            # numbers above do not name this place. It gets a negative number: -1, then
+            # -2... The dict gives the (id, point) of each of them
             border_nodes = {}
             # A ferry is cut at its junctions only. Each piece gives edges of its class.
             edges = []
@@ -826,10 +872,12 @@ def build_way_pieces(
                                 near, mode_pieces, end
                             )
                         else:
-                            # The ferry goes on in the other region
-                            number = -1 - len(border_nodes)
-                            border_nodes[number] = end_id, end
-                            nodes = [(0, number, 255, 255)]
+                            # The ferry goes on in the other region, so it joins the
+                            # border node itself: at 0 km, and open to every travel
+                            # profile (255) in both directions
+                            number_of_border_node = -1 - len(border_nodes)
+                            border_nodes[number_of_border_node] = end_id, end
+                            nodes = [(0, number_of_border_node, 255, 255)]
                         road_nodes_near_ends[tuple(end)] = nodes
                     nodes_near_origin, nodes_near_destination = (
                         road_nodes_near_ends[tuple(point)] for point in ends
@@ -906,8 +954,10 @@ def build_way_pieces(
 
 
 def _get_id_and_point(pieces: PieceArrays, end: int) -> tuple[int, list[float]]:
-    """Return the id and the point of the node at `end`, numbered as in
-    `build_way_pieces`."""
+    """Return the id and the `[latitude, longitude]` of the node at one end of a piece.
+    The ends are numbered in a row, as in `build_way_pieces`: the piece `i` starts at the
+    end `2 * i` and stops at the end `2 * i + 1`. Example: the end 7 is the
+    destination of the piece 3."""
     ids = (pieces.origins, pieces.destinations)[end % 2]
     return ids[end // 2], [
         decode_coordinate(x) for x in pieces.ends[2 * end : 2 * end + 2]

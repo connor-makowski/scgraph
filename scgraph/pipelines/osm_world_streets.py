@@ -1,53 +1,77 @@
-"""Roads, streets, railways, sea lanes and flights of the world, joined at ports, airports and
-rail terminals. It is `world_multimodal` with the streets for a car, a truck and a bike.
+"""Every street of the world that a car, a truck or a bike may take, with the railways, the
+sea lanes and the flights. Ports, airports and rail terminals join them.
 
-- Sources, node modes, hubs, connectors, speed limits, elevations, missing flights and limits
-  of use are as in `osm_world_multimodal`. A road is also cut every 10 km, and the network
-  keeps each strongly connected component of at least 1,000 nodes.
-- Roads. A way of `ALL_ROADS` or `BIKE_AND_FOOT_WAYS` (`scgraph.sources.osm.classes`) is in
-  the network when the rules of a car, a truck or a bike open it. A way for persons on foot
-  alone is left out.
-- Service ways and tracks (`service`, `track`) are left out, except the ways to the ferries. An
-  address on a private drive or in a car park joins the closest street: the last metres of a
-  delivery are the straight line that a query adds between a point and its node.
-- Ways to the ferries. Some ferries land on a quay that only service ways join to the town. So
-  the network keeps the service ways around a ferry, up to the first streets. Their class is
-  `service`. Example: the ferry from Geelong lands in Devonport on such a quay. Without these
-  ways, Tasmania has no route to the rest of Australia.
-- Some quays have no route to their town. The search of the service ways stops at the first
-  street, and this street can be cut from the other streets.
-- Paths. A bike takes a path (`path`) only when a tag such as `bicycle=yes` opens it. By
-  default, the travel profile `bike` of scgraph also takes a path without such a tag. This
-  network leaves it out, because most paths have no tag that says whether a bike may take
-  them.
-- `scgraph.pipelines.region_files` says what differs from a build of the whole network at
-  once. Near the border of a box, a port, an airport or a rail terminal can join another road
-  or railway, and a dead end that crosses the border can disappear. In two windows of Europe,
-  67 hubs of 67 had the connectors of such a build, and 23 of them were within 20 km of the
-  border of a box.
+WHAT THE NETWORK HOLDS
 
-HOW IT IS BUILT
+The network `world_multimodal` (`scgraph.pipelines.osm_world_multimodal`) has only the main and
+secondary roads of the world. The network of this module, `world_streets`, also has the
+streets. A route can then go from one street address to another.
 
-The whole network does not fit in the memory of one machine of GitHub. So each command below
-is one job, and `GeoGraph.build_geograph` does not build this network. The jobs use the same
-folder. They need `pip install "scgraph[osm]"`, and `build-region` also needs osmium-tool:
+| Way of OpenStreetMap | In the network |
+|---|---|
+| A road, a street or a cycleway that a car, a truck or a bike may take | Yes |
+| A path (`path`) with a tag that opens it to bikes, such as `bicycle=yes` | Yes, for bikes |
+| A path without such a tag | No: most paths have no tag that says whether a bike may take them |
+| A way for persons on foot only | No |
+| A track through fields or a forest (`track`) | No |
+| A service way (`service`), such as a private drive or a lane of a car park | No, except a way that leads to a ferry |
+
+An address on a private drive joins the closest street. The last metres of a delivery are then
+the straight line that a query adds between a point and its node.
+
+The travel profile `bike` of scgraph also takes a path without a tag. This network changes this
+rule (`TRAVEL_PROFILE_RULES`).
+
+The rest is as in `osm_world_multimodal`: the sources, the node modes, the hubs and their
+connectors, the speed limits, the elevations, the missing flights and the limits of use. A road
+is also cut every 10 km, and the network keeps each strongly connected component of at least
+1,000 nodes.
+
+THE WAYS TO THE FERRIES
+
+Some ferries land on a quay that only service ways join to the town. Example: the ferry from
+Geelong, near Melbourne, lands in Devonport, in Tasmania. Without the service ways of this quay,
+Tasmania has no route to the rest of Australia. So the network keeps the service ways around a
+ferry, up to the first streets. They have the class `service`.
+
+Some quays still have no route to their town. The search of the service ways stops at the first
+street, and this street can itself be cut from the other streets.
+
+HOW THE NETWORK IS BUILT
+
+The whole network does not fit in the memory of one computer that GitHub lends for a workflow.
+So the build cuts the world into 36 regions, and builds one region at a time. Each command below
+is one job. The jobs use the same folder. They need `pip install "scgraph[osm]"`, and
+`build-region` also needs osmium-tool:
 
     python -m scgraph.pipelines.osm_world_streets copy-ways FOLDER
     python -m scgraph.pipelines.osm_world_streets build-region FOLDER 18
     python -m scgraph.pipelines.osm_world_streets merge FOLDER
 
-1. `copy-ways` downloads the sources into `FOLDER/sources`. It reads the planet on its server,
-   and writes the ways of the network to `FOLDER/sources/streets.osm.pbf`.
-2. `build-region` cuts one box out of this file with `osmium extract`, a program of
-   osmium-tool, and writes `FOLDER/regions/18.scgraph`. The boxes are in
-   `steps/regions_of_world_streets.csv`. They cover the world, each holds about the same count
-   of road nodes, and their sides cross few roads.
-3. `merge` writes `FOLDER/world_streets.scgraph`.
+1. `copy-ways` downloads the sources into `FOLDER/sources`. It does not store the planet file of
+   OpenStreetMap, which is too large. It reads this file on its server, and writes only the ways
+   of the network, to `FOLDER/sources/streets.osm.pbf`.
+2. `build-region` builds the region 18. It cuts this region out of `streets.osm.pbf` with
+   `osmium extract`, a program of osmium-tool. Then it writes the network of the region to
+   `FOLDER/regions/18.scgraph`. Run this command once for each region.
+3. `merge` joins the networks of all the regions, and writes `FOLDER/world_streets.scgraph`.
 
-On a machine of GitHub, one box takes up to 2 hours and 5 GB of memory. The merge takes about
-30 minutes, 7 GB of memory and 52 GB of disk.
+Each region is a box: a range of latitudes and a range of longitudes. The file
+`steps/regions_of_world_streets.csv` gives them. The boxes cover the world. Each one holds about
+the same count of road nodes, and few roads cross its sides.
 
-With `--regions 18,19,20`, the last two commands build the network of these boxes only.
+On a computer of GitHub, one region takes up to 2 hours and 5 GB of memory. The merge takes about
+30 minutes, 7 GB of memory and 52 GB of disk. To try the build on a small part of the world, give
+`--regions 18,19,20` to the last two commands: they build the network of these regions only.
+`GeoGraph.build_geograph` does not build this network.
+
+WHAT CHANGES NEAR THE BORDER OF A REGION
+
+`scgraph.pipelines.region_files` gives the differences from a build of the whole network at once.
+Near the border of a region, a port, an airport or a rail terminal can join another road or
+railway, and a dead end that crosses the border can disappear. In a check on two parts of Europe,
+all the 67 hubs had the same connectors as in such a build. 23 of them were within 20 km of the
+border of a region.
 """
 
 import argparse
@@ -75,16 +99,16 @@ from scgraph.sources.osm.way_filter import (
 PIPELINE_VERSION = 1
 
 SOURCE_TABLE = osm_world_multimodal.SOURCE_TABLE
-# The travel profiles say which of these ways are open
+# The ways that the network can hold. The rules of the travel profiles then close some of them
 CLASSES = sorted(ALL_ROADS + BIKE_AND_FOOT_WAYS + FERRIES)
-# The copy of the ways holds a way of this class only when it leads to a ferry
+# A way of this class is in the network only when it leads to a ferry (module docstring)
 CLASS_OF_WAYS_TO_FERRIES = "service"
 TRAVEL_PROFILES = (
     osm_world_multimodal.regional.TRAVEL_PROFILES_OF_RELEASED_NETWORKS
 )
 [_BIKE] = read_travel_profile_table(["bike"])
-# Most paths have no tag that says whether a bike may take them. They would make the roads
-# 16 % larger in Luxembourg and 19 % in Saarland
+# The rule that leaves out a path without a tag for bikes (module docstring). With these paths,
+# the roads of the network would be 16 % larger in Luxembourg, and 19 % in Saarland
 TRAVEL_PROFILE_RULES = {
     "bike": {
         "classes_closed_by_default": [
@@ -103,8 +127,9 @@ BUILD_OPTIONS = {
 }
 
 
-def read_boxes() -> dict[str, tuple[float, float, float, float]]:
-    """Return the box `(south, west, north, east)` of each region, by the name of the region."""
+def read_box_of_each_region() -> dict[str, tuple[float, float, float, float]]:
+    """Return the box `(south, west, north, east)` of each region, by the name of the region.
+    Example: `{"18": (43.75, 7.75, 50.25, 14.0), ...}`."""
     path = Path(__file__).parent / "steps" / "regions_of_world_streets.csv"
     with open(path, encoding="utf-8") as file:
         return {
@@ -114,7 +139,8 @@ def read_boxes() -> dict[str, tuple[float, float, float, float]]:
 
 
 def copy_ways(folder: Path) -> None:
-    """Download the sources, and copy the ways of the network out of the planet file."""
+    """Download the sources, and copy the ways of the network out of the planet file. The module
+    docstring says which ways the network holds."""
     files, _ = _get_sources(folder)
     travel_profile_table = read_travel_profile_table(
         TRAVEL_PROFILES, TRAVEL_PROFILE_RULES
@@ -136,19 +162,23 @@ def copy_ways(folder: Path) -> None:
 
 
 def build_region(folder: Path, region: str, regions: list[str]) -> None:
-    """Write the region file of one box.
+    """Build the network of one region, and write its file.
 
     Args:
         folder: The folder of the build.
-        region: The name of the box.
-        regions: The names of the boxes of the merge.
+        region: The name of the region to build, such as "18".
+        regions: The names of all the regions that the merge will join. The build cuts a road
+            only at the border between two of them.
     """
     files, sources = _get_sources(folder)
     (folder / "regions").mkdir(exist_ok=True)
-    boxes, polygon_files = read_boxes(), {}
+    boxes, polygon_files = read_box_of_each_region(), {}
     for name in regions:
         south, west, north, east = boxes[name]
-        # A polygon does not contain the points on its west and north sides
+        # A point on the common side of two boxes must be in one box only. So a polygon does not
+        # contain the points on its west side and on its north side. But no other box holds
+        # the points at the longitude -180 or at the latitude 90. So move these two sides by
+        # one degree, out of the map: the polygon then contains these points
         west, north = west - (west == -180), north + (north == 90)
         corners = (
             f"{west} {south}\n{east} {south}\n{east} {north}\n{west} {north}"
@@ -176,7 +206,7 @@ def build_region(folder: Path, region: str, regions: list[str]) -> None:
 
 
 def merge_regions(folder: Path, regions: list[str]) -> None:
-    """Merge the region files of some boxes into the network file."""
+    """Join the networks of the regions `regions`, and write the network file."""
     files, sources = _get_sources(folder)
     merge_region_files(
         [folder / "regions" / f"{region}.scgraph" for region in regions],
@@ -195,8 +225,9 @@ def merge_regions(folder: Path, regions: list[str]) -> None:
 
 
 def _get_sources(folder):
-    """Return the files and the records of the sources. The first job downloads them, and
-    the next jobs find them in the folder."""
+    """Return the file of each source, and the record of each source for the header of the
+    network file. The job `copy-ways` downloads them. The next jobs find them in the folder.
+    """
     return download_sources(osm_world_multimodal, None, {}, folder / "sources")
 
 
@@ -207,19 +238,24 @@ def main() -> None:
     )
     parser.add_argument("job", choices=["copy-ways", "build-region", "merge"])
     parser.add_argument("folder", type=Path, help="the folder of the build")
-    parser.add_argument("region", nargs="?", help="the box of build-region")
+    parser.add_argument(
+        "region",
+        nargs="?",
+        help="the region that build-region builds, such as 18",
+    )
     parser.add_argument(
         "--regions",
         type=lambda names: names.split(","),
-        default=list(read_boxes()),
-        help="the boxes of the merge, with commas between them (default: all)",
+        default=list(read_box_of_each_region()),
+        help="the regions of the merge, with commas between them (default: all)",
     )
     args = parser.parse_args()
-    unknown = {args.region, *args.regions} - {None, *read_boxes()}
+    unknown = {args.region, *args.regions} - {None, *read_box_of_each_region()}
     if unknown:
-        parser.error(f"unknown box: {', '.join(sorted(unknown))}")
+        parser.error(f"unknown region: {', '.join(sorted(unknown))}")
+    # `build-region` needs a region, and the other jobs take none
     if (args.job == "build-region") != (args.region in args.regions):
-        parser.error(f"build-region takes one of the boxes {args.regions}")
+        parser.error(f"build-region takes one of the regions {args.regions}")
     logging.basicConfig(level=logging.DEBUG)  # the time of each step
     if args.job == "copy-ways":
         copy_ways(args.folder)

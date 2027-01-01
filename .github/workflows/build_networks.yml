@@ -157,7 +157,7 @@ jobs:
       - name: List the regions
         id: regions
         run: |
-          regions=$(uv run python -c "import json; from scgraph.pipelines.osm_world_streets import read_boxes; print(json.dumps(list(read_boxes())))")
+          regions=$(uv run python -c "import json; from scgraph.pipelines.osm_world_streets import read_box_of_each_region; print(json.dumps(list(read_box_of_each_region())))")
           echo "regions=$regions" >> "$GITHUB_OUTPUT"
       - name: Copy the ways
         run: |

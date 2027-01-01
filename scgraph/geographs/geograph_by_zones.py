@@ -1,63 +1,108 @@
-"""The geograph of a released network whose zones load when a route needs them.
-
-`load_geograph(name, load_zones_when_needed=True)` returns a `GeoGraphByZones`.
-`scgraph.network_model.network_zones` defines a zone, and
-`scgraph.network_model.zone_reduction` defines the reduced graph of a zone, and of a group
-of zones.
+"""Find routes in a large network, and load only the parts of the network that they need.
 
 WHAT IT ANSWERS
 
-A route through a large network uses few zones of it. `GeoGraphByZones.get_route` returns
-the route of the whole network, and downloads only the zones that it needs.
+A user needs the route of a truck from Lyon to Berlin. The whole network of Europe is a
+large download for one route, and the user does not know which areas the route crosses.
+`load_geograph("europe", load_zones_when_needed=True)` returns a `GeoGraphByZones`. Its
+method `get_route` finds the areas that the route needs, loads them, and returns the same
+route as in the whole network.
+
+THE ZONES
+
+The file of the network is cut into small pieces, the "zones"
+(`scgraph.network_model.network_zones`). This module uses two kinds of zones:
+
+- A "loaded zone" has all its nodes and edges in memory.
+- A zone that is not loaded has a small graph in its place, its "reduced graph"
+  (`scgraph.network_model.zone_reduction`). It has a few nodes of the zone, and "contracted
+  edges" between them. A contracted edge stands for a route through the zone. It gives the
+  length of this route, but not its roads.
 
 HOW A ROUTE IS FOUND
 
-The object keeps one ordinary `GeoGraph`. This geograph holds the "read zones", with all
-their nodes and edges. The ports, the airports and the rail terminals are always in read
-zones. A group without a read zone is in the geograph as one reduced graph. In a group with
-a read zone, each other zone is there as its own reduced graph.
+The object keeps one ordinary `GeoGraph`. It holds the loaded zones and the reduced graphs
+of all the other zones, so a search in it can cross the whole network.
 
-The contracted edges of one node mode have one class, such as `contracted_road`. In each
-metric, the weight per km of this class is the smallest one among the classes that these
-edges stand for, in the whole network.
-With `share_of_speed_limit`, it also counts the highest speed limit of each of these
-classes (`scgraph.metrics.metric.set_weights_of_contracted_edges`).
+Europe has many zones, and most of them are far from the route. To read a reduced graph for
+each of them takes time. So the file also has a reduced graph for each "group": up to 64
+zones that follow each other in the file. The object chooses the reduced graphs in this way:
 
-1. Read the zones near the origin and near the destination, until the closest node of each
-   point is known.
-2. Call `get_route` on the geograph.
-3. If the route goes through a node of a reduced graph, read the zone of this node, and go
-   back to step 2. Otherwise, return the route.
+- No zone of the group is loaded: one reduced graph stands for the whole group.
+- A zone of the group is loaded: each other zone of the group has its own reduced graph.
 
-Example: a truck goes from a city in the zone 1 to a city in the zone 9. Step 1 reads
-these two zones. The first route goes through a node of the reduced graph of the zone 5.
-The object reads this zone. The next route stays in the zones 1, 5 and 9, so it is the
-answer.
+1. Load the zones around the origin and around the destination (see below, *How the closest
+   node is found*).
+2. Search the route in the `GeoGraph`.
+3. When the route goes through a node of a reduced graph, its roads are not known there.
+   Load the zone of this node, build a new `GeoGraph`, and go back to step 2. Otherwise,
+   return the route.
 
-HOW THE CLOSEST NODE IS KNOWN
+Example: each edge of this network is 1 km long, except the two edges at the node 6, which
+are 2 km long. The nodes 0 to 11 are on a road, and the node 12 is a port. A user wants the
+route from the node 1 to the node 9.
 
-The object reads the zones that can hold a node within a distance D of the point. D is 100 m
-at first. The closest node of the geograph is then at a distance d. If d is D or less, no
-other zone can hold a closer node. Otherwise, D grows to d, but by half at most, and the
-object reads the zones again.
+        zone 0              zone 1               zone 2           zone 3
+    0 - 1 - 2 - 3  ----  4 -- 5 -- 7  ----  8 - 9 - 10 - 11  ----  12
+                         |         |
+                         +--- 6 ---+
 
-Example: the closest node is at 200 m. D is 100 m, then 150 m, then 200 m.
+| Step | What happens |
+|---|---|
+| 1 | The object loads the zone 0 for the node 1, and the zone 2 for the node 9. It always loads the zone 3, which has a port |
+| 2 | The zone 1 is not loaded. Its reduced graph has the nodes 4 and 7, and a contracted edge 4 -> 7 of 2 km. The search finds 1 - 2 - 3 - 4 - 7 - 8 - 9, of 7 km |
+| 3 | The nodes 4 and 7 are in the zone 1. The object loads this zone |
+| 2 | The search finds 1 - 2 - 3 - 4 - 5 - 7 - 8 - 9, of 7 km |
+| 3 | All the nodes are in loaded zones. This route is the answer |
 
-D grows in small steps because the first node found can be much farther than the closest
-one. So a point far from every road reads few zones that are farther than its closest node.
+The object always loads the zones of the ports, the airports and the rail terminals, which
+are the "hubs". A metric can add a weight at a hub, such as 12 hours to load a ship, and a
+contracted edge has no such weight. These zones are few.
+
+THE WEIGHT OF A CONTRACTED EDGE
+
+The contracted edges of one node mode have one class, such as `contracted_road`. They stand
+for roads of several classes, such as motorways and streets. In each metric, they get the
+smallest weight per km of these classes. Example: in the hours of a truck, a motorway takes
+1/80 = 0.0125 hour per km and a street 1/20 = 0.05. The contracted edges get 0.0125.
+`scgraph.metrics.metric.set_weights_of_contracted_edges` computes this weight. It explains
+what changes when the metric reads the speed limits of the roads.
+
+HOW THE CLOSEST NODE IS FOUND
+
+`get_route` starts at the node that is the closest to the point of the user. This node can
+be in a zone that is not loaded, so the object must first load the zones around the point.
+It does not know how far to look. So it looks within a distance D of the point, 100 m at
+first:
+
+1. Load each zone that can hold a node within D of the point.
+2. Measure the distance d from the point to its closest node in the loaded zones.
+3. When d is D or less, this node is the answer: each zone that could hold a closer node is
+   loaded. Otherwise, increase D and go back to step 1. The new D is d, but it is never more
+   than 1.5 times the old D.
+
+Example: the closest node is at 200 m, in a zone that is loaded from the start. D is 100 m,
+then 150 m, then 200 m. Now no other zone can have a closer node.
+
+Why not use d at once? In the first loaded zones, the closest node can be at 50 km, when the
+real closest node is at 3 km in another zone. With D = 50 km, the object would load all the
+zones within 50 km. With small steps, it stops soon after 3 km.
 
 WHY THE ROUTE IS THE BEST ONE
 
-Take any route of the whole network between the two points. The geograph has a route
-between them that does not weigh more. This route takes the same edges in the read zones.
-In any other zone or group, it takes contracted edges, from the node where the route enters to the
-node where it leaves. `zone_reduction` shows that these edges weigh no more than the part
-that they replace.
+A better route could be hidden in a zone that is not loaded. The object does not miss it,
+because of one rule: a contracted edge never weighs more than the route that it stands for
+(`zone_reduction` explains why). So the search sees each route of the whole network, with
+its real weight or with a smaller one. It never sees a route as worse than it is.
 
-So the best route of the geograph weighs no more than any route of the whole network. When
-all its nodes are in read zones, it has no contracted edge. It is then a route of the whole
-network with its exact weight, so it is the best one. Step 3 reads at least one new zone
-each time, so the search ends.
+Example: a route A through loaded zones weighs 9 hours. A route B crosses a zone that is not
+loaded. Its real weight is 10 hours, but the search sees 8 hours. So the search finds B
+first. The object loads the zone. The search now sees the 10 hours of B, and finds A. Now A
+is the best route: every other route has a real weight of 9 hours or more, because the
+search sees it with 9 hours or more.
+
+Each time that the object goes back to step 2, it has loaded at least one more zone. The
+count of the zones is limited, so the search ends.
 """
 
 import logging
@@ -81,6 +126,7 @@ from scgraph.network_assembly.zone_joining import join_zones
 from scgraph.network_distribution.released_files import (
     is_published_as_zones_only,
 )
+from scgraph.network_model.network_file import RESERVED_METADATA_KEYS
 from scgraph.network_model.network_zones import (
     find_zones_near_bbox,
     list_first_node_ids,
@@ -97,13 +143,25 @@ if TYPE_CHECKING:  # Only for annotations.
 
 logger = logging.getLogger(__name__)
 
-# The first search of the closest node of a point reads the zones within this distance
+# The first value of the distance D of the module docstring, *How the closest node is found*
 _FIRST_KM_AROUND_A_POINT = 0.1
-_KM_PER_DEGREE = 111  # a little less than a degree of latitude in `haversine`, 111.19 km
-# The arguments of two methods of `GeoGraph` that give a lower bound of the weight of a
-# contracted edge. With any other argument, a contracted edge could weigh more than its
-# route, and the best route could be missed.
-_ARGUMENTS_WITH_LOWER_BOUND = {
+# The length of a degree of latitude. `_build_bbox_around` divides by it, to change km into
+# degrees. The exact value in `haversine` is 111.19 km. With a smaller value, the box is a
+# little too large, and not too small: it cannot miss a node
+_KM_PER_DEGREE = 111
+# A user creates a metric with `create_metric` or with `create_hours_metric`. This table
+# gives the arguments that a network loaded by zones accepts in each of these methods.
+#
+# The other arguments are refused, because they could make the object miss the best route.
+# A zone that is not loaded has no roads in memory, only "contracted edges". Each one
+# stands for a route through the zone. Its weight must never be above the weight of this
+# route. Otherwise, the search could avoid a zone that the best route crosses.
+#
+# - `weight_per_km` is accepted. Example: every road of the zone weighs 2 per km or more.
+#   Then a route of 10 km weighs 20 or more, and the contracted edge gets the weight 20.
+# - `edge_weight_fn` is refused. It is a function that gives the weight of one road, so it
+#   needs the roads of the zone.
+_ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION = {
     "create_metric": (
         "weight_per_km",
         "class_weight_per_km",
@@ -131,35 +189,37 @@ _ARGUMENTS_WITH_LOWER_BOUND = {
 
 class GeoGraphByZones:
     """
-    A released network whose zones load when a route needs them.
+    A released network that loads its pieces, the "zones", when a route needs them.
 
     It answers `get_route`, with the metrics of `create_metric` and of
     `create_hours_metric`. For anything else, load an area with
     `load_geograph(name, bbox=...)`, or the whole network with `load_geograph(name)`:
     these calls return a `GeoGraph`.
 
-    The attributes `classes`, `node_modes` and `travel_profiles` give the names that the
-    arguments of these methods take, as those of a `GeoGraph`. `has_speed_limits` says
-    whether the network has the speed limits of its roads. `metadata` is the header of the
-    network file, read-only. Its `sources` give the credits to cite with a route.
+    The attributes `classes`, `node_modes` and `travel_profiles` list the names that you can
+    give to these methods, as in a `GeoGraph`. `has_speed_limits` says whether the network
+    has the speed limits of its roads. `metadata` has the same content as in the `GeoGraph`
+    of the whole network, and is read-only. When you publish a route, cite the credits that
+    its `sources` give.
 
     Give `metric` and `travel_profile` to each call of `get_route` that needs them. The
     object has no `default_metric` and no `default_travel_profile` to set.
 
-    The zones that a route needed stay in memory for the next routes, and in the cache
-    for the next sessions.
+    The loaded zones stay in memory for the next routes. They also stay in the cache, for
+    the next program that loads this network.
     """
 
-    # An attribute that a user sets, such as `default_travel_profile`, would have no
-    # effect. With `__slots__`, Python refuses it.
+    # A user of `GeoGraph` can write `geograph.default_travel_profile = "bike"`. Here, this
+    # line would have no effect. With `__slots__`, Python refuses each attribute that is not
+    # in this list, so the user gets an error
     __slots__ = (
-        "_calls_of_metrics",
+        "_calls_that_create_the_metrics",
         "_build_lock",
         "_first_node_ids",
         "_geograph",
         "_name",
-        "_node_ids",
-        "_read_zone_ids",
+        "_ids_in_the_whole_network",
+        "_loaded_zone_ids",
         "_zones",
         "classes",
         "has_speed_limits",
@@ -169,14 +229,26 @@ class GeoGraphByZones:
     )
 
     def __init__(self, name: str, zones: "ReleasedZones") -> None:
-        self._build_lock = BuildLock()  # a route may replace the geograph
+        # A route can load a zone and replace `_geograph`. With this lock, two threads
+        # cannot do it at the same time
+        self._build_lock = BuildLock()
         self._name = name
         self._zones = zones
         index = zones.index
-        # A copy: each new geograph reads the rows of the index
-        self.metadata = ReadOnlyDict(deepcopy(index["metadata"]))
+        header = index["metadata"]
+        # The same keys as in the `metadata` of a `GeoGraph`. This is a copy, so that a
+        # change by the user cannot reach the index: each new `GeoGraph` is built from it
+        self.metadata = ReadOnlyDict(
+            deepcopy(
+                {
+                    key: value
+                    for key, value in header.items()
+                    if key not in RESERVED_METADATA_KEYS
+                }
+            )
+        )
         self.node_modes, self.classes, self.travel_profiles = (
-            ReadOnlyList(row["name"] for row in self.metadata.get(key, ()))
+            ReadOnlyList(row["name"] for row in header.get(key, ()))
             for key in ("node_modes", "classes", "travel_profiles")
         )
         self.has_speed_limits = any(
@@ -185,24 +257,27 @@ class GeoGraphByZones:
             for row in index["arrays"]
         )
         self._first_node_ids = list_first_node_ids(index["zones"])
-        # The method of `GeoGraph` that creates each metric, and its arguments, by name
-        self._calls_of_metrics = {}
-        # The object always reads the hubs. They take few zones, and a metric may add a
-        # weight at a hub, which a contracted edge does not have. In a network without
-        # hubs, it reads the first zone, because `join_zones` needs one.
-        self._read_zone_ids = {
+        # Each new zone needs a new `GeoGraph`, and the metrics must be created again on it.
+        # So the object keeps, for each metric name, the method to call and its arguments:
+        # {"hours": ("create_hours_metric", {"speed_kmh": 80})}
+        self._calls_that_create_the_metrics = {}
+        # The zones of the hubs are always loaded (module docstring). In a network without
+        # hubs, the object loads the first zone, because `join_zones` needs at least one
+        self._loaded_zone_ids = {
             zone_id
             for zone_id, zone in enumerate(index["zones"])
             if self.node_modes[zone["node_mode_id"]] in HUB_NODE_MODES
         } or {0}
-        # The geograph of the read zones, or None before its build, and the id in the
-        # whole network of each of its nodes
+        # The `GeoGraph` of the loaded zones and of the reduced graphs. It is None before
+        # the first route, and each time that a new zone is loaded
         self._geograph = None
-        self._node_ids = array("i")
+        # Its nodes have other ids than in the whole network. This array gives, for each
+        # node of `_geograph`, its id in the whole network
+        self._ids_in_the_whole_network = array("i")
 
     def __repr__(self) -> str:
         return (
-            f"<GeoGraphByZones {self._name!r}, {len(self._read_zone_ids)} of "
+            f"<GeoGraphByZones {self._name!r}, {len(self._loaded_zone_ids)} of "
             f"{len(self._zones.index['zones'])} zones loaded>"
         )
 
@@ -230,13 +305,13 @@ class GeoGraphByZones:
 
         Optional Arguments:
 
-        - `**arguments`: These arguments of `GeoGraph.create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub`, `off_graph_weight_per_km`, `weighted_sum_of`, `travel_profile`, `units`, `description` and `lazy`. The others, such as `edge_weight_fn`, give no smallest weight per km for a zone that is not loaded
+        - `**arguments`: These arguments of `GeoGraph.create_metric`: `weight_per_km`, `class_weight_per_km`, `weight_at_hub`, `off_graph_weight_per_km`, `weighted_sum_of`, `travel_profile`, `units`, `description` and `lazy`. The others are refused. Example: `edge_weight_fn` is a function that gives the weight of each edge, so it needs the edges of the zones that are not loaded
 
         Raises:
 
-        - `ValueError`: Another argument is given, or the metric to replace is in the sum of another metric. Or an argument breaks a rule of `GeoGraph.create_metric`
+        - `ValueError`: The call gives another argument. Or it replaces a metric that another metric sums (`weighted_sum_of`). Or an argument breaks a rule of `GeoGraph.create_metric`
         - `TypeError`: An argument has a type that `GeoGraph.create_metric` refuses
-        - `FileNotFoundError`, `ConnectionError`, `requests.RequestException`: As in `get_route`. The first call of `create_metric` or of `get_route` downloads the ports, the airports, the rail terminals and a small graph of the other zones
+        - `FileNotFoundError`, `ConnectionError`, `requests.RequestException`: As in `get_route`. The first call of `create_metric` or of `get_route` downloads the zones of the ports, the airports and the rail terminals, and small graphs that stand for the other zones
         """
         self._create_metric("create_metric", name, arguments)
 
@@ -264,33 +339,50 @@ class GeoGraphByZones:
         self._create_metric("create_hours_metric", name, arguments)
 
     def _create_metric(self, method_name, name, arguments):
-        """Create a metric with a method of `GeoGraph`, and keep the call for the next
-        geographs."""
+        """Create a metric on the present `GeoGraph`, and keep the call. When a route needs
+        a new zone, the object builds another `GeoGraph` and makes the same call on it.
+
+        `method_name` is the method of `GeoGraph` to call: "create_metric" or
+        "create_hours_metric"."""
         for argument, value in arguments.items():
             if (
-                argument not in _ARGUMENTS_WITH_LOWER_BOUND[method_name]
+                argument
+                not in _ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION[method_name]
                 and value is not None
             ):
                 raise ValueError(
                     f"For a network loaded with load_zones_when_needed=True, {method_name} "
                     "takes the arguments "
-                    f"{', '.join(_ARGUMENTS_WITH_LOWER_BOUND[method_name])}: got "
+                    f"{', '.join(_ACCEPTED_ARGUMENTS_FOR_METRIC_CREATION[method_name])}: got "
                     f"{argument}. {describe_other_loads(self._name)}"
                 )
-        for other_name, (_, other) in (
-            *self._calls_of_metrics.items(),
+        # A metric can be a sum of other metrics, by their names. The new metric must not
+        # change the value of a sum that exists, and must not sum itself
+        for other_name, (_, other_arguments) in (
+            *self._calls_that_create_the_metrics.items(),
             (name, (method_name, arguments)),
         ):
-            if name in (other.get("weighted_sum_of") or {}):
+            if name in (other_arguments.get("weighted_sum_of") or {}):
                 raise ValueError(
                     f"The metric {other_name!r} sums {name!r}: create the new "
                     "metric under another name"
                 )
-        # The geograph checks the arguments. It does so before it changes a metric
+        # The `GeoGraph` has one more node mode, `reduced`, for the nodes of the reduced
+        # graphs. A user does not know it, so refuse it as any unknown name
+        for argument in ("weight_at_hub", "hours_at_hub"):
+            if isinstance(arguments.get(argument), dict):
+                list_node_mode_names(
+                    self._zones.index["metadata"]["node_modes"],
+                    arguments[argument],
+                    argument,
+                )
+        # The method of `GeoGraph` checks the arguments first. When one is wrong, it raises an
+        # error here, and the object keeps its metrics as they were
         getattr(self._get_or_build_geograph(), method_name)(name, **arguments)
-        self._calls_of_metrics.pop(name, None)
-        # A copy: the caller may change a dictionary before the next geograph
-        self._calls_of_metrics[name] = (
+        self._calls_that_create_the_metrics.pop(name, None)
+        # A copy, because the caller can change its dictionary before the next `GeoGraph` is
+        # built
+        self._calls_that_create_the_metrics[name] = (
             method_name,
             {**deepcopy(arguments), "lazy": True},
         )
@@ -306,7 +398,7 @@ class GeoGraphByZones:
         Function:
 
         - Find the shortest route between two points of the network. The result is the one that `GeoGraph.get_route` gives on the whole network
-        - The first call of `create_metric` or of `get_route` downloads a small graph of the network, which lets a search cross the zones that are not loaded. Each call then downloads the zones that its route needs and that the cache does not hold
+        - The network is cut into small pieces, the zones. The first call of `create_metric` or of `get_route` downloads small graphs that stand for the other zones, and give the length to cross them. So a search can cross a zone that is not loaded. Each call then downloads the zones that its route needs, when the cache does not hold them
 
         Required Arguments:
 
@@ -314,7 +406,7 @@ class GeoGraphByZones:
 
         Optional Arguments:
 
-        - `**options`: The optional arguments of `GeoGraph.get_route`, with three limits. `origin_snap_type` and `destination_snap_type` are 'closest'. `algorithm_fn` is a name, not a function. There is no `algorithm_kwargs`. The other values can need the whole network, also when the message of an error advises one
+        - `**options`: The optional arguments of `GeoGraph.get_route`, with three limits. `origin_snap_type` and `destination_snap_type` are 'closest'. `algorithm_fn` is a name, not a function. There is no `algorithm_kwargs`. Any other value can need the whole network, so the call refuses it. An error message of `GeoGraph.get_route` can still advise such a value
 
         Returns:
 
@@ -322,7 +414,7 @@ class GeoGraphByZones:
 
         Raises:
 
-        - `ValueError`: An option breaks one of the three limits. Or a downloaded block is damaged
+        - `ValueError`: An option breaks one of the three limits. Or a downloaded zone is damaged
         - `TypeError`: `GeoGraph.get_route` has no such option
         - `FileNotFoundError`: The call may not download (`offline`), and the cache does not hold a zone that the route needs
         - `ConnectionError`, `requests.RequestException`: A download fails. The cache keeps the zones received, and the same call continues with the missing ones
@@ -330,8 +422,10 @@ class GeoGraphByZones:
         """
         from scgraph.geographs.geograph import GeoGraph
 
-        # `GeoGraph.get_route` ignores an unknown option with a DeprecationWarning, which
-        # Python hides when the line of the call is in scgraph
+        # A user can make an error in the name of an option, such as `travel_profil`.
+        # `GeoGraph.get_route` ignores an unknown option, with a DeprecationWarning. Python
+        # shows this warning only for a call in the program of the user, and here the call
+        # is in scgraph. So the user would not see it
         for option in options.keys() - signature(GeoGraph.get_route).parameters:
             raise TypeError(f"get_route has no option {option!r}")
         for argument, needs_the_whole_network in (
@@ -351,13 +445,15 @@ class GeoGraphByZones:
             options.get("snap_to_node_modes") is None
             and ROAD_NODE_MODE not in self.node_modes
         ):
-            # The default would let a point snap to a node of a reduced graph
+            # In a network without roads, a point snaps to every node mode by default. The
+            # nodes of the reduced graphs have a node mode too, but they have no point on
+            # the map. So give the names of the node modes of the network
             options["snap_to_node_modes"] = self.node_modes
         geograph = self._get_or_build_geograph()
         travel_profile_id = geograph._find_travel_profile_id_of_query(
             options.get("travel_profile"), options.get("metric")
         )
-        self._read_zones_near(
+        self._load_zones_near(
             (
                 read_query_point(origin, "origin"),
                 read_query_point(destination, "destination"),
@@ -374,18 +470,22 @@ class GeoGraphByZones:
             "output_path": True,
             "weight_only": False,
         }
+        # The steps 2 and 3 of the module docstring. The object needs the path to find the
+        # zones of the route, also when the user does not ask for it
         while True:
             route = self._get_or_build_geograph().get_route(
                 origin, destination, **options_with_path
             )
-            node_ids = [self._node_ids[i] for i in route["path"]]
+            node_ids = [
+                self._ids_in_the_whole_network[i] for i in route["path"]
+            ]
             zone_ids = {
                 bisect_right(self._first_node_ids, node_id) - 1
                 for node_id in node_ids
             }
-            if zone_ids <= self._read_zone_ids:
+            if zone_ids <= self._loaded_zone_ids:
                 break
-            self._read_zones(zone_ids)
+            self._load_zones(zone_ids)
         if options.get("weight_only"):
             return self._get_or_build_geograph().get_route(
                 origin, destination, **options
@@ -394,71 +494,87 @@ class GeoGraphByZones:
         if not options.get("output_path"):
             del route["path"]
         for transfer in route.get("transfers", ()):
-            transfer["node_id"] = self._node_ids[transfer["node_id"]]
+            transfer["node_id"] = self._ids_in_the_whole_network[
+                transfer["node_id"]
+            ]
         return route
 
-    def _read_zones(self, zone_ids: set[int]) -> None:
-        """Add zones to the read zones. When a download fails, nothing changes."""
-        if zone_ids <= self._read_zone_ids:
+    def _load_zones(self, zone_ids: set[int]) -> None:
+        """Load zones, and keep those that are loaded already. When a download fails,
+        nothing changes."""
+        if zone_ids <= self._loaded_zone_ids:
             return
-        self._zones.fetch(sorted(zone_ids - self._read_zone_ids))
-        # In this order, an interrupted call never leaves a geograph without its zones
+        self._zones.fetch(sorted(zone_ids - self._loaded_zone_ids))
+        # The user can stop the program between these two lines, with Ctrl+C. In this order,
+        # `_geograph` is then None, and the next route builds it. In the other order, an old
+        # `_geograph` would stay, without the new zones
         self._geograph = None
-        self._read_zone_ids = self._read_zone_ids | zone_ids
+        self._loaded_zone_ids = self._loaded_zone_ids | zone_ids
 
     def _get_or_build_geograph(self) -> "GeoGraph":
-        """Return the geograph of the read zones and of the reduced graphs of the other
-        zones."""
+        """Return the `GeoGraph` of the loaded zones and of the reduced graphs of the other
+        zones. Build it when a new zone has been loaded since the last call."""
         if self._geograph is not None:
             return self._geograph
         from scgraph.geographs.geograph import GeoGraph
 
         zones = self._zones
-        read_zone_ids = sorted(self._read_zone_ids)
+        loaded_zone_ids = sorted(self._loaded_zone_ids)
         reduced_graph_ids = self._choose_reduced_graphs()
         with log_step(
             logger,
-            "build the geograph of the read zones",
-            {"name": self._name, "zones": len(read_zone_ids)},
+            "build the geograph of the loaded zones",
+            {"name": self._name, "zones": len(loaded_zone_ids)},
             logging.INFO,
         ):
             reduced_graphs = list(zones.read(reduced_graph_ids, reduced=True))
             geograph = GeoGraph._from_network_arrays(
                 *join_zones(
                     zones.index,
-                    read_zone_ids,
-                    zones.read(read_zone_ids),
+                    loaded_zone_ids,
+                    zones.read(loaded_zone_ids),
                     reduced_graphs,
                 )
             )
             for name, (
                 method_name,
                 arguments,
-            ) in self._calls_of_metrics.items():
+            ) in self._calls_that_create_the_metrics.items():
                 getattr(geograph, method_name)(name, **arguments)
-            # A route that needs a zone replaces the geograph. The build of the default
-            # reduction takes more time than the few searches before that
+            # A `GeoGraph` builds a reduction at its first search, to make the next ones
+            # faster. This build is useful only for many searches. Here, the next route that
+            # needs a new zone replaces the `GeoGraph`, and the build would take more time
+            # than it saves
             geograph.remove_reduction()
-        self._node_ids = array(
+        self._ids_in_the_whole_network = array(
             "i",
             chain(
                 *(
                     range(*self._first_node_ids[zone_id : zone_id + 2])
-                    for zone_id in read_zone_ids
+                    for zone_id in loaded_zone_ids
                 ),
                 *(graph["kept_node_ids"] for graph in reduced_graphs),
             ),
         )
-        # Last, so that an interrupted call never leaves a geograph with other ids
+        # This line is the last one. When the user stops the program before it, `_geograph`
+        # is still None, and never has the ids of another `GeoGraph`
         self._geograph = geograph
         return geograph
 
     def _choose_reduced_graphs(self) -> list[int]:
-        """The ids of the reduced graphs that stand for the zones not read: the graph of
-        each group without a read zone, and the graph of each other zone."""
-        covered_zone_ids = set(self._read_zone_ids)
+        """Return the ids of the reduced graphs that stand for the zones that are not
+        loaded. They are the graph of each group without a loaded zone, and the graph of
+        each other zone that is not loaded.
+
+        Example: the zones 0, 1 and 2 form a group, and the zone 3 forms another one. The
+        reduced graphs 0 to 3 are those of the zones, and the reduced graphs 4 and 5 are
+        those of the two groups. When only the zone 3 is loaded, the function returns [4].
+        When the zones 0, 2 and 3 are loaded, it returns [1]."""
+        # The ids of the zones that are loaded, or that a chosen reduced graph stands for
+        covered_zone_ids = set(self._loaded_zone_ids)
         reduced_graph_ids = []
-        # The groups come after the zones, so this order takes them first
+        # Look at the groups before the zones. In the index, they come after the zones, so
+        # start at the end
         for reduced_graph_id, row in reversed(
             list(enumerate(self._zones.index["reduced_graphs"]))
         ):
@@ -470,22 +586,22 @@ class GeoGraphByZones:
                 reduced_graph_ids.append(reduced_graph_id)
         return sorted(reduced_graph_ids)
 
-    def _read_zones_near(
+    def _load_zones_near(
         self,
         points: Sequence[tuple[float, float]],
         node_modes: list[str],
         travel_profile: str | None,
     ) -> None:
-        """Read zones until the closest node of each point in the geograph is its closest
-        node in the whole network (module docstring), among the nodes of `node_modes`
-        that are open to the travel profile."""
+        """Load zones around each point, until the closest node of the point is in a loaded
+        zone. The module docstring gives the steps (*How the closest node is found*). Only the
+        nodes of `node_modes` that are open to the travel profile count."""
         index = self._zones.index
         list_node_mode_names(
             index["metadata"]["node_modes"], node_modes, "snap_to_node_modes"
         )
         km_around_points = [_FIRST_KM_AROUND_A_POINT] * len(points)
         while True:
-            self._read_zones(
+            self._load_zones(
                 {
                     zone_id
                     for point, km in zip(points, km_around_points)
@@ -496,27 +612,29 @@ class GeoGraphByZones:
                     in node_modes
                 }
             )
-            closest_kms = [
+            km_to_closest_nodes = [
                 self._measure_km_to_closest_node(
                     point, node_modes, travel_profile
                 )
                 for point in points
             ]
-            if all(map(le, closest_kms, km_around_points)):
+            if all(map(le, km_to_closest_nodes, km_around_points)):
                 return
             if max(km_around_points) > MAX_KM_ON_THE_EARTH:
                 raise ValueError(
                     f"No node of the node modes {node_modes} is open to the travel "
                     f"profile {travel_profile!r}"
                 )
+            # The factor 1.001 covers the rounding errors: with D a little above d, the next
+            # turn finds that d is D or less
             km_around_points = [
                 max(km, min(closest_km * 1.001, km * 1.5))
-                for km, closest_km in zip(km_around_points, closest_kms)
+                for km, closest_km in zip(km_around_points, km_to_closest_nodes)
             ]
 
     def _measure_km_to_closest_node(self, point, node_modes, travel_profile):
-        """The distance from a point to its closest node in the geograph, or infinity when
-        the geograph has no node that the point may snap to."""
+        """Return the distance from a point to its closest node in the loaded zones, or
+        infinity when they have no node that the point can snap to."""
         geograph = self._get_or_build_geograph()
         try:
             node_id = geograph.get_closest_node_id(
@@ -528,8 +646,13 @@ class GeoGraphByZones:
 
 
 def describe_other_loads(name: str) -> str:
-    """Return the sentence of an error message that gives the loads of the network
-    `name` whose geograph has every method."""
+    """Return the end of an error message: the other ways to load the network `name`. They
+    return a `GeoGraph`, which has all the methods.
+
+    Example: "Load an area with load_geograph('europe', bbox=...), or the whole network with
+    load_geograph('europe')". A network that a network release publishes as zones only, such as
+    `world_streets`, cannot be loaded whole. The message then gives only the first way.
+    """
     load_of_area = f"Load an area with load_geograph({name!r}, bbox=...)"
     if is_published_as_zones_only(name):
         return load_of_area
@@ -540,11 +663,14 @@ def _build_bbox_around(
     point: tuple[float, float], km: float
 ) -> tuple[float, float, float, float]:
     """Return a bbox `(south, west, north, east)` that holds every point within `km` of a
-    point."""
+    point. Example: 111 km around the point (0, 10) give (-1, 9, 1, 11), with a little
+    more to the west and to the east."""
     latitude, longitude = point
     south = max(-90.0, latitude - km / _KM_PER_DEGREE)
     north = min(90.0, latitude + km / _KM_PER_DEGREE)
-    # A degree of longitude is the shortest at the side closest to a pole
+    # A degree of longitude is shorter near a pole than at the equator. So the side of the
+    # bbox closest to a pole needs the most degrees, and the code uses the length of a
+    # degree there
     km_per_degree = _KM_PER_DEGREE * cos(radians(max(-south, north)))
     if km >= 180 * km_per_degree:
         return south, -180.0, north, 180.0

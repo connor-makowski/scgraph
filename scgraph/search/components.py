@@ -30,8 +30,9 @@ def find_strongly_connected_components_python(
         node_first_edge_ids: For each node, the id of its first edge, and one more
             value at the end: the count of the edges (int32).
         edge_destination_node_ids: The destination id of each edge (int32).
-        is_edge_flagged: One byte for each edge. The search follows only the edges
-            that have a 1, such as the edges that one travel profile may take. None
+        is_edge_flagged: One byte for each edge: 1 for an edge that the search may
+            follow, 0 for an edge that it ignores. Example: a footpath gets 0 when the
+            caller wants the components of the roads for a car. With None, the search
             follows every edge.
 
     Returns:
@@ -165,7 +166,8 @@ def keep_strongly_connected_components(
             component. None keeps only the largest component. Example:
             `osm_world_multimodal` gives 1000, so that an island with roads of its
             own stays in the network.
-        is_edge_flagged: As in `find_strongly_connected_components`.
+        is_edge_flagged: One byte for each edge: 1 for an edge that the search may
+            follow, 0 for an edge that it ignores. With None, it follows every edge.
 
     Returns:
         `(is_node_kept, labels)`. `is_node_kept` holds one byte for each node: 1 for a

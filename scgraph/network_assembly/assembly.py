@@ -32,10 +32,13 @@ HOW A RUN GOES
 1. `build_graph_from_pieces` makes one edge from a one-way piece and two edges from a
    two-way piece. An edge has the class of its piece. `build_csr_from_edges` stores the
    edges by origin. It drops an edge from a node to itself. Of several edges between the
-   same two nodes, it keeps the shortest. The class, the travel profile access
-   (`edge_travel_profile_access`) and the speed limit of an edge make its "kind". The
-   shortest edge of each other kind is a "parallel edge": a longer road can be the
-   fastest one. `build_graph_from_pieces`
+   same two nodes, it keeps the shortest. But a longer edge can be the fastest one, or the
+   only one that a truck may take. So the graph needs some of the longer edges too. Two
+   edges have the same "kind" when they have the same class, the same travel profile
+   access (`edge_travel_profile_access`: the vehicles that may take the edge) and the
+   same speed limit. Of two edges of one kind, the shorter one is also the faster one. So
+   the graph needs only the shortest edge of each kind. When this edge is not the
+   shortest of all, it is a "parallel edge". `build_graph_from_pieces`
    splits the piece of each parallel edge in two halves, with a new node between them
    (*How a piece is split*). It then stores the edges again. So one edge at most goes
    from a node to another, and the shortest edge of each kind stays
@@ -66,8 +69,10 @@ HOW A RUN GOES
    steepest of their steepest grades. A node of a junction with several nodes is never
    removed. A node is also kept where a route through it changes its value in
    another array of the edges whose format in `network_file.ARRAYS` has
-   `is_equal_along_chain`, such as the travel profile access or the speed limits.
-   This rule compares the values in each direction (`flag_nodes_where_values_change`).
+   `is_equal_along_chain`, such as the travel profile access or the speed limits. For
+   example, a road has a limit of 50 km/h before a node and 90 km/h after it: one
+   contracted edge could not hold the two limits. This rule compares the values in each
+   direction (`flag_nodes_where_values_change`).
 4. `build_chain_shapes` gives each contracted edge the shape points of its members,
    with the removed nodes between them.
 5. `assemble_network` numbers the nodes by node mode, then along a Hilbert curve. A
@@ -80,6 +85,13 @@ the primary road are parallel edges. The primary road is split at its middle, wh
 new node -1 is. The graph has the nodes -1, 10 and 20. It has two motorway edges of 3 km
 between 10 and 20. It has four primary edges of 2 km: from 10 to -1, from -1 to 20, and
 their reverses. Without the split, the graph would lose the primary road.
+
+Example of the speed limits in stage 1: two primary roads join the junctions 10 and 20.
+One is 2 km long and has a limit of 30 km/h: a car at the limit takes 2 / 30 hours, which
+is 4 minutes. The other is 3 km long and has a limit of 90 km/h: 3 / 90 hours, which is
+2 minutes. The longer road is the faster one. The two limits differ, so the two roads are
+of two kinds, and both stay. With a limit of 30 km/h on both roads, they would be of one
+kind, and only the road of 2 km would stay.
 
 Example of stage 3: the road 0-4-3-2-1-5 has edges of 1 km, both ways, and
 `max_km_between_nodes` is 2. The walk starts at node 0 and cuts at node 3, then at
@@ -130,8 +142,9 @@ THE C++ VERSION
 `build_csr_from_edges`, `find_strongly_connected_components`, `keep_junctions_whole`,
 `flag_nodes_where_values_change` and `contract_chains` have a C++ version
 (`cpp/src/network_assembly.hpp`), which a network of the planet needs.
-`flag_edges_between_flagged_nodes` has one in `cpp/src/edge_selection.hpp`. This module uses
-them when the extension is built, and they take `array` or `memoryview` buffers. The
+`flag_edges_between_flagged_nodes`, which finds the edges inside a set of nodes, has one in
+`cpp/src/edge_selection.hpp`. This module uses these C++ versions when the extension is
+built, and they take `array` or `memoryview` buffers. The
 pure-Python versions give the same results. The namespace `python` of this module gives
 them, for example `assembly.python.contract_chains`. The C++ version returns
 memoryviews, and the Python version returns `array`s.
@@ -184,10 +197,14 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# The translation of a flag: 0 stays 0, and 1 becomes a byte with its eight bits at 1
-_ALL_BITS_OF_FLAG = bytes([0, 255]) + bytes(254)
-# The ids of the border nodes of a region (`scgraph.sources.osm.region_cut`) start here,
-# above every node id of OpenStreetMap (about 2**34)
+# A table for `bytes.translate`. It changes the flag of an edge into a mask for the access of
+# this edge: the flag 1 becomes 255, which keeps the eight bits in an `&`, and the flag 0
+# stays 0, which removes them
+_BIT_MASK_OF_FLAG = bytes([0, 255]) + bytes(254)
+# A large network can be built region by region. A "border node" is a node that the build adds
+# where a road crosses the border of a region (`scgraph.sources.osm.region_cut`). Its id must not
+# be the id of a node of OpenStreetMap. Those ids are below 2**34 today, so the ids of
+# the border nodes start far above them. An id of this value or more is always a border node
 FIRST_BORDER_NODE_ID = 2**50
 
 
@@ -210,7 +227,8 @@ def build_csr_from_edges_python(
         edge_travel_profile_access: The travel profile access of each edge (uint8),
             or None for edges without access.
         edge_speed_limits_in_hundredths_of_kmh: The speed limit of each edge
-            (uint16), or None for edges without speed limits.
+            (uint16), 0 for an edge with no known speed limit. None when the source was
+            read without the speed limits.
 
     Returns:
         `(external_node_ids, node_first_edge_ids, edge_destination_node_ids, weights, kept, parallel_edges)`.
@@ -224,18 +242,18 @@ def build_csr_from_edges_python(
         and the first of the input when two are as short. `parallel_edges` (int32)
         lists the input indices of the parallel edges, in rising order. A parallel edge
         is the shortest edge of its kind between its two nodes, by the same rule, and it
-        is not the kept edge. The kind is the class, the access and the speed limit. A
-        missing array counts as one value for every edge. Without these three arrays,
-        `parallel_edges` is empty.
+        is not the kept edge. Two edges are of one kind when they have the same class,
+        the same access and the same speed limit. When one of the three arrays is None,
+        the other two make the kind. When the three are None, `parallel_edges` is empty.
     """
-    columns_of_kind = (
+    arrays_that_make_the_kind = (
         edge_class_ids,
         edge_travel_profile_access,
         edge_speed_limits_in_hundredths_of_kmh,
     )
     if not len(origins) == len(destinations) == len(weights) or any(
         values is not None and len(values) != len(origins)
-        for values in columns_of_kind
+        for values in arrays_that_make_the_kind
     ):
         raise ValueError(
             "expected one destination, one weight, one class, one access and one "
@@ -251,23 +269,28 @@ def build_csr_from_edges_python(
         ):
             best[edge] = i
     # (origin, destination, kind) -> input index of the shortest edge so far
-    best_of_kind = {}
-    kinds = ()
-    if any(values is not None for values in columns_of_kind):
-        kinds = zip(
+    shortest_edge_of_each_kind = {}
+    # The kind of an edge is the tuple (class id, access, speed limit). Without any of the
+    # three arrays, the list is empty: the loop below reads no edge, and no edge is parallel
+    kind_of_each_edge = ()
+    if any(values is not None for values in arrays_that_make_the_kind):
+        kind_of_each_edge = zip(
             *(
                 repeat(0) if values is None else values
-                for values in columns_of_kind
+                for values in arrays_that_make_the_kind
             )
         )
-    for i, edge in enumerate(zip(origins, destinations, kinds)):
+    for i, edge in enumerate(zip(origins, destinations, kind_of_each_edge)):
         if (
             edge[0] != edge[1]
-            and weights[i] < weights[best_of_kind.setdefault(edge, i)]
+            and weights[i]
+            < weights[shortest_edge_of_each_kind.setdefault(edge, i)]
         ):
-            best_of_kind[edge] = i
+            shortest_edge_of_each_kind[edge] = i
     parallel_edges = sorted(
-        i for edge, i in best_of_kind.items() if best[edge[:2]] != i
+        i
+        for edge, i in shortest_edge_of_each_kind.items()
+        if best[edge[:2]] != i
     )
     external_node_ids = array("q", sorted({id for edge in best for id in edge}))
     position = {id: u for u, id in enumerate(external_node_ids)}
@@ -346,10 +369,8 @@ def contract_chains_python(
             can be longer than this value, by less than the length of one input edge.
         edge_class_ids: The class of each edge (uint8), or None.
         kept_node_flags: One byte for each node, or None. A node with a byte other
-            than 0 is never removed. `contract_chains_of_graph` gives 1 to each node of a
-            junction with several nodes (`scgraph.network_model.turn_restrictions`),
-            to each node where an array of the edges changes, and to each node of a
-            node mode to keep (`_flag_nodes_to_keep`).
+            than 0 is never removed. `contract_chains_of_graph` computes these bytes
+            with `_flag_nodes_to_keep`, which lists the nodes that must stay.
 
     Returns:
         A `ContractedGraph`.
@@ -558,8 +579,8 @@ def _list_edges(pieces, skipped=frozenset()):
         Eight arrays, with one value for each edge: the index of its piece, 1 if it
         goes against its piece and 0 otherwise, the id of its origin, the id of its
         destination, its length in km, the id of its class, its travel profile access,
-        and its speed limit. Each of the last three is None when the pieces do not have
-        it.
+        and its speed limit in its own direction. Each of the last three arrays is None
+        when the pieces do not hold this value.
     """
     piece, back = array("i"), array("b")
     for i, direction in enumerate(pieces.directions):
@@ -689,9 +710,10 @@ def build_graph_from_pieces(
     """Build a graph from the pieces of ways.
 
     A two-way piece gives two edges, and a one-way piece gives one edge in its
-    direction. Of several edges between the same two nodes, the shortest is kept. The
-    piece of the shortest edge of each other kind (class, access, speed limit) is split
-    in two halves, with a new node between them. The module docstring gives the rule
+    direction. Of several edges between the same two nodes, the shortest is kept. A
+    longer edge stays too when it is the shortest one with its class, its access and its
+    speed limit, because it can be the fastest one. Its piece is split in two halves,
+    with a new node between them. The module docstring gives the rule with an example
     (*How a run goes*, stage 1, and *How a piece is split*).
 
     Args:
@@ -741,8 +763,10 @@ def build_graph_from_pieces(
     first_edge_of_halves = len(piece)
     if split_pieces:
         # The edges are stored again, with the halves in place of the split pieces.
-        # This run gets no kinds, so it splits nothing more. With them, the second
-        # shortest edge of the kind of a split piece would be parallel.
+        # The split pieces are gone from this second run. So the next shortest edge of
+        # each kind would now count as a parallel edge, although the halves already
+        # give a shorter road of this kind. Without the arrays that make the kind, the
+        # run finds no parallel edge.
         piece = back = columns = None  # freed before the edges are listed again
         piece, back, *columns = _list_edges(pieces, set(split_pieces))
         first_edge_of_halves = len(piece)
@@ -866,15 +890,28 @@ def contract_chains_of_graph(
     max_km_between_nodes: float,
     node_mode_ids_to_keep: Collection[int] = (),
 ) -> dict[str, array | memoryview]:
-    """Contract the chains of a graph, and give each contracted edge its values
-    (stages 3 and 4 of the module docstring). The function logs its counts at DEBUG.
+    """Remove the nodes where a route has no choice, such as a node in the middle of a
+    road. One contracted edge replaces the edges on both sides of these nodes.
+
+    `contract_chains` finds the nodes to remove and sums the lengths. This function calls
+    it, then gives each contracted edge its other values: the shape, the class, the
+    elevations, and the weight in each other metric. These are the stages 3 and 4 of the
+    module docstring, with examples. A build calls the function
+    (`assemble_network`). `derive_network_file` calls it too, for the junctions that
+    lost their streets. The function logs its counts at DEBUG.
+
+    Example: the road A-B-C has the edges A-B, of 1 km and 0.25 h, and B-C, of 2 km and
+    0.5 h. The function removes B. The contracted edge A-C has 3 km and 0.75 h, and its
+    shape passes through the point of B.
 
     Args:
         graph: The graph, with `node_mode_ids` if it has several node modes. The
             edges of each node are sorted by destination id, and no edge has a
             reversed shape. The function empties this dict, to free it.
         max_km_between_nodes: The length in km at which `contract_chains` cuts a chain.
-        node_mode_ids_to_keep: The node modes whose nodes all stay, such as the hubs.
+        node_mode_ids_to_keep: The ids of the node modes whose nodes all stay, such as
+            the node mode of the airports. An airport with two flights has two neighbors,
+            but it is not a point in the middle of one long flight.
 
     Returns:
         The graph of the kept nodes, in the same order.
@@ -911,30 +948,35 @@ def contract_chains_of_graph(
                 graph, arrays_equal_along_chain, node_mode_ids_to_keep
             ),
         )
-        given, graph = graph, {
+        uncontracted_graph, graph = graph, {
             "node_first_edge_ids": node_first_edge_ids,
             "edge_destination_node_ids": edge_destination_node_ids,
             "metric_length": weights,
             **_select_nodes(graph, kept),
         }
-        if "shape_points" in given:
+        if "shape_points" in uncontracted_graph:
             graph["shape_points"], graph["edge_first_shape_point_ids"] = (
-                build_chain_shapes(given, member_offsets, members)
+                build_chain_shapes(uncontracted_graph, member_offsets, members)
             )
-        # The weight of a contracted edge in another metric is the sum of the
-        # weights of its members, as its length
-        for name in given:
+        # The members of a contracted edge are the edges that it replaces. A route through
+        # the contracted edge takes them all, so its hours are the sum of their hours. The
+        # same holds for each metric. `contract_chains` already summed the lengths
+        for name in uncontracted_graph:
             if name.startswith("metric_") and name != "metric_length":
                 graph[name] = array(
                     "d",
                     (
-                        math.fsum(given[name][m] for m in members[first:last])
+                        math.fsum(
+                            uncontracted_graph[name][m]
+                            for m in members[first:last]
+                        )
                         for first, last in zip(
                             member_offsets, member_offsets[1:]
                         )
                     ),
                 )
-        given.clear()  # freed now, not when the caller lets it go
+        # The caller still holds this dict. Empty it here, to free its arrays now
+        uncontracted_graph.clear()
         # The members of a contracted edge have one value in each of these
         # arrays, so the first member gives it
         for name, values in arrays_equal_along_chain.items():
@@ -1041,12 +1083,18 @@ def forbid_turns(
 
 
 def _flag_nodes_to_keep(graph, arrays_equal_along_chain, node_mode_ids_to_keep):
-    """Return one byte for each node of `graph`, or None when every byte is 0.
-    The byte is 1 for a node of a junction with several nodes
-    (`scgraph.network_model.turn_restrictions`). It is also 1 for a node where a
-    route can change its value in one of `arrays_equal_along_chain`, other than
-    the classes (`flag_nodes_where_values_change`), and for a node of a node mode of
-    `node_mode_ids_to_keep`.
+    """Find the nodes that must stay, even when they have two neighbors only. Return one
+    byte for each node of `graph`, 1 for such a node, or None when every byte is 0.
+
+    The byte is 1 for:
+
+    - a node of a junction with several nodes, which a turn restriction needs
+      (`scgraph.network_model.turn_restrictions`);
+    - a node where a route can change its value in one of `arrays_equal_along_chain`
+      (`flag_nodes_where_values_change`). Example: a road is open to trucks up to this
+      node, and closed to them after it. One edge could not say both. The classes are not
+      in this test, because `contract_chains` compares them;
+    - a node of a node mode of `node_mode_ids_to_keep`, such as an airport.
     """
     flags = bytearray(len(graph["external_node_ids"]))
     if node_mode_ids_to_keep:
@@ -1061,8 +1109,17 @@ def _flag_nodes_to_keep(graph, arrays_equal_along_chain, node_mode_ids_to_keep):
     for name, values in arrays_equal_along_chain.items():
         if name == "edge_class_ids":
             continue  # `contract_chains` compares the classes itself
-        # The kernel compares values of one byte. Two speed limits of two bytes
-        # differ when their first bytes or their second bytes differ.
+        # `flag_nodes_where_values_change` compares values of one byte, and a speed
+        # limit has two bytes. Two limits differ when at least one of their two bytes
+        # differs. So this loop calls the function once for each byte, and keeps a
+        # node that one of the calls flags. Example, for the limits of two edges that
+        # meet at a node, in hundredths of km/h:
+        #
+        # | Limits      | High bytes   | Low bytes    | The node         |
+        # |-------------|--------------|--------------|------------------|
+        # | 5000, 5000  | 0x13, 0x13   | 0x88, 0x88   | can be removed   |
+        # | 5000, 5256  | 0x13, 0x14   | 0x88, 0x88   | is kept          |
+        # | 5256, 5257  | 0x14, 0x14   | 0x88, 0x89   | is kept          |
         for byte_index in range(values.itemsize):
             bytes_of_values = values.cast("B")[byte_index :: values.itemsize]
             flags = bytearray(
@@ -1254,10 +1311,13 @@ def keep_components_of_each_travel_profile(
         with the access of each edge (uint8), and one byte for each node and for
         each edge, 1 for a kept one. A dropped edge has the access 0.
     """
-    # With the C++ extension, each step below is a pass in C, without a loop over the
-    # nodes or the edges in Python.
+    # A network of the planet has millions of edges, and a Python loop over them is slow. So
+    # the code below reads a whole array of bytes as one large integer. One `|` or one `&`
+    # between two of these integers then does the work for every byte. Example with two
+    # nodes: the flags [1, 0] and [1, 1] are the integers 0x0100 and 0x0101. Their `|` is
+    # 0x0101, which is the flags [1, 1].
     access = bytes(edge_travel_profile_access)
-    # As one large integer, an array of bytes takes one `|` or one `&`
+    # The flags of the nodes, as such an integer: no node is in a kept component yet
     is_node_in_kept_component = 0
     access_of_every_row = (1 << travel_profile_count) - 1
     for travel_profile_id in range(travel_profile_count):
@@ -1289,14 +1349,17 @@ def keep_components_of_each_travel_profile(
                 for value in range(256)
             )
         )
-        # `access_without_bit` holds the bits of the other travel profiles. An edge
-        # that keeps the bit gets its whole access back. With the bit 1, the access 3
-        # becomes 2 | (3 & 255) = 3 when the edge keeps the bit, else
-        # 2 | (3 & 0) = 2. An edge that the profile may not take has no bit to lose.
+        # `access_without_bit` holds the access of each edge without the bit of this
+        # travel profile. An edge that keeps the bit must get its whole access back.
+        # Example: car has the bit 1 and foot has the bit 2. An edge with the access 3 is
+        # open to both, and its access without the bit of car is 2.
+        # - The edge keeps the bit, so its mask is 255: 2 | (3 & 255) = 3.
+        # - The edge loses the bit, so its mask is 0: 2 | (3 & 0) = 2, foot only.
+        # An edge that is not open to car has no such bit, so nothing changes for it.
         access = (
             int.from_bytes(access_without_bit)
             | int.from_bytes(access)
-            & int.from_bytes(bytes(keeps_bit).translate(_ALL_BITS_OF_FLAG))
+            & int.from_bytes(bytes(keeps_bit).translate(_BIT_MASK_OF_FLAG))
         ).to_bytes(len(access))
     # An edge of the access 0 is open to no travel profile
     is_edge_open = access.translate(bytes([0]) + bytes([1]) * 255)

@@ -90,7 +90,7 @@ An **option** is a choice of the caller that changes the network. The command ta
 | `eurostat_sea_lanes` | None | None |
 | `osm_extract_ways` | None | `url` (required), `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `load_shapes`, `load_speed_limits`, `add_elevations` |
 | `osm_region_multimodal` | One or more | `travel_profiles`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `load_speed_limits`, `add_elevations` |
-| `osm_world_multimodal` | None | The options of `osm_region_multimodal`, except `load_speed_limits` and `add_elevations`: this pipeline always reads the speed limits and adds the elevations |
+| `osm_world_multimodal` | None | The options of `osm_region_multimodal`, except `load_speed_limits` and `add_elevations`: this pipeline always reads the speed limits, and always adds the elevations |
 
 A **travel profile** is the rules of one kind of traffic on the roads. `osm_extract_ways` reads
 the ways of `car` by default. The two multimodal pipelines read the main and secondary roads for `car`, `truck`
@@ -193,8 +193,9 @@ The sea lanes are 72,444 lines. The pipeline makes a graph from them. These are
 the sea lanes of the whole world, not only those around Denmark: a route by sea may leave the
 region and come back.
 
-Some segments of the lanes cross an island or a peninsula. The pipeline leads each of them
-around the land, with the points of the table `steps/sea_lane_corrections.csv`.
+In the data of Eurostat, some lanes go straight across an island or a peninsula. A sea
+distance would then be too short. The pipeline leads each of these lanes around the land. The
+table `steps/sea_lane_corrections.csv` gives the points to add to the lane.
 
 Where to read more: the docstring at the top of `steps/step2_sea_lane_corrections.py`.
 
@@ -317,22 +318,26 @@ Then the runner moves the file into the cache. A network that fails a case does 
 cache.
 
 A case checks one **travel profile**, the rules of one kind of traffic such as `car` or `truck`.
-The cases of Denmark check `car`. The cases of `world_multimodal` also check `truck` and `bike`:
+A road can be open to cars and closed to trucks. So a network whose cases pass for a car can
+still have no route for a truck. The cases of Denmark check `car`. The cases of
+`world_multimodal` also check `truck` and `bike`:
 
 | What the cases check | Travel profiles |
 |---|---|
 | The large cities of a landmass are joined by road | `car`, `truck` |
-| Each port, airport and rail terminal with a road connector has a round trip by road to the largest component of roads that roads join to it | `car`, `truck` |
+| A trip by road can leave each port, airport and rail terminal, reach the main roads around it, and come back. A place that no edge joins to a road is not checked | `car`, `truck` |
 | Some known routes have the length that a published source or another routing engine gives | `car`, `truck`, `bike` |
 
-The validation accepts some hubs with a known fault, so that a network release can go on. The guide
+On the way to a few hubs, a short piece of road is missing in the network, and the cause is known.
+One such hub would stop each network release. So the validation accepts the hubs of the table
+`scgraph/pipelines/steps/accepted_exceptions.csv`, which gives the cause of each fault. The guide
 [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#the-travel-profiles)
-names them (*Known faults*). The table `scgraph/pipelines/steps/accepted_exceptions.csv` gives the
-cause of each fault.
+names these hubs to the users (*Known faults*).
 
 The case `every_sea_lane` of `eurostat_sea_lanes` and of `world_multimodal` checks that no sea
-lane crosses land. It downloads three maps of Natural Earth (7.5 MB).
-`validate_network` leaves this case out, with a warning, offline and for a network without shapes.
+lane crosses land. It downloads three maps of Natural Earth (7.5 MB). It also needs the shapes of
+the lanes, which are their points between two nodes. So `validate_network` leaves this case out,
+with a warning, when it is offline or when the network has no shapes.
 
 Where to read more: the docstring of `validate_network` in `scgraph.pipelines`.
 
@@ -383,10 +388,10 @@ network `world_multimodal`. The pipeline differs from `osm_region_multimodal` in
   at a time.
 
 The pipeline `osm_world_streets` builds `world_streets`: the same network with every street
-that a car, a truck or a bike may take. This network does not fit in the memory of one machine
-of GitHub, so each step of its build is one job. The docstring of
-`scgraph/pipelines/osm_world_streets.py` gives the commands, and says what the network leaves
-out.
+that a car, a truck or a bike may take. This network does not fit in the memory of one computer
+that GitHub lends for a workflow. So the pipeline cuts the world into regions, builds one region
+at a time, and merges them. The docstring of `scgraph/pipelines/osm_world_streets.py` gives the
+commands, and says what the network leaves out.
 
 A shortest route counts km only, on every network. A long route therefore often takes a
 flight. The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md)
@@ -432,10 +437,10 @@ extension. The parent file is the `world_multimodal` of the network release
   lanes, the ports and the airports of the world all stay, so a route may leave the bbox by sea
   or by air.
 - **Keep the components.** In the same step, the selection finds 44 nodes apart from the
-  rest, in strongly connected components of fewer than 10 nodes, and removes them. It does not
-  contract the chains again: a junction that lost a road stays as a node. A derivation with
-  `classes` or `travel_profiles` contracts them, because it can drop the streets that cross a
-  kept road.
+  rest, in strongly connected components of fewer than 10 nodes, and removes them. A
+  junction that lost a road at the border of the bbox stays as a node. A derivation with
+  `classes` or `travel_profiles` has one more step. It can remove the streets that cross a kept
+  road, so it also removes the junctions where a route can only go straight on.
 
 The derivation of the two files took 9 s, without the validation. The derived file is 27.3 MB,
 and 16.6 MB without the shapes. Each file has the `content_sha256` of the same file in the
@@ -564,10 +569,12 @@ The network release `networks-2026.12.22` holds 23 files.
   a result.
 
 A network release after `networks-2026.12.22` also holds one **zones file** for each network,
-such as `oceania.zones`. `load_geograph("oceania", bbox=...)` downloads one area from it, and
-`load_geograph("oceania", load_zones_when_needed=True)` the zones of each route. A
-zones file serves the loads with and without the shapes. Of `world_streets`, the network release
-holds the zones file only.
+such as `oceania.zones`. It holds the network cut into small pieces, the zones. A user who calls
+`load_geograph("oceania", bbox=...)` downloads only the zones of this area. With
+`load_geograph("oceania", load_zones_when_needed=True)`, each route downloads only the zones
+that it needs. One zones file serves the loads with the shapes and the loads without them.
+The network `world_streets` is too large to load whole, so a network release holds its zones file
+only.
 
 `utils/draft_network_release.py` compresses the files, and writes the zones files, the index and
 the notes of the network release. The notes give the classes of roads and railways that the networks hold, with
@@ -595,8 +602,9 @@ maintainers see.
 3. **Pin the network release.** Each version of scgraph **pins** one network release: it
    records the tag of this network release, and loads its networks. The maintainer runs
    `python utils/pin_network_release.py TAG`, and a PR adds the new module to `dev`.
-   - The script writes the tag, the `content_sha256` of each file, the digest of each zones
-     file and the counts of each network into `scgraph/network_distribution/network_release.py`.
+   - The script writes the tag, the `content_sha256` of each file, the digest of the index of
+     each zones file and the counts of each network into
+     `scgraph/network_distribution/network_release.py`.
    - The script formats the module as `utils/prettify.py` does, so this formatter changes no
      line.
 4. **Update the documents.** The README and the guides of `guides/` hold no number of a
@@ -679,7 +687,8 @@ Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_
 
 - **A part of a released network.** `GeoGraph.select` takes any node modes, classes and bbox,
   and `derive_network_file` writes this part as a network file. With `classes` or
-  `travel_profiles`, the file does not hold most crossings that lost their streets. The guide
+  `travel_profiles`, a kept road can lose the streets that cross it. The file does not hold most
+  of these junctions, so it is smaller. The guide
   [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#selecting-a-part-of-a-network) gives the call.
 - **Another pipeline.** Copy the pipeline that is closest to your need, and change its sources,
   its select functions or its constants. The docstring of `scgraph.pipelines` gives a short

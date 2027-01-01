@@ -3,16 +3,22 @@
 
 Usage: python utils/check_world_streets.py RELEASE [SOUTH WEST NORTH EAST]
 
-`validate_network` needs the whole network in memory, and this network is too large. So this
-script loads the zones that each route needs, as `load_zones_when_needed` does. It reads the
-zones file in the folder RELEASE of `draft_network_release.py`.
+A build of any other network ends with `validate_network`, which compares known routes with
+published lengths. This function needs the whole network in memory, and `world_streets` is too
+large. So this script checks the same kind of routes with `load_zones_when_needed`, which loads
+only the zones of each route. It reads the zones file from the folder RELEASE, which
+`draft_network_release.py` wrote.
 
-The cases are four kinds of `scgraph.pipelines.steps.step4_validation_cases`. `road_distances`,
-`rail_corridors` and `sea_distances` have a published length. `crossings` has bridges, ferries
-and islands. The route of a case takes one edge mode: the road, the rail or the sea. With a
-bbox, the script checks the cases with both ends inside it. It prints one row of a table for
-each case. It fails when a case has no route, when an end is too far from the network, or when a
-length is too far from its reference.
+A case gives the two ends of a known route (`scgraph.pipelines.steps.step4_validation_cases`).
+The route takes one edge mode: the road, the rail or the sea. The script checks four kinds of
+cases:
+
+- `road_distances`, `rail_corridors` and `sea_distances` also give a published length;
+- `crossings` gives the two ends of a bridge, a ferry or a tunnel. Only the route counts.
+
+The script prints a table with one row for each case. It fails in three cases: no route exists,
+an end is too far from the network, or a length is too far from the published one. With SOUTH
+WEST NORTH EAST, it checks only the cases with both ends inside this box.
 """
 
 import sys
@@ -25,8 +31,9 @@ from scgraph.geographs.geograph_by_zones import GeoGraphByZones
 from scgraph.network_distribution import released_zones
 from scgraph.pipelines.steps.step4_validation_cases import load_validation_cases
 
-# For each kind of case: the edge mode of its routes, the node modes of its ends, the highest km
-# from an end to the network, and the lowest and the highest error of a length
+# For each kind of case: the edge mode of its routes, the node modes of its ends, the largest
+# distance in km from an end to the network, and the lowest and the highest relative error of a
+# length. Example: with -0.1 and 0.1, a route for a published length of 200 km has 180 to 220 km
 RULES = {
     "road_distances": ("road", ["road"], 5, -0.1, 0.1),
     "crossings": ("road", ["road"], 5, None, None),
@@ -37,7 +44,9 @@ RULES = {
 
 
 def read_pieces(url, start, sizes):
-    """Yield consecutive pieces of a file of RELEASE, in place of a download."""
+    """Read consecutive pieces of a file of RELEASE. This function takes the place of
+    `released_zones._download_pieces`, because the release is not published yet: no server has
+    its files."""
     with open(Path(sys.argv[1], url.rsplit("/", 1)[1]), "rb") as file:
         file.seek(start)
         yield from map(file.read, sizes)
@@ -52,7 +61,11 @@ def check_case(case, cache_path):
         "world_streets", "networks-2000.01.01", True, cache_path, False
     )
     network = GeoGraphByZones("world_streets", zones)
-    edge_modes = {row["edge_mode"] for row in network.metadata["classes"]}
+    edge_modes = {
+        row["edge_mode"] for row in zones.index["metadata"]["classes"]
+    }
+    # The weight None closes an edge mode or a class. Only the edges of `edge_mode` stay open.
+    # The connectors of the hubs are roads and railways too, and the route may not use them
     network.create_metric(
         "km_in_one_mode",
         weight_per_km=dict.fromkeys(edge_modes) | {edge_mode: 1},

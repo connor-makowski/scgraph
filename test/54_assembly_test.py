@@ -244,12 +244,14 @@ def test_strongly_connected_components_groups_nodes_that_reach_each_other(
     assert sizes == [labels.count(label) for label in range(len(sizes))]
 
 
-# The nodes 0, 1 and 2 of a street, and its edges 0 -> 1, 1 -> 0, 1 -> 2 and 2 -> 1
+# A street of three nodes: 0 - 1 - 2. Its four edges, by origin, are 0 -> 1, 1 -> 0, 1 -> 2
+# and 2 -> 1. The first array gives the id of the first edge of each node, then the count of
+# the edges. The second array gives the destination of each edge.
 STREET = array("i", [0, 1, 3, 4]), array("i", [1, 0, 2, 1])
 
 
 @both_backends
-def test_the_components_of_flagged_edges_do_not_follow_the_other_edges(backend):
+def test_the_search_of_components_follows_the_flagged_edges_only(backend):
     without_the_edge_2_to_1 = bytes([1, 1, 1, 0])
 
     labels, sizes = backend.find_strongly_connected_components(
@@ -560,9 +562,13 @@ def test_a_chain_is_not_contracted_where_its_travel_profiles_change_in_one_direc
 
 
 def test_a_chain_is_not_contracted_where_its_speed_limit_changes():
-    # The road 1-2-3-4-5 has pieces of 1 km, both ways. In hundredths of km/h, the
-    # limits at place 3 differ in their high byte only, and at place 4 in their low
-    # byte only.
+    # The road 1-2-3-4-5 has four pieces of 1 km, both ways. Its limits are in hundredths
+    # of km/h, in two bytes, and the assembly compares one byte at a time. So the limits
+    # change in one byte only at each place:
+    #
+    #     1 ----- 2 ----- 3 ----- 4 ----- 5
+    #       5000    5000    5256    5257
+    #      0x1388  0x1388  0x1488  0x1489
     pieces = PieceArrays()
     for origin, limit in ((1, 5000), (2, 5000), (3, 5256), (4, 5257)):
         ends = [[0, 0.01 * origin], [0, 0.01 * (origin + 1)]]
@@ -576,11 +582,15 @@ def test_a_chain_is_not_contracted_where_its_speed_limit_changes():
         min_node_count_of_component=1,
     )
 
-    # Place 2 is contracted. Each edge has the limit of its pieces.
+    # The limit does not change at place 2, so the edge 1-3 has no node there. The limit
+    # changes at places 3 and 4, which stay.
     limits = arrays["edge_speed_limits_in_hundredths_of_kmh"]
-    there = {(1, 3): 5000, (3, 4): 5256, (4, 5): 5257}
-    back = {(3, 1): 5000, (4, 3): 5256, (5, 4): 5257}
-    assert _by_external_node_ids(arrays, limits.__getitem__) == there | back
+    limits_from_1_to_5 = {(1, 3): 5000, (3, 4): 5256, (4, 5): 5257}
+    limits_from_5_to_1 = {(3, 1): 5000, (4, 3): 5256, (5, 4): 5257}
+    assert (
+        _by_external_node_ids(arrays, limits.__getitem__)
+        == limits_from_1_to_5 | limits_from_5_to_1
+    )
 
 
 def test_pieces_with_and_without_a_class_are_refused():

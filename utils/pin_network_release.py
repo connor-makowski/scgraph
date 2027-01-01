@@ -14,7 +14,8 @@ The maintainer then runs this script with the tag of that release, for example
 merged, scgraph loads the release that was pinned before.
 
 The script downloads `networks.json`, the index of the release, and writes the module
-again: the tag, the digest of each file and of each zones file, and what `list_geographs` says of each network.
+again: the tag, the digest of each file and of the index of each zones file, and what
+`list_geographs` says of each network.
 """
 
 import json
@@ -50,14 +51,17 @@ TAG = "{tag}"
 CONTENT_SHA256 = {{
 {rows}
 }}
-# The digest of the index of the zones file of each network of this release. A load of
-# one area downloads the zones of this area (`scgraph.network_model.network_zones`). A
-# network without a zones file is not listed.
+# A zones file holds a network cut into small pieces, the "zones", so that a user downloads
+# only the area that a program needs (`scgraph.network_model.network_zones`). It starts with an
+# index. This table gives the digest of the index for each network of this release:
+# `load_geograph` checks the index that it downloads against this value. A network without a
+# zones file is not listed.
 ZONES_INDEX_SHA256 = {{{zones}}}
 # What `GeoGraph.list_geographs` says of each network of this release: its numbers of
 # nodes and of edges, the size in MB of its download with and without the shapes of the
-# edges (None for a network with zones only), the time of its newest source data (None when
-# no source gives a time), and its description.
+# edges, the time of its newest source data (None when no source gives a time), and its
+# description. A network with a zones file only has no download of the whole network: both
+# sizes are the size of all its zones.
 NETWORKS = {{
 {networks}
 }}
@@ -76,15 +80,18 @@ def format_module(tag: str, networks: list[dict]) -> str:
     Returns:
         The module as `black` formats it: `utils/prettify.py` then changes no line.
     """
-    # A network with zones only has no network file to load, so no digest of one
+    # A network that the release publishes as zones only has no network file, so it has no row in
+    # this table
     rows = "\n".join(
         f'    "{network["file"].removesuffix(".scgraph.gz")}": '
         f'"{network["content_sha256"]}",'
         for network in sorted(networks, key=lambda network: network["file"])
         if network["file"].endswith(".scgraph.gz")
     )
-    # A network release from before the zones files has no such key
-    zones = "".join(
+    # The index of an older network release has no key `zones_index_sha256`, because its networks
+    # have no zones file. `europe.scgraph.gz` and `world_streets.zones` both give the name before
+    # their first point
+    rows_of_zones_files = "".join(
         f'\n    "{network["file"].split(".")[0]}": "{sha256}",'
         for network in sorted(networks, key=lambda network: network["file"])
         if (sha256 := network.get("zones_index_sha256"))
@@ -119,7 +126,10 @@ def format_module(tag: str, networks: list[dict]) -> str:
         if not name.endswith(".no_shapes")
     )
     return MODULE.format(
-        tag=tag, rows=rows, zones=zones and zones + "\n", networks=described
+        tag=tag,
+        rows=rows,
+        zones=rows_of_zones_files and rows_of_zones_files + "\n",
+        networks=described,
     )
 
 
