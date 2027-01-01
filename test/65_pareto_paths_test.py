@@ -132,17 +132,25 @@ def _grid_geograph():
 
 
 def _stages_geograph(stages):
-    """Stages in a row, and the points of the first and the last node. A stage
-    is a list of branches from one node to another. Each branch has its (hours,
-    euros), and passes a node of its own."""
+    """Return a geograph that is a line of places, and the points of its first and
+    of its last place. A "stage" joins a place to the next one. It is a list of
+    branches, and each branch has its (hours, euros). A route takes one branch of
+    each stage, and adds their weights.
+
+    Example: `[[(1, 5), (2, 3)], [(4, 1)]]` has three places, and two routes, of
+    (5, 6) and (6, 4).
+
+    Two edges of a graph cannot join the same two nodes, so each branch passes a
+    node of its own. Its first edge has its weights, and its second edge has 0.
+    """
     hours, euros, next_node_id = {}, {}, 0
     for branches in stages:
-        first_id, last_id = next_node_id, next_node_id + len(branches) + 1
-        for branch_id, weights in enumerate(branches):
-            edge = (first_id, first_id + 1 + branch_id)
-            hours[edge], euros[edge] = weights
-            hours[(edge[1], last_id)] = euros[(edge[1], last_id)] = 0
-        next_node_id = last_id
+        start_id, end_id = next_node_id, next_node_id + len(branches) + 1
+        for branch_id, hours_and_euros in enumerate(branches):
+            edge = (start_id, start_id + 1 + branch_id)
+            hours[edge], euros[edge] = hours_and_euros
+            hours[(edge[1], end_id)] = euros[(edge[1], end_id)] = 0
+        next_node_id = end_id
     graph = [{} for _ in range(next_node_id + 1)]
     for origin_id, destination_id in hours:
         graph[origin_id][destination_id] = 1.0
@@ -185,9 +193,11 @@ def test_pareto_routes_include_the_route_that_no_weighted_sum_finds(
 
 
 def test_a_result_of_more_than_1000_routes_warns_and_names_max_routes():
-    # The stage k has a branch of (1 + 2**k) hours and 1 euro, and a branch of
-    # 1 hour and (1 + 2**k) euros. Each choice of ten branches has other hours,
-    # and its euros are 1043 minus its hours: the front has 2**10 routes.
+    # Ten stages of two branches give 2**10 = 1024 routes. In the stage k, one
+    # branch has 1 + 2**k hours and 1 euro, and the other one has 1 hour and
+    # 1 + 2**k euros. So no two routes have the same hours, and the hours and the
+    # euros of each route add up to 1043. A faster route always costs more, so
+    # each route is a Pareto route.
     geograph, origin, destination = _stages_geograph(
         [[(1 + 2**k, 1), (1, 1 + 2**k)] for k in range(10)]
     )
@@ -212,7 +222,9 @@ def test_max_routes_keeps_the_routes_with_the_smallest_first_weight():
 
 
 def test_dominance_tolerance_drops_a_route_close_to_a_returned_route():
-    # A (1, 10) is at most twice B (6, 6) in hours and in euros
+    # With a tolerance of 1, a route may have twice the weights of another one.
+    # A has 1 hour and 10 euros, B has 6 hours and 6 euros. A is below 12 hours
+    # and 12 euros, so the result holds A and leaves out B
     results = _example_geograph().get_pareto_routes(
         ORIGIN,
         DESTINATION,
@@ -225,10 +237,13 @@ def test_dominance_tolerance_drops_a_route_close_to_a_returned_route():
 
 
 def test_each_pareto_route_has_a_returned_route_within_dominance_tolerance():
-    # Each route has 0.9 % more hours and 0.9 % fewer euros than the route before
-    # it. The pass through makes each route one edge, so the labels of the ten
-    # routes wait together at the destination. A merge that compares each route
-    # with the next one alone would return the last route, 8 % over the first.
+    # Ten routes join two places. Each one has 0.9 % more hours and 0.9 % fewer
+    # euros than the one before, so each one is within 1 % of the next one. If the
+    # search replaced the first route by the second one, then the second one by
+    # the third one, and so on, only the last route would be left. It has 8 % more
+    # hours than the first one, and this is not within 1 %.
+    # The reduction makes one edge of each route. So the ten labels wait together
+    # at the destination, where the search can merge them.
     pareto_weights = [(100 * 1.009**k, 100 / 1.009**k) for k in range(10)]
     geograph, origin, destination = _stages_geograph([pareto_weights])
     geograph.create_reduction(reduction_rule="pass_through")
@@ -237,18 +252,20 @@ def test_each_pareto_route_has_a_returned_route_within_dominance_tolerance():
         origin, destination, ["hours", "euros"], dominance_tolerance=0.01
     )
 
-    weights = [route["metric_weights"] for route in routes]
+    returned_weights = [route["metric_weights"] for route in routes]
     for hours, euros in pareto_weights:
         assert any(
-            w["hours"] <= 1.01 * hours and w["euros"] <= 1.01 * euros
-            for w in weights
+            returned["hours"] <= 1.01 * hours
+            and returned["euros"] <= 1.01 * euros
+            for returned in returned_weights
         )
 
 
 def test_routes_with_dominance_tolerance_are_in_order_and_none_dominates_another():
-    # The (hours, euros, kg) of each edge. The search finds the route of (4, 0, 1)
-    # before the route of (3, 1, 0), and this second route dominates a third route
-    # that the search also finds, of (3, 3, 0).
+    # With a tolerance, the search does not find the routes in the order of their
+    # weights. In this network, it finds three routes, in this order of their
+    # (hours, euros, kg): (4, 0, 1), (3, 3, 0), (3, 1, 0). The last one dominates
+    # the second one. So the result must hold (3, 1, 0), then (4, 0, 1).
     edges = {(0, 1): (3, 0, 0), (0, 2): (2, 0, 0), (0, 4): (2, 1, 1)}
     edges |= {(1, 4): (0, 3, 0), (2, 1): (0, 0, 1), (2, 3): (0, 0, 0)}
     edges |= {(2, 4): (2, 0, 1), (3, 4): (1, 1, 0)}
@@ -274,8 +291,10 @@ def test_routes_with_dominance_tolerance_are_in_order_and_none_dominates_another
 
 @pytest.mark.filterwarnings("error")
 def test_no_route_with_dominance_tolerance_comes_back_to_a_node():
-    # The places 1 and 2 are close, so 1 % of tolerance takes one for the other. The
-    # search found the route 0, 1, 2, 1, 4, 5: to place 2 and back
+    # The places 1 and 2 are 0.1 hour and 0.1 euro apart. The place 1 is the faster
+    # one to reach, and the place 2 the cheaper one. With a tolerance of 1 %, the
+    # search takes one for the other. It finds the path 0, 1, 2, 1, 4, 5, which goes
+    # from place 1 to place 2 and back. The returned route must not have this detour
     hours_and_euros = {
         (0, 1): (100, 100),
         (0, 2): (100.5, 99.5),
@@ -316,9 +335,9 @@ def test_no_route_with_dominance_tolerance_comes_back_to_a_node():
 
 
 def test_a_search_with_dominance_tolerance_ends_with_fewer_labels():
-    # The two branches of a stage differ by 1.8 %. The search makes 54 labels, or
-    # 151 labels when the labels of a node do not merge. A search that stops at
-    # its limit of labels gives a warning, and the test makes it an error.
+    # Each stage has two branches that differ by 1.8 %: one is faster, and the other
+    # one is cheaper. The search makes 54 labels, so it ends before the limit of 100
+    # labels. It would make 151 labels if it did not merge the labels of a node.
     geograph, origin, destination = _stages_geograph(
         [[(2**k, 1.018 * 2**k), (1.018 * 2**k, 2**k)] for k in range(6)]
     )
