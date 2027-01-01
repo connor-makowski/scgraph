@@ -1360,16 +1360,18 @@ FERRY_TO_A_QUAY = {
 
 
 def test_a_ferry_that_lands_on_an_isolated_quay_also_joins_the_town(tmp_path):
-    # The quay is a road of 0.1 km that meets no other road
+    # The quay is a road of 0.1 km that meets no other road. A second road, farther than
+    # the one of the town, starts at node 7, 1.1 km from the quay
     crossing_file = tmp_path / "ferry_to_a_quay.osm"
     _write_osm(
         crossing_file,
-        FERRY_TO_A_QUAY,
+        FERRY_TO_A_QUAY | {7: (0.01, 0.05), 8: (0.04, 0.05)},
         [
             (1, [1, 2], {"highway": "primary"}),
             (2, [2, 3], {"route": "ferry"}),
             (3, [3, 4], {"highway": "primary"}),
             (4, [5, 6], {"highway": "primary"}),
+            (5, [7, 8], {"highway": "primary"}),
         ],
     )
 
