@@ -396,6 +396,7 @@ class GeoGraphIO:
         Function:
 
         - Save the current geograph as a binary network file, much faster to load than graphjson
+        - The method writes a new file in the folder of `filename`, then replaces the previous file with it. So the folder must allow new files, and a save that fails keeps the previous file
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
         - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes, the travel profiles and the speed limits of the edges, the metrics and the GeoGraph defaults are saved; `default_metric` and `default_travel_profile` are not saved. A metric has its weights in the file, and a metric by travel profile has its definition (see `create_metric`)
         - The elevations of the nodes and of the edges are saved, if the geograph has them (see `add_elevations`)
