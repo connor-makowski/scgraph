@@ -19,6 +19,8 @@ from operator import and_, sub
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import requests
+
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
 from scgraph.infrastructure.files import resolve_offline
@@ -146,6 +148,17 @@ def _find_closest_node(network, point, node_mode=None) -> tuple:
     )
 
 
+def _find_km_to_road(network, case, point) -> float:
+    """Return the distance in km from `point` to the closest road that is open to the
+    travel profile of `case`. The route of the case starts or ends at this road."""
+    node_id = network.get_closest_node_id(
+        point,
+        node_modes=_list_snap_to_node_modes(network, case),
+        travel_profile=case.get("travel_profile"),
+    )
+    return haversine(point, network.nodes[node_id])
+
+
 def _find_road_component_of_each_hub(
     network, travel_profile: str | None
 ) -> dict[int, tuple[int, int, int]]:
@@ -234,8 +247,8 @@ def _find_road_component_of_each_hub(
     return component_of_each_hub
 
 
-def read_accepted_exceptions(case_id: str) -> dict[tuple, str]:
-    """Return the places where a case of the whole network accepts what its rule finds,
+def read_accepted_exceptions(kind: str) -> dict[tuple, str]:
+    """Return the places where a case of this kind accepts what its rule finds,
     from the table `accepted_exceptions.csv`: `{place: name}`. A place is a tuple of
     points `(latitude, longitude)`: the point of a hub, or the two ends of a segment in
     ascending order. The column `reason` says why the place is accepted: the network is
@@ -250,19 +263,19 @@ def read_accepted_exceptions(case_id: str) -> dict[tuple, str]:
                 )
             ): row["name"]
             for row in csv.DictReader(file)
-            if row["case"] == case_id
+            if row["kind"] == kind
         }
 
 
-def _find_accepted_places(case_id, places, faults, travel_profile=None) -> set:
+def _find_accepted_places(kind, places, faults, travel_profile=None) -> set:
     """Return the places of `faults` that the table of the exceptions accepts, and log
     their names. `places` holds each place of the network that the rule of the case
     judged. Log a warning for a place of the table that is in the network and has no
     fault for `travel_profile`. Another travel profile can still have the fault.
     """
-    names = read_accepted_exceptions(case_id)
+    names = read_accepted_exceptions(kind)
     accepted = names.keys() & faults
-    case = f"{case_id} for {travel_profile}" if travel_profile else case_id
+    case = f"{kind} for {travel_profile}" if travel_profile else kind
     if accepted:
         logger.info("%s accepts %s", case, sorted(map(names.get, accepted)))
     for place in (names.keys() & places) - accepted:
@@ -300,7 +313,7 @@ def _check_crossing(network, case) -> str | None:
     # road on an island would still pass: the route would start from the closest
     # road, on the other side of the water.
     for end in ("origin", "destination"):
-        km, _ = _find_closest_node(network, case[end])
+        km = _find_km_to_road(network, case, case[end])
         if km > 5.0:
             return f"the {end} is {km:.1f} km from a road"
     if (
@@ -314,7 +327,7 @@ def _check_coverage(network, case) -> str | None:
     # The origin is a large city. The destination is the main city of the same
     # landmass. A route between them shows that the city is on the main road
     # network, and not on a separate piece of it.
-    km, _ = _find_closest_node(network, case["origin"])
+    km = _find_km_to_road(network, case, case["origin"])
     if km > 5.0:
         return f"the closest road is {km:.1f} km away"
     # The tree of the main city is kept between the cities of one landmass
@@ -547,14 +560,17 @@ def _check_every_sea_lane(network, case) -> str | None:
         return "no sea lane"
     latitudes, longitudes = zip(*(end for ends in segments for end in ends))
     # One degree around the lanes. A lane outside the mask would be on land.
-    land_mask = download_land_mask(
-        (
-            max(-90, min(latitudes) - 1),
-            max(-180, min(longitudes) - 1),
-            min(90, max(latitudes) + 1),
-            min(180, max(longitudes) + 1),
-        )
+    bbox = (
+        max(-90, min(latitudes) - 1),
+        max(-180, min(longitudes) - 1),
+        min(90, max(latitudes) + 1),
+        min(180, max(longitudes) + 1),
     )
+    try:
+        land_mask = download_land_mask(bbox)
+    except requests.RequestException as error:
+        # The other cases keep their results
+        return f"the download of a map failed: {error}"
     segments_across_land = {
         segment
         for segment in segments
@@ -943,26 +959,28 @@ def validate_network(
     A component of roads is a part of the roads where a trip can go from any place to any
     other place and come back. A hub passes the rule of `every_hub` when its component has
     two road nodes or more, and is larger than each other component that roads join to it,
-    even in one direction. A small island passes, because no road joins it to another
-    component. A hub whose connectors are all closed to the travel profile fails. An
-    example is a port that only motorways reach, for a bike. A case of the kind
-    `every_hub` or `every_sea_lane` has no `origin` and no `reference`: a field that the
-    rule does not read raises an error. In a case of another kind, a field that no
-    built-in case has, such as a misspelt field, gives a warning.
+    even in one direction. A hub on a small island passes, because no road joins the
+    island to another component. For the same reason, the rule does not find a hub on a
+    piece of roads that a missing road cuts from the rest. A hub whose connectors are all
+    closed to the travel profile fails. An example is a port that only motorways reach,
+    for a bike. A case of the kind `every_hub` or `every_sea_lane` has no `origin` and no
+    `reference`: a field that the rule does not read raises an error. In a case of another
+    kind, a field that no built-in case has, such as a misspelt field, gives a warning.
 
     The table `steps/accepted_exceptions.csv` lists the accepted exceptions of these two
     kinds. A row is a correct place, such as a canal that the maps do not show, or a known
-    fault: a truck cannot reach the airport of Kansai by road. The column `reason` says
+    fault: a car or a truck cannot reach the airport of Kansai by road. The column `reason` says
     which. The function logs the names of the exceptions that it uses. It logs a warning
-    when the network has the place of a row without a fault for the travel profile of the
-    case. The row is no longer needed when no travel profile has the fault.
+    when the network has the place of a row, and the rule finds no fault there for the
+    travel profile of the case. The row is no longer needed when no travel profile has the fault.
 
     The kind `every_sea_lane` downloads three maps of Natural Earth (7.5 MB). For the
     lanes of the world, it takes about 30 s and 600 MB of memory. It also needs the shapes
     of the edges. Without them, a lane is a straight line between two nodes, and this line
     can cross land. When the check is offline, or when `geograph` has no shapes, the
     function leaves out the built-in case of this kind, and warns. The result does not
-    count it. A case of `cases` stays: it fails when the check is offline.
+    count it. The function always checks a case of this kind that the caller gives in
+    `cases`. This case fails when the check is offline, or when a download fails.
 
     The points of a case snap to the nodes of the node modes of its kind. A road
     distance uses road nodes, and a hub uses any node. The default snapping rule
@@ -980,8 +998,8 @@ def validate_network(
             snapping index may grow.
         cases: The cases to check, or None to use the built-in cases of the
             pipeline recorded in `geograph.metadata`.
-        offline: Download nothing. None takes True from the environment variable
-            `SCGRAPH_OFFLINE`.
+        offline: True downloads nothing. False downloads, also when the environment
+            variable `SCGRAPH_OFFLINE` is set. None follows this variable.
 
     Returns:
         A `ValidationResult` with the counts, the checked `cases`, and one
@@ -996,7 +1014,6 @@ def validate_network(
             have, or a field that the kind `every_hub` or `every_sea_lane` does not read.
         TypeError: `origin` or `destination` of a case has the wrong type, or
             `offline` is neither a bool nor None.
-        requests.RequestException: The download of a map fails.
     """
     if cases is None:
         metadata = getattr(geograph, "metadata", None) or {}

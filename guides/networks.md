@@ -37,7 +37,7 @@ The maintainers of scgraph build networks of the whole world from OpenStreetMap 
 | `north_asia` | Latitudes 40 to 78, longitudes 45 east to -169, across longitude 180 |
 | `oceania` | Latitudes -50 to 0, longitudes 110 east to -134, across longitude 180 |
 
-The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck. `world_sea` and `world_rail` hold no road, so they have no travel profile.
+The pipeline `osm_world_multimodal` builds `world_multimodal`, with the main and secondary roads for three travel profiles: `car`, `truck` and `bike` ([*The Travel Profiles*](#the-travel-profiles) below). The same section gives the limits of these networks for a bike and for a truck, and the hubs with a known fault. `world_sea` and `world_rail` hold no road, so they have no travel profile.
 
 Each of the eight networks from `europe` to `oceania` is a part of `world_multimodal`. It holds the roads, the railways and the rail terminals inside the latitudes and longitudes of its row. It also holds every sea lane, port and airport of the world, so a route can leave this area by sea or by air. A sea route gives a distance, and not a way to navigate.
 
@@ -101,7 +101,7 @@ info["data_up_to"]   # the time of the newest source data
 europe = GeoGraph.load_geograph("europe", network_release=tag, content_sha256=digest)
 ```
 
-**Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The table `scgraph/pipelines/steps/sea_lane_corrections.csv` of the package also comes from Eurostat SeaRoute, under the EUPL 1.2. The flights table is under CC BY 4.0.
+**Licenses of the data.** The code of scgraph is under the MIT license. The data of a released network keeps the licenses of its sources. The roads and the railways come from OpenStreetMap (ODbL 1.0), and the sea lanes from Eurostat SeaRoute (EUPL 1.2). The table `scgraph/pipelines/steps/sea_lane_corrections.csv` of the package also comes from Eurostat SeaRoute, under the EUPL 1.2 (`sea_lane_corrections_license.txt`, beside it). The flights table is under CC BY 4.0.
 
 A result that uses a released network cites the credit line of the file, `info["attribution"]` above. The header of the file lists each source with its license (`info["sources"]`).
 
@@ -165,7 +165,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 
 | Pipeline | Network | Source |
 |---|---|---|
-| `eurostat_sea_lanes` | Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, Arctic passages removed (the older `marnet` has them) | Eurostat SeaRoute, GeoPackage at a fixed commit of its repository |
+| `eurostat_sea_lanes` | Sea lanes at 5 km resolution, lanes cut at the antimeridian joined, lanes led around the land that they cross, Arctic passages removed (the older `marnet` has them) | Eurostat SeaRoute, GeoPackage at a fixed commit of its repository |
 | `osm_extract_ways` | The ways of some classes of one extract: roads with their ferries, or railway lines. Each edge has its class and every point of its way, and each edge keeps the travel profiles that may take it, with their turn restrictions. It is the network that `load_from_osm` loads from the same file with the same arguments | The OpenStreetMap extract at the address that you give, for example of [Geofabrik](https://download.geofabrik.de) or of [BBBike](https://download.bbbike.org/osm/bbbike/) |
 | `osm_region_multimodal` | Main and secondary roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from the hub tables of the scgraph repository, which a build downloads (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
 | `osm_world_multimodal` | `osm_region_multimodal` for the world, with the elevations (needs the C++ extension). This pipeline builds the released network `world_multimodal` | The sources of `osm_region_multimodal`, with the OpenStreetMap planet in place of the extracts, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the elevations. The planet is read by byte ranges and never stored |
@@ -234,7 +234,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 - `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads. A reduction hides the nodes that a search can skip. The guide [Routing on a Network](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction) defines it.
 - `osm_region_multimodal` and `osm_world_multimodal` simplify the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape. `osm_extract_ways` keeps every point.
 - `select` gives a part of a built network, as of a released network.
-- `validate_network` (`from scgraph.pipelines import validate_network`) checks a network against built-in cases or cases of your own. For example, `validate_network(geograph, [{"id": "hubs", "kind": "every_hub", "travel_profile": "truck"}])` checks that a truck has a round trip by road from each hub.
+- `validate_network` (`from scgraph.pipelines import validate_network`) checks a network against built-in cases or cases of your own. For example, `validate_network(geograph, [{"id": "hubs", "kind": "every_hub", "travel_profile": "truck"}])` checks that a truck has a round trip by road between each hub that has a road connector and the largest component of roads around it.
 
 **A pipeline of your own.** `build_geograph(pipeline=my_module)` builds the network of your own pipeline module, for example an adapted copy of a pipeline of scgraph. The cache keeps it in `networks/<last part of the module name>/`. A module with the name of a pipeline of scgraph raises a `ValueError`.
 
@@ -428,7 +428,7 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **A truck has no size.** A low bridge or a weight limit closes a road only in a build whose `travel_profile_rules` give the size of the truck.
 - **No `foot`.** A person on foot needs the streets. A build with `"travel_profiles": ["foot"]` gives these roads only.
 
-**Known faults.** At three hubs of the released networks, a car and a truck can take the roads in one direction only. The route in the other direction uses a flight or a ship, or it does not exist. scgraph gives no warning.
+**Known faults.** At three hubs, a car and a truck can take the roads in one direction only. The network release `networks-2026.12.22` has more hubs of this kind. The route in the other direction uses a flight or a ship, or it does not exist. scgraph gives no warning.
 
 | Hub | Direction without a road |
 |---|---|

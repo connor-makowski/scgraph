@@ -197,6 +197,32 @@ def test_a_case_of_a_truck_fails_when_the_road_is_closed_to_trucks(
     assert [failure["id"] for failure in result.failures] == ["truck"]
 
 
+@pytest.mark.parametrize("kind", ["crossings", "coverage"])
+def test_a_town_fails_for_a_truck_when_the_roads_around_it_are_closed_to_trucks(
+    tmp_path, kind
+):
+    # The road goes from longitude 0 to 2. Trucks may drive to longitude 1 only, 111 km
+    # from the town.
+    network = GeoGraph.load_from_scgraph(
+        write_network_of_points_and_edges(
+            tmp_path / "town.scgraph",
+            [{"name": "car"}, {"name": "truck"}],
+            [(0, 0), (0, 1), (0, 2)],
+            [(0, 1, 0b11), (1, 0, 0b11), (1, 2, 0b01), (2, 1, 0b01)],
+            lengths=[ROAD_KM] * 4,
+        )
+    )
+    town = a_case(kind, origin=(0, 2), destination=(0, 0), reference="road")
+    cases = [
+        {**town, "id": name, "travel_profile": name}
+        for name in ("car", "truck")
+    ]
+
+    result = validate_network(network, cases)
+
+    assert [failure["id"] for failure in result.failures] == ["truck"]
+
+
 def test_every_hub_fails_for_a_truck_when_a_connector_is_closed_to_trucks(
     tmp_path,
 ):
@@ -640,6 +666,26 @@ def test_every_sea_lane_passes_when_no_lane_crosses_an_island(
     result = validate_network(lane, [EVERY_SEA_LANE])
 
     assert result.is_success, result.failures
+
+
+def test_a_failed_download_of_a_map_keeps_the_results_of_the_other_cases(
+    monkeypatch,
+):
+    def get(url, **_):
+        raise requests.ConnectionError("no network")
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.delenv("SCGRAPH_OFFLINE", raising=False)
+    lane = a_sea_lane((0, 0), end=(0, 1))
+    too_long = a_case("route_lengths", reference=500, network="sea")
+
+    result = validate_network(lane, [too_long, EVERY_SEA_LANE])
+
+    assert [failure["kind"] for failure in result.failures] == [
+        "route_lengths",
+        "every_sea_lane",
+    ]
+    assert "no network" in result.failures[1]["error"]
 
 
 def test_validate_network_without_cases_leaves_out_every_sea_lane_without_shapes(

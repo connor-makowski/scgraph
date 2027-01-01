@@ -224,8 +224,9 @@ class LandConnectorSearch:
         is_connector_allowed_fn: Callable[[int, float], bool],
     ) -> dict[range, tuple[float, int]]:
         """Return the junctions that the connectors from a point join: one for each
-        travel profile, or one for a network without travel profiles. Two travel
-        profiles can have the same junction, by one of its nodes or by two.
+        travel profile, or one for a network without travel profiles. A node without a
+        turn restriction is a junction of one node. Two travel profiles can have the
+        same junction, also when their closest nodes are two different nodes of it.
 
         Args:
             point: The `[latitude, longitude]` of the hub, in degrees.

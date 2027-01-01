@@ -51,9 +51,9 @@ if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask
 
 CORRECTIONS_FILE = Path(__file__).parent / "sea_lane_corrections.csv"
-# A person looked at maps of the lanes. Each segment with a point more than 3 km from water
-# crosses an island or a peninsula (14 maps). Between 2 and 3 km, a segment can follow a
-# coast (3 maps).
+# A person looked at maps of some segments. On 14 maps, the segment has a point more than
+# 3 km from water, and crosses an island or a peninsula. On 3 maps, its farthest point is
+# 2 to 3 km from water, and the segment can follow a coast.
 MAX_KM_FROM_WATER = 3
 # About the size of a cell of the land mask at the equator
 KM_BETWEEN_SAMPLES = 0.5

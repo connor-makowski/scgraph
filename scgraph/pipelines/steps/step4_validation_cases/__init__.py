@@ -18,8 +18,9 @@ coordinates checks a property of the whole network:
 - `every_sea_lane.csv`: no sea lane crosses land.
 
 The file `steps/accepted_exceptions.csv` lists the places that these two cases accept. Its
-column `case` gives the id of the case. A place is a correct lane, such as a canal, or a
-hub with a known fault. The column `reason` says which, with the cause.
+column `kind` gives the kind of the case. A place is a correct lane, such as a canal, or a
+hub with a known fault. The column `reason` says which, with the cause. A lane has its two
+ends. A hub has its point in `start_lat` and `start_lon`, with 5 decimals, and no end.
 
 A pipeline lists the cases for its network in `VALIDATION = {"cases": [...]}`.
 An entry of this list is one of:
