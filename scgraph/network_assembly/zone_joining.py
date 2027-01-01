@@ -34,8 +34,9 @@ THE NETWORK OF A ROUTE
 A route may cross an absent zone (`scgraph.geographs.geograph_by_zones`). The caller then
 gives reduced graphs that stand for all the absent zones, and `join_zones` drops no edge.
 The nodes of the reduced graphs come after the nodes of the present zones. They have a node
-mode of their own, `reduced`, and no point, so no query point may snap to them. The
-contracted edges between the nodes of a node mode have a class of their own, such as
+mode of their own, `reduced`. Their stored point is (0, 0), so `GeoGraphByZones` always names
+the node modes that a query point snaps to, without `reduced`. The contracted
+edges between the nodes of a node mode have a class of their own, such as
 `contracted_road`.
 """
 

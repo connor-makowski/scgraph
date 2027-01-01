@@ -529,6 +529,8 @@ world_sea.get_route({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
 | `reduce the graph` (at INFO, at `create_reduction()`, at `prepare()`, or at the first query after a load, after `create_reduction(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `level_count`, `max_node_count_of_chain`, `travel_profile` (on a network of two travel profiles or more), `metrics`, `nodes`, `levels`, `duration_ms`. `levels` holds the rows of `reduction_level_statistics`: one row for each level that the build made |
 | `build the reduction again` (at INFO, at `prepare()` or at the first query after a change of the metrics) | `travel_profile` (on a network of two travel profiles or more), `metrics`, `nodes`, `levels`, `duration_ms` |
+| `download the zones` (at INFO, on a network loaded with `bbox` or `load_zones_when_needed`) | `url`, `blocks`, `bytes`, `duration_ms` |
+| `build the geograph of the read zones` (at INFO, at a route or a metric that needs new zones) | `name`, `zones`, `duration_ms` |
 | `build the graph of the kept nodes` (at the first `get_pareto_routes` after a build of the reduction) | `nodes`, `kept_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |
 
