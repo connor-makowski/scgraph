@@ -103,13 +103,16 @@ def test_weight_matrix_has_a_row_for_each_origin_and_a_value_for_each_destinatio
     assert matrix == [[pytest.approx(111.2), pytest.approx(222.4)]]
 
 
-# The first point is 0.05 degree east of node 0. The nearby point is 0.01 degree
-# from it, closer than node 0. The other point is 0.05 degree north of node 0: the
-# straight line is the third side of a right triangle with its corner at node 0.
+# All the points snap to node 0. The first point of the matrix is 0.05 degree east of
+# node 0. Each case gives the second point:
+#
+# - It is 0.06 degree east of node 0, so 0.01 degree from the first point.
+# - It is 0.05 degree north of node 0. The two points and node 0 then make a right
+#   triangle, and the straight line is its long side: 0.05 x sqrt(2) degree.
 @pytest.mark.parametrize(
     "second_point, degrees_between_points",
     [((0.0, 0.06), 0.01), ((0.05, 0.0), 0.05 * math.sqrt(2))],
-    ids=["nearby", "same node"],
+    ids=["same side of the node", "right angle at the node"],
 )
 def test_weight_matrix_takes_the_direct_line(
     second_point, degrees_between_points
