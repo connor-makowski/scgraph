@@ -480,7 +480,8 @@ def resolve_weights_per_km(
     elif count_edges_of_class_id(NO_CLASS_ID):
         raise ValueError(
             f"{name_per_km} gives no {get_argument_name('weight')} for the edge "
-            "mode None of the edges without a class: give the key None"
+            "mode None of the edges without a class: give the key None, or an "
+            "edge_class to each added edge"
         )
     for class_id, class_row in enumerate(class_table):
         class_name, edge_mode = class_row["name"], class_row["edge_mode"]
