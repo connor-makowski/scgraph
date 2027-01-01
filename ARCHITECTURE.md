@@ -867,5 +867,6 @@ A later version can add an optional array or a metadata key and keep `format_ver
 - `read` ignores an array whose name it does not know. So an earlier reader skips the elevation arrays, and `format_version` stays `1`.
 - `read` keeps all the keys of `metadata`, known or not. `GeoGraph.get_scgraph_info` returns them all.
 - The load leaves out a metric whose `definition` has an argument that it does not know, and each sum that names this metric. A `UserWarning` gives the names of these metrics. The other metrics stay.
+- Release 4.0.0 ignores the `travel_profile` of a metric. Its queries by this metric take the travel profile of the call.
 
 `format_version` changes when an earlier version would refuse a file or read it incorrectly. Examples: a new array that the graph needs, or a new meaning for the values of an array.
