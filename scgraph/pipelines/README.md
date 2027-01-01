@@ -311,6 +311,17 @@ of a query does not apply here.
 Then the runner moves the file into the cache. A network that fails a case does not enter the
 cache.
 
+A case checks one **travel profile**, the rules of one kind of traffic such as `car` or `truck`.
+A road can be open to cars and closed to trucks. So a network whose cases pass for a car can
+still have no route for a truck. The cases of Denmark check `car`. The cases of
+`world_multimodal` also check `truck` and `bike`:
+
+| What the cases check | Travel profiles |
+|---|---|
+| The large cities of a landmass are joined by road | `car`, `truck` |
+| A trip by road can leave each port, airport and rail terminal, reach the main roads around it, and come back. A place that no edge joins to a road is not checked | `car`, `truck` |
+| Some known routes have the length that a published source or another routing engine gives | `car`, `truck`, `bike` |
+
 Where to read more: the docstring of `validate_network` in `scgraph.pipelines`.
 
 ### Output of a Build

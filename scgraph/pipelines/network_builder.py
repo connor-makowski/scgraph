@@ -34,6 +34,7 @@ from scgraph.infrastructure.files import (
     resolve_offline,
 )
 from scgraph.pipelines.steps.step4_validation_cases import (
+    keep_cases_of_travel_profiles,
     load_validation_cases,
     validate_network,
 )
@@ -100,7 +101,10 @@ def validate_built_network(
     if not validation:
         logger.warning("Pipeline %s has no validation cases", name)
         return
-    cases = load_validation_cases(validation, regions=regions)
+    cases = keep_cases_of_travel_profiles(
+        load_validation_cases(validation, regions=regions),
+        geograph.travel_profiles,
+    )
     if not cases:
         logger.warning(
             "Pipeline %s has no validation cases for regions %s", name, regions
