@@ -42,6 +42,12 @@ _NODES = {
     71: (9.1, -20.1), 72: (30, 50), 73: (9.1, 120.1),
     # A road that nothing joins to the others
     81: (20, 15), 82: (20, 20),
+    # A second street between two places of the west, and between two places of the east. The
+    # build adds a node in the middle of each one
+    101: (4, -23), 102: (4, 17),
+    # A car from 111 may not turn to 115, nor go on at 113. So it turns back at 113, across the
+    # border, then takes the street to 115
+    111: (-12, -10), 112: (-12, -4), 113: (-12, 4), 114: (-12, 10), 115: (-18, -4),
 }  # fmt: skip
 _CYCLEWAY = {"highway": "cycleway", "foot": "yes"}
 _ROAD_WITH_SPEED_LIMITS = {
@@ -66,11 +72,20 @@ _WAYS = [
     ([61, 62, 63], _FERRY),
     ([71, 72, 73], _FERRY),
     ([81, 82], {"highway": "primary"}),
+    ([1, 101, 6], {"highway": "residential"}),
+    ([4, 102, 5], {"highway": "residential"}),
+    ([111, 112], {"highway": "residential"}),
+    ([112, 113], {"highway": "residential"}),
+    ([113, 114], {"highway": "residential"}),
+    ([112, 115], {"highway": "residential"}),
+    ([111, 1, 115], {"highway": "residential"}),
 ]
-_NO_LEFT_TURN = """<relation id="1" version="1">
-<member type="way" ref="1" role="from"/><member type="node" ref="3" role="via"/>
-<member type="way" ref="3" role="to"/>
-<tag k="type" v="restriction"/><tag k="restriction" v="no_left_turn"/></relation>"""
+# The way before the turn, the node of the turn, and the way after it. The ways count from 1
+_RESTRICTIONS = [
+    (1, 3, 3, "no_left_turn"),
+    (18, 112, 21, "no_right_turn"),
+    (19, 113, 20, "no_straight_on"),
+]
 # The west and the east limit of the longitudes of each region
 _REGIONS = {"west": (-1, 0), "east": (0, 0.1), "island": (0.1, 1)}
 _CLASSES = "motorway primary residential cycleway ferry".split()
@@ -87,7 +102,17 @@ def _write_osm():
         lines += [f'<nd ref="{node_id}"/>' for node_id in node_ids]
         lines += [f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()]
         lines.append("</way>")
-    return "\n".join([*lines, _NO_LEFT_TURN, "</osm>"])
+    for relation_id, (*members, kind) in enumerate(_RESTRICTIONS, 1):
+        lines.append(f'<relation id="{relation_id}" version="1">')
+        for member_id, (member, role) in zip(
+            members, [("way", "from"), ("node", "via"), ("way", "to")]
+        ):
+            lines.append(
+                f'<member type="{member}" ref="{member_id}" role="{role}"/>'
+            )
+        lines.append('<tag k="type" v="restriction"/>')
+        lines.append(f'<tag k="restriction" v="{kind}"/></relation>')
+    return "\n".join([*lines, "</osm>"])
 
 
 def _list_corners(west, east):
@@ -116,9 +141,11 @@ def folder(tmp_path_factory):
         "land": json.dumps({"features": land}),
         "lakes": '{"features": []}',
         "rivers": '{"features": []}',
-        # The table has the port 1 twice, as the World Port Index has the port 400
+        # The table has the port 1 twice, as the World Port Index has the port 400. It has two
+        # ports 2, as the two ports 46135, and the first one reaches the sea only. The port 3 is
+        # near a border, and its closest road is in the west
         "ports": "id,latitude,longitude,harbor_type,rail\n1,0,0.029,,1\n"
-        "1,0,0.029,,0\n2,0,0.112,,0",
+        "1,0,0.029,,0\n2,0,0.075,,0\n2,0,0.112,,0\n3,0.001,-0.005,,1",
         # The closest road of the airport 100 is beyond the border of its region. The airport
         # 102 has no flight
         "airports": "id,latitude,longitude\n100,0.0025,-0.0005\n101,0.01,0.125\n102,0.001,0.02",
@@ -203,7 +230,8 @@ def networks(folder, region_files):
 def _find_weights_of_routes(network, travel_profile, metric):
     """Return the weight of the route between each two places of the map."""
     weights = {}
-    for ends in itertools.permutations([1, 2, 3, 4, 5, 6, 12, 31, 51, 53], 2):
+    places = [1, 2, 3, 4, 5, 6, 12, 31, 51, 53, 111, 115]
+    for ends in itertools.permutations(places, 2):
         points = [
             {"latitude": _NODES[i][0] / 1000, "longitude": _NODES[i][1] / 1000}
             for i in ends
@@ -233,10 +261,13 @@ def test_a_merged_network_has_the_routes_of_one_build(
     assert merged == pytest.approx(one_build, abs=tolerance)
 
 
-def test_each_hub_has_the_connectors_of_one_build(networks):
+def test_each_hub_has_the_connectors_and_the_climb_of_one_build(networks):
     one_build, merged = (
         {
-            (ids[edge["origin_id"]], ids[edge["destination_id"]])
+            (ids[edge["origin_id"]], ids[edge["destination_id"]]): edge[
+                "elevation_gain"
+            ]
+            - edge["elevation_loss"]
             for ids in [network.external_node_ids]
             for edge_class in ("road_connector", "rail_connector")
             for edge in network.get_edges(edge_class=edge_class)
@@ -244,7 +275,50 @@ def test_each_hub_has_the_connectors_of_one_build(networks):
         for network in networks
     )
 
-    assert merged == one_build
+    assert merged == pytest.approx(one_build, abs=1)
+
+
+def test_a_port_that_reaches_the_sea_only_is_not_in_the_network(networks):
+    # The port 2 in the middle of the sea has the number of a port that reaches a road
+    one_build, merged = (
+        {
+            (node["latitude"], node["longitude"])
+            for node in network.get_nodes(node_mode="port")
+        }
+        for network in networks
+    )
+
+    assert one_build == merged == {(0, 0.029), (0, 0.112), (0.001, -0.005)}
+
+
+def test_each_external_id_of_a_merged_network_is_one_place(networks):
+    _, merged = networks
+    nodes = zip(merged.node_mode_ids, merged.external_node_ids, merged.nodes)
+    places = set(nodes)
+
+    assert len(places) == len({(mode, id_) for mode, id_, _ in places})
+
+
+def test_a_bridge_climbs_nothing_when_the_elevation_of_one_end_is_unknown(
+    folder, tmp_path
+):
+    files, options = _list_build_arguments(folder)
+    for tile in ("N00E000", "S01E000"):
+        write_elevation_tile(tmp_path, tile, [[5] * 11] * 11)
+    for tile in ("N00W001", "S01W001"):
+        write_elevation_tile(tmp_path, tile, [[-32768] * 11] * 11)
+    options["cache_dir"] = tmp_path
+    polygon_files = {region: folder / f"{region}.poly" for region in _REGIONS}
+    region_files = [tmp_path / region for region in _REGIONS]
+    for file in region_files:
+        build_region_file(
+            files, polygon_files, file.name, file, _METADATA, **options
+        )
+
+    merged = GeoGraph.load_from_scgraph(_merge(folder, region_files, "void.scgraph"))
+
+    bridges = merged.get_edges(edge_class="motorway")
+    assert {edge["elevation_gain"] for edge in bridges} == {0}
 
 
 def test_the_order_of_the_region_files_does_not_change_the_merged_file(

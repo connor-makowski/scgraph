@@ -346,10 +346,10 @@ def contract_chains_python(
             can be longer than this value, by less than the length of one input edge.
         edge_class_ids: The class of each edge (uint8), or None.
         kept_node_flags: One byte for each node, or None. A node with a byte other
-            than 0 is never removed. `assemble_network` gives 1 to each node of a
+            than 0 is never removed. `contract_chains_of_graph` gives 1 to each node of a
             junction with several nodes (`scgraph.network_model.turn_restrictions`),
-            and to each node where an array of the edges changes
-            (`_flag_nodes_to_keep`).
+            to each node where an array of the edges changes, and to each node of a
+            node mode to keep (`_flag_nodes_to_keep`).
 
     Returns:
         A `ContractedGraph`.

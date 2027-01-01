@@ -19,10 +19,9 @@ HOW CHAINS ARE CONTRACTED
 `classes` and `travel_profiles` can drop the streets that cross a kept road. Each of
 these crossings then has two neighbors only. When the call gives one of these two
 arguments, `derive_network_file` contracts such chains, as a build does
-(`scgraph.network_assembly.assembly`, stages 3 and 4). The walk along a chain cuts it
-at the first node where the edge reaches 2 km (`MAX_KM_BETWEEN_NODES`), or the
-`max_km_between_nodes` of the build of the parent file when its header gives a smaller
-one. A larger value of the parent file, such as the 10 km of the world network, has no
+(`scgraph.network_assembly.assembly`, stages 3 and 4). An edge ends at the first
+node where it is 2 km long or more (`MAX_KM_BETWEEN_NODES`). When the parent file was
+built with a smaller `max_km_between_nodes`, this value replaces the 2 km. A larger value of the parent file, such as the 10 km of the world network, has no
 effect: a query point would then start too far from its place. A junction that has several
 nodes for its turn restrictions keeps them all, and each hub stays.
 `min_node_count_of_component` counts the nodes before the contraction.
@@ -167,8 +166,10 @@ def derive_network_file(
     `GeoGraph`. The arguments of the part are those of `GeoGraph.select`, with the same
     meaning, and `select_part` of `scgraph.network_assembly.network_selection` gives
     the steps. With `classes` or `travel_profiles`, the function then contracts the
-    chains: a crossing that lost its streets is not a node of the derived file. To keep
-    these nodes, save the part of `GeoGraph.select` with `save_as_scgraph`.
+    chains: most crossings that lost their streets are not nodes of the derived file
+    (module docstring). In a file without shapes, the line of a route does not pass
+    through them. To keep these nodes, save the part of `GeoGraph.select` with
+    `save_as_scgraph`.
 
     Args:
         parent_file: The network file to derive from.

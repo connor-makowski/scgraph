@@ -20,6 +20,20 @@ Example: the regions `luxembourg` and `saarland`, each with its extract and its 
 from Geofabrik, give two region files. Their merge has the routes of one build from both
 extracts.
 
+WHAT EACH STEP NEEDS
+
+Build every region first, in any order. Then merge.
+
+- Both steps take the eight sources of `osm_region_multimodal.SOURCE_TABLE` other than `osm`.
+- `build_region_file` also takes the extract of its region, and the `.poly` file of every region.
+  Give these files in the same order for each region. Leave out a region without a road: it
+  cannot be built.
+- Use extracts of the same day. A way that changed between two days can lose its crossing of the
+  border (`scgraph.sources.osm.region_cut`).
+- Each region needs the same options. `build_region_file` ignores `min_node_count_of_component`:
+  give it to `merge_region_files`.
+- `merge_region_files` needs the files of all the regions.
+
 WHAT DIFFERS FROM ONE BUILD
 
 - A road that crosses a border has a node more in the middle of the edge that crosses it, or up
@@ -30,12 +44,17 @@ WHAT DIFFERS FROM ONE BUILD
 - A hub near a border can join another road or another railway than in one build. A region
   chooses the connectors with the components of its own roads, and the merge keeps the shortest
   one of each travel profile.
-- A dead end whose only road crosses a border can disappear with this road: the contraction
-  removes a chain that comes back to its own start.
+- A dead end whose only road crosses a border can lose its node. In its region, this road comes
+  from the border node and goes back to it. So the contraction removes the dead end, as a node in
+  the middle of a road.
 - A ferry near a border can join another road, or lose its road: its closest road can be across
   the border.
 - The merged network allows a turn that OpenStreetMap forbids when the restriction goes through a
   way that crosses a border (`scgraph.sources.osm.region_cut`).
+- Two roads that meet at a junction outside every polygon are not joined there.
+- A street that a border cuts can be lost, or closed to a vehicle, when a turn restriction
+  closes its only way in or its only way on. One build sees the whole street, and lets a
+  vehicle turn back at its end.
 - A border node on the ground is one more sample of the elevations, so the climb of a road that
   crosses a border can change by a few metres.
 """
@@ -48,6 +67,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from scgraph.geometry.coordinates import encode_coordinate
 from scgraph.network_assembly.region_merging import merge_networks
 from scgraph.network_model import network_file
 from scgraph.network_model.node_modes import build_node_mode_ids
@@ -124,8 +144,8 @@ def merge_region_files(
     Args:
         region_files: The path of each region file.
         files: The path of each source of `osm_region_multimodal.SOURCE_TABLE`, without `osm`.
-        filename: The path of the merged file. The merge also needs, in
-            its folder, about three times the space of the region files.
+        filename: The path of the merged file. Its folder needs
+            free space: about 3.5 times the size of the region files, with the merged file.
         metadata: The metadata of the merged network (`scgraph.pipelines.build_metadata`).
         min_node_count_of_component: The smallest number of nodes of a kept component. None
             keeps only the largest component.
@@ -202,16 +222,25 @@ def _join_sea_lanes_at_hubs(networks, headers, files):
     node_modes = [row["name"] for row in osm_region_multimodal.NODE_MODE_TABLE]
     hubs = osm_region_multimodal.read_hubs(files)
     hub_node_mode_ids = {node_modes.index(hub.node_mode) for hub in hubs}
-    # The networks that the connectors of each hub join, in all the regions
+    # The networks that the connectors of each hub join, in all the regions. Two ports can
+    # have one number, so the point of a hub is a part of its key
     joined_modes = defaultdict(set)
     for network in networks:
         modes = network["node_mode_ids"]
         for u, mode in enumerate(modes):
             if mode in hub_node_mode_ids:
-                hub = node_modes[mode], network["external_node_ids"][u]
+                point = network["node_points"][2 * u : 2 * u + 2]
+                hub = node_modes[mode], network["external_node_ids"][u], *point
                 for e in range(*network["node_first_edge_ids"][u : u + 2]):
                     destination_id = network["edge_destination_node_ids"][e]
                     joined_modes[hub].add(modes[destination_id])
+    joined_hubs, network_counts = [], []
+    for hub in hubs:
+        point = map(encode_coordinate, hub.point)
+        modes = joined_modes.get((hub.node_mode, hub.id, *point))
+        if modes:
+            joined_hubs.append(hub)
+            network_counts.append(len(modes))
     class_table = headers[0]["classes"]
     sea = osm_region_multimodal.read_sea_lanes(
         files, {row["name"]: i for i, row in enumerate(class_table)}
@@ -229,14 +258,12 @@ def _join_sea_lanes_at_hubs(networks, headers, files):
     )
     sea_network, _ = step2_hub_connectors.join_networks_at_hubs(
         {"sea": sea},
-        [hub for hub in hubs if (hub.node_mode, hub.id) in joined_modes],
+        joined_hubs,
         mask,
         node_modes,
         class_table,
         len(headers[0]["travel_profiles"]),
         flights=step1_hub_tables.read_flights(files["flights"]),
-        network_counts_elsewhere={
-            hub: len(modes) for hub, modes in joined_modes.items()
-        },
+        network_counts_elsewhere=network_counts,
     )
     return sea_network, hub_node_mode_ids
