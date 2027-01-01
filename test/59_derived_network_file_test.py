@@ -870,31 +870,74 @@ def test_the_index_of_a_network_release_describes_every_file(
     )
 
 
-# A maintainer runs `utils/pin_network_release.py` after the publication of a network release.
-# The script reads the index of this release, `networks.json`, and writes a Python module. This
-# test gives it the index of a draft, which needs no publication.
-def test_the_pinned_module_records_the_zones_file_of_each_network(
-    small_world_file, tmp_path
-):
-    files = tmp_path / "files"
-    files.mkdir()
-    shutil.copy(small_world_file, files)
-    derived_networks.derive_network_release_files(small_world_file, files)
-    _draft_network_release(files, tmp_path)
-    index = json.loads((tmp_path / "release" / "networks.json").read_text())
+def _run_pinned_module(index):
+    """Return the constants of the module that `utils/pin_network_release.py` writes, by name.
+
+    A maintainer runs this script after the publication of a network release. The script reads
+    `networks.json` of this release, and writes a Python module. Here, `index` is the content of
+    the `networks.json` of a draft, so the test needs no publication."""
     utils = Path(__file__).parent.parent / "utils"
     pin_network_release = runpy.run_path(str(utils / "pin_network_release.py"))
-
     module = {}
     exec(pin_network_release["format_module"](**index), module)
+    return module
 
+
+@pytest.fixture
+def files_with_streets(small_world_file, tmp_path):
+    """The folder of the files from which a network release is made. As in the workflow
+    `build_networks.yml`, one job first writes the zones of `world_streets` into a draft of its
+    own. The folder holds this draft beside the files of the other networks."""
+    streets_folder, files = tmp_path / "streets", tmp_path / "files"
+    streets_folder.mkdir()
+    files.mkdir()
+    _write_small_world(
+        str(streets_folder / "world_streets.scgraph"), "osm_world_multimodal"
+    )
+    _draft_network_release(streets_folder, streets_folder)
+    (streets_folder / "release").rename(files / "world_streets")
+    shutil.copy(small_world_file, files)
+    derived_networks.derive_network_release_files(small_world_file, files)
+    return files
+
+
+def test_no_network_release_is_drafted_without_the_zones_of_the_streets(
+    files_with_streets, tmp_path
+):
+    (files_with_streets / "world_streets" / "world_streets.zones").unlink()
+
+    draft = _draft_network_release(files_with_streets, tmp_path)
+
+    assert draft.returncode != 0
+    assert "world_streets.zones: its parts" in draft.stderr
+
+
+def test_a_network_release_publishes_the_streets_of_the_world_as_zones_only(
+    files_with_streets, tmp_path
+):
+    draft = _draft_network_release(files_with_streets, tmp_path)
+
+    assert draft.returncode == 0, draft.stderr
+    release = tmp_path / "release"
+    assert [file.name for file in release.glob("world_streets*")] == [
+        "world_streets.zones"
+    ]
+    module = _run_pinned_module(
+        json.loads((release / "networks.json").read_text())
+    )
     # Bytes 8 to 39 of a zones file hold the digest of its index
     digest_of_each_index = {
         file.stem: file.read_bytes()[8:40].hex()
-        for file in (tmp_path / "release").glob("*.zones")
+        for file in release.glob("*.zones")
     }
-    assert "europe" in digest_of_each_index
+    assert {"europe", "world_streets"} <= digest_of_each_index.keys()
     assert module["ZONES_INDEX_SHA256"] == digest_of_each_index
+    assert not any("streets" in name for name in module["CONTENT_SHA256"])
+    # The size that `GeoGraph.list_geographs` gives is the size of all the zones
+    size_mb = (release / "world_streets.zones").stat().st_size / 1e6
+    assert module["NETWORKS"]["world_streets"]["download_mb"] == round(
+        size_mb, 1
+    )
 
 
 def _write_world_of_two_nodes(folder, class_table):

@@ -60,7 +60,8 @@ ZONES_INDEX_SHA256 = {{{zones}}}
 # What `GeoGraph.list_geographs` says of each network of this release: its numbers of
 # nodes and of edges, the size in MB of its download with and without the shapes of the
 # edges, the time of its newest source data (None when no source gives a time), and its
-# description.
+# description. A network with a zones file only has no download of the whole network: both
+# sizes are the size of all its zones.
 NETWORKS = {{
 {networks}
 }}
@@ -79,21 +80,31 @@ def format_module(tag: str, networks: list[dict]) -> str:
     Returns:
         The module as `black` formats it: `utils/prettify.py` then changes no line.
     """
+    # A network that the release publishes as zones only has no network file, so it has no row in
+    # this table
     rows = "\n".join(
         f'    "{network["file"].removesuffix(".scgraph.gz")}": '
         f'"{network["content_sha256"]}",'
         for network in sorted(networks, key=lambda network: network["file"])
+        if network["file"].endswith(".scgraph.gz")
     )
-    # The index of an older network release has no key `zones_index_sha256`, because its networks
-    # have no zones file
+    # In an older network release, the networks have no zones file, and `networks.json` has no key
+    # `zones_index_sha256`. The name of a network is the start of the name of its file, up to the
+    # first point: `europe` for `europe.scgraph.gz`, `world_streets` for `world_streets.zones`
     rows_of_zones_files = "".join(
-        f'\n    "{network["file"].removesuffix(".scgraph.gz")}": "{sha256}",'
+        f'\n    "{network["file"].split(".")[0]}": "{sha256}",'
         for network in sorted(networks, key=lambda network: network["file"])
         if (sha256 := network.get("zones_index_sha256"))
     )
     files = {
-        network["file"].removesuffix(".scgraph.gz"): network
+        network["file"]
+        .removesuffix(".scgraph.gz")
+        .removesuffix(".zones"): network
         for network in networks
+    }
+    download_mb = {
+        name: f"{file['compressed_bytes'] / 1e6:.1f}"
+        for name, file in files.items()
     }
     # `json.dumps` writes a text between double quotes, as black does
     data_up_to = {
@@ -104,9 +115,9 @@ def format_module(tag: str, networks: list[dict]) -> str:
         f'    "{name}": {{\n'
         f'        "nodes": {files[name]["nodes"]},\n'
         f'        "edges": {files[name]["edges"]},\n'
-        f'        "download_mb": {files[name]["compressed_bytes"] / 1e6:.1f},\n'
+        f'        "download_mb": {download_mb[name]},\n'
         f'        "download_mb_without_shapes": '
-        f'{files[name + ".no_shapes"]["compressed_bytes"] / 1e6:.1f},\n'
+        f'{download_mb.get(name + ".no_shapes", download_mb[name])},\n'
         f'        "data_up_to": {data_up_to[name]},\n'
         f'        "description": '
         f'{json.dumps(files[name]["description"], ensure_ascii=False)},\n'

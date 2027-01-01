@@ -123,6 +123,9 @@ from scgraph.infrastructure.read_only_values import ReadOnlyDict, ReadOnlyList
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly.network_joining import HUB_NODE_MODES
 from scgraph.network_assembly.zone_joining import join_zones
+from scgraph.network_distribution.released_files import (
+    is_published_as_zones_only,
+)
 from scgraph.network_model.network_file import RESERVED_METADATA_KEYS
 from scgraph.network_model.network_zones import (
     find_zones_near_bbox,
@@ -644,12 +647,19 @@ class GeoGraphByZones:
 
 
 def describe_other_loads(name: str) -> str:
-    """Return the end of an error message: the two other ways to load the network `name`.
-    They return a `GeoGraph`, which has all the methods."""
-    return (
-        f"Load an area with load_geograph({name!r}, bbox=...), or the whole network "
-        f"with load_geograph({name!r})"
+    """Return the end of an error message: the other ways to load the network `name`. They
+    return a `GeoGraph`, which has all the methods.
+
+    Example: "Load an area with load_geograph('europe', bbox=...), or the whole network with
+    load_geograph('europe')". A network that a network release publishes as zones only, such as
+    `world_streets`, cannot be loaded whole. The message then gives only the first way.
+    """
+    advice_to_load_an_area = (
+        f"Load an area with load_geograph({name!r}, bbox=...)"
     )
+    if is_published_as_zones_only(name):
+        return advice_to_load_an_area
+    return f"{advice_to_load_an_area}, or the whole network with load_geograph({name!r})"
 
 
 def _build_bbox_around(

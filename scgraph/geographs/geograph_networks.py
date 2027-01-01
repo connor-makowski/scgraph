@@ -53,6 +53,7 @@ from scgraph.geographs.geograph_by_zones import (
 from scgraph.network_distribution import built_in_geographs
 from scgraph.network_distribution.released_files import (
     fetch_released_file,
+    is_published_as_zones_only,
     resolve_tag,
 )
 from scgraph.network_distribution.released_zones import (
@@ -133,18 +134,42 @@ def _load_network(
                 )
                 part = join_zones(zones.index, zone_ids, zones.read(zone_ids))
             except FileNotFoundError as error:
+                if is_published_as_zones_only(name):
+                    raise  # there is no whole file to load in place of the zones
                 logger.info("Loading the whole file of %s: %s", name, error)
             except UnknownFormatVersionError as error:
                 logger.warning("Loading the whole file of %s: %s", name, error)
         if part is None:
-            source_file = fetch_released_file(
-                name=name,
-                tag=network_release,
-                has_shapes=load_shapes,
-                content_sha256=content_sha256,
-                cache_path=cache_path,
-                offline=offline,
-            )
+            try:
+                source_file = fetch_released_file(
+                    name=name,
+                    tag=network_release,
+                    has_shapes=load_shapes,
+                    content_sha256=content_sha256,
+                    cache_path=cache_path,
+                    offline=offline,
+                )
+            except FileNotFoundError as error:
+                # The whole file is missing. The error then tells the user to load the network
+                # by its zones, except in two cases. First, the user already gave a `bbox`.
+                # Second, the call is offline: the cache may hold no zone either, so a load by
+                # zones could fail too. But a network that is published as zones only has no
+                # other way to load it, so its error always says it
+                if bbox is not None or (
+                    offline and not is_published_as_zones_only(name)
+                ):
+                    raise
+                release = (
+                    f", network_release={network_release!r}"
+                    if network_release
+                    else ""
+                )
+                raise FileNotFoundError(
+                    f"{error}. Load the zones that each route needs with "
+                    f"load_geograph({name!r}, load_zones_when_needed=True{release}), "
+                    f"or an area with load_geograph({name!r}, bbox=(south, west, "
+                    f"north, east){release})"
+                ) from error
             if bbox is None:
                 return GeoGraph.load_from_scgraph(str(source_file))
             part = network_file.read(source_file, mapped=True)
@@ -335,7 +360,7 @@ class GeoGraphNetworks:
         - `ValueError` if the file does not have the digest of `content_sha256`, or if `network_release` is not a tag
         - `ValueError` with `load_zones_when_needed`, if this version of scgraph does not read the format version of the zones file. With `bbox`, the call then loads the whole network file, and a logging warning says so
         - `ValueError` if `network_release`, `content_sha256` or `load_shapes` is passed for a network that is not loaded from a network release
-        - `FileNotFoundError` if the network release does not have the file, or with `offline` if the file is not in the cache. With `load_zones_when_needed`, this file is the zones file
+        - `FileNotFoundError` if the network release does not have the file, or with `offline` if the file is not in the cache. With `load_zones_when_needed`, this file is the zones file. A network release publishes `world_streets` as zones only: load it with `load_zones_when_needed=True` or with `bbox`
         - `ConnectionError` if the server refuses the download
         """
         from scgraph.geographs.geograph import LazyGeoGraph
@@ -407,10 +432,10 @@ class GeoGraphNetworks:
 
         - A list of dicts, one per available geograph, sorted by name:
             - `name`: str — the geograph name (without extension)
-            - `cached`: bool — whether the file is already in the local cache (for a released network: its file of that release, with or without shapes)
+            - `cached`: bool — whether the file is already in the local cache (for a released network: its file of that release, with or without shapes). It is always False for a network that is published as zones only, because the cache holds its zones one by one
             - `kind`: str — `"released"` for a network of the network release, `"built-in"` for a network of scgraph 3.6.0
             - `description`: str — what the network holds
-            - for `"released"`: `nodes`, `edges`, `download_mb` and `download_mb_without_shapes` (the size of the two downloads), and `data_up_to` (the time of the newest source data, or None when no source gives a time)
+            - for `"released"`: `nodes`, `edges`, `download_mb` and `download_mb_without_shapes` (the size of the two downloads). A network that is published as zones only, such as `world_streets`, has no download of the whole network: both values are the size of all its zones. Also `data_up_to` (the time of the newest source data, or None when no source gives a time)
             - for `"built-in"`: `superseded_by`, the name of the released network that covers the same need with newer data; that network may hold more node modes (keep some with `select(node_modes=...)`), and its results differ
         """
         cache_path = resolve_cache_dir(cache_dir)

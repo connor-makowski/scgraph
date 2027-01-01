@@ -23,12 +23,20 @@ previous network release, or nothing. The script writes the draft into RELEASE:
   networks hold, with their OpenStreetMap tags, then a table of the files and the
   credit line of each file.
 
-The script stops in two cases:
+A network of `NAMES_OF_NETWORKS_WITH_ZONES_ONLY` is too large to load whole. It gets a
+zones file and an entry in `networks.json`, and no compressed network file. Its network file
+does not fit on the disk of the job that drafts the release. So another job runs the script
+on this file alone. FILES then holds the RELEASE folder of that job, under the name of the
+network: `FILES/world_streets/networks.json` and `FILES/world_streets/world_streets.zones`.
+
+The script stops in three cases:
 
 - The license of a source is `NOASSERTION`: the license could not be established, so the
   network is not published.
 - The world network holds a class of roads or railways without a known tag
   (`get_openstreetmap_tag`): the notes would not say what this class is.
+- The parts of the zones file that another job drafted do not have the size that its
+  `networks.json` gives: a part is missing.
 """
 
 import gzip
@@ -49,6 +57,8 @@ from scgraph.pipelines.derived_networks import (
 from scgraph.pipelines.osm_world_multimodal import MIN_NODE_COUNT_OF_COMPONENT
 from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 
+# The networks that are too large to load whole (module docstring)
+NAMES_OF_NETWORKS_WITH_ZONES_ONLY = ("world_streets",)
 # The name of a class of railway lines is not a value of OpenStreetMap.
 # `way_filter.select_rail_with_class` gives these classes from these tags.
 TAG_OF_EACH_CLASS_OF_RAILWAY_LINES = {
@@ -205,8 +215,12 @@ def format_contents_of_networks(world_info: dict, commit: str) -> list[str]:
         "|---|---|---|",
         *rows,
         "",
-        "- The networks hold no other value of `highway`. They leave out "
+        "- The table gives the classes of every network except `world_streets`. These "
+        "networks hold no other value of `highway`. They leave out "
         f"{', '.join(values_left_out)}.",
+        "- `world_streets` also holds the smaller roads, the streets and the cycleways. "
+        "It leaves out the tracks, and the service ways that lead to no ferry. [Its "
+        f"full rules]({code}/pipelines/osm_world_streets.py).",
         "- The networks leave out the sidings, the spurs and the yard tracks of the "
         "railways.",
         "- An access tag, such as `hgv=no` or `bicycle=no`, closes a way to a travel "
@@ -251,8 +265,9 @@ def write_release_draft(
         commit: The commit of this run.
 
     Raises:
-        ValueError: The license of a source of a network is `NOASSERTION`, or a
-            class of roads or railways has no known OpenStreetMap tag.
+        ValueError: The license of a source of a network is `NOASSERTION`, a class of
+            roads or railways has no known OpenStreetMap tag, or a part of a zones file is
+            missing.
     """
     previous_commits = read_previous_commits(previous)
     Path(release).mkdir()
@@ -265,20 +280,26 @@ def write_release_draft(
                     f"{file.name}: the license of the source "
                     f"'{source['name']}' is not established"
                 )
-        compressed_file = Path(release, file.name + ".gz")
-        compress(file, compressed_file)
-        # A network has two files: one with the shapes of its edges, and one without them. One
-        # zones file, made from the first one, serves both kinds of loads
+        # A network has two files: one with the shapes of its edges, and one without them. It has
+        # one zones file only, made from the file with the shapes. A load without the shapes
+        # leaves them out of the download
+        zones_file = Path(release, get_zones_file_name(file.stem))
         zones_index_sha256 = None
         if info["has_shapes"]:
-            zones_index_sha256 = write_zones_file(
-                file, Path(release, get_zones_file_name(file.stem))
-            )
+            zones_index_sha256 = write_zones_file(file, zones_file)
+        if file.stem in NAMES_OF_NETWORKS_WITH_ZONES_ONLY:
+            # All the parts: `world_streets.zones`, `world_streets.zones.1`, and so on
+            published_files = sorted(Path(release).glob(f"{zones_file.name}*"))
+        else:
+            published_files = [Path(release, file.name + ".gz")]
+            compress(file, published_files[0])
         is_carried_over = info["content_sha256"] in previous_commits
         networks.append(
             {
-                "file": compressed_file.name,
-                "compressed_bytes": compressed_file.stat().st_size,
+                "file": published_files[0].name,
+                "compressed_bytes": sum(
+                    published.stat().st_size for published in published_files
+                ),
                 "bytes": file.stat().st_size,
                 "status": "carried over" if is_carried_over else "new",
                 "commit": previous_commits.get(info["content_sha256"], commit),
@@ -301,16 +322,31 @@ def write_release_draft(
                 "zones_index_sha256": zones_index_sha256,
             }
         )
+    # Add the networks that another job drafted (module docstring)
+    for draft in sorted(Path(files).glob("*/networks.json")):
+        for network in json.loads(draft.read_text())["networks"]:
+            zones_files = list(draft.parent.glob(f"{network['file']}*"))
+            size = sum(zones_file.stat().st_size for zones_file in zones_files)
+            if size != network["compressed_bytes"]:
+                raise ValueError(
+                    f"{network['file']}: its parts in {draft.parent} have {size} bytes, "
+                    f"and the draft gives {network['compressed_bytes']}"
+                )
+            for zones_file in zones_files:
+                zones_file.rename(Path(release, zones_file.name))
+            networks.append(network)
     index = {"tag": tag, "networks": networks}
     Path(release, "networks.json").write_text(
         json.dumps(index, indent=1) + "\n"
     )
-    world_info = GeoGraph.get_scgraph_info(
-        Path(files, "world_multimodal.scgraph")
-    )
-    Path(release, "notes.md").write_text(
-        format_notes(networks, world_info, commit)
-    )
+    # The notes describe the whole release. The job that drafts only `world_streets` does not
+    # have the world network, and writes no notes
+    world_file = Path(files, "world_multimodal.scgraph")
+    if world_file.is_file():
+        world_info = GeoGraph.get_scgraph_info(world_file)
+        Path(release, "notes.md").write_text(
+            format_notes(networks, world_info, commit)
+        )
 
 
 def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
@@ -343,7 +379,11 @@ def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
         [
             "`world_multimodal.scgraph` holds the roads, the railways, the sea "
             "lanes and the flights of the world. Ports, airports and rail "
-            "terminals join them. Every other file is a part of this network. A "
+            "terminals join them. `world_streets.zones` holds another network: the "
+            "same with every street of the world, for "
+            '`GeoGraph.load_geograph("world_streets", ...)` with `bbox` or '
+            "`load_zones_when_needed`. Every other file is a part of "
+            "`world_multimodal.scgraph`. A "
             "file named for a part of the world holds the roads, the railways and "
             "the rail terminals inside a rectangle. It also holds every sea lane, "
             "port and airport of the world. A route of such a file stays inside "
