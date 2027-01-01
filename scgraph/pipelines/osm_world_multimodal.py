@@ -5,8 +5,8 @@ rail terminals: `osm_region_multimodal` for the OpenStreetMap planet.
   as in `osm_region_multimodal`.
 - The options are those of `osm_region_multimodal`, except two. `load_speed_limits` and
   `add_elevations` are no options here, because the network always has the speed limits
-  of its roads, and the elevations of its nodes and of its edges. A road for which
-  OpenStreetMap gives no limit has the value 0, for an unknown limit.
+  of its roads, and the elevations of its nodes and of its edges. A road whose limit is
+  not in OpenStreetMap stays in the network, with no known speed limit.
 - The defaults differ for two options: `max_km_between_nodes` is 10, and
   `min_node_count_of_component` is 1,000.
 - A shortest route in km takes any edge mode. Between two distant places it takes a

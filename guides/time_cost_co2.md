@@ -196,7 +196,7 @@ streets.create_metric("euros", weighted_sum_of={"truck_hours": 30, "length": 0.5
 streets.get_route(origin=palace, destination=beach, metric="euros")  # the cheapest route of the truck
 ```
 
-**Goods that take a train, a ship or a plane.** Give a speed for each edge mode of the network. The hours are then those of the goods, and `travel_profile` is the vehicle that carries them on the roads. If `europe.has_speed_limits` is True, you can add `share_of_speed_limit` for the roads. Without speed limits, `share_of_speed_limit` raises an error:
+**Freight that takes a train, a ship or a plane.** Give a speed for each edge mode of the network. The hours are then those of the freight, and `travel_profile` is the vehicle that carries it on the roads. If `europe.has_speed_limits` is True, you can add `share_of_speed_limit` for the roads. Without speed limits, `share_of_speed_limit` raises an error:
 
 ```py
 europe.create_hours_metric(
