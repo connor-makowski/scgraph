@@ -8,23 +8,44 @@ cells of about 600 m by 300 m at the equator. Nodes in the same cell keep their 
 
 THE RANGES OF THE CURVE THAT COVER A BBOX
 
-A bbox is a rectangle `(south, west, north, east)`. Its nodes are not one range of ids, but
-they are in a few ranges, because of a property of the curve. Cut the grid into 4 squares,
-then each square into 4, and so on. The curve visits every cell of such a square before it
-leaves the square. So a square of 128 x 128 cells is one range of 16384 positions, and this
-range starts at a multiple of 16384.
+A user asks for the nodes inside a bounding box, such as the nodes around Paris. To compare
+every node of a world network with the box takes seconds. The order of the nodes avoids most
+of this work: the nodes near Paris are close on the curve, so they have close ids.
 
-`find_curve_ranges_that_cover` starts with the whole grid. It drops a square outside the
-bbox, and keeps the range of a square inside it. It cuts any other square into 4, down to
-squares of 128 x 128 cells by default, and keeps the whole range of such a square. Smaller squares
-would give more ranges, and each range needs two binary searches. So the ranges hold every
-point of the bbox, and also some points near its border.
+A "bbox" is such a box: `(south, west, north, east)`, in degrees. The "position" of a cell is
+its rank on the curve, from 0. `find_curve_ranges_that_cover` gives the ranges of positions
+that hold every cell of the bbox. The search then reads only the nodes in these ranges.
 
-Example: the bbox `(0, 0, 90, 180)` is the north-east quarter of the grid. The curve visits
-the quarters in the order south-west, north-west, north-east, south-east. So the bbox is
-the range from 2 x 4^15 to 3 x 4^15. The bbox of Paris `(48.6, 1.9, 49.1, 2.8)` touches four
-squares of 128 x 128 cells. They form one square of 256 x 256 cells, so they give one range
-of 65536 positions.
+Example on a small grid of 4 x 4 cells. Each number is the position of a cell, and north is
+at the top:
+
+     5   6 |  9  10
+     4   7 |  8  11
+    -------+-------
+     3   2 | 13  12
+     0   1 | 14  15
+
+A bbox touches the cells 1, 2, 13 and 14, in the middle of the south side. It gives two
+ranges: the positions 1 to 2, and the positions 13 to 14.
+
+The function finds these ranges without a look at each cell. It uses a property of the curve:
+the curve visits every cell of a quarter of the grid before it leaves this quarter. The
+south-west quarter is the range 0 to 3, the north-west quarter is the range 4 to 7, and so
+on. The same is true for each quarter of a quarter. So the function starts with the whole
+grid, and looks at one square at a time:
+
+- The square is outside the bbox: the function drops it. In the example, it drops the two
+  quarters of the north, which are 8 cells, in two steps.
+- The square is inside the bbox: the function keeps its whole range.
+- The bbox cuts the square: the function cuts the square into 4, and looks at each of them.
+
+The real grid has 65536 x 65536 cells. There, the function does not cut a square of 128 x 128
+cells: it keeps its whole range, of 128 x 128 = 16384 positions. Smaller squares would give
+more ranges, and each range needs two binary searches. So the ranges can also hold some nodes
+just outside the bbox. The caller compares the point of each node with the bbox.
+
+Example: the bbox of Paris `(48.6, 1.9, 49.1, 2.8)` touches four squares of 128 x 128 cells.
+They form one square of 256 x 256 cells, so the result is one range of 65536 positions.
 """
 
 from array import array
@@ -38,14 +59,15 @@ CURVE_ORDER = 16
 # Recorded in network files' headers; changing it means raising PIPELINE_VERSION in each
 # scgraph/pipelines/*.py, so that cached builds are built again
 NODE_ORDER = "hilbert"
-# The side, in cells, of the smallest squares of `find_curve_ranges_that_cover`: about
+# `find_curve_ranges_that_cover` does not cut a square of this side. Such a square is about
 # 80 km by 40 km at the equator
-SIDE_OF_SMALLEST_SQUARE = 128
+SIDE_OF_SMALLEST_SQUARE_IN_CELLS = 128
 
 
-def _find_cell(latitude, longitude):
-    """The column and the row of the grid cell that holds a point. A point outside the
-    grid takes the closest cell."""
+def _find_cell_of_point(latitude, longitude):
+    """Return the column and the row of the grid cell that holds a point. The column 0 is
+    at longitude -180, and the row 0 is at the South Pole. A point outside the grid gets
+    the closest cell."""
     side = 1 << CURVE_ORDER
     return (
         min(side - 1, max(0, int((longitude + 180.0) / 360.0 * side))),
@@ -64,12 +86,12 @@ def hilbert_key(
     `1 << 32 | 5`, which is 4294967301. With the default node mode id 0, the key is
     the position.
     """
-    position = _find_position(*_find_cell(latitude, longitude))
+    position = _find_position_of_cell(*_find_cell_of_point(latitude, longitude))
     return node_mode_id << 2 * CURVE_ORDER | position
 
 
-def _find_position(x, y):
-    """The position on the curve of the grid cell in the column x and the row y."""
+def _find_position_of_cell(x, y):
+    """Return the position on the curve of the cell in the column `x` and the row `y`."""
     position, s = 0, 1 << CURVE_ORDER - 1
     while s:
         rx = 1 if x & s else 0
@@ -84,7 +106,8 @@ def _find_position(x, y):
 
 
 def get_key_of_node(node_points: array | memoryview, node_id: int) -> int:
-    """Return the `hilbert_key` of a node, without its node mode id.
+    """Return the position of a node on the Hilbert curve. This is the `hilbert_key` of
+    its point with the node mode id 0.
 
     Args:
         node_points: The latitude, then the longitude, of each node, as a network file
@@ -125,71 +148,80 @@ def get_hilbert_order(
 
 def find_curve_ranges_that_cover(
     bbox: Sequence[float],
-    side_of_smallest_square: int = SIDE_OF_SMALLEST_SQUARE,
+    side_of_smallest_square_in_cells: int = SIDE_OF_SMALLEST_SQUARE_IN_CELLS,
 ) -> list[tuple[int, int]]:
     """Return the ranges of positions on the Hilbert curve that hold every point of a
-    bbox.
+    bbox. The module docstring explains them, with an example.
 
     Args:
-        bbox: `(south, west, north, east)`, in degrees. A west larger than the east
-            crosses longitude 180.
-        side_of_smallest_square: The side, in cells, of the smallest square that the
-            search cuts. It is a power of 2. A smaller side gives ranges closer to the
-            bbox, and more of them.
+        bbox: `(south, west, north, east)`, in degrees. When the west is larger than the
+            east, the bbox crosses longitude 180.
+        side_of_smallest_square_in_cells: The function does not cut a square of this side.
+            It is a power of 2. With a smaller side, the ranges hold fewer points outside
+            the bbox, but there are more ranges.
 
     Returns:
-        The ranges, as `(first position, position after the last one)`. They rise, and
-        a gap separates two ranges. The module docstring explains them. A position is
-        the `hilbert_key` of a point.
+        The ranges, from the lowest position to the highest. Each one is
+        `(first position, position after the last one)`. Two ranges that touch are
+        joined. The position of a point is its `hilbert_key`.
     """
     south, west, north, east = bbox
     crosses_longitude_180 = west > east
-    # An infinite value has no cell, so it becomes the border of the grid
+    # A user gives an infinite side for "no limit". It becomes the border of the grid,
+    # because an infinite value has no cell
     south, north = (min(90.0, max(-90.0, value)) for value in (south, north))
     west, east = (min(180.0, max(-180.0, value)) for value in (west, east))
     side_of_grid = 1 << CURVE_ORDER
-    first_x, first_y = _find_cell(south, west)
-    last_x, last_y = _find_cell(north, east)
-    # The first and the last column of each part of the bbox, on both sides of
-    # longitude 180
+    first_column, first_row = _find_cell_of_point(south, west)
+    last_column, last_row = _find_cell_of_point(north, east)
+    # A bbox that crosses longitude 180 has two parts: one at the east border of the grid,
+    # and one at its west border. Each part has its first and its last column
     columns_of_parts = (
-        [(0, last_x), (first_x, side_of_grid - 1)]
+        [(0, last_column), (first_column, side_of_grid - 1)]
         if crosses_longitude_180
-        else [(first_x, last_x)]
+        else [(first_column, last_column)]
     )
     ranges = []
+    # The squares to look at: the column and the row of the south-west cell, the side in
+    # cells, then the first and the last column of the part of the bbox. The search starts
+    # with the whole grid
     squares = [(0, 0, side_of_grid, *columns) for columns in columns_of_parts]
     while squares:
-        x, y, side, first_x, last_x = squares.pop()
+        x, y, side, first_column, last_column = squares.pop()
         if (
-            x > last_x
-            or y > last_y
-            or x + side <= first_x
-            or y + side <= first_y
+            x > last_column
+            or y > last_row
+            or x + side <= first_column
+            or y + side <= first_row
         ):
             continue
         is_inside = (
-            first_x <= x
-            and x + side - 1 <= last_x
-            and first_y <= y
-            and y + side - 1 <= last_y
+            first_column <= x
+            and x + side - 1 <= last_column
+            and first_row <= y
+            and y + side - 1 <= last_row
         )
-        if is_inside or side == side_of_smallest_square:
-            # The position of one cell of the square gives the range of the square
-            first = _find_position(x, y) // side**2 * side**2
-            ranges.append((first, first + side**2))
+        if is_inside or side == side_of_smallest_square_in_cells:
+            # A square has side**2 positions, and the first one is a multiple of side**2.
+            # So the position of any cell of the square gives the first position. Example
+            # with a side of 2: the cell 13 is in the square 13 // 4 * 4 = 12 to 15
+            first_position = _find_position_of_cell(x, y) // side**2 * side**2
+            ranges.append((first_position, first_position + side**2))
         else:
             half = side // 2
             squares += [
-                (x + dx, y + dy, half, first_x, last_x)
+                (x + dx, y + dy, half, first_column, last_column)
                 for dx in (0, half)
                 for dy in (0, half)
             ]
-    # Join the ranges that touch
-    joined = []
-    for first, last in sorted(ranges):
-        if joined and first <= joined[-1][1]:
-            joined[-1] = joined[-1][0], max(last, joined[-1][1])
+    # Two squares side by side often have ranges that touch: (0, 4) and (4, 8) become (0, 8)
+    joined_ranges = []
+    for first_position, end_position in sorted(ranges):
+        if joined_ranges and first_position <= joined_ranges[-1][1]:
+            joined_ranges[-1] = (
+                joined_ranges[-1][0],
+                max(end_position, joined_ranges[-1][1]),
+            )
         else:
-            joined.append((first, last))
-    return joined
+            joined_ranges.append((first_position, end_position))
+    return joined_ranges

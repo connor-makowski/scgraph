@@ -1,24 +1,53 @@
-"""The zones of a network release: the download into the cache of the zones of a call.
+"""Download zones from a network release, and keep them in the cache.
 
-This module is internal. A network release may publish a zones file beside the files of
-each network, such as `europe.zones` (`scgraph.network_model.network_zones`).
-`ReleasedZones` downloads the index of this file and the blocks that a call needs.
-`load_geograph` uses it for a `bbox`, and `GeoGraphByZones` for each route.
+This module is internal. The file of a large network is cut into small areas, the "zones"
+(`scgraph.network_model.network_zones`). A network release can publish such a zones file
+beside the files of each network: `europe.zones` beside `europe.scgraph.gz`. Two calls use
+it:
+
+- `load_geograph("europe", bbox=...)` loads the roads around one city;
+- `load_geograph("europe", load_zones_when_needed=True)` loads the zones that each route
+  needs (`scgraph.geographs.geograph_by_zones`).
+
+`ReleasedZones` downloads two things from `europe.zones`:
+
+- the index, which says where each zone is on the map and in the file;
+- the "blocks" of the zones that the call needs. A block holds some arrays of one zone.
 
 HOW THE CACHE KEEPS THE ZONES
 
-The folder `releases/networks-2026.11.20/europe.zones/` holds the file `index`, and one
-file for each block, such as `12.graph` for the zone 12 and `12.reduced` for the reduced
-graph 12. A block enters the cache once its digest is checked, with an atomic rename. So a
-download that stops keeps the blocks that it received, and two processes can fill the same
-folder. Each load checks the digest of the blocks that it reads. A damaged block is
-downloaded again.
+Each block is one file in the cache, so a later call downloads only the blocks that are
+missing. Example: after a load of Paris in the network release `networks-2026.11.20`, which
+needs the zones 12 and 13, the folder `releases/networks-2026.11.20/europe.zones/` holds:
+
+| File | Content |
+|---|---|
+| `index` | The index of the zones file |
+| `12.graph`, `13.graph` | The nodes and the edges of each zone |
+| `12.shapes`, `13.shapes` | The shapes of the edges of each zone. A load without shapes does not download them |
+
+A call for a route also downloads files such as `12.reduced`: a reduced graph, which is a
+small graph that stands for a zone or for a group of zones
+(`scgraph.network_model.zone_reduction`). The number is the id of the reduced graph.
+
+The code checks the digest of a block, then writes the file under another name, then gives
+it its name in one step. So each file of the folder is whole:
+
+- When a download stops, the cache keeps the blocks received before. The next call downloads
+  the missing ones only.
+- Two programs can fill the same folder at the same time.
+
+Each load checks the digests of the blocks that it reads, and downloads a damaged block
+again.
 
 HOW MANY REQUESTS A LOAD MAKES
 
-Two requests read the index: its length, then its text. Then one request reads each run of
-consecutive blocks that the cache does not hold. The zones of an area are often
-neighbors in the file, so a few requests read many blocks.
+A request asks the server for a range of bytes of the file. Two requests read the index: the
+first one reads its length, and the second one reads its text. Then the code groups the
+missing blocks that follow each other in the file, and makes one request for each group.
+Example: a load needs the graph blocks of the zones 12, 13 and 40. It makes two requests:
+one for 12 and 13, and one for 40. The zones of an area are often side by side in the file,
+so a few requests read many blocks.
 """
 
 import hashlib
@@ -47,14 +76,18 @@ logger = logging.getLogger(__name__)
 
 
 class UnknownFormatVersionError(ValueError):
-    """This version of scgraph does not read the format version of a zones file."""
+    """The zones file has a format version that this version of scgraph cannot read.
+    Example: a user keeps an old scgraph, and asks it for a new network release.
+    """
 
 
 class ReleasedZones:
-    """The zones of a network of a network release. `fetch` downloads the blocks that the
-    cache does not hold. `read` calls `fetch`, then reads the blocks from the cache.
+    """The zones of one network of a network release, for a reader that does not care where
+    the bytes come from.
 
-    `index` is the index of the zones file (`scgraph.network_model.network_zones`).
+    `fetch` downloads the blocks that the cache does not hold. `read` calls `fetch`, then
+    reads the blocks from the files of the cache. `index` is the index of the zones file
+    (`scgraph.network_model.network_zones`): the caller finds in it the zones that it needs.
     """
 
     def __init__(
@@ -76,8 +109,8 @@ class ReleasedZones:
 
         Raises:
             FileNotFoundError: The network release has no zones file for this network,
-                the server does not answer byte ranges, or `offline` is True and the
-                cache does not hold the index.
+                the server sends the whole file when the code asks for a range of bytes,
+                or `offline` is True and the cache does not hold the index.
             UnknownFormatVersionError: This version of scgraph does not read the format
                 version of the zones file.
             ValueError: `tag` is not a tag, or the index is damaged.
@@ -85,19 +118,30 @@ class ReleasedZones:
             requests.RequestException: The download stops before its end.
         """
         self._offline = offline
-        self._blocks_of_zone = ("graph", "shapes") if has_shapes else ("graph",)
+        self._block_names_of_zone = (
+            ("graph", "shapes") if has_shapes else ("graph",)
+        )
         is_pinned = tag in (None, pinned_network_release.TAG)
-        recorded = pinned_network_release.ZONES_INDEX_SHA256.get(name)
+        # The pinned network release is the one that this version of scgraph loads by
+        # default. Only for this one, scgraph knows the digest of the index before the
+        # download
+        recorded_index_sha256 = pinned_network_release.ZONES_INDEX_SHA256.get(
+            name
+        )
         tag = resolve_tag(tag)
-        if is_pinned and recorded is None:
+        if is_pinned and recorded_index_sha256 is None:
             raise FileNotFoundError(f"{tag} has no zones file of {name!r}")
-        # Absolute: the object reads it again after a change of the current folder
+        # The program can change its current folder between two routes. With an absolute
+        # path, the object still finds its folder in the cache
         self._folder = cache_path.absolute().joinpath(
             RELEASES_FOLDER, tag, get_zones_file_name(name)
         )
         self._url = f"{RELEASE_URL}/{tag}/{self._folder.name}"
-        self.index, self._index_bytes = _fetch_index(
-            self._url, self._folder, recorded if is_pinned else None, offline
+        self.index, self._byte_count_before_the_blocks = _fetch_index(
+            self._url,
+            self._folder,
+            recorded_index_sha256 if is_pinned else None,
+            offline,
         )
         format_version = self.index.get("format_version")
         if format_version != network_zones.FORMAT_VERSION:
@@ -107,15 +151,18 @@ class ReleasedZones:
             )
 
     def fetch(self, ids: Iterable[int], *, reduced: bool = False) -> None:
-        """Put in the cache the blocks of some zones, or some reduced graphs.
+        """Download the blocks of some zones, or of some reduced graphs, that the cache does
+        not hold, and put them in the cache.
 
         Args:
-            ids: The ids of the zones, or of the reduced graphs, in increasing order.
-            reduced: True for reduced graphs, False for zones.
+            ids: The ids of the zones, or the ids of the reduced graphs, in increasing
+                order.
+            reduced: False to download zones, with their nodes and their edges. True to
+                download reduced graphs, which stand for zones that are not loaded.
 
         Raises:
             FileNotFoundError: `offline` is True and the cache does not hold a block, or
-                the server does not answer byte ranges.
+                the server sends the whole file when the code asks for a range of bytes.
             ValueError: A block is damaged.
             ConnectionError: The server answers with another error status.
             requests.RequestException: The download stops before its end. The cache
@@ -123,7 +170,8 @@ class ReleasedZones:
         """
         _fetch_blocks(
             self._url,
-            self._index_bytes,
+            self._byte_count_before_the_blocks,
+            # Each block: its file in the cache, and its row in the index
             [
                 (
                     self._folder.joinpath(f"{zone_or_graph_id}.{block_name}"),
@@ -140,9 +188,10 @@ class ReleasedZones:
     def read(
         self, ids: Iterable[int], *, reduced: bool = False
     ) -> Iterator[dict[str, array]]:
-        """Yield the arrays of each zone, or of each reduced graph, by name. The arguments
-        and the errors are those of `fetch`, which the first step calls. The method
-        reads one zone at a time, so the memory never holds all the blocks."""
+        """Yield the arrays of each zone, or of each reduced graph, by name. The method
+        calls `fetch` first, with the same arguments and the same errors. It reads a block
+        only when the caller takes it, so the memory never holds all the blocks.
+        """
         self.fetch(ids, reduced=reduced)
         for zone_or_graph_id in ids:
             arrays = {}
@@ -156,17 +205,22 @@ class ReleasedZones:
             yield arrays
 
     def _list_block_names(self, reduced):
-        return ("reduced",) if reduced else self._blocks_of_zone
+        return ("reduced",) if reduced else self._block_names_of_zone
 
 
-def _fetch_index(url, folder, recorded, offline):
-    """`(index, index_bytes)`: the index, and its length in the file with the bytes
-    before it. `recorded` is the digest that the index must have, or None."""
+def _fetch_index(url, folder, recorded_index_sha256, offline):
+    """Return the index of a zones file, from the cache or from the server, and the count
+    of the bytes before the blocks. The first block starts right after the index.
+
+    `recorded_index_sha256` is the digest that the index must have, or None when scgraph
+    does not know it."""
 
     def read(content):
-        index, found = network_zones.read_zones_index(content)
-        if recorded not in (None, found):
-            raise ValueError(f"scgraph records the sha256 {recorded}")
+        index, index_sha256 = network_zones.read_zones_index(content)
+        if recorded_index_sha256 not in (None, index_sha256):
+            raise ValueError(
+                f"scgraph records the sha256 {recorded_index_sha256}"
+            )
         return index, len(content)
 
     file = folder.joinpath("index")
@@ -186,12 +240,18 @@ def _fetch_index(url, folder, recorded, offline):
     return fetched
 
 
-def _fetch_blocks(url, index_bytes, blocks, offline):
-    """Put in the cache each block that it does not hold. `blocks` gives the file of
-    each block in the cache, and its row in the index."""
-    # The missing blocks: one list for each range of consecutive bytes
+def _fetch_blocks(url, byte_count_before_the_blocks, blocks, offline):
+    """Put in the cache each block that it does not hold.
+
+    `blocks` lists `(file, block)`: the file of the block in the cache, and its row in the
+    index. The list is in the order of the zones file. The index counts the `offset` of a
+    block from the end of the index, and a request counts from the start of the file. The
+    difference is `byte_count_before_the_blocks`."""
+    # A "run" is a list of missing blocks that follow each other in the file, so one request
+    # can read them all. Example: a block at the bytes 0 to 99 and a block at the bytes 100
+    # to 250 are one run. A next block at the byte 900 starts another run
     runs, end_of_run = [], None
-    for file, block in blocks:  # in the order of the zones file
+    for file, block in blocks:
         if file.is_file() and _has_digest(file.read_bytes(), block["sha256"]):
             continue
         if offline:
@@ -201,7 +261,7 @@ def _fetch_blocks(url, index_bytes, blocks, offline):
         runs[-1].append((file, block))
         end_of_run = block["offset"] + block["bytes"]
     for run in runs:
-        start = index_bytes + run[0][1]["offset"]
+        start = byte_count_before_the_blocks + run[0][1]["offset"]
         sizes = [block["bytes"] for _, block in run]
         counts = {"url": url, "blocks": len(run), "bytes": sum(sizes)}
         with log_step(logger, "download the zones", counts, logging.INFO):
@@ -215,8 +275,9 @@ def _fetch_blocks(url, index_bytes, blocks, offline):
 
 
 def _download_pieces(url, start, sizes) -> Iterator[bytes]:
-    """Yield consecutive pieces of the file at `url`, from the byte `start`, with one
-    request. `sizes` gives the size of each piece."""
+    """Download a range of bytes of the file at `url` with one request, and yield it in
+    pieces. Example: with `start=100` and `sizes=[50, 20]`, the pieces are the bytes 100 to
+    149, then the bytes 150 to 169."""
     end = start + sum(sizes)
     with requests.get(
         url,
@@ -269,7 +330,8 @@ def _keep_in_cache(file, content):
         ) as download:
             download.write_bytes(content)
     except PermissionError:
-        # Windows does not replace a file that another process reads. That process
-        # has the same block. A damaged block in a folder without the right to write stays
+        # Two programs can load the same area. On Windows, this program cannot replace a
+        # file that the other one reads. When the file already has the right content, there
+        # is nothing to do. Otherwise, the folder can be read-only: the user gets the error
         if not file.is_file() or file.read_bytes() != content:
             raise

@@ -220,8 +220,10 @@ struct Components {
     std::vector<int32_t> labels, sizes;
 };
 
-// `is_edge_flagged` holds one byte for each edge, and the search follows the flagged edges only.
-// It is null when the search follows every edge.
+// A network can have edges that a car may not take, such as footpaths. To find the components of
+// the roads for a car, the caller gives `is_edge_flagged`: one byte for each edge, 1 for an edge
+// that the search may follow, 0 for an edge that it ignores. With a null pointer, the search
+// follows every edge.
 inline Components find_strongly_connected_components(const int32_t* node_first_edge_ids,
                                                      const int32_t* edge_destination_node_ids, int64_t node_count,
                                                      int64_t edge_count, const uint8_t* is_edge_flagged) {
