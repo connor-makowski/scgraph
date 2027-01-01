@@ -712,10 +712,10 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to keep the speed limit of each road, so that a metric can compute hours from it. OpenStreetMap gives the limit in the tag `maxspeed` of a way. `get_edges` then gives it for each edge, in the direction of the edge, under the key `speed_limit_kmh`. The function `edge_weight_fn` of `create_metric` receives the same key. The guide *Routes by Time, Cost and CO2* gives an example
                 - `maxspeed=50` is 50 km/h, and `maxspeed=30 mph` is 48.28 km/h. A tag of one direction, `maxspeed:forward` or `maxspeed:backward`, replaces `maxspeed` in this direction
-                - `speed_limit_kmh` is None when the limit is not known: the way has no tag, or its value is not a number, such as `none`, `signals`, `walk` or `FR:urban`. It is also None for a ferry, a railway line or another way without the tag `highway`
+                - `speed_limit_kmh` is None for a road with no known speed limit: the way has no tag, or its value is not a number, such as `none`, `signals`, `walk` or `FR:urban`. It is also None for a ferry, a railway line or another way without the tag `highway`
                 - The read ignores a limit for one kind of vehicle, such as `maxspeed:hgv` for trucks, and a limit for some hours of the day, `maxspeed:conditional`
             - Default: False: the edges have no key `speed_limit_kmh`
-            - Note: Many roads have no `maxspeed` in OpenStreetMap. So a metric also needs a speed for the roads without a known limit
+            - Note: Many roads have no `maxspeed` in OpenStreetMap. So a metric also needs a speed for the roads with no known speed limit
         - `node_mode`
             - Type: str | None
             - What: The name of the node mode of every node, such as `"road"` for the ways of a `way_filter_fn`. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`

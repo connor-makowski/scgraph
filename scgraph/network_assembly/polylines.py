@@ -125,10 +125,10 @@ class PieceArrays:
       (`scgraph.network_model.travel_profile_access`).
       The array is empty when the pieces have no access;
     - `speed_limits` (uint16, two values per piece): the speed limit of the piece from
-      its origin to its destination, then back, in hundredths of km/h. 0 says that the
-      limit of this direction is not known. For example, 50 km/h there and an unknown
-      limit back are the two values 5000 and 0. The array is empty when the read does not
-      load the speed limits.
+      its origin to its destination, then back, in hundredths of km/h. 0 is a direction
+      with no known speed limit. For example, a road has a limit of 50 km/h there, and no
+      known speed limit back: its two values are 5000 and 0. The array is empty when the
+      read does not load the speed limits.
 
     `flush` simplifies the shapes of the new pieces to within `tolerance_meters`
     (`simplify_shapes`) and stores them. `append` calls it every BATCH pieces.

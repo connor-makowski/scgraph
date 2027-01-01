@@ -311,7 +311,7 @@ def _read_speed_limits(tags):
     the order of its nodes in OpenStreetMap, then backward.
 
     The two limits are in hundredths of km/h, as a network file holds them: 5000 is
-    50 km/h. 0 says that the limit is not known, and the user then gives the speed.
+    50 km/h. 0 is a road with no known speed limit: the user then gives the speed.
 
     | Tags of the road                          | Result       | Reason                   |
     |-------------------------------------------|--------------|--------------------------|
@@ -322,9 +322,9 @@ def _read_speed_limits(tags):
     | `maxspeed=700`                            | (0, 0)       | Two bytes hold 655.35 at |
     |                                           |              | most                     |
 
-    A way without the tag `highway`, such as a ferry, is not a road, so it has no limit.
-    A railway line in a street has the tag `highway` too. Its `maxspeed` can be the limit
-    of the trains, so this function gives no limit either.
+    A way without the tag `highway`, such as a ferry, is not a road, so the result is
+    (0, 0). A railway line in a street has the tag `highway` too. Its `maxspeed` can be the
+    limit of the trains, so the result is (0, 0) too.
     """
     if "highway" not in tags or tags.get("railway") == "rail":
         return 0, 0
@@ -563,7 +563,7 @@ def build_way_pieces(
     `scgraph.network_model.edge_classes.CLASS_TABLE`. A piece keeps the access of its way forward
     and backward, if the select function gave it. With `load_speed_limits`, a piece
     also keeps the speed limits of its way forward and backward (`_read_speed_limits`).
-    The pieces of a ferry have no limit: a vehicle does not drive there. The shape of a
+    The pieces of a ferry have the value 0: a vehicle does not drive there. The shape of a
     piece is
     simplified to within `shape_tolerance_meters`, and None keeps every shape
     point. With `work_dir`, the
