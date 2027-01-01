@@ -257,6 +257,7 @@ A `GeoGraph` also holds the class of each edge and the metrics of the network. I
 * `scgraph/geographs/geograph_modifiers.py` holds the edits of the network.
 * `scgraph/geographs/geograph_io.py` holds the loaders and savers.
 * `scgraph/geographs/geograph_networks.py` holds the methods that load, build, list and clear the networks of scgraph.
+* `scgraph/geographs/geograph_by_zones.py` holds `GeoGraphByZones`, the object of `load_geograph(name, load_zones_when_needed=True)`. It uses a `GeoGraph` and is not one.
 
 Two docstrings explain this code with an example:
 
@@ -434,7 +435,7 @@ The code, the tests and the documents use these words for a reduction, each with
 | Reduced node, kept node | A node that the reduction rule marked, and a node that it did not mark. A search visits kept nodes only |
 | Chain | A group of reduced nodes joined by edges |
 | Boundary node of a chain | A kept node with an edge to or from the chain. An inbound node has an edge into the chain, and an outbound node has an edge from it |
-| Contracted edge | An edge between two kept nodes that stands for the shortest route between them through reduced nodes |
+| Contracted edge | An edge between two kept nodes that stands for the shortest route between them through reduced nodes. In the zones of a network (section 7, *Zones File*), its weight in a metric is at most the weight of this route |
 | Hidden nodes of an edge | The reduced nodes of the route that a contracted edge stands for |
 | Route to the boundary | A route that joins a reduced node to a boundary node of its chain, through reduced nodes only |
 | Extra edges | The edges that the reduction of a node adds to the reduced graph: its missing edges between neighbors minus its own edges |
@@ -627,7 +628,7 @@ flowchart TD
 scgraph keeps the networks that it builds or downloads in a cache directory (default on Linux: `~/.cache/scgraph`). The module `scgraph/geographs/geograph_networks.py` loads, builds, lists and clears the networks of scgraph, and downloads the file of a network of a network release into the cache. The module `scgraph/network_distribution/built_in_geographs.py` downloads the seven networks of release 3.6.0 and warns that they are deprecated. `geograph_networks.py` converts each one. The module `scgraph/network_distribution/cache_directory.py` holds the names of the folders below, the read and the write of `cache.json`, and the guard that refuses a save into `networks/`. The cache directory holds:
 * **Built networks**: `networks/<name>/<region>/<content_sha256>.scgraph` next to a `cache.json` that names the file and gives the download time. A build of several regions has the folder `regions_<digest of the regions>` in place of `<region>`. A build with options has one more folder, `options_<digest of the options>`, and the header of its file holds the options. The folder `networks/` holds a `CACHEDIR.TAG` file, so a backup tool can leave it out. A save also reads this tag: `save_as_scgraph` and `save_as_graphjson` refuse a file under a folder `networks/` that holds it.
 * **Built-in networks**: `<name>.graphjson` is a built-in network of release 3.6.0 that `load_geograph` downloaded. `<name>.scgraph` is its conversion, which the first load writes and later loads read. A damaged conversion is made again from the `.graphjson`.
-* **Network Releases**: `releases/<tag>/<name>.scgraph` is a network file that `load_geograph` downloaded from the network release `<tag>`, and `<name>.no_shapes.scgraph` is the same network without edge shapes. A file gets this name only after its content is checked, so a later load does not check it again. The guide [scgraph/pipelines/README.md](scgraph/pipelines/README.md), Part 4, shows the steps of a load. `releases/<tag>/<name>.zones/` holds the zones that `load_geograph` downloaded for an area (section 7, *Zones File*): the file `index`, and one file for each downloaded block.
+* **Network Releases**: `releases/<tag>/<name>.scgraph` is a network file that `load_geograph` downloaded from the network release `<tag>`, and `<name>.no_shapes.scgraph` is the same network without edge shapes. A file gets this name only after its content is checked, so a later load does not check it again. The guide [scgraph/pipelines/README.md](scgraph/pipelines/README.md), Part 4, shows the steps of a load. `releases/<tag>/<name>.zones/` holds the zones that an area or a route needed (section 7, *Zones File*): the file `index`, and one file for each downloaded block.
 * **Atomic Writes**: A build writes into its work folder: `.work/<name>.<region>` of the cache directory, or the `work_dir` of the caller. The name of this folder is the path of the network in `networks/`, with a dot between its parts, also for a build with options. It then moves the finished `.scgraph` file into the cache.
   * The file arrives beside its final place and takes its name in one step. `cache.json` is written the same way, after the file. `cache.json` therefore always names a whole file.
   * A build that succeeds removes its work folder. A build that fails keeps its work folder, with the downloaded sources. The next build resumes from it, and `rebuild=True` empties it first.
@@ -852,16 +853,18 @@ A mapped read does not check the values; the C++ graph checks node_first_edge_id
 
 ### Zones File
 
-A user needs the roads around Paris. Without a zones file, `load_geograph("europe", bbox=...)` downloads the whole network of Europe, then keeps a small part of it. So a network release may publish a second file for each network, such as `europe.zones`. It holds the values of the network file, cut into small pieces, the **zones**. The call then downloads only the zones of its area.
+A user needs the roads around Paris. Without a zones file, `load_geograph("europe", bbox=...)` downloads the whole network of Europe, then keeps a small part of it. So a network release may publish a second file for each network, such as `europe.zones`. It holds the values of the network file, cut into small pieces, the **zones**. The call then downloads only the zones of its area. With `load_geograph("europe", load_zones_when_needed=True)`, each route downloads only the zones that it needs.
 
 A zone is a range of consecutive nodes of one node mode, with the edges that leave them and the shape points of these edges. The nodes of a network file follow a Hilbert curve, so the nodes of a zone are near each other on the map. The docstring of [`network_zones.py`](scgraph/network_model/network_zones.py) specifies the file, with a small example.
 
 A load of an area has four steps:
 
-1. `released_zones.fetch_zones_of_area` reads the index, which says where each zone is on the map and in the file, and checks its digest. For the network release that scgraph loads by default, this digest must be the one of `network_release.ZONES_INDEX_SHA256`.
+1. `released_zones.ReleasedZones` reads the index, which says where each zone is on the map and in the file, and checks its digest. For the network release that scgraph loads by default, this digest must be the one of `network_release.ZONES_INDEX_SHA256`.
 2. `network_zones.find_zones_of_area` gives the zones that can hold a node of the area. The code downloads the blocks of these zones that the cache does not hold. A block holds some arrays of one zone. One request reads several blocks when they follow each other in the file. The code checks the digest of each block before its decompression.
 3. `zone_joining.join_zones` puts the zones one after the other, and gives new ids to their nodes. It drops the edges to a zone that is not loaded.
 4. `network_selection.select_part` takes the area, as from a whole network. The result has the same arrays and the same header.
+
+**A route by zones.** A user needs the route from Lyon to Berlin, and nobody knows before the search which zones it crosses. `GeoGraphByZones` keeps one `GeoGraph`. It holds the loaded zones. Each other zone is there as a small **reduced graph**, which gives the length to cross the zone but not its roads. `get_route` searches this `GeoGraph`. When the route crosses a zone that is not loaded, it loads this zone and searches again. The docstrings of [`geograph_by_zones.py`](scgraph/geographs/geograph_by_zones.py) and of [`zone_reduction.py`](scgraph/network_model/zone_reduction.py) explain the method, and why the route is exact.
 
 ### Node Mode Counts and Edge Class Ids
 

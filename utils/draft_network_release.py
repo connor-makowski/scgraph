@@ -344,9 +344,10 @@ def format_notes(networks: list[dict], world_info: dict, commit: str) -> str:
             "the rectangle on land, so it can be longer than in the world file. A "
             "file with `no_shapes` in its name holds the same network without the "
             "shapes of its edges. The lengths of its routes are the same. A "
-            "`.zones` file holds a network cut by place. scgraph downloads one area "
-            "from it (`GeoGraph.load_geograph(name, bbox=...)`). It is not a file "
-            "to load by hand.",
+            "`.zones` file holds a network cut into small pieces, the zones. scgraph "
+            "downloads from it the zones of one area (`bbox=...`), or those that "
+            "each route needs "
+            "(`load_zones_when_needed=True`). It is not a file to load by hand.",
             "",
             f"A new file comes from commit {commit}. The world network passed the "
             "validation cases of its pipeline when it was built. A derived file "

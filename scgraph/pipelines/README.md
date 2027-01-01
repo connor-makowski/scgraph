@@ -522,8 +522,9 @@ The network release `networks-2026.12.22` holds 23 files.
 
 A network release after `networks-2026.12.22` also holds one **zones file** for each network,
 such as `oceania.zones`. It holds the network cut into small pieces, the zones. A user who calls
-`load_geograph("oceania", bbox=...)` downloads only the zones of this area. One zones file serves
-the loads with the shapes and the loads without them.
+`load_geograph("oceania", bbox=...)` downloads only the zones of this area. With
+`load_geograph("oceania", load_zones_when_needed=True)`, each route downloads only the zones
+that it needs. One zones file serves the loads with the shapes and the loads without them.
 
 `utils/draft_network_release.py` compresses the files, and writes the zones files, the index and
 the notes of the network release. The notes give the classes of roads and railways that the networks hold, with

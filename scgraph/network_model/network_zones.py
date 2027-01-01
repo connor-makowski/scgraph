@@ -1,28 +1,29 @@
-"""Write and read a zones file: the file of a network, cut into small pieces called "zones". A
-user who needs one city then downloads a few zones, and not the whole network.
+"""Write and read a zones file: the file of a network, cut into small pieces called "zones".
+A user who needs one city, or one route, then downloads a few zones, and not the whole
+network.
 
 WHAT IT ANSWERS
 
 A user needs the roads around Paris, and the network holds the roads of Europe. The network
 file (`scgraph.network_model.network_file`) has one array for each kind of data: the points
-of all the nodes, then the lengths of all the edges, and so on. Each array holds a few values
-for Paris, at a different place. So the user would have to download the whole file.
+of all the nodes, then the lengths of all the edges, and so on. Each array holds a few
+values for Paris, at a different place. So the user would have to download the whole file.
 
 A "zones file" holds the same values, sorted by area first. It starts with an "index", which
 says where each zone is on the map and in the file. A reader downloads the index, finds the
 zones of its area in it, and asks the server only for the bytes of these zones.
 
 - `write_zones_file` writes the file, once for each network release.
-- `read_zones_index` reads the index. `find_zones_of_area` finds the zones of an area.
-  `read_block` reads the arrays of a zone.
+- `read_zones_index` reads the index. `find_zones_of_area` finds the zones of an area, and
+  `find_zones_near_bbox` the zones around a point. `read_block` reads the arrays of a zone.
 - `scgraph.network_distribution.released_zones` downloads the bytes.
 - `scgraph.network_assembly.zone_joining` joins some zones into the arrays of one network.
 
 THE EXAMPLE
 
 All the examples below use this small network. The nodes 0 to 11 are on a road, and the node
-12 is a port. Each edge is 1 km long, except the two edges at the node 6, which are 2 km long.
-Each line of the drawing is two edges, one in each direction.
+12 is a port. Each edge is 1 km long, except the two edges at the node 6, which are 2 km
+long. Each line of the drawing is two edges, one in each direction.
 
         zone 0              zone 1               zone 2           zone 3
     0 - 1 - 2 - 3  ----  4 -- 5 -- 7  ----  8 - 9 - 10 - 11  ----  12
@@ -31,9 +32,10 @@ Each line of the drawing is two edges, one in each direction.
 
 WHAT A ZONE IS
 
-A "zone" is a range of consecutive nodes, with the edges that leave them and the shape points
-of these edges. A shape point is a point that draws an edge on a map. All the nodes of a zone
-have the same node mode: the kind of place where a node is, such as `road` or `port`.
+A "zone" is a range of consecutive nodes, with the edges that leave them and the shape
+points of these edges. A shape point is a point that draws an edge on a map. All the nodes
+of a zone have the same node mode: the kind of place where a node is, such as `road` or
+`port`.
 
 A zone is a small area of the map. The reason is the order of the nodes in a network file:
 inside one node mode, they follow a Hilbert curve, and nodes with close ids are close on the
@@ -48,9 +50,9 @@ Example, with 4 nodes at most in a zone. A real file has 12,000:
 | 2 | road | 8 to 11 | 17 to 24 |
 | 3 | port | 12 | 25 |
 
-An edge is in the zone of its origin: the edge 3 -> 4 is in the zone 0, and the edge 4 -> 3 is
-in the zone 1. A network file sorts the edges by origin, and the shape points by edge. So the
-edges of a zone also have consecutive ids, and so do its shape points.
+An edge is in the zone of its origin: the edge 3 -> 4 is in the zone 0, and the edge 4 -> 3
+is in the zone 1. A network file sorts the edges by origin, and the shape points by edge. So
+the edges of a zone also have consecutive ids, and so do its shape points.
 
 HOW THE FILE IS STORED
 
@@ -60,46 +62,72 @@ HOW THE FILE IS STORED
 | 8 to 39 | The SHA-256 digest of the bytes from 40 to the end of the index |
 | 40 to 47 | The length of the index, as a little-endian uint64 |
 | from 48 | The index: JSON, compressed with zlib |
-| next | The graph block of each zone, then the shapes block of each zone |
+| next | The reduced block of each zone, then the graph blocks, then the shapes blocks |
 
-A "block" holds some arrays of one zone, compressed with zlib. Each zone has two blocks:
+A "block" holds some arrays of one zone, compressed with zlib. Each zone has three blocks:
 
 - the graph block: the arrays of the nodes and of the edges;
 - the shapes block: the three arrays of the shapes of the edges. A load without shapes does
-  not read it.
+  not read it;
+- the reduced block: the "reduced graph" of the zone, a small graph that stands for the
+  zone. A search uses it to cross a zone whose graph block is not loaded
+  (`scgraph.network_model.zone_reduction`). A load of an area does not read it.
+
+A search of a route needs the reduced blocks of all the zones. They follow each other in the
+file, so one request reads them all.
 
 Before the compression, a block is the values of its arrays, one array after the other, in
-little-endian order. The values are those of the network file, without a change. Example: in
-the graph block of the zone 1, `edge_destination_node_ids` is [3, 5, 6, 4, 7, 4, 7, 5, 6, 8].
-The values 3 and 8 are nodes of other zones: an edge keeps the id of its destination in the
-whole network.
+little-endian order. In a graph block and in a shapes block, the values are those of the
+network file, without a change. Example: in the graph block of the zone 1,
+`edge_destination_node_ids` is [3, 5, 6, 4, 7, 4, 7, 5, 6, 8]. The values 3 and 8 are nodes
+of other zones: an edge keeps the id of its destination in the whole network.
 
-`node_first_edge_ids` has one value for each node, and `edge_first_shape_point_ids` has one for
-each edge. In the zone 1, `node_first_edge_ids` is [7, 10, 12, 14]. The network file has one
-value more at the end of these two arrays. A block does not hold it, because the count of the
-edges of the zone gives the same information.
+`node_first_edge_ids` has one value for each node, and `edge_first_shape_point_ids` has one
+for each edge. In the zone 1, `node_first_edge_ids` is [7, 10, 12, 14]. The network file has
+one value more at the end of these two arrays. A block does not hold it, because the count
+of the edges of the zone gives the same information.
+
+The reduced block of the zone 1 has two nodes, 4 and 7, and four edges:
+
+| Array | Values | Meaning |
+|---|---|---|
+| `kept_node_ids` | [4, 7] | The nodes, with their ids in the whole network |
+| `node_first_edge_ids` | [0, 2] | The edges 0 and 1 leave the node 4, the edges 2 and 3 leave the node 7 |
+| `edge_destination_node_ids` | [7, 3, 4, 8] | The destination of each edge |
+| `metric_length` | [2, 1, 2, 1] | The length of each edge, in km. The file rounds it down a little |
 
 The keys of the index:
 
 - `metadata`: the header of the network file;
-- `arrays`: one row for each array, in the order of the blocks. A row gives the `block`
-  of the array ("graph" or "shapes"), its `name`, the `typecode` of its values (as in the
-  Python module `array`), the `entity` that the array describes ("node", "edge" or
-  "shape_point") and the `value_count`, the count of the values for each entity: 2 for the
-  points, which have a latitude and a longitude, else 1;
-- `zones`: one row for each zone, in the order of the nodes. A row gives the
-  `node_mode_id`, the `node_count`, the `edge_count`, the `shape_point_count`, the
-  positions on the Hilbert curve of its first and of its last node (`first_position`,
-  `last_position`), and the blocks `graph` and `shapes`. A block has its `offset` (the count
-  of the bytes between the end of the index and the block), its size in `bytes`, and its
-  `sha256`.
+- `class_ids_of_node_modes`: the classes that a route through a zone can take. An edge of a
+  reduced graph can stand for such a route: it is then a "contracted edge". A metric needs
+  these classes to give it a weight. The list has one row for each node mode, with the ids
+  of the classes of the edges inside its zones. In the example, the roads have the class 0
+  and the edge to the port has the class 1, so the list is [[0], []];
+- `arrays`: one row for each array. A row gives the `block` of the array ("graph", "shapes"
+  or "reduced"), its `name`, the `typecode` of its values (as in the Python module `array`),
+  the `entity` that the array describes ("node", "edge", "shape_point", and for a reduced
+  graph "kept_node" or "kept_edge") and the `value_count`, the count of the values for each
+  entity: 2 for the points, which have a latitude and a longitude, else 1;
+- `zones`: one row for each zone, in the order of the nodes. A row gives the `node_mode_id`,
+  the `node_count`, the `edge_count`, the `shape_point_count`, the counts of the nodes and
+  of the edges of its reduced graph (`kept_node_count`, `kept_edge_count`), the positions on
+  the Hilbert curve of its first and of its last node (`first_position`, `last_position`),
+  and the blocks `graph`, `shapes` and `reduced`. A block has its `offset` (the count of the
+  bytes between the end of the index and the block), its size in `bytes`, and its `sha256`.
+
+The contracted edges have a class of their own, which is not in the header of the network.
+Its id is the count of the classes, plus the id of the node mode. In the example, there are
+2 classes and `road` is the node mode 0, so a contracted edge of the roads has the class id
+2.
 
 HOW THE ZONES OF AN AREA ARE FOUND
 
 The user gives a bbox: a box `(south, west, north, east)`. `find_curve_ranges_that_cover`
-gives the ranges of the Hilbert curve that hold the box. The nodes of a zone follow the curve,
-so they are between the positions of its first and of its last node. When these positions meet
-no range of the box, the zone has no node in the box, and the user does not need it.
+gives the ranges of the Hilbert curve that hold the box. The nodes of a zone follow the
+curve, so they are between the positions of its first and of its last node. When these
+positions meet no range of the box, the zone has no node in the box, and the user does not
+need it.
 
 Example: the box needs the positions 500 to 700 of the curve.
 
@@ -111,18 +139,18 @@ Example: the box needs the positions 500 to 700 of the curve.
 
 WHY A READER CAN TRUST A BLOCK
 
-A download can be damaged, or another person can change a file on the server. A "digest" is a
-short text computed from some bytes. It changes when one of these bytes changes. So the reader
-computes the digest again, and compares it with the recorded one:
+A download can be damaged, or another person can change a file on the server. A "digest" is
+a short text computed from some bytes. It changes when one of these bytes changes. So the
+reader computes the digest again, and compares it with the recorded one:
 
-- scgraph records the digest of each index, for the network release that it loads by default.
-  For another release, the reader only has the digest at the start of the file. This digest
-  finds a damaged download, but not a changed file.
+- scgraph records the digest of each index, for the network release that it loads by
+  default. For another release, the reader only has the digest at the start of the file.
+  This digest finds a damaged download, but not a changed file.
 - The index holds the digest of each block. The reader checks it before it decompresses the
   block.
-- The index also gives the counts of the nodes and of the edges, so the reader knows the size
-  of the decompressed block. It stops the decompression at this size. Otherwise, a small wrong
-  block could fill the memory.
+- The index also gives the counts of the nodes and of the edges, so the reader knows the
+  size of the decompressed block. It stops the decompression at this size. Otherwise, a
+  small wrong block could fill the memory.
 """
 
 import hashlib
@@ -132,7 +160,9 @@ import shutil
 import tempfile
 import zlib
 from array import array
+from bisect import bisect_right
 from collections.abc import Sequence
+from itertools import accumulate
 
 from scgraph.geometry.coordinates import (
     round_to_stored_degrees,
@@ -144,16 +174,26 @@ from scgraph.geometry.hilbert import (
 from scgraph.infrastructure import files
 from scgraph.network_model import network_file
 from scgraph.network_model.node_modes import list_node_mode_names
+from scgraph.network_model.zone_reduction import (
+    ARRAYS_OF_REDUCED_GRAPH,
+    build_reduced_graph,
+    find_nodes_with_edges_to_other_zones,
+)
 
 # The first bytes of each zones file. The last digit is the version of the format
 MAGIC = b"SCGZONE1"
-# The count of the bytes before the index: 8 magic bytes, 32 bytes for the digest and 8 bytes
-# for the length of the index
+# The count of the bytes before the index: 8 magic bytes, 32 bytes for the digest and 8
+# bytes for the length of the index
 PREAMBLE_BYTES = 48
+# The value that a search of zones gives to `find_curve_ranges_that_cover`. The search does
+# not cut a square of this side, in cells of the Hilbert curve: about 5 km by 2.5 km at the
+# equator. A zone in a city has a similar size. With larger squares, a route would download
+# zones that are only near the point
+SIDE_OF_SMALLEST_SQUARE_FOR_ZONES = 8
 # A reader refuses a longer index, so that a wrong file cannot fill the memory. The limit is
 # for the index before and after its decompression. It is large enough for a network of a
-# billion nodes: 1,000,000,000 / 12,000 = 83,333 zones, with about 500 bytes of JSON for each
-# zone, take about 42 MB.
+# billion nodes: 1,000,000,000 / 12,000 = 83,333 zones, with about 500 bytes of JSON for
+# each zone, take about 42 MB.
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 
 
@@ -165,11 +205,11 @@ def write_zones_file(
 ) -> str:
     """Write the zones file of a network. The module docstring gives its format.
 
-    The function holds one zone in memory at a time. The index comes first in the file, but
-    it holds the digests of the blocks. So the function writes the blocks to a temporary
-    file, then the index, and then copies the blocks after the index. It runs on a
-    little-endian computer only, because it copies the values of the network file as they
-    are.
+    The function holds one zone and all the reduced graphs in memory. The index comes first
+    in the file, but it holds the digests of the blocks. So the function writes the blocks
+    to a temporary file, then the index, and then copies the blocks after the index. It runs
+    on a little-endian computer only, because it copies the values of the network file as
+    they are.
 
     Args:
         network_filename: The network file, with the node modes, the classes and the
@@ -197,13 +237,20 @@ def write_zones_file(
             "and shapes"
         )
     node_count = len(arrays["node_first_edge_ids"]) - 1
-    # The external id of a node is its id in the source of the network. `select_part` gives the
-    # ids 0, 1, 2... to a network without them. So the zones hold the same ids
+    # The external id of a node is its id in the source of the network. `select_part` gives
+    # the ids 0, 1, 2... to a network without them. So the zones hold the same ids
     arrays.setdefault(
         "external_node_ids", memoryview(array("q", range(node_count)))
     )
+    zones = _cut_into_zones(
+        arrays, metadata["node_modes"], max_node_count_of_zone
+    )
+    reduced_graphs, class_ids_of_node_modes = _reduce_zones(
+        arrays, zones, metadata
+    )
     index = {
         "metadata": metadata,
+        "class_ids_of_node_modes": class_ids_of_node_modes,
         "arrays": [
             {
                 "block": (
@@ -215,28 +262,39 @@ def write_zones_file(
                 "value_count": network_file.get_array_format(name).value_count,
             }
             for name, values in arrays.items()
+        ]
+        + [
+            {
+                "block": "reduced",
+                "name": name,
+                "typecode": typecode,
+                "entity": entity,
+                "value_count": 1,
+            }
+            for name, (typecode, entity) in ARRAYS_OF_REDUCED_GRAPH.items()
         ],
-        "zones": _cut_into_zones(
-            arrays, metadata["node_modes"], max_node_count_of_zone
-        ),
+        "zones": zones,
     }
     folder = os.path.dirname(os.path.abspath(zones_filename))
     with tempfile.TemporaryFile(dir=folder) as blocks:
-        for block_name in ("graph", "shapes"):
+        for block_name in ("reduced", "graph", "shapes"):
             # The ids of the first node, edge and shape point of the zone that the loop
             # writes. The next zone starts where this one ends
             first_ids_of_zone = {"node": 0, "edge": 0, "shape_point": 0}
-            for zone in index["zones"]:
+            for zone, reduced_graph in zip(zones, reduced_graphs):
                 compressor = zlib.compressobj()
                 content = bytearray()
                 for row in _list_arrays_of_block(index, block_name):
-                    start = (
-                        row["value_count"] * first_ids_of_zone[row["entity"]]
-                    )
-                    end = start + _count_values_of_array(row, zone)
-                    content += compressor.compress(
-                        arrays[row["name"]][start:end]
-                    )
+                    if block_name == "reduced":
+                        values = reduced_graph[row["name"]]
+                    else:
+                        start = (
+                            row["value_count"]
+                            * first_ids_of_zone[row["entity"]]
+                        )
+                        end = start + _count_values_of_array(row, zone)
+                        values = arrays[row["name"]][start:end]
+                    content += compressor.compress(values)
                 content += compressor.flush()
                 zone[block_name] = {
                     "offset": blocks.tell(),
@@ -306,9 +364,47 @@ def _cut_into_zones(arrays, node_mode_table, max_node_count_of_zone):
     return zones
 
 
+def _reduce_zones(arrays, zones, metadata):
+    """Build the reduced graph of each zone. Return the list of these graphs, and the key
+    `class_ids_of_node_modes` of the index (module docstring).
+
+    The function also writes the counts of the nodes and of the edges of each reduced graph
+    into the row of its zone."""
+    first_node_ids = list_first_node_ids(zones)
+    has_edge_to_other_zone = find_nodes_with_edges_to_other_zones(
+        arrays, first_node_ids
+    )
+    reduced_graphs = []
+    class_ids_of_node_modes = [set() for _ in metadata["node_modes"]]
+    for zone, first_node_id, end_node_id in zip(
+        zones, first_node_ids, first_node_ids[1:]
+    ):
+        node_mode_id = zone["node_mode_id"]
+        reduced_graph, class_ids = build_reduced_graph(
+            arrays,
+            range(first_node_id, end_node_id),
+            has_edge_to_other_zone,
+            # The class id of the contracted edges of this node mode
+            len(metadata["classes"]) + node_mode_id,
+        )
+        zone["kept_node_count"] = len(reduced_graph["kept_node_ids"])
+        zone["kept_edge_count"] = len(reduced_graph["metric_length"])
+        reduced_graphs.append(reduced_graph)
+        class_ids_of_node_modes[node_mode_id] |= class_ids
+    return reduced_graphs, list(map(sorted, class_ids_of_node_modes))
+
+
+def list_first_node_ids(zones: list[dict]) -> list[int]:
+    """Return the id of the first node of each zone, then the count of the nodes of the
+    network. So the nodes of the zone 1 are between the values 1 and 2 of the list. Example,
+    for the network of the module docstring: [0, 4, 8, 12, 13]. `zones` is the key `zones`
+    of the index."""
+    return list(accumulate((zone["node_count"] for zone in zones), initial=0))
+
+
 def _list_arrays_of_block(index, block_name):
-    """Return the rows of `index["arrays"]` that describe the arrays of a block, in the order
-    of the arrays in this block."""
+    """Return the rows of `index["arrays"]` that describe the arrays of a block, in the
+    order of the arrays in this block."""
     return [row for row in index["arrays"] if row["block"] == block_name]
 
 
@@ -320,8 +416,8 @@ def _count_values_of_array(row, zone):
 
 
 def read_index_length(preamble: bytes) -> int:
-    """Return the length of the index of a zones file, in bytes. A reader downloads the first
-    bytes of the file, then knows how many bytes to ask for the index.
+    """Return the length of the index of a zones file, in bytes. A reader downloads the
+    first bytes of the file, then knows how many bytes to ask for the index.
 
     Args:
         preamble: The first `PREAMBLE_BYTES` bytes of the file.
@@ -392,39 +488,63 @@ def find_zones_of_area(
         node_modes_cut_by_bbox or (),
         "node_modes_cut_by_bbox",
     )
-    # After the download, `select_part` rounds the sides of the bbox to the precision of the
-    # points, 1e-7 degree. This search must find the zones of the same bbox
-    curve_ranges = find_curve_ranges_that_cover(
-        list(map(round_to_stored_degrees, bbox))
-    )
     is_node_mode_cut = [
         node_modes_cut_by_bbox is None or name in node_modes_cut_by_bbox
         for name in node_mode_names
     ]
+    ids_of_zones_near_bbox = find_zones_near_bbox(index, bbox)
     zone_ids = [
         zone_id
         for zone_id, zone in enumerate(index["zones"])
         if not is_node_mode_cut[zone["node_mode_id"]]
-        or any(
-            zone["first_position"] < end and first <= zone["last_position"]
-            for first, end in curve_ranges
-        )
+        or zone_id in ids_of_zones_near_bbox
     ]
-    # The area can be empty, such as a box in the middle of a desert. The list then holds the
-    # zone 0, because `select_part` needs a network to read. It finds no node of the area in
-    # this zone, and raises the error for the user
+    # The area can be empty, such as a box in the middle of a desert. The list then holds
+    # the zone 0, because `select_part` needs a network to read. It finds no node of the
+    # area in this zone, and raises the error for the user
     return zone_ids or [0]
+
+
+def find_zones_near_bbox(index: dict, bbox: Sequence[float]) -> set[int]:
+    """Return the ids of the zones that can hold a node inside a bbox, of every node mode.
+    The module docstring explains this search (*How the zones of an area are found*).
+
+    Args:
+        index: The index of a zones file.
+        bbox: As in `find_zones_of_area`.
+    """
+    # After the download, `select_part` rounds the sides of the bbox to the precision of the
+    # points, 1e-7 degree. This search must find the zones of the same bbox
+    curve_ranges = find_curve_ranges_that_cover(
+        list(map(round_to_stored_degrees, bbox)),
+        SIDE_OF_SMALLEST_SQUARE_FOR_ZONES,
+    )
+    # Two ranges never touch, and they are in increasing order. So one comparison is enough
+    # for each zone: with the last range that starts at the end of the zone or before it.
+    # Example: the ranges are 0 to 99 and 500 to 699, and the zone goes from 460 to 620.
+    # This range is the second one. It ends after 460, so it meets the zone. For a zone from
+    # 300 to 400, it is the first one. It ends before 300, so no range meets the zone
+    first_positions = [first_position for first_position, _ in curve_ranges]
+    zone_ids = set()
+    for zone_id, zone in enumerate(index["zones"]):
+        range_index = bisect_right(first_positions, zone["last_position"]) - 1
+        if (
+            range_index >= 0
+            and zone["first_position"] < curve_ranges[range_index][1]
+        ):
+            zone_ids.add(zone_id)
+    return zone_ids
 
 
 def read_block(
     index: dict, zone_id: int, block_name: str, content: bytes
 ) -> dict[str, array]:
-    """Return the arrays of a block, by name, with the values of the network file.
+    """Return the arrays of a block, by name.
 
     Args:
         index: The index of the zones file.
         zone_id: The id of the zone.
-        block_name: "graph" or "shapes".
+        block_name: "graph", "shapes" or "reduced".
         content: The compressed block. The caller has checked its digest.
 
     Raises:

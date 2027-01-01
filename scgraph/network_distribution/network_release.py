@@ -46,7 +46,7 @@ CONTENT_SHA256 = {
     "world_sea": "03ae6620a1eb5e855f38ad1bc224e5865c9d4fb8cb4ed51c33e3fe0f07cc9b5d",
 }
 # A zones file holds a network cut into small pieces, the "zones", so that a user downloads
-# only the area that a program needs (`scgraph.network_model.network_zones`). It starts with an
+# only the zones of one area or of one route (`scgraph.network_model.network_zones`). It starts with an
 # index. This table gives the digest of the index for each network of this release:
 # `load_geograph` checks the index that it downloads against this value. A network without a
 # zones file is not listed.
