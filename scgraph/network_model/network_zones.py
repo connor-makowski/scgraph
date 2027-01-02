@@ -125,7 +125,9 @@ The keys of the index:
   90 km/h, and 0 says that no edge has a known speed limit. In the example, the roads have
   the class 0, and the edges between the road and the port have the class 1. These edges
   join two zones, so they are inside none of them. The item of the node mode `road` then has
-  one row, with the `class_id` 0, and the item of the node mode `port` has none;
+  one row, with the `class_id` 0, and the item of the node mode `port` has none. One more
+  item, the last one, is for the whole network: it has a row for each class with an edge.
+  In the example, its rows have the `class_id` 0 and 1;
 - `arrays`: one row for each array. A row gives the `block` of the array ("graph", "shapes"
   or "reduced"), its `name`, the `dtype` of its values (a key of `network_file.DTYPES`),
   the `entity` that the array describes ("node", "edge", "shape_point", and for a reduced
@@ -143,7 +145,11 @@ The keys of the index:
   then one row for the reduced graph of each group. The id of a reduced graph is the place
   of its row. A row gives the zones that the reduced graph stands for (`first_zone_id`,
   `zone_count`), the counts of its nodes and of its edges (`kept_node_count`,
-  `kept_edge_count`), and the block `reduced`.
+  `kept_edge_count`), and the block `reduced`;
+- `km_between_groups`: the shortest length from each group to each other group, in km, as
+  `zone_reduction.measure_km_between_groups` returns it. The value at the row 2 and the
+  column 5 is the length from the third group to the sixth one. A search leaves out the
+  groups that are too far from its route.
 
 In the example, the reduced graphs 0 to 3 stand for the zones 0 to 3. The reduced graph 4
 stands for the group of the zones 0 to 2: its `first_zone_id` is 0 and its `zone_count` is
@@ -213,6 +219,7 @@ from scgraph.network_model.zone_reduction import (
     build_reduced_graph,
     find_nodes_with_edges_to_other_zones,
     join_reduced_graphs,
+    measure_km_between_groups,
 )
 
 # The first bytes of each zones file
@@ -293,6 +300,8 @@ def write_zones_file(
     reduced_graphs, rows_of_reduced_graphs, classes_of_inner_edges = (
         _reduce_zones(arrays, zones, metadata)
     )
+    # The list has the reduced graph of each zone, then the one of each group
+    reduced_graphs_of_groups = reduced_graphs[len(zones) :]
     dtype_of_each_typecode = {
         typecode: dtype for dtype, typecode in network_file.DTYPES.items()
     }
@@ -324,6 +333,9 @@ def write_zones_file(
         ],
         "zones": zones,
         "reduced_graphs": rows_of_reduced_graphs,
+        "km_between_groups": measure_km_between_groups(
+            reduced_graphs_of_groups
+        ),
         "first_offsets_of_parts": [0],
     }
     folder = os.path.dirname(os.path.abspath(zones_filename))
@@ -524,6 +536,25 @@ def _reduce_zones(arrays, zones, metadata):
                 highest_of_node_mode[class_id] = max(
                     limit, highest_of_node_mode.get(class_id, 0)
                 )
+    # The last item of the list is for the whole network. Its edges are those inside the
+    # groups, and those between two groups. The reduced graphs of the groups have the second
+    # ones, which are not contracted edges. The pairs are in increasing order, so `dict` keeps
+    # the highest limit of each class
+    pairs = [
+        pair
+        for highest_limits in highest_limits_of_node_modes
+        for pair in highest_limits.items()
+    ]
+    for graph in reduced_graphs[len(zones) :]:
+        pairs += {
+            (class_id, limit)
+            for class_id, limit in zip(
+                graph["edge_class_ids"],
+                graph["edge_speed_limits_in_hundredths_of_km_per_hour"],
+            )
+            if class_id < len(metadata["classes"])
+        }
+    highest_limits_of_node_modes.append(dict(sorted(pairs)))
     classes_of_inner_edges = [
         [
             {

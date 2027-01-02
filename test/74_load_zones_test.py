@@ -800,6 +800,102 @@ def test_a_route_by_zones_takes_the_weights_of_its_travel_profile(
     assert route["metric_weights"]["cost"] == pytest.approx(52)
 
 
+def _write_zones_of_a_road_and_a_sea_lane(folder, km_by_road):
+    """Return the bytes of the zones file of a small network. Two towns, the nodes 0 and 1,
+    are joined by two ways:
+
+    - a road of `km_by_road`;
+    - a sea lane, with two edges of the class `sea_lane`: 140 km from the node 0 to the node
+      2 at sea, then 10 km to the node 1. Each edge has one direction only.
+
+    The towns are in one zone, and the node 2 is in another one. These two zones are in two
+    groups, because their node modes are different."""
+    network = GeoGraph(
+        graph=[{1: km_by_road, 2: 140}, {}, {1: 10}],
+        nodes=[(0, 0), (0, 1), (0.1, 0.9)],
+        shapes=[{1: [(0, 0.5)], 2: [(0.1, 0.5)]}, {}, {1: [(0.1, 1)]}],
+        node_mode_ids=[0, 0, 1],
+        node_mode_table=[{"name": "road"}, {"name": "sea"}],
+        class_table=[
+            {"name": "road", "edge_mode": "road"},
+            {"name": "sea_lane", "edge_mode": "sea"},
+        ],
+        edge_classes=[{1: "road", 2: "sea_lane"}, {}, {1: "sea_lane"}],
+        coordinate_dtype="int32",
+    )
+    network.save_as_scgraph(folder / "network.scgraph")
+    write_zones_file(folder / "network.scgraph", folder / "network.zones")
+    return (folder / "network.zones").read_bytes()
+
+
+@pytest.mark.parametrize(
+    "km_by_road, metric, output_length_units",
+    [
+        # The sea lane has 150 km, so it is shorter than the road of 200 km
+        (200, "length", "km"),
+        (200, "length", "mi"),
+        # The sea lane is longer than the road of 100 km, but it costs 15 and the road 100
+        (100, "cost", "km"),
+    ],
+)
+def test_a_route_by_zones_takes_a_better_way_through_another_group_of_zones(
+    server,
+    load_by_zones,
+    tmp_path,
+    km_by_road,
+    metric,
+    output_length_units,
+):
+    server.files["world_sea.zones"] = _write_zones_of_a_road_and_a_sea_lane(
+        tmp_path, km_by_road
+    )
+    by_zones = load_by_zones()
+    by_zones.create_metric(
+        "cost",
+        weight_per_km={"road": 1, "sea": 0.1},
+        off_graph_weight_per_km=1,
+    )
+
+    # The first search finds the road, because it looks only at the group of the two towns
+    route = by_zones.get_route(
+        (0, 0),
+        (0, 1),
+        metric=metric,
+        output_length_units=output_length_units,
+        output_path=True,
+    )
+
+    assert route["path"] == [0, 2, 1]
+
+
+def test_a_route_by_zones_works_in_a_network_with_one_group_of_zones(
+    server, load_by_zones, tmp_path
+):
+    # Six nodes on one road, with an edge of 10 km between two neighbors. Each zone has two
+    # nodes, so the route crosses three zones. Together, they are one group
+    road = GeoGraph(
+        graph=[{node_id + 1: 10} for node_id in range(5)] + [{}],
+        nodes=[(0, 0.1 * node_id) for node_id in range(6)],
+        shapes=[{} for _ in range(6)],
+        node_mode_ids=[0] * 6,
+        node_mode_table=[{"name": "road"}],
+        class_table=[{"name": "street", "edge_mode": "road"}],
+        edge_classes=[{node_id + 1: "street"} for node_id in range(5)] + [{}],
+        coordinate_dtype="int32",
+    )
+    road.save_as_scgraph(tmp_path / "network.scgraph")
+    write_zones_file(
+        tmp_path / "network.scgraph",
+        tmp_path / "network.zones",
+        max_node_count_of_zone=2,
+    )
+    server.files["world_sea.zones"] = (tmp_path / "network.zones").read_bytes()
+
+    route = load_by_zones().get_route((0, 0), (0, 0.5), output_path=True)
+
+    assert route["path"] == [0, 1, 2, 3, 4, 5]
+
+
 def test_a_point_snaps_to_its_closest_node_also_in_a_zone_not_loaded(
     server, load_by_zones, tmp_path
 ):

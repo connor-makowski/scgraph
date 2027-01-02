@@ -16,21 +16,29 @@ from operator import add
 
 def find_indexes_of_ids(
     ids: array | memoryview, searched_ids: array | memoryview
-) -> array:
-    """Return the index in `ids` of each searched id, or -1 for an id that `ids` does not
-    hold.
+) -> tuple[array, int]:
+    """Return the index in `ids` of each searched id, and the count of the searched ids that
+    `ids` does not hold. Each of these absent ids gets an index of its own, after those of
+    `ids`.
 
     Example: a new network has the nodes 8, 9, 4 and 7 of another network, in this order. Its
-    edges go to the nodes 9, 4 and 5. With `ids` [8, 9, 4, 7] and `searched_ids` [9, 4, 5],
-    the function returns [1, 2, -1]. These are the destinations in the new network, which
-    does not have the node 5.
+    edges go to the nodes 9, 4, 5 and 5. With `ids` [8, 9, 4, 7] and `searched_ids`
+    [9, 4, 5, 5], the function returns ([1, 2, 4, 5], 2). The first two indexes are
+    destinations in the new network. It does not have the node 5, and the indexes of its own
+    nodes end at 3. So the next indexes, 4 and 5, go to the last two edges.
 
     Args:
         ids: The ids, each one once, in any order.
         searched_ids: The ids to look for.
     """
     index_of_each_id = dict(zip(ids, count()))
-    return array("i", map(index_of_each_id.get, searched_ids, repeat(-1)))
+    indexes = array("i", map(index_of_each_id.get, searched_ids, repeat(-1)))
+    absent_count = 0
+    for i, index in enumerate(indexes):
+        if index < 0:
+            indexes[i] = len(ids) + absent_count
+            absent_count += 1
+    return indexes, absent_count
 
 
 def join_first_ids(
