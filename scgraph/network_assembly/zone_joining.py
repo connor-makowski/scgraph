@@ -71,17 +71,36 @@ The header of the new network says which nodes and which edges come from a reduc
   of this class in `class_table` has the key `classes_of_inner_edges`: the classes of the
   roads that these edges stand for. A metric needs them to give a weight to these edges
   (`scgraph.metrics.metric.set_weights_of_contracted_edges`).
+
+A route in France cannot go through China. So the caller gives no reduced graph for the zones
+of China, and the new network has nothing in their place. Some edges go to such a zone, and
+would have no destination. Each of them gets a node of its own, a "dead end". No edge leaves
+a dead end to another node, so no route uses it. The dead ends are the last nodes.
+
+There is always one more dead end, the first one. It has an edge to itself, of 1 km, which is
+the last edge of the new network. The class of this edge is `any_class`, whose
+`classes_of_inner_edges` lists all the classes of the network. So in each metric, the weight
+of this edge is the smallest weight that 1 km of the network can have.
+`scgraph.geographs.geograph_by_zones` uses it to know how far a route can go.
+
+Example: the zones 0, 2 and 3 are loaded, and the caller gives no reduced graph for the zone
+1. The loaded nodes have the new ids 0 to 8, and the first dead end is the node 9. In the
+whole network, two edges go to the zone 1: 3 -> 4 and 8 -> 7. They become 3 -> 10 and 4 ->
+11. The nodes 10 and 11 are their dead ends.
 """
 
 from array import array
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from itertools import chain, repeat
-from operator import ne
+from operator import lt
 
 from scgraph.network_assembly.network_selection import select_nodes_and_edges
 from scgraph.network_model import network_file
 from scgraph.network_model.network_zones import list_first_node_ids
+from scgraph.network_model.travel_profile_access import (
+    OPEN_TO_EVERY_TRAVEL_PROFILE,
+)
 
 try:
     from scgraph.cpp import (
@@ -97,10 +116,6 @@ except ImportError:
         find_indexes_of_ids,
         join_first_ids,
     )
-
-# The new id that `join_zones` gives to a node of a zone that is not loaded. No node has
-# this id
-_NOT_LOADED = -1
 
 
 def join_zones(
@@ -119,9 +134,10 @@ def join_zones(
             `network_zones.read_block` returns them. The function takes one zone at a
             time. So the caller can give an iterator that reads each zone only when the
             function needs it.
-        reduced_graphs: The reduced graphs that stand for all the zones that are not loaded.
-            With None, the function drops the edges to these zones. With reduced graphs,
-            `zone_ids` has at least one zone.
+        reduced_graphs: The reduced graphs that stand for zones that are not loaded. An
+            edge to a zone without a reduced graph goes to a dead end (module docstring).
+            With None, the function drops these edges. With a list, `zone_ids` has at least
+            one zone.
 
     Returns:
         `(arrays, metadata)`, as `network_selection.select_part` takes them.
@@ -136,31 +152,30 @@ def join_zones(
         {**row, "node_count": node_count_of_each_mode[node_mode_id]}
         for node_mode_id, row in enumerate(metadata["node_modes"])
     ]
+    if reduced_graphs is not None:
+        names = [f"contracted_{row['name']}" for row in metadata["node_modes"]]
+        metadata["classes"] = [
+            *metadata["classes"],
+            *(
+                {
+                    "name": name,
+                    "edge_mode": None,
+                    "classes_of_inner_edges": classes,
+                }
+                for name, classes in zip(
+                    [*names, "any_class"], index["classes_of_inner_edges"]
+                )
+            ),
+        ]
+        reduced_graphs = [
+            *reduced_graphs,
+            _build_first_dead_end(class_id=len(metadata["classes"]) - 1),
+        ]
     ids_in_the_whole_network = list_ids_in_the_whole_network(
         index, zone_ids, reduced_graphs or ()
     )
     node_count = len(ids_in_the_whole_network)
     first_kept_node_id = sum(node_count_of_each_mode.values())
-    if reduced_graphs is not None:
-        metadata["classes"] = [
-            *metadata["classes"],
-            *(
-                {
-                    "name": f"contracted_{row['name']}",
-                    "edge_mode": None,
-                    "classes_of_inner_edges": classes,
-                }
-                for row, classes in zip(
-                    metadata["node_modes"], index["classes_of_inner_edges"]
-                )
-            ),
-        ]
-        metadata["node_modes"].append(
-            {
-                "name": "reduced",
-                "node_count": node_count - first_kept_node_id,
-            }
-        )
 
     # 1. The arrays, one zone after the other, then the reduced graphs. The arrays of ids of
     # edges and of shape points stay apart: step 2 joins them
@@ -179,16 +194,19 @@ def join_zones(
                 values
             )
     loaded_edge_count = sum(edge_counts)
-    if reduced_graphs:
+    if reduced_graphs is not None:
         first_edge_ids += [
             graph["node_first_edge_ids"] for graph in reduced_graphs
         ]
         edge_counts += [
             len(graph["edge_destination_node_ids"]) for graph in reduced_graphs
         ]
-        _add_reduced_graphs(
-            joined_arrays, reduced_graphs, node_count, sum(edge_counts)
-        )
+        for name, values in joined_arrays.items():
+            if name in reduced_graphs[0]:
+                # One call with all the bytes is faster than one call for each graph
+                values.frombytes(
+                    b"".join(graph[name] for graph in reduced_graphs)
+                )
         if first_shape_point_ids:
             # An edge of a reduced graph has no shape. So each one starts at the same shape
             # point, right after the last one
@@ -198,6 +216,26 @@ def join_zones(
             shape_point_counts.append(0)
 
     # 2. The new ids
+    new_destinations, count_of_edges_without_destination = find_indexes_of_ids(
+        ids_in_the_whole_network, joined_arrays["edge_destination_node_ids"]
+    )
+    joined_arrays["edge_destination_node_ids"] = new_destinations
+    if reduced_graphs is not None:
+        # The ids after the last node are those of the dead ends. They have no edge
+        first_edge_ids.append(
+            array("i", [0]) * count_of_edges_without_destination
+        )
+        edge_counts.append(0)
+        node_count += count_of_edges_without_destination
+        metadata["node_modes"].append(
+            {
+                "name": "reduced",
+                "node_count": node_count - first_kept_node_id,
+            }
+        )
+        _add_zeros(
+            joined_arrays, {"node": node_count, "edge": sum(edge_counts)}
+        )
     joined_arrays["node_first_edge_ids"] = join_first_ids(
         first_edge_ids, edge_counts
     )
@@ -205,12 +243,10 @@ def join_zones(
         joined_arrays["edge_first_shape_point_ids"] = join_first_ids(
             first_shape_point_ids, shape_point_counts
         )
-    joined_arrays["edge_destination_node_ids"] = new_destinations = (
-        find_indexes_of_ids(
-            ids_in_the_whole_network, joined_arrays["edge_destination_node_ids"]
-        )
-    )
-    if reduced_graphs and "edge_has_reversed_shape" in joined_arrays:
+    if (
+        reduced_graphs is not None
+        and "edge_has_reversed_shape" in joined_arrays
+    ):
         # The two directions of a road have the same shape. The file stores it once, for
         # the edge 4 -> 3 for example. The edge 3 -> 4 then has the flag 1, which means
         # "read the shape of the edge 4 -> 3 backwards". When the node 4 is in a reduced
@@ -227,12 +263,12 @@ def join_zones(
             & int.from_bytes(is_between_loaded_nodes)
         ).to_bytes(len(new_destinations))
     # 3. Drop the edges to a zone that is not loaded
-    if reduced_graphs is None and _NOT_LOADED in new_destinations:
-        is_edge_kept = bytes(map(ne, new_destinations, repeat(_NOT_LOADED)))
+    if reduced_graphs is None and count_of_edges_without_destination:
+        is_edge_kept = bytes(map(lt, new_destinations, repeat(node_count)))
         # `select_nodes_and_edges` reads the destination of each edge, also of the edges
-        # that it drops. -1 is not a node, so replace it by the node 0
+        # that it drops. So give them a node that exists, the last one
         joined_arrays["edge_destination_node_ids"] = array(
-            "i", map(max, new_destinations, repeat(0))
+            "i", map(min, new_destinations, repeat(node_count - 1))
         )
         joined_arrays = select_nodes_and_edges(
             joined_arrays, b"\1" * node_count, is_edge_kept
@@ -259,18 +295,35 @@ def list_ids_in_the_whole_network(
     return ids
 
 
-def _add_reduced_graphs(joined_arrays, reduced_graphs, node_count, edge_count):
-    """Put the arrays of the reduced graphs after those of the loaded zones. A reduced graph
-    has no points and no external ids, for example. The function then adds zeros, until the
-    array has a value for each of the nodes, or of the edges, of the new network.
-    """
-    entity_counts = {"node": node_count, "edge": edge_count}
+def _build_first_dead_end(class_id):
+    """Return the first dead end of the module docstring, as a reduced graph of one node with
+    an edge to itself. `class_id` is the id of the class `any_class`."""
+    # The dead end is not in the whole network, so its id is not the one of a node
+    return {
+        "kept_node_ids": array("i", [-1]),
+        "node_first_edge_ids": array("i", [0]),
+        "edge_destination_node_ids": array("i", [-1]),
+        "metric_length": array("d", [1]),
+        "edge_class_ids": array("B", [class_id]),
+        "edge_travel_profile_access": array(
+            "B", [OPEN_TO_EVERY_TRAVEL_PROFILE]
+        ),
+        "edge_speed_limits_in_hundredths_of_km_per_hour": array("H", [0]),
+    }
+
+
+def _add_zeros(joined_arrays, entity_counts):
+    """Add zeros to the arrays that the reduced graphs do not have, such as the points and the
+    external ids. Each array then has a value for each node, or for each edge, of the new
+    network. `entity_counts` gives the counts of the nodes and of the edges."""
     for name, values in joined_arrays.items():
         array_format = network_file.get_array_format(name)
-        if name in reduced_graphs[0]:
-            # One call with all the bytes is faster than one call for each graph
-            values.frombytes(b"".join(graph[name] for graph in reduced_graphs))
-        elif array_format.entity in entity_counts:
+        # The ids of `node_first_edge_ids` are not in `joined_arrays` yet, and the new
+        # destinations already have a value for each edge
+        if (
+            array_format.entity in entity_counts
+            and name != "edge_destination_node_ids"
+        ):
             value_count = (
                 array_format.value_count * entity_counts[array_format.entity]
             )

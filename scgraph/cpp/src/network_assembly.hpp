@@ -88,9 +88,10 @@ private:
     }
 };
 
-// The index in `ids` of each searched id, or -1. The contract is the docstring of
+// The index in `ids` of each searched id, and the count of the absent ones. The contract is the docstring of
 // scgraph.network_assembly.id_renumbering.find_indexes_of_ids
-inline std::vector<int32_t> find_indexes_of_ids(std::span<const int32_t> ids, std::span<const int32_t> searched_ids) {
+inline std::pair<std::vector<int32_t>, int64_t> find_indexes_of_ids(std::span<const int32_t> ids,
+                                                                    std::span<const int32_t> searched_ids) {
     // Sort the ids with their indexes: the id is in the high 32 bits, its index in the low ones
     std::vector<int64_t> sorted(ids.size());
     for (size_t i = 0; i < ids.size(); ++i) sorted[i] = (int64_t{ids[i]} << 32) | static_cast<int64_t>(i);
@@ -112,7 +113,10 @@ inline std::vector<int32_t> find_indexes_of_ids(std::span<const int32_t> ids, st
             indexes[first + a] = position < 0 ? -1 : index_of_each_id[position];
         });
     });
-    return indexes;
+    int64_t absent_count = 0;
+    for (int32_t& index_of_id : indexes)
+        if (index_of_id < 0) index_of_id = static_cast<int32_t>(ids.size() + absent_count++);
+    return {std::move(indexes), absent_count};
 }
 
 // The first ids of several parts of a network, as ids of the network that joins them. The

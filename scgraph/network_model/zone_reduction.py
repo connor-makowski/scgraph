@@ -131,6 +131,7 @@ more. The lengths of a group are made smaller two times: for the zone, then for 
 
 from array import array
 from collections.abc import Sequence
+from itertools import accumulate, pairwise
 from math import inf
 
 from scgraph.network_model.travel_profile_access import (
@@ -312,6 +313,66 @@ def join_reduced_graphs(
         len(joined_arrays["metric_length"])
     )
     return joined_arrays
+
+
+def measure_km_between_groups(
+    reduced_graphs: Sequence[dict[str, array]],
+) -> list[list[int | None]]:
+    """Return the shortest length from each group of zones to each other one, in km.
+
+    Example: a network has three groups on one road. The group 1 is between the two others,
+    and it takes 250.7 km to cross it. The result is [[0, 0, 250], [0, 0, 0], [250, 0, 0]].
+    The value from the group 0 to the group 2 is at the row 0 and the column 2. The value
+    from a group to its neighbor is the length of the edge between them, here less than 1 km.
+
+    A length is rounded down to a whole number. So it is never above the length of a route
+    between two nodes of the two groups. It is 0 from a group to itself, and None when no route
+    joins the two groups.
+
+    Args:
+        reduced_graphs: The reduced graphs of all the groups. Together, they have the
+            shortest lengths of the whole network.
+    """
+    network = join_reduced_graphs(reduced_graphs)
+    # The nodes of `graph` have the ids 0, 1, 2... in the order of `network`
+    new_id_of_each_node = {
+        node_id: new_id
+        for new_id, node_id in enumerate(network["kept_node_ids"])
+    }
+    graph = Graph._from_edge_arrays(
+        network["node_first_edge_ids"],
+        array(
+            "i",
+            map(
+                new_id_of_each_node.__getitem__,
+                network["edge_destination_node_ids"],
+            ),
+        ),
+        array("d", network["metric_length"]),
+    )
+    # The nodes of each group follow each other, so their new ids are a range
+    first_node_ids = accumulate(
+        (len(graph["kept_node_ids"]) for graph in reduced_graphs), initial=0
+    )
+    node_ids_of_groups = [range(*ends) for ends in pairwise(first_node_ids)]
+    km_between_groups = []
+    for group, origin_ids in enumerate(node_ids_of_groups):
+        # One search starts from all the nodes of the group at once. A group without an edge
+        # to another group has no kept node, so there is no search
+        lengths = (
+            graph.get_shortest_path_tree(set(origin_ids))["weights"]
+            if origin_ids
+            else []
+        )
+        shortest_lengths = [
+            min(lengths[node_ids.start : node_ids.stop], default=inf)
+            for node_ids in node_ids_of_groups
+        ]
+        shortest_lengths[group] = 0
+        km_between_groups.append(
+            [None if km == inf else int(km) for km in shortest_lengths]
+        )
+    return km_between_groups
 
 
 def _reduce_edges(edges_by_origin, has_edge_to_other_zone):

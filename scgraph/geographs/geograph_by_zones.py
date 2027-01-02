@@ -21,8 +21,8 @@ The file of the network is cut into small pieces, the "zones"
 
 HOW A ROUTE IS FOUND
 
-The object keeps one ordinary `GeoGraph`. It holds the loaded zones and the reduced graphs
-of all the other zones, so a search in it can cross the whole network.
+The object keeps one ordinary `GeoGraph`. It holds the loaded zones, and the reduced graphs
+of the other zones that the route can cross.
 
 Europe has many zones, and most of them are far from the route. To read a reduced graph for
 each of them takes time. So the file also has a reduced graph for each "group": up to 64
@@ -30,12 +30,15 @@ zones that follow each other in the file. The object chooses the reduced graphs 
 
 - No zone of the group is loaded: one reduced graph stands for the whole group.
 - A zone of the group is loaded: each other zone of the group has its own reduced graph.
+- The group is too far from the route: nothing stands for it. See below, *Which groups are
+  near enough*.
 
 1. Load the zones around the origin and around the destination (see below, *How the closest
    node is found*).
 2. Search the route in the `GeoGraph`.
 3. When the route goes through a node of a reduced graph, its roads are not known there.
-   Load the zone of this node, build a new `GeoGraph`, and go back to step 2. Otherwise,
+   Load the zone of this node, build a new `GeoGraph`, and go back to step 2. Do the same
+   when a better route could cross a group that the `GeoGraph` does not have. Otherwise,
    return the route.
 
 Example: each edge of this network is 1 km long, except the two edges at the node 6, which
@@ -68,6 +71,34 @@ smallest weight per km of these classes. Example: in the hours of a truck, a mot
 `scgraph.metrics.metric.set_weights_of_contracted_edges` computes this weight. It explains
 what changes when the metric reads the speed limits of the roads.
 
+WHICH GROUPS ARE NEAR ENOUGH
+
+A route from Paris to Lyon cannot cross China. With the groups of the whole world, each
+`GeoGraph` would take more time to build, for nothing. So the object uses only the groups
+that a good route can cross.
+
+The file gives the shortest length between each pair of groups, in km (`km_between_groups`).
+Paris is in the group P, and Lyon in the group L. A route from Paris to Lyon that crosses a
+group G has two parts. The first one is as long as the shortest length from P to G, or
+longer. The second one is as long as the shortest length from G to L, or longer.
+
+Example: the search has found a route of 5 hours. The fastest roads of the network have 100
+km/h, so no route of 5 hours or less is longer than 500 km. This is the "longest length".
+
+| Group G | From P to G | From G to L | Sum | Can a better route cross it? |
+|---|---|---|---|---|
+| Around Dijon | 120 km | 60 km | 180 km | Yes |
+| Around Madrid | 900 km | 800 km | 1,700 km | No, a route through it takes 17 hours or more |
+
+1. Before the first search, no route is known. The object takes the shortest length from P to
+   L as the longest length. The groups on the way from P to L then pass the test.
+2. After each search, the route gives a new longest length. The object adds the groups that
+   now pass the test.
+3. When the search finds no route, the object adds all the groups.
+
+The smallest weight of 1 km in the metric gives the longest length. In the example, it is
+1/100 hour. `join_zones` adds an edge of 1 km that has this weight, the edge of the "dead end".
+
 HOW THE CLOSEST NODE IS FOUND
 
 `get_route` starts at the node that is the closest to the point of the user. This node can
@@ -93,7 +124,9 @@ WHY THE ROUTE IS THE BEST ONE
 A better route could be hidden in a zone that is not loaded. The object does not miss it,
 because of one rule: a contracted edge never weighs more than the route that it stands for
 (`zone_reduction` explains why). So the search sees each route of the whole network, with
-its real weight or with a smaller one. It never sees a route as worse than it is.
+its real weight or with a smaller one. It never sees a route as worse than it is. It does not
+see the routes through the groups that are too far, but each of them weighs more than the
+route that the object returns.
 
 Example: a route A through loaded zones weighs 9 hours. A route B crosses a zone that is not
 loaded. Its real weight is 10 hours, but the search sees 8 hours. So the search finds B
@@ -101,14 +134,14 @@ first. The object loads the zone. The search now sees the 10 hours of B, and fin
 is the best route: every other route has a real weight of 9 hours or more, because the
 search sees it with 9 hours or more.
 
-Each time that the object goes back to step 2, it has loaded at least one more zone. The
-count of the zones is limited, so the search ends.
+Each time that the object goes back to step 2, it has at least one more zone or one more
+group. Their counts are limited, so the search ends.
 """
 
 import logging
 from array import array
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from copy import deepcopy
 from inspect import signature
 from math import cos, inf, radians
@@ -137,6 +170,7 @@ from scgraph.network_model.node_modes import (
     ROAD_NODE_MODE,
     list_node_mode_names,
 )
+from scgraph.search.errors import PathNotFoundError
 
 if TYPE_CHECKING:  # Only for annotations.
 
@@ -220,6 +254,7 @@ class GeoGraphByZones:
         "_first_node_ids",
         "_reduced_graphs",
         "_geograph",
+        "_ids_of_near_groups",
         "_name",
         "_ids_in_the_whole_network",
         "_loaded_zone_ids",
@@ -271,6 +306,9 @@ class GeoGraphByZones:
             for zone_id, zone in enumerate(index["zones"])
             if self.node_modes[zone["node_mode_id"]] in HUB_NODE_MODES
         } or {0}
+        # The groups that are near enough to a route (module docstring), by the id of their
+        # reduced graph. A group stays for the next routes, like a loaded zone
+        self._ids_of_near_groups = set()
         # The reduced graphs of the last `GeoGraph`, by id. The next one needs most of them
         # again, so the object does not read them from the disk each time
         self._reduced_graphs = {}
@@ -456,7 +494,7 @@ class GeoGraphByZones:
             # nodes of the reduced graphs have a node mode too, but they have no point on
             # the map. So give the names of the node modes of the network
             options["snap_to_node_modes"] = self.node_modes
-        self._load_zones_near(
+        zone_ids_of_ends = self._load_zones_near(
             (
                 read_query_point(origin, "origin"),
                 read_query_point(destination, "destination"),
@@ -470,22 +508,37 @@ class GeoGraphByZones:
             "output_path": True,
             "weight_only": False,
         }
+        self._load(group_ids=self._find_near_groups(*zone_ids_of_ends, 0))
         # The steps 2 and 3 of the module docstring. The object needs the path to find the
         # zones of the route, also when the user does not ask for it
+        # No variable keeps the `GeoGraph`. It would stay in memory during the build of the next
+        # one
         while True:
-            route = self._get_or_build_geograph().get_route(
-                origin, destination, **options_with_path
-            )
+            try:
+                route = self._get_or_build_geograph().get_route(
+                    origin, destination, **options_with_path
+                )
+            except PathNotFoundError:
+                if self._load(
+                    group_ids=self._find_near_groups(*zone_ids_of_ends, inf)
+                ):
+                    continue
+                raise
             node_ids = [
                 self._ids_in_the_whole_network[i] for i in route["path"]
             ]
-            zone_ids = {
-                bisect_right(self._first_node_ids, node_id) - 1
-                for node_id in node_ids
-            }
-            if zone_ids <= self._loaded_zone_ids:
+            # A route without a path is a straight line between the two points. It is shorter
+            # than any way through the network
+            if not node_ids or not self._load(
+                set(map(self._find_zone, node_ids)),
+                self._find_near_groups(
+                    *zone_ids_of_ends,
+                    _compute_longest_km(
+                        self._get_or_build_geograph(), route, options
+                    ),
+                ),
+            ):
                 break
-            self._load_zones(zone_ids)
         if options.get("weight_only"):
             return self._get_or_build_geograph().get_route(
                 origin, destination, **options
@@ -499,21 +552,68 @@ class GeoGraphByZones:
             ]
         return route
 
-    def _load_zones(self, zone_ids: set[int]) -> None:
-        """Load zones, and keep those that are loaded already. When a download fails,
-        nothing changes."""
-        if zone_ids <= self._loaded_zone_ids:
-            return
+    def _find_zone(self, node_id: int) -> int:
+        """Return the id of the zone of a node. `node_id` is its id in the whole network."""
+        return bisect_right(self._first_node_ids, node_id) - 1
+
+    def _find_near_groups(
+        self, origin_zone_id: int, destination_zone_id: int, longest_km: float
+    ) -> set[int]:
+        """Return the groups that a route between two zones can cross, when its length is
+        `longest_km` or less. A group has the id of its reduced graph. The module docstring
+        explains the test (*Which groups are near enough*).
+
+        `longest_km` can be less than the shortest length between the groups of the two zones.
+        This shortest length then takes its place."""
+        km_between_groups = self._zones.index["km_between_groups"]
+        # The reduced graphs of the groups come after those of the zones
+        first_group_id = len(self._zones.index["zones"])
+        first_zone_ids = [
+            row["first_zone_id"]
+            for row in self._zones.index["reduced_graphs"][first_group_id:]
+        ]
+        origin_group, destination_group = (
+            bisect_right(first_zone_ids, zone_id) - 1
+            for zone_id in (origin_zone_id, destination_zone_id)
+        )
+        km_from_origin = km_between_groups[origin_group]
+        shortest_km = km_from_origin[destination_group]
+        if shortest_km is None:  # No route joins the two zones
+            return set()
+        return {
+            first_group_id + group
+            for group, km in enumerate(km_from_origin)
+            if km is not None
+            and (km_after := km_between_groups[group][destination_group])
+            is not None
+            and km + km_after <= max(longest_km, shortest_km)
+        }
+
+    def _load(
+        self,
+        zone_ids: Set[int] = frozenset(),
+        group_ids: Set[int] = frozenset(),
+    ) -> bool:
+        """Load zones, and add groups to the near ones. Return False when the object has all of
+        them already. When a download fails, nothing changes."""
+        if (
+            zone_ids <= self._loaded_zone_ids
+            and group_ids <= self._ids_of_near_groups
+        ):
+            return False
         self._zones.fetch(sorted(zone_ids - self._loaded_zone_ids))
         # The user can stop the program between these two lines, with Ctrl+C. In this order,
         # `_geograph` is then None, and the next route builds it. In the other order, an old
         # `_geograph` would stay, without the new zones
         self._geograph = None
         self._loaded_zone_ids = self._loaded_zone_ids | zone_ids
+        self._ids_of_near_groups = self._ids_of_near_groups | group_ids
+        return True
 
     def _get_or_build_geograph(self) -> "GeoGraph":
         """Return the `GeoGraph` of the loaded zones and of the reduced graphs of the other
-        zones. Build it when a new zone has been loaded since the last call."""
+        zones of the near groups. Build it when `_load` has changed these zones or these
+        groups since the last call."""
         if self._geograph is not None:
             return self._geograph
         from scgraph.geographs.geograph import GeoGraph
@@ -568,15 +668,18 @@ class GeoGraphByZones:
         return geograph
 
     def _choose_reduced_graphs(self) -> list[int]:
-        """Return the ids of the reduced graphs that stand for the zones that are not
-        loaded. They are the graph of each group without a loaded zone, and the graph of
-        each other zone that is not loaded.
+        """Return the ids of the reduced graphs that stand for the zones of the near groups
+        that are not loaded. They are the graph of each near group without a loaded zone, and
+        the graph of each other zone of a near group that is not loaded.
 
         Example: the zones 0, 1 and 2 form a group, and the zone 3 forms another one. The
         reduced graphs 0 to 3 are those of the zones, and the reduced graphs 4 and 5 are
-        those of the two groups. When only the zone 3 is loaded, the function returns [4].
-        When the zones 0, 2 and 3 are loaded, it returns [1]."""
-        # The ids of the zones that are loaded, or that a chosen reduced graph stands for
+        those of the two groups. The two groups are near. When only the zone 3 is loaded, the
+        function returns [4]. When the zones 0, 2 and 3 are loaded, it returns [1]. When only
+        the group 5 is near, the function returns [] in these two cases."""
+        zone_count = len(self._zones.index["zones"])
+        # The ids of the zones that are loaded, that a chosen reduced graph stands for, or that
+        # are in a group that is not near
         covered_zone_ids = set(self._loaded_zone_ids)
         reduced_graph_ids = []
         # Look at the groups before the zones. In the index, they come after the zones, so
@@ -587,7 +690,12 @@ class GeoGraphByZones:
             zone_ids = range(
                 row["first_zone_id"], row["first_zone_id"] + row["zone_count"]
             )
-            if covered_zone_ids.isdisjoint(zone_ids):
+            if (
+                reduced_graph_id >= zone_count
+                and reduced_graph_id not in self._ids_of_near_groups
+            ):
+                covered_zone_ids.update(zone_ids)
+            elif covered_zone_ids.isdisjoint(zone_ids):
                 covered_zone_ids.update(zone_ids)
                 reduced_graph_ids.append(reduced_graph_id)
         return sorted(reduced_graph_ids)
@@ -598,17 +706,18 @@ class GeoGraphByZones:
         node_modes: list[str],
         travel_profile: str | None,
         metric: str | None,
-    ) -> None:
+    ) -> tuple[int, ...]:
         """Load zones around each point, until the closest node of the point is in a loaded
-        zone. The module docstring gives the steps (*How the closest node is found*). Only the
-        nodes of `node_modes` that are open to the travel profile count."""
+        zone. Return the zone of each of these nodes. The module docstring gives the steps
+        (*How the closest node is found*). Only the nodes of `node_modes` that are open to the
+        travel profile count."""
         index = self._zones.index
         list_node_mode_names(
             index["metadata"]["node_modes"], node_modes, "snap_to_node_modes"
         )
         km_around_points = [_FIRST_KM_AROUND_A_POINT] * len(points)
         while True:
-            self._load_zones(
+            self._load(
                 {
                     zone_id
                     for point, km in zip(points, km_around_points)
@@ -619,9 +728,8 @@ class GeoGraphByZones:
                     in node_modes
                 }
             )
-            # The first `GeoGraph` of a route is built here, when the zones near the two
-            # points are loaded. It finds the travel profile of the query, which can be the
-            # one of the metric
+            # This `GeoGraph` finds the travel profile of the query, which can be the one of the
+            # metric
             geograph = self._get_or_build_geograph()
             travel_profile_id = geograph._find_travel_profile_id_of_query(
                 travel_profile, metric
@@ -631,14 +739,16 @@ class GeoGraphByZones:
                 if travel_profile_id is None
                 else self.travel_profiles[travel_profile_id]
             )
-            km_to_closest_nodes = [
-                self._measure_km_to_closest_node(
-                    point, node_modes, name_of_travel_profile
+            km_to_closest_nodes, zone_ids_of_closest_nodes = zip(
+                *(
+                    self._find_closest_node(
+                        point, node_modes, name_of_travel_profile
+                    )
+                    for point in points
                 )
-                for point in points
-            ]
+            )
             if all(map(le, km_to_closest_nodes, km_around_points)):
-                return
+                return zone_ids_of_closest_nodes
             if max(km_around_points) > MAX_KM_ON_THE_EARTH:
                 raise ValueError(
                     f"No node of the node modes {node_modes} is open to the travel "
@@ -651,17 +761,53 @@ class GeoGraphByZones:
                 for km, closest_km in zip(km_around_points, km_to_closest_nodes)
             ]
 
-    def _measure_km_to_closest_node(self, point, node_modes, travel_profile):
-        """Return the distance from a point to its closest node in the loaded zones, or
-        infinity when they have no node that the point can snap to."""
+    def _find_closest_node(self, point, node_modes, travel_profile):
+        """Return `(km, zone_id)`: the distance from a point to its closest node in the loaded
+        zones, and the zone of this node. Return `(infinity, None)` when they have no node that
+        the point can snap to."""
         geograph = self._get_or_build_geograph()
         try:
             node_id = geograph.get_closest_node_id(
                 point, node_modes, travel_profile
             )
         except ValueError:
-            return inf
-        return haversine(point, geograph.nodes[node_id])
+            return inf, None
+        return (
+            haversine(point, geograph.nodes[node_id]),
+            self._find_zone(self._ids_in_the_whole_network[node_id]),
+        )
+
+
+def _compute_longest_km(
+    geograph: "GeoGraph", route: dict, options: dict
+) -> float:
+    """Return the longest length of a route that weighs as much as `route`, or less, in km.
+
+    Example: `route` takes 5 hours, and the smallest weight of 1 km in the metric is 1/100
+    hour. The longest length is 5 / (1/100) = 500 km.
+
+    Args:
+        geograph: The `GeoGraph` of `GeoGraphByZones`. Its last edge is the one of the dead end
+            (`zone_joining`): it has 1 km, and the smallest weight of 1 km in each metric.
+        route: The result of `geograph.get_route`.
+        options: The optional arguments that the user gave to `get_route`.
+    """
+    metric = options.get("metric") or "length"
+    record = geograph._read_metric(
+        metric,
+        travel_profile_id=geograph._find_travel_profile_id_of_query(
+            options.get("travel_profile"), metric
+        ),
+    )
+    # The record of `length` has no weights, because they are the lengths of the edges
+    smallest_weight = 1 if record.weights is None else record.weights[-1]
+    # The user can ask for the length of the route in miles. Use the same unit
+    smallest_weight = record.convert_weight(
+        smallest_weight, options.get("output_length_units", "km")
+    )
+    if smallest_weight == 0:
+        return inf
+    return route["metric_weights"][metric] / smallest_weight
 
 
 def describe_other_loads(name: str) -> str:
